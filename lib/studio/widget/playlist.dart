@@ -85,9 +85,25 @@ Future<String?> saveEmbeddedMediaCover(
 enum PlaylistPlaybackMode { off, repeatAll, repeatOne, shuffle }
 
 class PlaylistPlayback extends ChangeNotifier {
-  PlaylistPlayback();
-  PlaylistPlayback._();
+  PlaylistPlayback() {
+    EmbedPlayerControls.addListener(_embedControlsChanged);
+  }
+  PlaylistPlayback._() {
+    EmbedPlayerControls.addListener(_embedControlsChanged);
+  }
   static final PlaylistPlayback instance = PlaylistPlayback._();
+
+  @override
+  void dispose() {
+    EmbedPlayerControls.removeListener(_embedControlsChanged);
+    super.dispose();
+  }
+
+  /// §698: a mounted embed surface registering (detail
+  /// WebView ready) enables the bar's play/mute buttons.
+  void _embedControlsChanged() {
+    if (isEmbed) notifyListeners();
+  }
 
   /// §653: the playback session of the panel/tab/window
   /// [context] lives in — its own bar, queue and origin
@@ -106,6 +122,50 @@ class PlaylistPlayback extends ChangeNotifier {
 
   PlaylistItem? item;
   String? playerKey;
+
+  /// §698: the playing item is an embed/page player
+  /// (Twitch/Kick live, YouTube/Vimeo/Picarto embed,
+  /// episode page). It sounds in the detail/fullscreen
+  /// WebView, never in mpv (§683/§685), but the session
+  /// still owns the bar below it — title, like/bookmark
+  /// of the origin item, play/pause/mute through the
+  /// registered embed control, close. Okami 2026-12-18:
+  /// Twitch detail reproduced with no bar at all.
+  bool get isEmbed => playerKey != null && isEmbedPlayerUrl(playerKey!);
+  bool embedPaused = false;
+  bool embedMuted = false;
+
+  EmbedPlayerControl? get _embedControl => isEmbed
+      ? EmbedPlayerControls.controlFor(scope: this, url: playerKey!)
+      : null;
+
+  /// False on desktop (no WebView embed) and in the
+  /// frame before the detail surface mounts: the bar
+  /// disables play/mute instead of faking control.
+  bool get hasEmbedControl => _embedControl != null;
+
+  void setEmbedPaused(bool paused) {
+    if (!isEmbed || embedPaused == paused) return;
+    embedPaused = paused;
+    notifyListeners();
+    unawaited(_embedControl?.call(play: !paused));
+  }
+
+  void toggleEmbed() => setEmbedPaused(!embedPaused);
+
+  void toggleEmbedMuted() {
+    if (!isEmbed) return;
+    embedMuted = !embedMuted;
+    notifyListeners();
+    unawaited(_embedControl?.call(muted: embedMuted));
+  }
+
+  /// §698: leaving the last embed surface (detail pop)
+  /// ends the session honestly — the WebView is gone,
+  /// so a bar claiming the stream still plays would lie.
+  void clearEmbedIf(String key) {
+    if (isEmbed && playerKey == key) clear();
+  }
 
   /// §368: honest playback failure (radio offline/bad
   /// stream, dead direct link), shown in the bar and
@@ -271,7 +331,11 @@ class PlaylistPlayback extends ChangeNotifier {
     if (current == null ||
         current.sourceHost != target.sourceHost ||
         current.sourcePostId != target.sourcePostId ||
-        current.id != target.id) {
+        current.id != target.id ||
+        // §698: streaming embeds share host with no post
+        // id (every Twitch channel is twitch.tv/null/null);
+        // the playable URL is the origin identity there.
+        current.playableUrl != target.playableUrl) {
       return false;
     }
     item = current.copyWith(liked: liked);
@@ -313,6 +377,12 @@ class PlaylistPlayback extends ChangeNotifier {
     Future<void> Function(PlaylistItem item, bool liked)? onToggleLike,
     Future<PlaylistItem?> Function(PlaylistItem item)? queueResolver,
   }) {
+    // §698: replacing an embed with anything else pauses
+    // its WebView first — no double audio under the new
+    // item. Re-starting the same embed keeps it sounding.
+    if (isEmbed && this.playerKey != playerKey) {
+      unawaited(_embedControl?.call(play: false));
+    }
     this.item = item;
     this.playerKey = playerKey;
     this.queue = queue;
@@ -324,12 +394,23 @@ class PlaylistPlayback extends ChangeNotifier {
     queueStepping = false;
     error = null;
     nowPlaying = null;
+    embedPaused = false;
+    embedMuted = false;
     _watchListenMoe(playerKey);
-    _leasePlayer(player ?? VideoService.playerForKey(playerKey));
+    // §698: an embed never leases (or creates) a native
+    // player; the WebView surface is its player.
+    _leasePlayer(
+      isEmbed ? null : player ?? VideoService.playerForKey(playerKey),
+    );
     notifyListeners();
   }
 
   void clear() {
+    // §698: Stop/X on an embed pauses its WebView; the
+    // detail underneath stays readable, silent.
+    if (isEmbed) unawaited(_embedControl?.call(play: false));
+    embedPaused = false;
+    embedMuted = false;
     _leasePlayer(null);
     item = null;
     playerKey = null;
@@ -355,7 +436,9 @@ class PlaylistPlayback extends ChangeNotifier {
   /// §386 honest playback failure, shown in the bar.
   void reportError(PlaylistItem playing) {
     if (item?.id != playing.id || playerKey != playing.playableUrl) return;
-    error = playing.isRadio || playing.isStreaming
+    // §701: a finite file from Streaming (Nextcloud mp4)
+    // is not a stream; its error says so honestly.
+    error = playing.isLive
         ? '${playing.isStreaming ? 'Stream' : 'Radio stream'} could not play. Check your '
               'connection and the stream URL.'
         : 'This item could not play.';
@@ -423,6 +506,26 @@ bool playlistItemDirectlyPlayable(PlaylistItem item) {
           ((item.isRadio || item.isStreaming) && web) ||
           isDirectAudioUrl(key) ||
           isDirectVideoUrl(key));
+}
+
+/// §698: live badge for the embed bar's bottom row (the
+/// seek row a live embed cannot honestly show). The
+/// Streaming entry carries a `live` tag; channel embeds
+/// are live by construction. A YouTube/Vimeo VOD embed
+/// is not labelled live.
+bool playbackEmbedIsLive(PlaylistItem item, String playerKey) {
+  if (item.tags.contains('live')) return true;
+  final Uri? uri = Uri.tryParse(playerKey);
+  if (uri == null) return false;
+  final String host = uri.host.toLowerCase();
+  if (host == 'player.twitch.tv') {
+    return (uri.queryParameters['channel'] ?? '').isNotEmpty;
+  }
+  if (host == 'player.kick.com') return uri.pathSegments.isNotEmpty;
+  if (host.contains('picarto.tv')) {
+    return uri.path.contains('streampopout');
+  }
+  return false;
 }
 
 /// §367: queue for the Playlist section/folder/filter on
@@ -592,7 +695,7 @@ bool playPlaylistQueueItem(
   try {
     final VideoPlayer player = context.read<VideoService>().getVideo(
       key,
-      live: item.isRadio || item.isStreaming,
+      live: item.isLive,
     );
     // §506: background lease (start ran before the
     // player existed, so it could not lease it yet).
@@ -777,6 +880,11 @@ void registerGalleryMediaPlayback(
     // entering from the Radio section showed no song
     // info while Multimedia Home (queued) did.
     if (playback.item!.isRadio || playback.item!.isStreaming) return;
+    // §698: an embed already in the bar (Streaming card
+    // opened its synthetic detail, fullscreen over the
+    // detail) keeps its session, pause/mute and origin
+    // like — re-registering would reset them.
+    if (playback.isEmbed) return;
     // Already adopted (queue play opened the detail, or
     // the detail re-registered): keep queue/context.
     if (playback.queue.isNotEmpty) return;
@@ -878,6 +986,10 @@ Post playlistItemPost(PlaylistItem item, {String? nowPlaying}) {
         if (item.isRadio) 'radio',
         if (item.isPodcast) 'podcast',
         if (item.isStreaming) 'streaming',
+        // §701: only a really-live item carries the live
+        // tag into its synthetic detail; a finite
+        // Streaming file (Nextcloud mp4) must not.
+        if (item.isLive && !item.tags.contains('live')) 'live',
         if (item.sourceKind == PlaylistSourceKind.file) 'local_file',
         item.isVideo ? 'video' : 'music',
       ],
@@ -1016,12 +1128,44 @@ Future<void> openPlaylistItem(
   /// detail of what is already playing without restarting
   /// it (no seek back to zero, queue untouched).
   bool startPlayback = true,
+
+  /// §698: origin like sync for the bar heart (Streaming
+  /// card like / Hentai Haven origin like), travelling
+  /// with the session like the Gallery queue callback.
+  Future<void> Function(PlaylistItem item, bool liked)? onToggleLike,
+
+  /// §698: artist/channel profile of the origin source,
+  /// travelling to the synthetic detail's artist row/tag.
+  VoidCallback? onOpenArtist,
 }) async {
   item = await resolveSavedRadioItem(context, item);
   if (!context.mounted) return;
   if (!playlistItemDirectlyPlayable(item)) markPlayed?.call();
   if (startPlayback && playlistItemDirectlyPlayable(item)) {
-    playPlaylistQueueItem(context, item, queue: queue, queueIndex: queueIndex);
+    playPlaylistQueueItem(
+      context,
+      item,
+      queue: queue,
+      queueIndex: queueIndex,
+      onToggleLike: onToggleLike,
+    );
+  } else if (startPlayback && isEmbedPlayerUrl(item.playableUrl)) {
+    // §698: an embed live/episode starts the bar session
+    // (title, origin like/bookmark, play/pause/mute via
+    // the WebView control) even though it never enters
+    // the native player. The detail pushed below mounts
+    // the EmbeddedPagePlayer that registers its control.
+    final PlaylistPlayback session = PlaylistPlayback.of(context);
+    if (session.playerKey != item.playableUrl ||
+        session.item?.playableUrl != item.playableUrl) {
+      session.start(
+        item,
+        item.playableUrl,
+        queue: queue,
+        queueIndex: queueIndex,
+        onToggleLike: onToggleLike,
+      );
+    }
   }
   if (item.sourceKind == PlaylistSourceKind.gallery && item.url.isNotEmpty) {
     if (await openPlaylistItemInGallery(context, item)) return;
@@ -1038,6 +1182,7 @@ Future<void> openPlaylistItem(
           : null,
     ),
     syntheticMultimedia: true,
+    onOpenArtist: onOpenArtist,
   );
 }
 
@@ -1086,7 +1231,7 @@ Map<String, Object?> mediaSessionPayload({
   required bool hasNext,
   String? nowPlaying,
 }) {
-  final bool live = item.isRadio || item.isStreaming;
+  final bool live = item.isLive;
   String title = cleanMediaSessionTitle(item.title);
   String artist = item.artist.trim();
   String album = item.sourceHost.trim();
@@ -1217,9 +1362,30 @@ class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
     final int positionMs = raw is Map
         ? (raw['positionMs'] as num?)?.toInt() ?? -1
         : -1;
+    // §698: phone controls drive the embed WebView
+    // through the session; never create a native player
+    // for the embed URL here.
+    if (playback.isEmbed) {
+      switch (action) {
+        case 'play':
+          playback.setEmbedPaused(false);
+        case 'pause':
+          playback.setEmbedPaused(true);
+        case 'playPause':
+          playback.toggleEmbed();
+        case 'next':
+          _playlistStep(context, 1);
+        case 'previous':
+          _playlistStep(context, -1);
+        case 'stop':
+          playback.clear();
+      }
+      _sync(force: true);
+      return null;
+    }
     final VideoPlayer player = context.read<VideoService>().getVideo(
       currentKey,
-      live: current.isRadio || current.isStreaming,
+      live: current.isLive,
     );
     switch (action) {
       case 'play':
@@ -1233,7 +1399,7 @@ class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
           await player.play();
         }
       case 'seek':
-        if (positionMs >= 0 && !current.isRadio && !current.isStreaming) {
+        if (positionMs >= 0 && !current.isLive) {
           await player.seek(Duration(milliseconds: positionMs));
         }
       case 'fastForward':
@@ -1262,6 +1428,13 @@ class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
     if (playback.item == null || key == null) {
       _detachPlayer();
       _clear();
+      return;
+    }
+    // §698: an embed has no native player to attach;
+    // sync its honest live payload from the session.
+    if (playback.isEmbed) {
+      _detachPlayer();
+      _sync();
       return;
     }
     VideoPlayer? player = VideoService.playerForKey(key);
@@ -1338,14 +1511,16 @@ class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
       _clear();
       return;
     }
-    if (player == null) return;
+    if (player == null && !playback.isEmbed) return;
     final Map<String, Object?> payload = mediaSessionPayload(
       item: item,
-      playing: player.state.playing,
-      buffering: player.state.buffering,
-      position: player.state.position,
-      duration: player.state.duration,
-      rate: player.state.rate,
+      // §698: embed state is the session pause flag; no
+      // position/duration is invented for a live embed.
+      playing: playback.isEmbed ? !playback.embedPaused : player!.state.playing,
+      buffering: playback.isEmbed ? false : player!.state.buffering,
+      position: playback.isEmbed ? Duration.zero : player!.state.position,
+      duration: playback.isEmbed ? Duration.zero : player!.state.duration,
+      rate: playback.isEmbed ? 1 : player!.state.rate,
       // The bar wraps around the queue ends (§470), so a
       // real queue can always step both ways; a single
       // item honestly disables prev/next on the phone.
@@ -1409,7 +1584,8 @@ Future<bool> playQueueIndexAt(BuildContext context, int index) async {
   final PlaylistPlayback playback = PlaylistPlayback.of(context);
   if (index < 0 || index >= playback.queue.length) return false;
   PlaylistItem target = playback.queue[index];
-  if (!playlistItemDirectlyPlayable(target)) {
+  if (!playlistItemDirectlyPlayable(target) &&
+      !isEmbedPlayerUrl(target.playableUrl)) {
     try {
       PlaylistItem? resolved = await playback.queueResolver?.call(target);
       if (resolved == null &&
@@ -1448,6 +1624,22 @@ Future<bool> playQueueIndexAt(BuildContext context, int index) async {
     }
   }
   if (!context.mounted) return false;
+  // §698: stepping onto an embed starts its bar session
+  // and opens its detail (the WebView surface); the
+  // previous embed/native item is paused by start().
+  if (isEmbedPlayerUrl(target.playableUrl)) {
+    playback.start(
+      target,
+      target.playableUrl,
+      queue: playback.queue,
+      queueIndex: index,
+      queueLoader: playback.queueLoader,
+      onToggleLike: playback.onToggleLike,
+      queueResolver: playback.queueResolver,
+    );
+    unawaited(openPlaylistItem(context, target, startPlayback: false));
+    return true;
+  }
   return playPlaylistQueueItem(
     context,
     target,
@@ -1732,6 +1924,10 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
 
   void _scheduleHide() {
     _hideTimer?.cancel();
+    // §698: an embed keeps the bar visible — its WebView
+    // owns taps (its own controls), so a hidden bar could
+    // not be brought back by tapping the media.
+    if (isEmbedPlayerUrl(widget.playerKey)) return;
     // §603: while playing, the interface (bar + menu)
     // auto-hides; tap on the media brings it back.
     _hideTimer = Timer(const Duration(seconds: 3), () {
@@ -1744,10 +1940,12 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
   }
 
   VideoPlayer? _player() {
+    // §698: never hand an embed URL to the native player.
+    if (isEmbedPlayerUrl(widget.playerKey)) return null;
     try {
       return context.read<VideoService>().getVideo(
         widget.playerKey,
-        live: widget.item.isRadio || widget.item.isStreaming,
+        live: widget.item.isLive,
       );
     } on Object {
       return null;
@@ -1765,7 +1963,27 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
 
   @override
   Widget build(BuildContext context) {
-    final PlaylistItem item = PlaylistPlayback.of(context).item ?? widget.item;
+    final PlaylistPlayback session = PlaylistPlayback.of(context);
+    final PlaylistItem item = session.item ?? widget.item;
+    // §698: expanding an embed unrolls its WebView to
+    // fullscreen under the same bar session. Registering
+    // this surface pauses the detail embed underneath
+    // (no double audio); minimizing resumes it unless
+    // the bar paused the stream. No tap/drag gesture
+    // wraps it: the embed's own controls stay reachable
+    // and the bar arrow minimizes.
+    if (isEmbedPlayerUrl(widget.playerKey)) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: EmbeddedPagePlayer(
+          url: widget.playerKey,
+          controlScope: session,
+          embedShouldPlay: () => !session.embedPaused,
+          embedMuted: () => session.embedMuted,
+          fill: true,
+        ),
+      );
+    }
     final VideoPlayer? player = _player();
     final bool isVideo =
         item.mediaKind == PlaylistMediaKind.video && player != null;
@@ -2234,12 +2452,19 @@ class PlaylistPlaybackBar extends StatelessWidget {
         // Okami reported the bar only activating for
         // radio/video as a bug, not as a request to hide
         // it for songs.
-        final VideoPlayer player;
+        // §698: an embed session has no native player —
+        // the bar renders around the WebView surface in
+        // the detail/fullscreen instead of handing the
+        // embed URL to mpv (which never played, §683).
+        final bool embed = session.isEmbed;
+        VideoPlayer? player;
         try {
-          player = context.watch<VideoService>().getVideo(
-            key,
-            live: item.isRadio || item.isStreaming,
-          );
+          if (!embed) {
+            player = context.watch<VideoService>().getVideo(
+              key,
+              live: item.isLive,
+            );
+          }
         } on Object {
           // §386 anti-grey: honest error bar with Stop,
           // never a full grey screen over the menu.
@@ -2481,7 +2706,9 @@ class PlaylistPlaybackBar extends StatelessWidget {
                               icon: const Icon(Icons.close),
                               tooltip: context.tr('Stop'),
                               onPressed: () {
-                                player.pause();
+                                // §698: embed Stop pauses the
+                                // WebView inside clear().
+                                player?.pause();
                                 session.clear();
                               },
                             ),
@@ -2513,7 +2740,8 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                 _BarLikeButton(
                                   key: ValueKey(
                                     'bar-like-${item.sourceHost}|'
-                                    '${item.sourcePostId}|${item.id}',
+                                    '${item.sourcePostId}|${item.id}|'
+                                    '${item.playableUrl}',
                                   ),
                                   item: item,
                                   playback: session,
@@ -2543,23 +2771,46 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                   // and doing nothing.
                                   onPressed: () => _playlistStep(context, -1),
                                 ),
-                                StreamBuilder<bool>(
-                                  stream: player.stream.playing,
-                                  initialData: player.state.playing,
-                                  builder: (context, snapshot) {
-                                    final bool playing = snapshot.data ?? false;
-                                    return barButton(
-                                      icon: playing
-                                          ? Icons.pause
-                                          : Icons.play_arrow,
-                                      iconSize: 34,
-                                      tooltip: playing ? 'Pause' : 'Play',
-                                      onPressed: () => playing
-                                          ? player.pause()
-                                          : player.play(),
-                                    );
-                                  },
-                                ),
+                                // §698: embed play/pause drives
+                                // the WebView surface through
+                                // the session; disabled honestly
+                                // when no surface is mounted
+                                // (desktop open-externally card).
+                                if (embed)
+                                  barButton(
+                                    icon: session.embedPaused
+                                        ? Icons.play_arrow
+                                        : Icons.pause,
+                                    iconSize: 34,
+                                    tooltip: session.embedPaused
+                                        ? 'Play'
+                                        : 'Pause',
+                                    color: session.hasEmbedControl
+                                        ? null
+                                        : Theme.of(context).disabledColor,
+                                    onPressed: session.hasEmbedControl
+                                        ? session.toggleEmbed
+                                        : null,
+                                  )
+                                else
+                                  StreamBuilder<bool>(
+                                    stream: player!.stream.playing,
+                                    initialData: player.state.playing,
+                                    builder: (context, snapshot) {
+                                      final bool playing =
+                                          snapshot.data ?? false;
+                                      return barButton(
+                                        icon: playing
+                                            ? Icons.pause
+                                            : Icons.play_arrow,
+                                        iconSize: 34,
+                                        tooltip: playing ? 'Pause' : 'Play',
+                                        onPressed: () => playing
+                                            ? player!.pause()
+                                            : player!.play(),
+                                      );
+                                    },
+                                  ),
                                 barButton(
                                   icon: Icons.skip_next,
                                   tooltip: context.tr('Next'),
@@ -2568,71 +2819,100 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                       : Theme.of(context).disabledColor,
                                   onPressed: () => _playlistStep(context, 1),
                                 ),
-                                // §470: playback mode cycles normal →
-                                // repeat queue → repeat one → shuffle.
-                                barButton(
-                                  icon: switch (playback.mode) {
-                                    PlaylistPlaybackMode.off => Icons.repeat,
-                                    PlaylistPlaybackMode.repeatAll =>
-                                      Icons.repeat,
-                                    PlaylistPlaybackMode.repeatOne =>
-                                      Icons.repeat_one,
-                                    PlaylistPlaybackMode.shuffle =>
-                                      Icons.shuffle,
-                                  },
-                                  tooltip: switch (playback.mode) {
-                                    PlaylistPlaybackMode.off =>
-                                      'Mode: normal (tap for repeat)',
-                                    PlaylistPlaybackMode.repeatAll =>
-                                      'Mode: repeat queue',
-                                    PlaylistPlaybackMode.repeatOne =>
-                                      'Mode: repeat one',
-                                    PlaylistPlaybackMode.shuffle =>
-                                      'Mode: shuffle',
-                                  },
-                                  color:
-                                      playback.mode == PlaylistPlaybackMode.off
-                                      ? null
-                                      : Theme.of(context).colorScheme.primary,
-                                  onPressed: playback.cycleMode,
-                                ),
+                                // §698: repeat/shuffle has no
+                                // meaning for a live embed; the
+                                // slot is mute for its WebView.
+                                if (embed)
+                                  barButton(
+                                    icon: session.embedMuted
+                                        ? Icons.volume_off
+                                        : Icons.volume_up,
+                                    tooltip: session.embedMuted
+                                        ? 'Unmute'
+                                        : 'Mute',
+                                    color: session.hasEmbedControl
+                                        ? null
+                                        : Theme.of(context).disabledColor,
+                                    onPressed: session.hasEmbedControl
+                                        ? session.toggleEmbedMuted
+                                        : null,
+                                  )
+                                else
+                                  // §470: playback mode cycles normal →
+                                  // repeat queue → repeat one → shuffle.
+                                  barButton(
+                                    icon: switch (playback.mode) {
+                                      PlaylistPlaybackMode.off => Icons.repeat,
+                                      PlaylistPlaybackMode.repeatAll =>
+                                        Icons.repeat,
+                                      PlaylistPlaybackMode.repeatOne =>
+                                        Icons.repeat_one,
+                                      PlaylistPlaybackMode.shuffle =>
+                                        Icons.shuffle,
+                                    },
+                                    tooltip: switch (playback.mode) {
+                                      PlaylistPlaybackMode.off =>
+                                        'Mode: normal (tap for repeat)',
+                                      PlaylistPlaybackMode.repeatAll =>
+                                        'Mode: repeat queue',
+                                      PlaylistPlaybackMode.repeatOne =>
+                                        'Mode: repeat one',
+                                      PlaylistPlaybackMode.shuffle =>
+                                        'Mode: shuffle',
+                                    },
+                                    color:
+                                        playback.mode ==
+                                            PlaylistPlaybackMode.off
+                                        ? null
+                                        : Theme.of(context).colorScheme.primary,
+                                    onPressed: playback.cycleMode,
+                                  ),
                                 // §249/§470: a finished track advances
                                 // by mode (repeat one restarts it).
-                                StreamBuilder<bool>(
-                                  stream: player.stream.completed,
-                                  builder: (context, snapshot) {
-                                    if (snapshot.data == true) {
-                                      WidgetsBinding.instance
-                                          .addPostFrameCallback((_) {
-                                            if (!context.mounted) return;
-                                            if (playback.mode ==
-                                                PlaylistPlaybackMode
-                                                    .repeatOne) {
-                                              unawaited(
-                                                player
-                                                    .seek(Duration.zero)
-                                                    .then((_) => player.play()),
-                                              );
-                                              return;
-                                            }
-                                            final int? next = playback
-                                                .completionIndex();
-                                            if (next != null &&
-                                                next < playback.queue.length) {
-                                              unawaited(
-                                                playQueueIndexAt(context, next),
-                                              );
-                                            } else if (playback.queueLoader !=
-                                                null) {
-                                              // §624: page the
-                                              // context at the end.
-                                              _playlistStep(context, 1);
-                                            }
-                                          });
-                                    }
-                                    return const SizedBox.shrink();
-                                  },
-                                ),
+                                // §698: embeds have no completion
+                                // event to advance on.
+                                if (!embed)
+                                  StreamBuilder<bool>(
+                                    stream: player!.stream.completed,
+                                    builder: (context, snapshot) {
+                                      if (snapshot.data == true) {
+                                        WidgetsBinding.instance
+                                            .addPostFrameCallback((_) {
+                                              if (!context.mounted) return;
+                                              if (playback.mode ==
+                                                  PlaylistPlaybackMode
+                                                      .repeatOne) {
+                                                unawaited(
+                                                  player!
+                                                      .seek(Duration.zero)
+                                                      .then(
+                                                        (_) => player!.play(),
+                                                      ),
+                                                );
+                                                return;
+                                              }
+                                              final int? next = playback
+                                                  .completionIndex();
+                                              if (next != null &&
+                                                  next <
+                                                      playback.queue.length) {
+                                                unawaited(
+                                                  playQueueIndexAt(
+                                                    context,
+                                                    next,
+                                                  ),
+                                                );
+                                              } else if (playback.queueLoader !=
+                                                  null) {
+                                                // §624: page the
+                                                // context at the end.
+                                                _playlistStep(context, 1);
+                                              }
+                                            });
+                                      }
+                                      return const SizedBox.shrink();
+                                    },
+                                  ),
                               ],
                             ),
                           ),
@@ -2648,18 +2928,86 @@ class PlaylistPlaybackBar extends StatelessWidget {
                         // the controls under the artist with
                         // a big empty gap down to the
                         // progress line (Okami's phone shot).
-                        MediaQuery.removePadding(
-                          context: context,
-                          removeLeft: true,
-                          removeTop: true,
-                          removeRight: true,
-                          removeBottom: true,
-                          child: VideoBar(
-                            player: player,
-                            showFullscreen: false,
-                            frameBound: false,
+                        // §698: a live embed has no seekable
+                        // position to show; its bottom row is
+                        // the LIVE/host line instead of a
+                        // fake progress bar.
+                        if (embed)
+                          SizedBox(
+                            height: 40,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              child: Row(
+                                children: [
+                                  if (playbackEmbedIsLive(item, key))
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.error,
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        'LIVE',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelSmall
+                                            ?.copyWith(
+                                              color: Theme.of(
+                                                context,
+                                              ).colorScheme.onError,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                      ),
+                                    )
+                                  else
+                                    const Icon(
+                                      Icons.ondemand_video_outlined,
+                                      size: 20,
+                                    ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      item.sourceHost.isNotEmpty
+                                          ? item.sourceHost
+                                          : (Uri.tryParse(key)?.host ?? ''),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                  ),
+                                  if (session.embedPaused)
+                                    Text(
+                                      context.tr('Paused'),
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          )
+                        else
+                          MediaQuery.removePadding(
+                            context: context,
+                            removeLeft: true,
+                            removeTop: true,
+                            removeRight: true,
+                            removeBottom: true,
+                            child: VideoBar(
+                              player: player!,
+                              showFullscreen: false,
+                              frameBound: false,
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -2682,19 +3030,22 @@ class _PlaybackBarBackground extends StatelessWidget {
   const _PlaybackBarBackground({required this.item, required this.player});
 
   final PlaylistItem item;
-  final VideoPlayer player;
+
+  /// §698: null for an embed session — its thumbnail is
+  /// the bar background, never a native video surface.
+  final VideoPlayer? player;
 
   @override
   Widget build(BuildContext context) {
     final Widget? media;
-    if (item.isVideo) {
+    if (item.isVideo && player != null) {
       media = StreamBuilder<bool>(
-        stream: player.initialized,
-        initialData: player.isInitialized,
+        stream: player!.initialized,
+        initialData: player!.isInitialized,
         builder: (context, snapshot) {
           if (!(snapshot.data ?? false)) return const SizedBox.shrink();
           return LeasedVideo(
-            player: player,
+            player: player!,
             fill: Colors.transparent,
             controls: null,
             // §525: videos keep sounding in the

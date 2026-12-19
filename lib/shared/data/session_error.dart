@@ -64,6 +64,12 @@ String friendlySourceError(String message) {
     return 'The server answered 404 at this address. '
         'Check the server URL in Edit account.';
   }
+  // §700: a timed-out source says so, with Retry —
+  // never an endless loading hexagon.
+  if (lower.contains('timeout') || lower.contains('timed out')) {
+    return 'The source took too long to answer. '
+        'Check the connection and tap Retry.';
+  }
   if (lower.contains('dioexception')) {
     return 'The source could not be reached. Check the '
         'connection and try again.';

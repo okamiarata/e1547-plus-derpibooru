@@ -6,6 +6,7 @@ export 'info.dart';
 export 'input.dart';
 export 'loading.dart';
 export 'local_pools.dart';
+export 'manga_folders.dart';
 export 'pixiv.dart';
 export 'pool.dart';
 export 'pool_posts_view.dart';

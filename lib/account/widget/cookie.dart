@@ -240,6 +240,13 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                     uri.path.contains('/oauth'))) {
               _sawExternalAuth = true;
             }
+            // §703: popup ads (Pawchive -> AliExpress) must
+            // never replace the sign-in page: main-frame
+            // navigation stays on the source host family
+            // or a known identity-provider round-trip.
+            if (!captureHostNavigationAllowed(_targetHost, uri)) {
+              return NavigationDecision.prevent;
+            }
             final String captureHost =
                 Uri.tryParse(
                   widget.initialUrl ?? normalizeHostUrl(_targetHost),
@@ -435,7 +442,19 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       isCustomHostWebsiteSessionHost(_targetHost) ||
       isSoFurryHost(_targetHost) ||
       isTailspaceHost(_targetHost) ||
-      isFListHost(_targetHost);
+      isFListHost(_targetHost) ||
+      isDanbooruUploadHost(_targetHost) ||
+      // §703: the §701 manual-proof presets were missing
+      // here, so their Web Storage was never probed or
+      // saved — MangaDex keeps its login token in local
+      // storage (auth._token.local), so its confirmer
+      // check stayed opaque even signed in.
+      isNewgroundsHost(_targetHost) ||
+      isPawpalzHost(_targetHost) ||
+      isHanimeHost(_targetHost) ||
+      isSheezyHost(_targetHost) ||
+      isTumblrHost(_targetHost) ||
+      isMangaDexHost(_targetHost);
 
   /// Visible-text + Web Storage probe for SPA website
   /// sessions (see [customHostCaptureProbeScript]). Only runs
@@ -780,7 +799,22 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         } else if (isCustomHostWebsiteSessionHost(host) ||
             isSoFurryHost(host) ||
             isTailspaceHost(host) ||
-            isFListHost(host)) {
+            isFListHost(host) ||
+            // §699: Danbooru-family website session uses
+            // the same manual proof (candidate cookie +
+            // signed-in page), never a guest cookie.
+            isDanbooruUploadHost(host) ||
+            // §701: website-session presets (Newgrounds,
+            // PawPalz, Hanime, Sheezy, Tumblr, MangaDex)
+            // fell through to the empty sessionCookieNames
+            // branch, so the check stayed opaque forever
+            // even signed in. Same manual proof.
+            isNewgroundsHost(host) ||
+            isPawpalzHost(host) ||
+            isHanimeHost(host) ||
+            isSheezyHost(host) ||
+            isTumblrHost(host) ||
+            isMangaDexHost(host)) {
           if (!_ehentaiExRedirected &&
               ehentaiCaptureNeedsExhentaiDetour(
                 cookies: byName,

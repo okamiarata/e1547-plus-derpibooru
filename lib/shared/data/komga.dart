@@ -85,6 +85,14 @@ String? normalizeKomgaServerUrl(String input) {
   while (path.endsWith('/')) {
     path = path.substring(0, path.length - 1);
   }
+  // §702: a pasted web-UI/API URL still resolves to the
+  // server base instead of doubling /api/v1 (400).
+  for (final String suffix in const ['/api/v1', '/api', '/login']) {
+    if (path.toLowerCase().endsWith(suffix)) {
+      path = path.substring(0, path.length - suffix.length);
+      break;
+    }
+  }
   return Uri(
     scheme: uri.scheme,
     host: uri.host,
@@ -236,9 +244,26 @@ Future<Object?> komgaApi(
       'moment and try again.',
     );
   }
+  // §702: surface Komga's own 400 detail (sanitized,
+  // truncated) instead of a generic guess.
+  String detail = '';
+  final Object? data = response.data;
+  if (data is Map) {
+    for (final String field in const ['message', 'error', 'title']) {
+      final Object? value = data[field];
+      if (value is String && value.trim().isNotEmpty) {
+        detail = value.trim();
+        break;
+      }
+    }
+  } else if (data is String && data.trim().isNotEmpty) {
+    detail = data.trim();
+  }
+  if (detail.length > 180) detail = '${detail.substring(0, 180)}…';
   throw KomgaException(
-    'Your Komga server could not answer ($status). Check '
-    'the server URL and that Komga is running.',
+    'Your Komga server could not answer ($status)'
+    '${detail.isEmpty ? '' : ': $detail'}. Check the '
+    'server URL and that Komga is running.',
   );
 }
 

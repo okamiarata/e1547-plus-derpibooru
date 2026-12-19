@@ -71,6 +71,27 @@ class PostFullscreenFrame extends StatelessWidget {
                       );
                     });
                   }
+                } else if (post.type == PostType.video &&
+                    post.file != null &&
+                    isEmbedPlayerUrl(post.file!)) {
+                  // §698: fullscreen embed adopts the same
+                  // bar session as its detail (guard keeps
+                  // an existing session untouched); opened
+                  // straight from a tile it starts one.
+                  String host = '';
+                  try {
+                    host = context.read<Client>().identity.host;
+                  } on Object {
+                    host = '';
+                  }
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    registerGalleryMediaPlayback(
+                      post,
+                      playerKey: post.file!,
+                      host: host,
+                      context: context,
+                    );
+                  });
                 }
                 return PlaybackExpandedMarker(
                   child: AdaptiveScaffold(

@@ -42,6 +42,56 @@ class SearchPromptFab extends StatelessWidget {
   }
 }
 
+/// §698 (Okami): Gallery search lives in the top bar,
+/// like Streaming — not in the bottom bubble. Same
+/// prompt/filters as [SearchPromptFab]; the magnifier
+/// turns into the confirm check while the prompt is
+/// open, exactly as the bubble did.
+class SearchPromptButton extends StatelessWidget {
+  const SearchPromptButton({
+    super.key,
+    required this.tags,
+    this.onChanged,
+    this.onSubmit,
+    required this.filters,
+  });
+
+  final QueryMap tags;
+  final ValueSetter<QueryMap>? onChanged;
+  final ValueSetter<QueryMap>? onSubmit;
+  final List<FilterConfig> filters;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDesktop = Theme.of(context).isDesktop;
+    return SubValue<PromptActionController>(
+      create: () => PromptActionController(),
+      builder: (context, actionController) => AnimatedBuilder(
+        animation: actionController,
+        builder: (context, _) => IconButton(
+          icon: Icon(actionController.isShown ? Icons.check : Icons.search),
+          tooltip: context.tr('Search'),
+          onPressed: actionController.isLoading
+              ? null
+              : () => actionController.showOrAction(
+                  context,
+                  Material(
+                    child: PromptFilterList(
+                      tags: tags,
+                      onChanged: onChanged,
+                      onSubmit: onSubmit,
+                      submitIcon: isDesktop ? const Icon(Icons.search) : null,
+                      filters: filters,
+                      controller: actionController,
+                    ),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
 class PromptFilterList extends StatefulWidget {
   const PromptFilterList({
     super.key,

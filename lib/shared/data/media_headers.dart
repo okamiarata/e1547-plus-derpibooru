@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 /// HTTP headers a media URL needs before its CDN will serve it.
@@ -115,6 +116,42 @@ void registerMediaSessionHeaders(
   }
 }
 
+/// §701: a WebDAV/Nextcloud file URL carries its Basic
+/// credential as URL userinfo (`https://user:pass@host/…`,
+/// built by the Streaming file listing). libmpv does not
+/// turn userinfo into an Authorization header — the
+/// Nextcloud mp4 Okami opened 2026-12-18 answered 401
+/// and the detail/bar showed "Video did not play" — so
+/// the credential travels as a real Basic header and
+/// [resolveMediaUrl] strips the userinfo from the URL
+/// the player/image layer actually requests. The header
+/// is derived from the URL itself, so it only ever goes
+/// back to that URL's own host, and it is never logged.
+String? _basicAuthHeaderFor(Uri uri) {
+  if ((uri.scheme != 'http' && uri.scheme != 'https') || uri.userInfo.isEmpty) {
+    return null;
+  }
+  final int colon = uri.userInfo.indexOf(':');
+  if (colon < 0) return null;
+  final String user = Uri.decodeComponent(uri.userInfo.substring(0, colon));
+  final String secret = Uri.decodeComponent(uri.userInfo.substring(colon + 1));
+  if (user.isEmpty || secret.isEmpty) return null;
+  return 'Basic ${base64Encode(utf8.encode('$user:$secret'))}';
+}
+
+/// §701: [url] with its http(s) userinfo removed — the
+/// credential rides in the Authorization header from
+/// [mediaHttpHeaders] instead of the requested URL.
+String mediaUrlWithoutUserInfo(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null ||
+      (uri.scheme != 'http' && uri.scheme != 'https') ||
+      uri.userInfo.isEmpty) {
+    return url;
+  }
+  return uri.replace(userInfo: '').toString();
+}
+
 Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
@@ -163,12 +200,17 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     fallback = 'https://sofurry.com/';
   } else if (host == 'ych.commishes.com' || host == 'www.ych.commishes.com') {
     fallback = 'https://ych.commishes.com/';
-  } else if (host == 'inkbunny.net' || host == 'www.inkbunny.net') {
+  } else if (isInkbunnyMediaHost(host)) {
     // §526 Inkbunny Home tiles black like e621: thumbnails
     // and private_files are only hotlinked from inkbunny.net
     // pages; bare grid-burst requests fail while the site
     // serves them. Referer + browser UA below (the sid for
     // private_files still rides in the query, resolveMediaUrl).
+    // §704: media now serves from *.ib.metapix.net, which
+    // answers bare requests 403 and the same URL 200 with
+    // Referer + browser UA (verified live 2026-12-18);
+    // only inkbunny.net was covered, so every Inkbunny
+    // image broke (Okami 2026-12-18 21:21 CST).
     fallback = 'https://inkbunny.net/';
   } else if (RegExp(r'^static\d+\.(e621|e926)\.net$').hasMatch(host)) {
     // §526 e621/e926 Home tiles black: the static CDN is
@@ -219,7 +261,13 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
       _mediaSessionHeaders[host] ??
       _mediaSessionHeaders[host.replaceFirst(RegExp(r'^www\.'), '')];
   final Map<String, String>? apiKey = _mediaApiKeyFor(uri);
-  if (fallback == null && session == null && apiKey == null) return null;
+  final String? basicAuth = _basicAuthHeaderFor(uri);
+  if (fallback == null &&
+      session == null &&
+      apiKey == null &&
+      basicAuth == null) {
+    return null;
+  }
   final String? value = referer != null && referer.trim().isNotEmpty
       ? referer.trim()
       : fallback;
@@ -227,6 +275,7 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     if (value != null) 'Referer': value,
     ...?session,
     ...?apiKey,
+    if (basicAuth != null) 'Authorization': basicAuth,
     if (fallback == 'https://www.reddit.com/' ||
         fallback == 'https://e621.net/' ||
         fallback == 'https://e926.net/' ||
@@ -291,6 +340,16 @@ void registerInkbunnyMediaSid(
   }
 }
 
+/// §704: Inkbunny media hosts — the site itself plus the
+/// metapix CDN shards (`nl1.ib.metapix.net` today).
+bool isInkbunnyMediaHost(String host) {
+  final String name = host.trim().toLowerCase();
+  return name == 'inkbunny.net' ||
+      name == 'www.inkbunny.net' ||
+      name == 'metapix.net' ||
+      name.endsWith('.metapix.net');
+}
+
 /// Whether [url] is Inkbunny media that needs a sid.
 /// §672: Search All tiles stayed hexagon (Okami
 /// 2026-12-17) — custom thumbnails under /thumbnails/
@@ -304,7 +363,7 @@ bool isInkbunnyPrivateMediaUrl(String url) {
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null) return false;
   final String host = uri.host.toLowerCase();
-  return (host == 'inkbunny.net' || host == 'www.inkbunny.net') &&
+  return isInkbunnyMediaHost(host) &&
       (uri.path.contains('/private_files/') ||
           uri.path.contains('/thumbnails/') ||
           uri.path.contains('/files/'));
@@ -350,6 +409,10 @@ Future<bool> refreshInkbunnyMediaSid({bool force = false}) {
 /// tiles on desktop guest). A new generation is a new
 /// cache entry, and nothing secret is persisted.
 String mediaCacheKeyForUrl(String url) {
+  // §701: a WebDAV credential in the URL userinfo is not
+  // part of the media identity and never persists in a
+  // cache key.
+  url = mediaUrlWithoutUserInfo(url);
   if (!isInkbunnyPrivateMediaUrl(url)) return url;
   // §680: a sid baked into a cached post URL is not part
   // of the image identity; the generation is.
@@ -376,12 +439,16 @@ String mediaCacheKeyForUrl(String url) {
 /// URL on inkbunny.net only; every other URL is unchanged
 /// and an existing sid is never duplicated.
 String resolveMediaUrl(String url) {
+  // §701: http(s) userinfo (WebDAV/Nextcloud Basic auth)
+  // leaves the requested URL; mediaHttpHeaders(original)
+  // carries it as an Authorization header instead.
+  url = mediaUrlWithoutUserInfo(url);
   final String? sid = _inkbunnyMediaSid;
   if (sid == null) return url;
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null) return url;
   final String host = uri.host.toLowerCase();
-  if (host != 'inkbunny.net' && host != 'www.inkbunny.net') return url;
+  if (!isInkbunnyMediaHost(host)) return url;
   if (!isInkbunnyPrivateMediaUrl(url)) return url;
   // §680: replace a baked-in (possibly expired) sid with
   // the current in-memory one; never keep the old.

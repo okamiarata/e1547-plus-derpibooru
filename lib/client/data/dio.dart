@@ -6,7 +6,6 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/data/furaffinity.dart';
-import 'package:e1547/post/data/yerfvcl.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -82,6 +81,17 @@ Dio createDefaultDio(
   // §678 Yerf VCL key: config only, sent as Bearer by
   // the VCL client to vcl.yerf.org alone.
   headers.remove(yerfVclApiKeyHeader);
+  if (isYerfVclHost(identity.host)) {
+    // §701: guest browse answered "No posts" on the
+    // phone while the public API answers guest reads.
+    // The API reads no website cookie and no Basic auth:
+    // a captured web-session cookie (§699 sign-in to
+    // create a key) or a stale Basic header from an old
+    // saved guest must never ride to /api/v1 — only the
+    // explicit Bearer key the VCL client sets itself.
+    headers.remove(HttpHeaders.cookieHeader);
+    headers.remove(HttpHeaders.authorizationHeader);
+  }
   // §354 Dev Tools secrets are per-identity config, never
   // base headers; explicit spec requests add them only
   // for the declared host.
@@ -241,7 +251,20 @@ Dio createDefaultDio(
       // §330 Weasyl Follow carries a manual Cookie header.
       isWeasylHost(identity.host) ||
       // §335 Inkbunny watch/fav carry a manual Cookie header.
-      isInkbunnyHost(identity.host)) {
+      isInkbunnyHost(identity.host) ||
+      // §701 Yerf VCL guest: vcl.yerf.org sits behind
+      // Cloudflare and the phone's Cronet transport came
+      // back with a challenge page the parser read as an
+      // empty page ("No posts"), while plain HTTP clients
+      // read the guest API fine. dart:io like the other
+      // HTML/API sources Cloudflare scores.
+      isYerfVclHost(identity.host) ||
+      // §701 Newgrounds guest: RSS answered Forbidden
+      // through Cronet on the phone ("Failed load");
+      // dart:io like the other bot-walled sources, and
+      // the saved website-session cookie rides as the
+      // manual header it is.
+      isNewgroundsHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();

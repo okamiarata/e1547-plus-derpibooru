@@ -39,6 +39,19 @@ class PostList extends StatelessWidget {
         hasPosts: hasPosts,
         error: state.error,
       );
+      // §703: changing the vision mode (grid / read down /
+      // sideways) while scrolled deep kept the old offset
+      // over a sliver whose extent is one viewport; the
+      // sideways fill-remaining then asked the PageView
+      // viewport for intrinsic height and the whole body
+      // died ("RenderBox was not laid out:
+      // RenderFractionalTranslation", Okami 2026-12-18
+      // 20:39 CST, MangaDex pool). A fresh scroll view per
+      // mode starts the new mode at the top.
+      final PostDisplayType effectiveDisplay =
+          displayType ??
+          context.watch<PostDisplayController?>()?.value ??
+          PostDisplayType.grid;
       return PullToRefresh.noted(
         onRefresh: () async {
           final List<int>? before = query.state.data?.pages.firstOrNull;
@@ -52,6 +65,7 @@ class PostList extends StatelessWidget {
           return null;
         },
         child: CustomScrollView(
+          key: ValueKey('post-list-$effectiveDisplay'),
           primary: true,
           slivers: [
             // A FurAffinity load that failed on a Cloudflare challenge
@@ -730,12 +744,27 @@ class PostLateralSliver extends StatelessWidget {
         ),
       );
     }
-    return SliverFillRemaining(
-      hasScrollBody: false,
-      child: _PostLateralReader(
-        posts: posts,
-        hasNextPage: state.hasNextPage,
-        fetchNextPage: fetchNextPage,
+    // §703: never SliverFillRemaining around the PageView.
+    // Entered with a deep scroll offset (mode switch), its
+    // remaining extent goes negative and it queries the
+    // PageView viewport's intrinsic height, which a
+    // viewport cannot answer — the body crashed. A box
+    // exactly one viewport tall (minus what precedes it)
+    // needs no intrinsics and the viewport clamps any
+    // stale offset instead.
+    return SliverLayoutBuilder(
+      builder: (context, constraints) => SliverToBoxAdapter(
+        child: SizedBox(
+          height:
+              (constraints.viewportMainAxisExtent -
+                      constraints.precedingScrollExtent)
+                  .clamp(0.0, double.infinity),
+          child: _PostLateralReader(
+            posts: posts,
+            hasNextPage: state.hasNextPage,
+            fetchNextPage: fetchNextPage,
+          ),
+        ),
       ),
     );
   }

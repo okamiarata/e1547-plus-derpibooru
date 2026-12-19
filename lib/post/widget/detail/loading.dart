@@ -68,11 +68,23 @@ class PostLoadingPage extends StatelessWidget {
             ),
           );
         }
+        // §704: an EH/EX list post already carries the
+        // full gdata metadata (tags/author/title/pool);
+        // only the page image is a thumb. Show that detail
+        // while the full page loads instead of a metadata
+        // skeleton, and let the image upgrade in place.
+        // Errors still surface with Retry below.
+        final bool ehMetadataReady =
+            partial &&
+            isEhentaiFamilyHost(client.identity.host) &&
+            data.tags.values.any((tags) => tags.isNotEmpty) &&
+            state.isLoading &&
+            !state.isError;
         return LoadingPage(
           isLoading:
               (state.isLoading || state.isInitial || partial) && !state.isError,
           isError: state.isError,
-          isEmpty: data == null || partial,
+          isEmpty: (data == null || partial) && !ehMetadataReady,
           skeleton: (context) => PostDetail(
             post: const PostGhost(),
             summary: client.posts.partialPostCache.get(id) ?? data,

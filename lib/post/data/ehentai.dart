@@ -151,7 +151,16 @@ class EhentaiGallery {
     // A later page whose thumbnail did not parse must show
     // no preview (placeholder, full image on open) instead
     // of repeating the cover through the whole pool reader.
-    final String? preview = thumbUrl ?? fullUrl ?? (page <= 1 ? thumb : null);
+    // §704: preview must never be the full image itself.
+    // isEhentaiPartialPost reads file == preview as a list
+    // thumb, so a full page whose thumb did not parse
+    // (preview fell back to fullUrl) stayed "partial"
+    // forever: detail metadata skeleton never ended even
+    // though get() had succeeded (Okami 2026-12-18).
+    String? preview = thumbUrl ?? (page <= 1 ? thumb : null);
+    if (fullUrl != null && preview == fullUrl) {
+      preview = page <= 1 && thumb != fullUrl ? thumb : null;
+    }
     // §530: ehgt/hath media is shared by E-Hentai and
     // ExHentai; register this gallery's own page so an
     // ExHentai pool page sends an exhentai.org Referer to
@@ -299,6 +308,13 @@ List<({int gid, String token})> ehentaiListingRefs(String html) {
   return refs;
 }
 
+/// §704: the site's own empty-search answer.
+bool ehentaiListingIsEmptyAnswer(String html) {
+  final String lower = html.toLowerCase();
+  return lower.contains('no hits found') ||
+      lower.contains('no galleries found');
+}
+
 bool ehentaiIsSadPanda(String html) {
   final String lower = html.toLowerCase();
   return lower.contains('sad panda') || lower.trim().isEmpty;
@@ -391,17 +407,33 @@ Map<int, ({String? thumb, String pageUrl})> ehentaiGalleryPageLinks(
 /// no-repeat`. Returns the sheet URL with the crop rect
 /// in the fragment, or null when the shape is absent.
 String? _ehentaiSpriteThumb(Element anchor) {
-  Element? node = anchor;
-  for (int depth = 0; depth < 4 && node != null; depth++) {
+  // §704: the sprite style sits on a div INSIDE the
+  // anchor (`<a href="/s/..."><div style="width:200px;
+  // height:277px;background:transparent url(<sheet>)
+  // -200px 0 no-repeat">`), and the second offset has
+  // no `px` unit. Walking only anchor+parents with a
+  // `px px` regex parsed no thumb at all: broken images
+  // in grid/detail (Okami 2026-12-18, verified against
+  // live EH gallery HTML).
+  final List<Element> candidates = [
+    anchor,
+    ...anchor.querySelectorAll('[style]'),
+  ];
+  Element? parent = anchor.parent;
+  for (int depth = 0; depth < 4 && parent != null; depth++) {
+    candidates.add(parent);
+    parent = parent.parent;
+  }
+  for (final Element node in candidates) {
     final String style = node.attributes['style'] ?? '';
     // §671: shorthand, background-image + position, and
     // the style may sit on the anchor/img wrapper itself.
     final RegExpMatch? bg =
         RegExp(
-          r'background:[^;]*url\(([^)]+)\)\s+(-?\d+)px\s+(-?\d+)px',
+          r'background:[^;]*url\(([^)]+)\)\s+(-?\d+)(?:px)?\s+(-?\d+)(?:px)?',
         ).firstMatch(style) ??
         RegExp(
-          r'background-image:\s*url\(([^)]+)\).*?background-position:\s*(-?\d+)px\s+(-?\d+)px',
+          r'background-image:\s*url\(([^)]+)\).*?background-position:\s*(-?\d+)(?:px)?\s+(-?\d+)(?:px)?',
           dotAll: true,
         ).firstMatch(style);
     if (bg != null) {
@@ -424,10 +456,9 @@ String? _ehentaiSpriteThumb(Element anchor) {
             RegExp(r'height:\s*(\d+)px').firstMatch(style)?.group(1) ?? '',
           ) ??
           0;
-      if (sheet.isEmpty || w <= 0 || h <= 0) return null;
+      if (sheet.isEmpty || w <= 0 || h <= 0) continue;
       return '$sheet#ehcrop=$x-$y-$w-$h';
     }
-    node = node.parent;
   }
   return null;
 }
@@ -746,6 +777,22 @@ ehentaiListingPage(
     registerEhentaiGallery(host, ref.gid, ref.token);
   }
   if (refs.isEmpty) {
+    // §704: E-Hentai home said "No posts" (Okami
+    // 2026-12-18) while the live guest listing carries
+    // galleries. A listing with no gallery links and no
+    // "No hits" answer is a wall/session/site-change
+    // page, never an honest empty home: error + Retry.
+    // Favorites/Watched may legitimately be empty.
+    final bool legitEmpty =
+        ehentaiListingIsEmptyAnswer(html) ||
+        (query.path != '/' && query.searchText.isEmpty);
+    if (!legitEmpty) {
+      throw EhentaiException(
+        '${ehentaiDisplayName(host)} listing came back '
+        'without galleries. Reconnect the website session '
+        'in Edit account or try again.',
+      );
+    }
     return (
       galleries: const <EhentaiGallery>[],
       rawEmpty: true,
@@ -758,6 +805,13 @@ ehentaiListingPage(
     refs,
     cancelToken: cancelToken,
   );
+  if (galleries.isEmpty) {
+    // §704: refs parsed but every gdata row errored:
+    // that is a metadata failure, not "No posts".
+    throw const EhentaiException(
+      'E-Hentai metadata did not answer. Try again.',
+    );
+  }
   return (
     galleries: galleries.where((gallery) => !gallery.prohibited).toList(),
     rawEmpty: false,

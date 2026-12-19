@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Cookie;
 
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
@@ -11,6 +12,8 @@ import 'package:e1547/tag/tag.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
+import 'package:webview_cookie_manager_plus/webview_cookie_manager_plus.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 /// §427: Streaming/Multimedia sources live behind the
 /// sources button at the top, opening the same bottom
@@ -1000,14 +1003,20 @@ Future<StreamingSource?> showEditStreamingSourceDialog(
                   border: const OutlineInputBorder(),
                 ),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: user,
-                decoration: const InputDecoration(
-                  labelText: 'Username (optional)',
-                  border: OutlineInputBorder(),
+              // §700: no Username field where the source
+              // has no username to type (YouTube = Google
+              // account via OAuth/web, Anikoto = website
+              // session); a saved value is kept untouched.
+              if (streamingKindUsesUsername(source.kind)) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: user,
+                  decoration: const InputDecoration(
+                    labelText: 'Username (optional)',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
-              ),
+              ],
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(context.tr('NSFW source')),
@@ -1509,6 +1518,9 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
   // account that only fails later with a raw 404.
   String? _error;
   bool _validating = false;
+  // §699: captured website-session cookie header,
+  // filled by the embedded sign-in, saved on submit.
+  String _webCookie = '';
   final TextEditingController _name = TextEditingController();
   final TextEditingController _base = TextEditingController();
   final TextEditingController _user = TextEditingController();
@@ -1787,19 +1799,24 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
                               _preset.kind == StreamingSourceKind.anivexa ||
                               _preset.kind ==
                                   StreamingSourceKind.lustpress)) ...[
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _user,
-                          decoration: InputDecoration(
-                            labelText: switch (_preset.kind) {
-                              StreamingSourceKind.jellyfin => 'User ID',
-                              StreamingSourceKind.anivexa => 'AniList ID',
-                              StreamingSourceKind.lustpress => 'Site',
-                              _ => 'Username',
-                            },
-                            border: const OutlineInputBorder(),
+                        // §700: YouTube/Anikoto/web sources
+                        // have no username to type (Google
+                        // account / website session instead).
+                        if (streamingKindUsesUsername(_preset.kind)) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _user,
+                            decoration: InputDecoration(
+                              labelText: switch (_preset.kind) {
+                                StreamingSourceKind.jellyfin => 'Username',
+                                StreamingSourceKind.anivexa => 'AniList ID',
+                                StreamingSourceKind.lustpress => 'Site',
+                                _ => 'Username',
+                              },
+                              border: const OutlineInputBorder(),
+                            ),
                           ),
-                        ),
+                        ],
                         if (_withAuth &&
                             (_auth == 'api-key' ||
                                 _auth == 'pat' ||
@@ -1824,6 +1841,73 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
                               'Sign-in stays on its own website; this source has no API key to paste.',
                             ),
                           ),
+                          // §699: no direct username+password
+                          // here, so the embedded website
+                          // session is offered at Add too,
+                          // manual checkmark, never auto-saved.
+                          if (!_preset.name.contains('self-hosted') &&
+                              streamingWebSessionTarget(
+                                    StreamingSource(
+                                      name: _preset.name,
+                                      kind: _preset.kind,
+                                      baseUrl: _base.text.trim().isEmpty
+                                          ? _preset.defaultUrl
+                                          : _base.text.trim(),
+                                    ),
+                                  ) !=
+                                  null) ...[
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              onPressed: philomenaDesktopWebView
+                                  ? null
+                                  : () async {
+                                      final target = streamingWebSessionTarget(
+                                        StreamingSource(
+                                          name: _preset.name,
+                                          kind: _preset.kind,
+                                          baseUrl: _base.text.trim().isEmpty
+                                              ? _preset.defaultUrl
+                                              : _base.text.trim(),
+                                        ),
+                                      )!;
+                                      final String? cookie =
+                                          await Navigator.of(
+                                            context,
+                                          ).push<String>(
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  StreamingWebSessionPage(
+                                                    name: target.name,
+                                                    url: target.url,
+                                                    extraOrigins:
+                                                        _preset.kind ==
+                                                            StreamingSourceKind
+                                                                .kick
+                                                        ? const [
+                                                            'https://web.kick.com/',
+                                                          ]
+                                                        : const [],
+                                                    kickCookies:
+                                                        _preset.kind ==
+                                                        StreamingSourceKind
+                                                            .kick,
+                                                  ),
+                                            ),
+                                          );
+                                      if (cookie != null && mounted) {
+                                        setState(() => _webCookie = cookie);
+                                      }
+                                    },
+                              icon: const Icon(Icons.lock_outline),
+                              label: Text(
+                                context.tr(
+                                  _webCookie.isEmpty
+                                      ? 'Sign in on the website inside FluffyHoofs'
+                                      : 'Website session captured — tap Log in to save',
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ],
                       SwitchListTile(
@@ -1916,13 +2000,26 @@ Future<StreamingSource?> showStreamingSignInDialog(
   String? embeddedStatus;
   final String note = switch (source.kind) {
     StreamingSourceKind.kick =>
-      'Kick OAuth callback is still pending, so the '
-          'authorize flow cannot finish yet. Paste a token '
-          'you already have, or keep browsing as guest.',
+      'Kick has a real website session: sign in on '
+          'kick.com inside FluffyHoofs and confirm with '
+          'the checkmark — Follows and follow/unfollow '
+          'then use that session. An API/OAuth token '
+          'pasted below also works for browsing; the '
+          'OAuth callback is still pending.',
     StreamingSourceKind.youtube =>
-      'Guest RSS/embed works without a key. Paste your '
-          'own YouTube Data API key for search; OAuth uses '
-          'the youtube.readonly scope.',
+      'YouTube has no username to type: sign in with '
+          'your Google account (email) on the website '
+          'inside FluffyHoofs, or paste your own YouTube '
+          'Data API key for search. Guest RSS/embed works '
+          'without a key; OAuth uses the youtube.readonly '
+          'scope.',
+    StreamingSourceKind.anikoto =>
+      'Anikoto sign-in is its website session: sign in '
+          'on anikototv.bz inside FluffyHoofs and confirm '
+          'with the checkmark — your Watch List and '
+          'Continue Watching then sync in Library. No '
+          'username or API key to type; guest browse '
+          'stays available.',
     StreamingSourceKind.picarto =>
       'Public channels load as guest. Sign in with the '
           'Picarto OAuth client (PKCE) for your account.',
@@ -2009,27 +2106,88 @@ Future<StreamingSource?> showStreamingSignInDialog(
                   label: Text(context.tr('Sign in inside FluffyHoofs')),
                 ),
               ],
+              // §699: every source without direct
+              // username+password sign-in offers the
+              // embedded website session here, not only
+              // Kick (§698).
+              if (streamingWebSessionTarget(source) case final target?) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: philomenaDesktopWebView
+                      ? null
+                      : () async {
+                          final String? cookieHeader =
+                              await Navigator.of(context).push<String>(
+                                MaterialPageRoute(
+                                  builder: (_) => StreamingWebSessionPage(
+                                    name: target.name,
+                                    url: target.url,
+                                    extraOrigins:
+                                        source.kind == StreamingSourceKind.kick
+                                        ? const ['https://web.kick.com/']
+                                        : const [],
+                                    kickCookies:
+                                        source.kind == StreamingSourceKind.kick,
+                                  ),
+                                ),
+                              );
+                          if (cookieHeader == null) return;
+                          setDialogState(() {
+                            // Filled, not saved: Save sign-in
+                            // below validates + confirms.
+                            secret.text = cookieHeader;
+                            embeddedStatus =
+                                'Website session detected inside '
+                                'FluffyHoofs. Tap Save sign-in to '
+                                'confirm; nothing is saved yet.';
+                          });
+                        },
+                  icon: const Icon(Icons.lock_outline),
+                  label: Text(
+                    context.tr('Sign in on the website inside FluffyHoofs'),
+                  ),
+                ),
+                if (philomenaDesktopWebView)
+                  Text(
+                    context.tr(
+                      'Website-session capture needs the phone/tablet '
+                      'WebView; on desktop paste a token instead.',
+                    ),
+                  ),
+              ],
               if (embeddedStatus != null) ...[
                 const SizedBox(height: 12),
                 Text(context.tr(embeddedStatus!)),
               ],
-              const SizedBox(height: 12),
-              TextField(
-                controller: user,
-                decoration: InputDecoration(
-                  labelText: source.kind == StreamingSourceKind.twitch
-                      ? 'Twitch user ID'
-                      : 'Username (optional)',
-                  border: const OutlineInputBorder(),
+              // §700: no Username field where none exists
+              // (YouTube Google account, Anikoto website
+              // session, other web/OAuth sources).
+              if (streamingKindUsesUsername(source.kind)) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: user,
+                  decoration: InputDecoration(
+                    labelText: source.kind == StreamingSourceKind.twitch
+                        ? 'Twitch user ID'
+                        : 'Username (optional)',
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
-              ),
+              ],
               // §673: no secret field for web/none sources.
               // §677: own servers always take their
               // credential here, even when the account was
               // added as website session (Nextcloud app
               // password is the real WebDAV sign-in).
+              // §700: a website-session cookie is captured
+              // above, never typed/pasted as an API key;
+              // the secret field stays for token/key kinds
+              // and own servers. A captured cookie still
+              // fills [secret] behind the scenes to save.
               if (source.isOwnServer ||
-                  (source.authKind != 'web' && source.authKind != 'none')) ...[
+                  (streamingWebSessionTarget(source) == null &&
+                      source.authKind != 'web' &&
+                      source.authKind != 'none')) ...[
                 const SizedBox(height: 12),
                 TextField(
                   controller: secret,
@@ -2054,7 +2212,8 @@ Future<StreamingSource?> showStreamingSignInDialog(
               // §676: Twitch validates before saving —
               // empty/pasted-password token never becomes
               // "Signed in"; user ID resolves from Helix.
-              if (source.kind == StreamingSourceKind.twitch) {
+              if (source.kind == StreamingSourceKind.twitch &&
+                  !secret.text.trim().contains('=')) {
                 if (secret.text.trim().isEmpty) {
                   setDialogState(
                     () => embeddedStatus =
@@ -2069,6 +2228,33 @@ Future<StreamingSource?> showStreamingSignInDialog(
                 try {
                   final twitchUser = await twitchValidateToken(secret.text);
                   user.text = twitchUser.id;
+                } on StateError catch (e) {
+                  setDialogState(() => embeddedStatus = e.message);
+                  return;
+                }
+              }
+              // §698: a captured Kick web session validates
+              // against kick.com before it becomes Signed in.
+              if (source.kind == StreamingSourceKind.kick &&
+                  secret.text.trim().contains('=')) {
+                try {
+                  await kickValidateWebSession(
+                    source.copyWith(secret: secret.text.trim()),
+                  );
+                } on StateError catch (e) {
+                  setDialogState(() => embeddedStatus = e.message);
+                  return;
+                }
+              }
+              // §700: a captured Anikoto web session
+              // validates against its user panel before
+              // it becomes Signed in / Library syncs.
+              if (source.kind == StreamingSourceKind.anikoto &&
+                  secret.text.trim().contains('=')) {
+                try {
+                  await anikotoValidateWebSession(
+                    source.copyWith(secret: secret.text.trim()),
+                  );
                 } on StateError catch (e) {
                   setDialogState(() => embeddedStatus = e.message);
                   return;
@@ -2101,7 +2287,9 @@ Future<StreamingSource?> showStreamingSignInDialog(
   );
   if (ok != true || !context.mounted) return null;
   if ((source.isOwnServer ||
-          (source.authKind != 'web' && source.authKind != 'none')) &&
+          (source.authKind != 'web' &&
+              source.authKind != 'none' &&
+              streamingWebSessionTarget(source) == null)) &&
       secret.text.trim().isEmpty) {
     return null;
   }
@@ -2110,9 +2298,10 @@ Future<StreamingSource?> showStreamingSignInDialog(
       username: user.text.trim(),
       secret: secret.text.trim(),
       authKind: switch (source.kind) {
-        StreamingSourceKind.picarto ||
-        StreamingSourceKind.twitch ||
-        StreamingSourceKind.kick => 'oauth',
+        // §699: a captured cookie header is a website
+        // session on every kind, never a token/key.
+        _ when secret.text.trim().contains('=') => 'web',
+        StreamingSourceKind.picarto || StreamingSourceKind.twitch => 'oauth',
         StreamingSourceKind.youtube => 'api-key',
         // §677: an own-server credential is a PAT/app
         // password even if added as website session.
@@ -2138,6 +2327,181 @@ Future<StreamingSource?> showStreamingSignInDialog(
 /// stays Bluesky Video, never Gallery or another panel).
 String multimediaSearchTags(String typeQuery, String query) =>
     [typeQuery.trim(), query.trim()].where((part) => part.isNotEmpty).join(' ');
+
+/// §699: website-session capture for any Multimedia
+/// source whose sign-in is not a direct username+
+/// password typed in the app (Okami rule). Sign in on
+/// the site itself in the embedded WebView; the
+/// checkmark stays opaque until a candidate session
+/// cookie exists and only the manual tap returns the
+/// cookie header to the caller (which confirms before
+/// saving). Never auto-saves, never auto-closes.
+class StreamingWebSessionPage extends StatefulWidget {
+  const StreamingWebSessionPage({
+    super.key,
+    required this.name,
+    required this.url,
+    this.extraOrigins = const [],
+    this.kickCookies = false,
+  });
+
+  final String name;
+  final String url;
+  final List<String> extraOrigins;
+  final bool kickCookies;
+
+  @override
+  State<StreamingWebSessionPage> createState() =>
+      _StreamingWebSessionPageState();
+}
+
+class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
+  late final WebViewController _controller = WebViewController()
+    ..setJavaScriptMode(JavaScriptMode.unrestricted)
+    ..setNavigationDelegate(
+      NavigationDelegate(
+        // §703: same host guard as Gallery captures —
+        // popup ads never replace the sign-in page.
+        onNavigationRequest: (request) {
+          final Uri? uri = Uri.tryParse(request.url);
+          if (uri == null) return NavigationDecision.prevent;
+          return captureHostNavigationAllowed(widget.url, uri)
+              ? NavigationDecision.navigate
+              : NavigationDecision.prevent;
+        },
+        onPageFinished: (_) => unawaited(_refresh()),
+      ),
+    )
+    ..loadRequest(Uri.parse(widget.url));
+  String? _cookieHeader;
+  bool _checking = false;
+
+  List<String> get _origins {
+    final Uri? uri = Uri.tryParse(widget.url);
+    final String host = uri?.host ?? '';
+    return {
+      widget.url,
+      if (host.isNotEmpty) 'https://$host/',
+      if (host.isNotEmpty && !host.startsWith('www.')) 'https://www.$host/',
+      ...widget.extraOrigins,
+    }.toList();
+  }
+
+  Future<void> _refresh() async {
+    if (_checking) return;
+    _checking = true;
+    try {
+      final WebviewCookieManager manager = WebviewCookieManager();
+      final Map<String, String> cookies = {};
+      for (final String url in _origins) {
+        try {
+          for (final Cookie cookie in await manager.getCookies(url)) {
+            if (cookie.value.isNotEmpty) {
+              cookies[cookie.name] = cookie.value;
+            }
+          }
+        } on Object {
+          // A failed read just skips this origin.
+        }
+      }
+      final bool ready = cookies.keys.any(
+        (name) =>
+            isCandidateSessionCookieName(name) ||
+            (widget.kickCookies && kickSessionCookieName(name)),
+      );
+      if (mounted) {
+        setState(
+          () => _cookieHeader = ready
+              ? cookies.entries.map((e) => '${e.key}=${e.value}').join('; ')
+              : null,
+        );
+      }
+    } finally {
+      _checking = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool ready = _cookieHeader != null;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('${context.tr('Sign in')} • ${widget.name}'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: context.tr('Refresh'),
+            onPressed: () => unawaited(_refresh()),
+          ),
+          IconButton(
+            icon: Icon(
+              Icons.check,
+              color: ready
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).disabledColor,
+            ),
+            tooltip: context.tr('Save sign-in'),
+            onPressed: ready
+                ? () => Navigator.of(context).pop(_cookieHeader)
+                : null,
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              context.tr(
+                ready
+                    ? 'Website session detected. Tap the checkmark '
+                          'to confirm; nothing is saved yet.'
+                    : 'Sign in on the website here. The checkmark '
+                          'lights when your session exists; nothing '
+                          'is saved until you tap it.',
+              ),
+            ),
+          ),
+          Expanded(child: WebViewWidget(controller: _controller)),
+        ],
+      ),
+    );
+  }
+}
+
+/// §698 Kick capture, now the generic §699 page with
+/// Kick's origins/cookie names.
+class KickWebSessionPage extends StatelessWidget {
+  const KickWebSessionPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => const StreamingWebSessionPage(
+    name: 'Kick',
+    url: 'https://kick.com/',
+    extraOrigins: ['https://web.kick.com/'],
+    kickCookies: true,
+  );
+}
+
+/// §699: the website sign-in page for a Multimedia
+/// source, or null when that source signs in directly
+/// (own server credential) or has no account sign-in.
+({String name, String url})? streamingWebSessionTarget(StreamingSource source) {
+  if (source.isOwnServer) return null;
+  final StreamingPreset preset = streamingPreset(source.kind);
+  if (!streamingPresetOffersWebSession(preset) &&
+      source.kind != StreamingSourceKind.custom &&
+      source.kind != StreamingSourceKind.dev) {
+    return null;
+  }
+  final String base = source.baseUrl.trim();
+  final Uri? uri = Uri.tryParse(base);
+  final String url = (uri != null && uri.host.isNotEmpty)
+      ? base
+      : preset.defaultUrl;
+  if (Uri.tryParse(url)?.host.isEmpty ?? true) return null;
+  return (name: source.name, url: url);
+}
 
 /// §671: the search field opened by the magnifier next
 /// to the sources button in Music/Video/Streaming.
@@ -2225,10 +2589,16 @@ class StreamingSourceBrowsePage extends StatefulWidget {
     required this.source,
     this.path,
     this.hideLive = false,
+    this.channel,
   });
 
   final StreamingSource source;
   final String? path;
+
+  /// §698: channel profile (artist tap): this channel's
+  /// live stream + VODs/clips in its own source, never a
+  /// Gallery tag search.
+  final String? channel;
 
   /// §674: opened from Video — lives are Streaming-only.
   final bool hideLive;
@@ -2247,6 +2617,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   // §671: search state belongs to this page (mode +
   // source + panel); another tab/panel keeps its own.
   bool _searchOpen = false;
+  // §701: file-source search scope — current folder
+  // by default, All folders when toggled.
+  bool _searchAllFolders = false;
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
   // §671 Gallery parity: sort order for this page only.
@@ -2254,6 +2627,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   late Future<List<StreamingEntry>> _future = _load();
 
   Future<List<StreamingEntry>> _load() {
+    if (widget.channel != null) {
+      return browseStreamingChannel(_source, widget.channel!);
+    }
     if (_mode == StreamingBrowseMode.bookmarks ||
         _mode == StreamingBrowseMode.watchLater) {
       return _personalEntries(
@@ -2262,11 +2638,19 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     }
     if (_searchQuery.trim().isNotEmpty &&
         _mode == StreamingBrowseMode.newStreams) {
-      return searchStreamingSource(_source, _searchQuery, path: widget.path);
+      return searchStreamingSource(
+        _source,
+        _searchQuery,
+        path: _searchAllFolders ? null : widget.path,
+      );
     }
     return browseStreamingSource(
       _source,
-      path: _mode == StreamingBrowseMode.follows ? 'follows' : widget.path,
+      path: switch (_mode) {
+        StreamingBrowseMode.follows => 'follows',
+        StreamingBrowseMode.library => 'library',
+        _ => widget.path,
+      },
     );
   }
 
@@ -2413,8 +2797,13 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       }
     }
     if (_source.kind == StreamingSourceKind.twitch) {
-      final String? channel = twitchChannelFromUrl(entry.url);
-      if (channel != null) playUrl = twitchEmbedUrl(channel);
+      // §698: VOD/clip from a channel profile embeds as
+      // video/clip, never as the channel live.
+      playUrl =
+          twitchVodClipEmbedUrl(entry.url) ??
+          (twitchChannelFromUrl(entry.url) == null
+              ? playUrl
+              : twitchEmbedUrl(twitchChannelFromUrl(entry.url)!));
     }
     if (_source.kind == StreamingSourceKind.animeav1 &&
         entry.url.contains('/ver/')) {
@@ -2443,18 +2832,72 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       url: playUrl,
       thumbnailUrl: entry.secretUrl ? '' : entry.thumbnailUrl,
       nsfw: entry.nsfw,
+      // §698: the bar heart starts from the card's like
+      // state, and a live entry carries its live tag so
+      // the bar shows LIVE instead of a fake progress.
+      liked: context.read<Settings>().likedStreamingEntries.value.contains(
+        _likeKey(entry),
+      ),
       tags: [
         switch (entry.playlistSourceKind) {
           PlaylistSourceKind.podcast => 'podcast',
           PlaylistSourceKind.radio => 'radio',
           _ => 'streaming',
         },
+        if (entry.isLive) 'live',
       ],
     );
     // §674: same Gallery viewer/detail/controls as
     // every Multimedia item — never a separate Streaming
     // interface and never a bare external launch.
-    await openPlaylistItem(context, item);
+    // §698: the bar heart writes back through the same
+    // origin like as the card, never a bar-only heart.
+    await openPlaylistItem(
+      context,
+      item,
+      onToggleLike: (_, liked) => _setStreamingLike(entry, liked),
+      // §698: artist row/tag in the detail opens this
+      // channel's profile in its own source.
+      onOpenArtist: _channelOf(entry) == null
+          ? null
+          : () => _openChannel(entry),
+    );
+  }
+
+  /// §698: channel handle of a live/VOD entry, for the
+  /// artist profile route. Null where the source has no
+  /// channel profile to open.
+  String? _channelOf(StreamingEntry entry) {
+    final String? channel = switch (_source.kind) {
+      StreamingSourceKind.twitch =>
+        twitchChannelFromUrl(entry.url) ??
+            (entry.creatorId.trim().isNotEmpty
+                ? entry.creatorId.trim()
+                : entry.author.trim()),
+      StreamingSourceKind.kick =>
+        kickChannelFromUrl(entry.url) ??
+            (entry.creatorId.trim().isNotEmpty
+                ? entry.creatorId.trim()
+                : entry.author.trim()),
+      StreamingSourceKind.picarto =>
+        picartoChannelFromUrl(entry.url) ??
+            (entry.creatorId.trim().isNotEmpty
+                ? entry.creatorId.trim()
+                : entry.author.trim()),
+      _ => null,
+    };
+    return channel == null || channel.isEmpty ? null : channel;
+  }
+
+  Future<void> _openChannel(StreamingEntry entry) async {
+    final String? channel = _channelOf(entry);
+    if (channel == null || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) =>
+            StreamingSourceBrowsePage(source: _source, channel: channel),
+      ),
+    );
   }
 
   Future<void> _save(StreamingEntry entry, {required bool watchLater}) async {
@@ -2472,8 +2915,20 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     }
     // §665: explicit send to the personal folder only;
     // browsing a source never mixes results into it.
+    // §700: an anime series folder bookmarks as its
+    // watch page (opens embedded / episode list),
+    // never silently nothing.
     final PlaylistItem? item = streamingPersonalItem(
-      entry,
+      entry.isFolder
+          ? StreamingEntry(
+              title: entry.title,
+              url: entry.url,
+              thumbnailUrl: entry.thumbnailUrl,
+              nsfw: entry.nsfw,
+              author: entry.author,
+              category: entry.category,
+            )
+          : entry,
       source: _source,
       watchLater: watchLater,
     );
@@ -2496,40 +2951,47 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   String _likeKey(StreamingEntry entry) =>
       streamingSanitizedUrl(streamingResolvedUrl(entry.url));
 
-  Future<void> _toggleLike(StreamingEntry entry) async {
-    final bool origin =
-        _source.kind == StreamingSourceKind.hentaiHaven && _source.isSignedIn;
-    if (origin) {
-      final bool now = !context
-          .read<Settings>()
-          .likedStreamingEntries
-          .value
-          .contains(_likeKey(entry));
-      try {
-        await hentaiHavenSetAction(
-          _source,
-          id: entry.originId,
-          term: false,
-          like: now,
-        );
-      } on Object catch (e) {
-        if (mounted)
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text('$e')));
-        return;
-      }
-    }
+  /// §698: one origin like write shared by the card
+  /// heart and the playback-bar heart, so both always
+  /// agree. Throws on an origin failure; the bar
+  /// reverts its heart and the card shows the error.
+  Future<void> _setStreamingLike(StreamingEntry entry, bool liked) async {
     final Settings settings = context.read<Settings>();
     final String key = _likeKey(entry);
-    final List<String> liked = List.of(settings.likedStreamingEntries.value);
-    final bool nowLiked = !liked.contains(key);
-    if (nowLiked) {
-      liked.add(key);
-    } else {
-      liked.remove(key);
+    final bool current = settings.likedStreamingEntries.value.contains(key);
+    if (current == liked) return;
+    if (_source.kind == StreamingSourceKind.hentaiHaven && _source.isSignedIn) {
+      await hentaiHavenSetAction(
+        _source,
+        id: entry.originId,
+        term: false,
+        like: liked,
+      );
     }
-    settings.likedStreamingEntries.value = liked;
+    final List<String> next = List.of(settings.likedStreamingEntries.value);
+    if (liked) {
+      if (!next.contains(key)) next.add(key);
+    } else {
+      next.remove(key);
+    }
+    settings.likedStreamingEntries.value = next;
+  }
+
+  Future<void> _toggleLike(StreamingEntry entry) async {
+    final bool nowLiked = !context
+        .read<Settings>()
+        .likedStreamingEntries
+        .value
+        .contains(_likeKey(entry));
+    try {
+      await _setStreamingLike(entry, nowLiked);
+    } on Object catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
+      return;
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -2659,7 +3121,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(_source.name),
+            Text(widget.channel ?? _source.name),
             Text(
               context.tr(streamingSessionLabel(_source)),
               style: Theme.of(context).textTheme.labelSmall,
@@ -2683,6 +3145,37 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
             tooltip: context.tr('Refresh'),
             onPressed: _retry,
           ),
+          // §701: folder tree beside the tiles button
+          // for file sources (WebDAV/Nextcloud/IWIFTP),
+          // choosing a folder opens it directly.
+          if (_source.kind == StreamingSourceKind.webdav ||
+              _source.kind == StreamingSourceKind.nextcloud)
+            IconButton(
+              icon: const Icon(Icons.folder_outlined),
+              tooltip: context.tr('Choose folder'),
+              onPressed: () async {
+                final StreamingSource normalized = normalizedOwnServerSource(
+                  _source,
+                );
+                final String? chosen = await showFileFolderTreeSheet(
+                  context,
+                  title: '${_source.name} folders',
+                  rootUrl: normalized.baseUrl,
+                  username: normalized.username,
+                  secret: normalized.secret,
+                  currentUrl: widget.path,
+                );
+                if (chosen == null || !context.mounted) return;
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => StreamingSourceBrowsePage(
+                      source: _source,
+                      path: chosen == normalized.baseUrl ? null : chosen,
+                    ),
+                  ),
+                );
+              },
+            ),
           const GalleryQuiltToggleButton(),
           PopupMenuButton<bool>(
             icon: const Icon(Icons.sort),
@@ -2710,7 +3203,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
           // §665: New/Follows/Bookmarks/Watch Later row,
           // same shape as Music/Video; modes the account
           // does not honestly support are omitted.
-          if (_source.category == MultimediaSourceCategory.streaming)
+          if ((_source.category == MultimediaSourceCategory.streaming ||
+                  streamingModesFor(
+                    _source,
+                  ).contains(StreamingBrowseMode.library)) &&
+              widget.channel == null)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
               child: Row(
@@ -2724,6 +3221,8 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                         icon: switch (mode) {
                           StreamingBrowseMode.newStreams => Icons.fiber_new,
                           StreamingBrowseMode.follows => Icons.people_outline,
+                          StreamingBrowseMode.library =>
+                            Icons.video_library_outlined,
                           StreamingBrowseMode.bookmarks =>
                             Icons.bookmark_border,
                           StreamingBrowseMode.watchLater =>
@@ -2732,6 +3231,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                         label: context.tr(switch (mode) {
                           StreamingBrowseMode.newStreams => 'New',
                           StreamingBrowseMode.follows => 'Follows',
+                          StreamingBrowseMode.library => 'Library',
                           StreamingBrowseMode.bookmarks => 'Bookmarks',
                           StreamingBrowseMode.watchLater => 'Watch Later',
                         }),
@@ -2744,13 +3244,58 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                 ],
               ),
             ),
-          if (_searchOpen)
+          if (_searchOpen) ...[
             MultimediaSearchBar(
               controller: _searchController,
               hint: 'Search title or channel',
               onSubmitted: _submitSearch,
               onClear: _clearSearch,
             ),
+            // §701: current folder or all folders, only
+            // WebDAV/Nextcloud opened inside a folder
+            // (Okami 2026-12-18; IWIFTP keeps its tree
+            // and whole-archive search).
+            if ((_source.kind == StreamingSourceKind.webdav ||
+                    _source.kind == StreamingSourceKind.nextcloud) &&
+                !isIwiftpHost(_source.baseUrl) &&
+                widget.path != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: CenteredChoiceChip(
+                        expand: true,
+                        icon: Icons.folder_outlined,
+                        label: context.tr('This folder'),
+                        selected: !_searchAllFolders,
+                        onSelected: (_) => setState(() {
+                          _searchAllFolders = false;
+                          if (_searchQuery.trim().isNotEmpty) {
+                            _future = _load();
+                          }
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: CenteredChoiceChip(
+                        expand: true,
+                        icon: Icons.folder_open_outlined,
+                        label: context.tr('All folders'),
+                        selected: _searchAllFolders,
+                        onSelected: (_) => setState(() {
+                          _searchAllFolders = true;
+                          if (_searchQuery.trim().isNotEmpty) {
+                            _future = _load();
+                          }
+                        }),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
           Expanded(
             child: FutureBuilder<List<StreamingEntry>>(
               future: _future,
@@ -2921,53 +3466,73 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                     10,
                                     0,
                                   ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      CircleAvatar(
-                                        radius: 16,
-                                        backgroundImage:
-                                            entry.avatarUrl.isNotEmpty
-                                            ? NetworkImage(entry.avatarUrl)
-                                            : null,
-                                        child: entry.avatarUrl.isEmpty
-                                            ? const Icon(
-                                                Icons.person_outline,
-                                                size: 18,
-                                              )
-                                            : null,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              entry.title,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                            Text(
-                                              entry.author.isNotEmpty
-                                                  ? entry.author
-                                                  : entry.isFolder
-                                                  ? 'Folder'
-                                                  : _source.name,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: Theme.of(
-                                                context,
-                                              ).textTheme.bodySmall,
-                                            ),
-                                          ],
+                                  // §698: tapping the author opens
+                                  // the channel profile; the rest
+                                  // of the card still plays.
+                                  child: InkWell(
+                                    onTap: _channelOf(entry) == null
+                                        ? null
+                                        : () => _openChannel(entry),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        CircleAvatar(
+                                          radius: 16,
+                                          backgroundImage:
+                                              entry.avatarUrl.isNotEmpty
+                                              ? NetworkImage(entry.avatarUrl)
+                                              : null,
+                                          child: entry.avatarUrl.isEmpty
+                                              ? const Icon(
+                                                  Icons.person_outline,
+                                                  size: 18,
+                                                )
+                                              : null,
                                         ),
-                                      ),
-                                    ],
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                entry.title,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                              Text(
+                                                entry.author.isNotEmpty
+                                                    ? entry.author
+                                                    : entry.isFolder
+                                                    ? 'Folder'
+                                                    : _source.name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: Theme.of(
+                                                  context,
+                                                ).textTheme.bodySmall,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                                if (!entry.isFolder)
+                                // §700: anime series cards are
+                                // folders (episode list) and
+                                // still get like/bookmark/
+                                // Watch Later/menu (Okami:
+                                // Anikoto cards had no buttons).
+                                if (!entry.isFolder ||
+                                    _source.kind ==
+                                        StreamingSourceKind.anikoto ||
+                                    _source.kind ==
+                                        StreamingSourceKind.animeonsen ||
+                                    _source.kind == StreamingSourceKind.anipm ||
+                                    _source.kind ==
+                                        StreamingSourceKind.animeav1)
                                   Row(
                                     children: [
                                       ValueListenableBuilder<List<String>>(
@@ -3093,6 +3658,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                 entry,
                                                 watchLater: true,
                                               ),
+                                              'channel' => _openChannel(entry),
                                               'follow' => _followOrSubscribe(
                                                 entry,
                                               ),
@@ -3115,6 +3681,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                               ),
                                             ),
                                           if (!entry.isLive &&
+                                              !entry.isFolder &&
                                               entry.mediaKind ==
                                                   PlaylistMediaKind.video)
                                             PopupMenuItem(
@@ -3124,6 +3691,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                               ),
                                             ),
                                           if (!entry.isLive &&
+                                              !entry.isFolder &&
                                               entry.mediaKind ==
                                                   PlaylistMediaKind.audio)
                                             PopupMenuItem(
@@ -3139,18 +3707,26 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                 context.tr('Watch Later'),
                                               ),
                                             ),
-                                          PopupMenuItem(
-                                            value: 'follow',
-                                            child: Text(
-                                              context.tr(
-                                                streamingCanFollowCreator(
-                                                      _source,
-                                                    )
-                                                    ? 'Follow creator'
-                                                    : 'Subscribe locally',
+                                          if (_channelOf(entry) != null)
+                                            PopupMenuItem(
+                                              value: 'channel',
+                                              child: Text(
+                                                context.tr('View channel'),
                                               ),
                                             ),
-                                          ),
+                                          if (!entry.isFolder)
+                                            PopupMenuItem(
+                                              value: 'follow',
+                                              child: Text(
+                                                context.tr(
+                                                  streamingCanFollowCreator(
+                                                        _source,
+                                                      )
+                                                      ? 'Follow creator'
+                                                      : 'Subscribe locally',
+                                                ),
+                                              ),
+                                            ),
                                           if (streamingCreatorPodcastCategory(
                                             entry.category,
                                           ))
@@ -3703,23 +4279,8 @@ class _MultimediaGallerySourcePageState
           DrawerTagCounter(posts: _rawPosts, error: _error),
         ],
       ),
-      // §671: Gallery's own tags/filters/sort prompt FAB,
-      // scoped to this section type + account query.
-      floatingActionButton: SearchPromptFab(
-        tags: {
-          'tags': multimediaSearchTags(
-            multimediaGalleryTypeQuery(_identity.host, music: _music),
-            _searchQuery,
-          ),
-        },
-        onSubmit: (value) => _submitSearch('${value['tags'] ?? ''}'),
-        filters: [
-          PrimaryFilterConfig(
-            filter: TagSearchFilterTag(tag: 'tags', name: 'Tags'),
-            filters: [PostParams.tagsFilter],
-          ),
-        ],
-      ),
+      // §698: no bottom search bubble here either —
+      // the magnifier on top is the search (Gallery parity).
       body: Column(
         children: [
           MultimediaGalleryModeBar(

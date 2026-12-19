@@ -22,12 +22,18 @@ class PostPageAppBar extends StatelessWidget implements PreferredSizeWidget {
     return DefaultAppBar(
       title: const _PostPageTitle(),
       actions: [
+        // §698: search on top, like Streaming.
+        const PostsPageSearchButton(),
         if (context.watch<PostParamsController>().value.hasReaderMenu(
           context.watch<Client>().identity.host,
         ))
           const PoolReaderMenuButton(),
         if (showInfo) const _PostPageInfoButton(),
         ...?actions,
+        // §701: folder tree beside the tiles button for
+        // file sources (IWIFTP here; WebDAV/Nextcloud in
+        // Multimedia), never chips inside the grid.
+        const IwiftpFolderButton(),
         const GalleryQuiltToggleButton(),
         const ContextDrawerButton(),
       ],
@@ -112,6 +118,56 @@ class _PostPageTitle extends StatelessWidget {
       keys: [tags, client],
       create: () => client.follows.getByTags(tags: tags),
       builder: (context, snapshot) => Text(snapshot.data?.name ?? fallback),
+    );
+  }
+}
+
+/// §701 IWIFTP folder picker: folder icon beside the
+/// tiles button opens the archive tree (Animals, Furry,
+/// Pony… and their subfolders); choosing one searches
+/// that folder, All folders clears it. Other Gallery
+/// sources show nothing here.
+class IwiftpFolderButton extends StatelessWidget {
+  const IwiftpFolderButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final Client client = context.watch<Client>();
+    if (!isIwiftpHost(client.identity.host)) {
+      return const SizedBox.shrink();
+    }
+    final PostParamsController params = context.watch<PostParamsController>();
+    final String tags = params.value.tags ?? '';
+    final RegExpMatch? folder = RegExp(
+      r'(?:^|\s)folder:(\S+)',
+    ).firstMatch(tags);
+    final String? currentPath = folder?.group(1)?.replaceAll('_', ' ');
+    return IconButton(
+      icon: const Icon(Icons.folder_outlined),
+      tooltip: context.tr('Choose folder'),
+      onPressed: () async {
+        final String? chosen = await showFileFolderTreeSheet(
+          context,
+          title: 'IWIFTP folders',
+          rootUrl: iwiftpBaseUrl,
+          currentUrl: currentPath == null
+              ? null
+              : '$iwiftpBaseUrl${currentPath.split('/').map(Uri.encodeComponent).join('/')}/',
+        );
+        if (chosen == null || !context.mounted) return;
+        final List<String> tokens = tags
+            .split(RegExp(r'\s+'))
+            .where((token) => token.isNotEmpty && !token.startsWith('folder:'))
+            .toList();
+        final Uri uri = Uri.parse(chosen);
+        final String path = uri.pathSegments
+            .where((segment) => segment.isNotEmpty)
+            .join('/');
+        if (path.isNotEmpty) {
+          tokens.add('folder:${path.replaceAll(' ', '_')}');
+        }
+        params.update((value) => value.copyWith(tags: tokens.join(' ')));
+      },
     );
   }
 }

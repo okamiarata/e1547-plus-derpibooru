@@ -78,6 +78,9 @@ class HomePage extends StatelessWidget {
                           // must receive taps.
                           title: Center(child: IdentitySwitcherButton()),
                           actions: [
+                            // §698: search on top, like Streaming.
+                            PostsPageSearchButton(),
+                            IwiftpFolderButton(),
                             GalleryQuiltToggleButton(),
                             ContextDrawerButton(),
                           ],
@@ -85,7 +88,6 @@ class HomePage extends StatelessWidget {
                           showIdentitySwitcher: false,
                         ),
                       ),
-                      floatingActionButton: const PostsPageFab(),
                       drawer: routerDrawerFor(context),
                       endDrawer: ContextDrawer(
                         title: Text(context.tr('Posts')),

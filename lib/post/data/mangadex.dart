@@ -385,6 +385,20 @@ Post? mangaDexPostFromChapter(
       languages: mangaDexAvailableLanguages(manga, preferredLanguage),
     ),
   );
+  // §703 chapter pool ref: resolves to the chapter's
+  // pages, never the whole manga folder.
+  registerMangaDexRef(
+    mangaDexChapterPoolId(id),
+    MangaDexRef(
+      kind: 'chapterPool',
+      id: id,
+      mangaId: mangaId,
+      chapterId: id,
+      language: language,
+      name: label,
+      languages: mangaDexAvailableLanguages(manga, preferredLanguage),
+    ),
+  );
   final List<int> children = [
     for (int page = 2; page <= pages; page++) mangaDexPagePostId(id, page),
   ];
@@ -434,8 +448,18 @@ Post? mangaDexPostFromChapter(
   return Post(
     id: mangaDexChapterPostId(id),
     file: pageUrls.isNotEmpty ? pageUrls.first : cover,
-    sample: cover == null ? null : '$cover.512.jpg',
-    preview: cover == null ? null : '$cover.256.jpg',
+    // §702: vision/reader showed the manga cover
+    // repeated as page 1 (sample/preview won over file).
+    sample: pageUrls.isNotEmpty
+        ? pageUrls.first
+        : cover == null
+        ? null
+        : '$cover.512.jpg',
+    preview: pageUrls.isNotEmpty
+        ? pageUrls.first
+        : cover == null
+        ? null
+        : '$cover.256.jpg',
     width: 800,
     height: 1200,
     ext: 'jpg',
@@ -470,7 +494,9 @@ Post? mangaDexPostFromChapter(
         'This chapter is hosted externally: $externalUrl',
     ].join('\n\n'),
     sources: [mangaDexChapterUrl(id), ?externalUrl],
-    pools: [mangaDexPoolId(mangaId, language)],
+    // §703: the chapter's own pool (pages) first, then
+    // the manga folder pool it lives in.
+    pools: [mangaDexChapterPoolId(id), mangaDexPoolId(mangaId, language)],
     relationships: Relationships(
       parentId: null,
       hasChildren: children.isNotEmpty,
@@ -994,17 +1020,45 @@ Future<Post> mangaDexSubmission(
   }
 }
 
-/// §697 HAR: signed-in follows feed/list. Cookie only to
-/// api.mangadex.org; guest gets honest sign-in error.
+/// §703: the MangaDex web login token saved by the
+/// manual website-session confirmer (local storage
+/// auth._token.local), for Bearer account reads. The
+/// refresh token never rides as the access token.
+String? mangaDexBearerToken(Map<String, String>? headers) {
+  final Map<String, String> entries = customHostWebStorageSessionFromHeaders(
+    headers,
+  );
+  for (final String key in const [
+    'auth._token.local',
+    'auth._token',
+    'access_token',
+    'accessToken',
+  ]) {
+    final String? value = entries[key];
+    if (value != null && value.trim().isNotEmpty) return value.trim();
+  }
+  for (final MapEntry<String, String> entry in entries.entries) {
+    final String key = entry.key.toLowerCase();
+    if (key.contains('token') &&
+        !key.contains('refresh') &&
+        entry.value.trim().isNotEmpty) {
+      return entry.value.trim();
+    }
+  }
+  return null;
+}
+
+/// §697 HAR: signed-in follows feed/list. Bearer token
+/// only to api.mangadex.org; guest gets honest error.
 Future<List<Post>> mangaDexFollowsPage(
   Dio dio, {
-  required String? cookie,
+  required String? bearerToken,
   required String preferredLanguage,
   int page = 1,
   int limit = 30,
   CancelToken? cancelToken,
 }) async {
-  if (cookie == null || cookie.trim().isEmpty) {
+  if (bearerToken == null || bearerToken.trim().isEmpty) {
     throw const MangaDexException(
       'MangaDex follows need sign-in: connect the website session in Edit account (save manually with the checkmark). Guest browsing keeps working.',
     );
@@ -1012,7 +1066,7 @@ Future<List<Post>> mangaDexFollowsPage(
   final Object? data = await mangaDexApi(
     dio,
     path: '/user/follows/manga',
-    cookie: cookie,
+    bearerToken: bearerToken,
     cancelToken: cancelToken,
     query: {
       'limit': limit.clamp(1, 100),
@@ -1033,10 +1087,10 @@ Future<void> mangaDexSetFollow(
   Dio dio, {
   required String mangaId,
   required bool follow,
-  required String? cookie,
+  required String? bearerToken,
   CancelToken? cancelToken,
 }) async {
-  if (cookie == null || cookie.trim().isEmpty) {
+  if (bearerToken == null || bearerToken.trim().isEmpty) {
     throw const MangaDexException(
       'MangaDex follow needs sign-in: connect the website session in Edit account.',
     );
@@ -1045,7 +1099,7 @@ Future<void> mangaDexSetFollow(
     dio,
     path: '/manga/$mangaId/follow',
     method: follow ? 'POST' : 'DELETE',
-    cookie: cookie,
+    bearerToken: bearerToken,
     cancelToken: cancelToken,
   );
 }

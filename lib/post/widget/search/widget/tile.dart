@@ -118,7 +118,9 @@ class PostImageTile extends StatelessWidget {
     } on Object catch (_) {
       settings = null;
     }
-    if (settings == null || !showActions) return _build(context, false);
+    if (settings == null || !showActions) {
+      return _maybeFirstPage(context, false);
+    }
     return ValueListenableBuilder<bool>(
       valueListenable: settings.cleanPostTiles,
       builder: (context, clean, _) => _maybeFirstPage(context, clean),
@@ -127,10 +129,13 @@ class PostImageTile extends StatelessWidget {
 
   /// §682 MangaDex chapter tiles resolve their first page
   /// (data-saver, cached) once visible, instead of every
-  /// chapter painting the same manga cover. Only grid
-  /// tiles (showActions) ask; detail/reader already
-  /// resolve full pages, and the cover + chapter badge
-  /// stay until/if the preview lands.
+  /// chapter painting the same manga cover. §703: reader
+  /// tiles (read down / sideways, no actions) ask too —
+  /// sideways repeated the cover on every chapter while
+  /// the grid was correct (Okami, 2026-12-18 20:41 CST).
+  /// The cover + chapter badge stay until/if the preview
+  /// lands; a chapter whose pages already resolved has no
+  /// cover stand-in and asks nothing.
   Widget _maybeFirstPage(BuildContext context, bool clean) {
     final bool coverStandIn = (post.preview ?? '').contains(
       'uploads.mangadex.org/covers/',

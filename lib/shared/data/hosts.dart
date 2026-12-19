@@ -361,3 +361,74 @@ bool isYerfVclHost(String input) {
   }
   return name == 'vcl.yerf.org';
 }
+
+/// §703 (Okami 2026-12-18 20:51 CST): Pawchive popup ads
+/// (AliExpress) hijacked the embedded sign-in page. A
+/// website-session capture may only navigate on the
+/// source's own host family (subdomains included, e.g.
+/// auth.mangadex.org, accounts.pixiv.net) plus known
+/// identity-provider round-trips; ad/popup hosts and any
+/// other unrelated host are refused, so a popup can never
+/// replace the sign-in page. Main-frame only: page
+/// resources are not navigations.
+bool captureHostNavigationAllowed(String targetHost, Uri uri) {
+  if (uri.scheme == 'about' || uri.scheme == 'data' || uri.scheme == 'blob') {
+    return true;
+  }
+  if (uri.scheme != 'https' && uri.scheme != 'http') return false;
+  String bare(String host) {
+    String name = host.trim().toLowerCase();
+    final Uri? parsed = Uri.tryParse(name);
+    if (parsed != null && parsed.host.isNotEmpty) name = parsed.host;
+    if (name.startsWith('www.')) name = name.substring(4);
+    return name;
+  }
+
+  final String target = bare(targetHost);
+  final String host = bare(uri.host);
+  if (host.isEmpty) return false;
+  if (host == target || host.endsWith('.$target')) return true;
+  // §703 alias families: the capture target host is not
+  // always the page host (Rule34 identity -> Kurosearch
+  // Account, E-Hentai -> ExHentai detour, FANBOX/BOOTH
+  // -> Pixiv accounts, Yerf -> VCL). Blocking those
+  // would break the sign-in the guard protects; ad hosts
+  // (anthro.art popups on Rule34, AliExpress on Pawchive)
+  // stay refused.
+  const Map<String, List<String>> aliasFamilies = {
+    'rule34.xxx': ['kurosearch.com'],
+    'kurosearch.com': ['rule34.xxx'],
+    'e-hentai.org': ['exhentai.org'],
+    'exhentai.org': ['e-hentai.org'],
+    'fanbox.cc': ['pixiv.net'],
+    'booth.pm': ['pixiv.net'],
+    'yerf.org': ['vcl.yerf.org'],
+    'vcl.yerf.org': ['yerf.org'],
+  };
+  for (final String alias in aliasFamilies[target] ?? const <String>[]) {
+    if (host == alias || host.endsWith('.$alias')) return true;
+  }
+  // Identity-provider / challenge round-trips a sign-in
+  // legitimately leaves the source host for.
+  const List<String> authHosts = [
+    'accounts.google.com',
+    'appleid.apple.com',
+    'facebook.com',
+    'discord.com',
+    'github.com',
+    'login.microsoftonline.com',
+    'login.live.com',
+    'api.twitter.com',
+    'twitter.com',
+    'x.com',
+    'steamcommunity.com',
+    'twitch.tv',
+    'patreon.com',
+    'challenges.cloudflare.com',
+    'firebaseapp.com',
+    'auth0.com',
+    'okta.com',
+    'keycloak.org',
+  ];
+  return authHosts.any((auth) => host == auth || host.endsWith('.$auth'));
+}

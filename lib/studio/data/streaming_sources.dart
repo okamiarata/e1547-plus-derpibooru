@@ -13,8 +13,22 @@ import 'package:e1547/shared/data/hosts.dart' show isIwiftpHost;
 import 'package:e1547/shared/data/komga.dart';
 import 'package:e1547/shared/data/sha256.dart';
 import 'package:e1547/studio/data/feed_client.dart';
+import 'package:e1547/studio/data/picarto_feed.dart'
+    show picartoLiveThumbnailUrl;
 import 'package:e1547/studio/data/playlist.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// §700: every Streaming browse fetch times out — a
+/// source that never answers (HentaiLa catalogue,
+/// Okami 2026-12-18 19:57 CST) left the hexagon
+/// spinning forever because a bare Dio has no timeouts.
+Dio streamingDio() => Dio(
+  BaseOptions(
+    connectTimeout: const Duration(seconds: 15),
+    sendTimeout: const Duration(seconds: 15),
+    receiveTimeout: const Duration(seconds: 25),
+  ),
+);
 
 /// §370 Streaming sources: own servers (Jellyfin, Nextcloud/
 /// WebDAV, FTP), external official embed/API services
@@ -202,7 +216,8 @@ const List<StreamingPreset> streamingPresets = [
     category: MultimediaSourceCategory.streaming,
     name: 'Jellyfin',
     group: 'My servers',
-    note: 'Official Jellyfin API. Server URL, user ID and API key/token.',
+    note:
+        'Official Jellyfin API. Server URL plus your Jellyfin username and password (an API key with the user ID also works).',
     authOptions: ['api-key', 'pat'],
   ),
   StreamingPreset(
@@ -255,7 +270,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'External',
     note:
         'Live channels from the official Picarto API; channel page for playback. OAuth client is prepared, token stays local.',
-    authOptions: ['none', 'oauth'],
+    authOptions: ['none', 'web', 'oauth'],
     defaultUrl: 'https://picarto.tv/explore/stream',
   ),
   StreamingPreset(
@@ -266,7 +281,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'External',
     note:
         'RSS/embed without a key; optional own YouTube Data API key for search. OAuth scope prepared, no secret bundled.',
-    authOptions: ['none', 'api-key', 'oauth'],
+    authOptions: ['none', 'web', 'api-key', 'oauth'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.bilibili,
@@ -284,7 +299,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'External',
     note:
         'Live streams via Helix with your OAuth token; official channel page otherwise.',
-    authOptions: ['none', 'oauth'],
+    authOptions: ['none', 'web', 'oauth'],
     defaultUrl: 'https://www.twitch.tv/directory',
   ),
   StreamingPreset(
@@ -440,7 +455,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'External',
     note:
         'music.youtube.com channel/playlist/song URL; official YouTube feed/embed under the hood, search with your own API key. No YouTube Music API is faked.',
-    authOptions: ['none', 'api-key', 'oauth'],
+    authOptions: ['none', 'web', 'api-key', 'oauth'],
     defaultUrl: 'https://music.youtube.com',
   ),
   StreamingPreset(
@@ -448,6 +463,7 @@ const List<StreamingPreset> streamingPresets = [
     category: MultimediaSourceCategory.video,
     name: 'TikTok',
     defaultUrl: 'https://www.tiktok.com',
+    authOptions: ['none', 'web'],
     group: 'External',
     note: 'Creator/video page or official embed; no account scraping.',
   ),
@@ -456,6 +472,7 @@ const List<StreamingPreset> streamingPresets = [
     category: MultimediaSourceCategory.video,
     name: 'Dailymotion',
     defaultUrl: 'https://www.dailymotion.com',
+    authOptions: ['none', 'web'],
     group: 'External',
     note:
         'Channel/video page; playback needs a Dailymotion Player ID, otherwise official page.',
@@ -465,6 +482,7 @@ const List<StreamingPreset> streamingPresets = [
     category: MultimediaSourceCategory.video,
     name: 'OK.ru',
     defaultUrl: 'https://ok.ru',
+    authOptions: ['none', 'web'],
     group: 'External',
     note: 'Video page/embed where the service allows it.',
   ),
@@ -473,6 +491,7 @@ const List<StreamingPreset> streamingPresets = [
     category: MultimediaSourceCategory.video,
     name: 'Odysee',
     defaultUrl: 'https://odysee.com',
+    authOptions: ['none', 'web'],
     group: 'External',
     note: 'Channel/video page or official embed.',
   ),
@@ -606,7 +625,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'External',
     note:
         'Live streams via the official Kick API with your token; OAuth callback is still pending, channel page otherwise.',
-    authOptions: ['none', 'oauth'],
+    authOptions: ['none', 'web', 'oauth'],
     defaultUrl: 'https://kick.com',
   ),
   StreamingPreset(
@@ -728,7 +747,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'External',
     note:
         'Live and videos via RSS/embed without a key; optional own YouTube Data API key for search.',
-    authOptions: ['none', 'api-key', 'oauth'],
+    authOptions: ['none', 'web', 'api-key', 'oauth'],
     defaultUrl: 'https://www.youtube.com',
   ),
   // §677: Komga is Gallery only (Okami) — no Streaming
@@ -1286,7 +1305,12 @@ String? normalizeOwnServerUrl(
     case StreamingSourceKind.webdav:
       return build(segments, trailingSlash: true);
     case StreamingSourceKind.jellyfin:
-      List<String> path = segments;
+      // §700: never repeat the domain — a pasted
+      // https://host/host/web collapses to the root.
+      List<String> path = [
+        for (final String segment in segments)
+          if (segment.toLowerCase() != uri.host.toLowerCase()) segment,
+      ];
       final int web = path.indexOf('web');
       if (web >= 0) path = path.sublist(0, web);
       for (final String marker in ['Users', 'Items', 'Videos']) {
@@ -1413,7 +1437,7 @@ Future<StreamingSource> validateOwnServerSignIn(
     // instead of demanding a sign-in that does not exist.
     if (source.kind == StreamingSourceKind.webdav) {
       try {
-        await fetchFileListing(dio ?? Dio(), normalized.baseUrl);
+        await fetchFileListing(dio ?? streamingDio(), normalized.baseUrl);
         return normalized;
       } on FileListingException catch (e) {
         throw StateError(e.message);
@@ -1425,7 +1449,8 @@ Future<StreamingSource> validateOwnServerSignIn(
       '$name server.',
     );
   }
-  final Dio client = dio ?? Dio();
+  final Dio client = dio ?? streamingDio();
+  ({String userId, String token})? jellyfinAuth;
   await _ownServerCall(normalized, () async {
     switch (source.kind) {
       case StreamingSourceKind.nextcloud:
@@ -1443,6 +1468,13 @@ Future<StreamingSource> validateOwnServerSignIn(
           ),
         );
       case StreamingSourceKind.jellyfin:
+        if (!jellyfinUsernameIsId(source.username)) {
+          // Username+password: exchange for token+user id
+          // and save those, so browse never re-asks.
+          final auth = await jellyfinAuthenticate(source, dio: client);
+          jellyfinAuth = auth;
+          break;
+        }
         await client.get<Object?>(
           '${normalized.baseUrl}/System/Info',
           options: Options(
@@ -1491,6 +1523,10 @@ Future<StreamingSource> validateOwnServerSignIn(
         break;
     }
   });
+  final ({String userId, String token})? auth = jellyfinAuth;
+  if (auth != null) {
+    return normalized.copyWith(username: auth.userId, secret: auth.token);
+  }
   return normalized;
 }
 
@@ -1545,7 +1581,12 @@ Future<List<StreamingEntry>> browseStreamingSource(
       // §691: saved AnimeAV1 accounts keep browsing.
       return _browseAnimeAv1(source, dio: dio, path: path);
     case StreamingSourceKind.anikoto:
-      return _browseAnikoto(source, dio: dio, path: path);
+      return _browseAnikoto(
+        source,
+        dio: dio,
+        path: path,
+        library: path == 'library',
+      );
     case StreamingSourceKind.animeonsen:
       return _browseAnimeOnsen(source, dio: dio, path: path);
     case StreamingSourceKind.anipm:
@@ -1763,7 +1804,7 @@ Future<List<StreamingEntry>> _browseHentaiLa(
     ...query,
     'x-sveltekit-invalidated': '001',
   };
-  final Response<String> response = await (dio ?? Dio()).get<String>(
+  final Response<String> response = await (dio ?? streamingDio()).get<String>(
     'https://hentaila.com/catalogo/__data.json',
     queryParameters: params,
     options: Options(
@@ -1810,13 +1851,38 @@ Future<List<StreamingEntry>> _browseAdultEpisodes(
     );
     if (single.isNotEmpty) return single;
   }
-  final Response<String> response = await (dio ?? Dio()).get<String>(
-    home,
-    options: Options(
-      responseType: ResponseType.plain,
-      headers: const {'User-Agent': 'Mozilla/5.0'},
-    ),
-  );
+  // §700: the saved website session must travel with
+  // the browse (Hentai Haven 403 sign-in, Okami
+  // 2026-12-18 19:58 CST) — guest gets the public page,
+  // signed-in gets its own; cookie only to this host.
+  final String session = source.secret.trim();
+  final Response<String> response;
+  try {
+    response = await (dio ?? streamingDio()).get<String>(
+      home,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {
+          'User-Agent':
+              'Mozilla/5.0 (Linux; Android 14) '
+              'AppleWebKit/537.36 (KHTML, like Gecko) '
+              'Chrome/131.0 Mobile Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml',
+          if (session.contains('=')) 'Cookie': session,
+        },
+      ),
+    );
+  } on DioException catch (error) {
+    if (error.response?.statusCode == 403) {
+      throw StateError(
+        '${source.name} answered 403. Sign in with a '
+        'website session inside FluffyHoofs (Sign in '
+        'button), then browse again — guest is refused '
+        'by the site right now.',
+      );
+    }
+    rethrow;
+  }
   final List<StreamingEntry> entries = parseAdultEpisodeCards(
     response.data ?? '',
     source,
@@ -1866,6 +1932,8 @@ Future<List<StreamingEntry>> searchStreamingSource(
       return _browseAnikoto(source, dio: dio, query: q);
     case StreamingSourceKind.anipm:
       return _browseAniPm(source, dio: dio, query: q);
+    case StreamingSourceKind.animeonsen:
+      return _browseAnimeOnsen(source, dio: dio, query: q);
     case StreamingSourceKind.youtube:
     case StreamingSourceKind.podcastSearch:
     case StreamingSourceKind.gpodder:
@@ -1932,9 +2000,35 @@ Future<List<StreamingEntry>> searchStreamingSource(
       // the ~search API; a generic WebDAV folder filters
       // its listing by title (default branch below).
       if (isIwiftpHost(source.baseUrl)) {
-        final result = await searchIwiftpFiles(dio ?? Dio(), q, limit: 200);
+        // §701 search scope: a folder path searches only
+        // inside that folder; no path (All folders)
+        // searches the whole archive.
+        final String folderPath = path == null
+            ? ''
+            : Uri.parse(
+                path,
+              ).pathSegments.where((segment) => segment.isNotEmpty).join('/');
+        final List<FileListingEntry> scoped = [];
+        for (int scan = 0; scan < 5 && scoped.length < 200; scan++) {
+          final result = await searchIwiftpFiles(
+            dio ?? streamingDio(),
+            q,
+            offset: scan * 200,
+            limit: 200,
+          );
+          if (result.entries.isEmpty) break;
+          scoped.addAll(
+            result.entries.where(
+              (entry) =>
+                  folderPath.isEmpty ||
+                  entry.parentPath == folderPath ||
+                  entry.parentPath.startsWith('$folderPath/'),
+            ),
+          );
+          if (folderPath.isEmpty) break;
+        }
         return [
-          for (final FileListingEntry entry in result.entries)
+          for (final FileListingEntry entry in scoped.take(200))
             if (fileEntryFitsMultimedia(entry))
               _fileListingStreamingEntry(entry, source),
         ];
@@ -1968,7 +2062,7 @@ Future<List<StreamingEntry>> _browsePodcastRss(
   StreamingSource source, {
   Dio? dio,
 }) async {
-  final Dio client = dio ?? Dio();
+  final Dio client = dio ?? streamingDio();
   final Response<String> response = await client.get<String>(
     source.baseUrl,
     options: Options(responseType: ResponseType.plain),
@@ -2036,6 +2130,53 @@ List<StreamingEntry> parsePodcastRss(String xml, StreamingSource source) {
   return entries;
 }
 
+/// §700: real Jellyfin username+password login
+/// (Okami 2026-12-18 20:06 CST: 401 with username/app
+/// password because the form asked for a user ID and
+/// treated the password as an API token).
+/// POST /Users/AuthenticateByName returns the access
+/// token + user id the Items API needs; the password
+/// itself is never sent anywhere else.
+bool jellyfinUsernameIsId(String username) =>
+    RegExp(r'^[0-9a-fA-F-]{32,36}$').hasMatch(username.trim());
+
+Future<({String userId, String token})> jellyfinAuthenticate(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final StreamingSource normalized = normalizedOwnServerSource(source);
+  final String base = normalized.baseUrl.replaceAll(RegExp(r'/+$'), '');
+  final Dio client = dio ?? streamingDio();
+  final Response<Object?> response = await _ownServerCall(
+    normalized,
+    () => client.post<Object?>(
+      '$base/Users/AuthenticateByName',
+      data: {'Username': source.username.trim(), 'Pw': source.secret},
+      options: Options(
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization':
+              'MediaBrowser Client="FluffyHoofs", '
+              'Device="FluffyHoofs", DeviceId="fluffyhoofs", '
+              'Version="1.0"',
+        },
+      ),
+    ),
+  );
+  Object? data = response.data;
+  if (data is String) data = jsonDecode(data);
+  final String token = data is Map ? '${data['AccessToken'] ?? ''}' : '';
+  final Object? user = data is Map ? data['User'] : null;
+  final String userId = user is Map ? '${user['Id'] ?? ''}' : '';
+  if (token.isEmpty || userId.isEmpty) {
+    throw StateError(
+      'Jellyfin sign-in was rejected. Check the '
+      'username and password, then sign in again.',
+    );
+  }
+  return (userId: userId, token: token);
+}
+
 Future<List<StreamingEntry>> _browseJellyfin(
   StreamingSource rawSource, {
   Dio? dio,
@@ -2043,9 +2184,14 @@ Future<List<StreamingEntry>> _browseJellyfin(
 }) async {
   // §677: typed web URL (/web) normalizes to API root;
   // failures are honest by cause, never DioException.
-  final StreamingSource source = normalizedOwnServerSource(rawSource);
+  StreamingSource source = normalizedOwnServerSource(rawSource);
   final String base = source.baseUrl.replaceAll(RegExp(r'/+$'), '');
-  final Dio client = dio ?? Dio();
+  final Dio client = dio ?? streamingDio();
+  if (!jellyfinUsernameIsId(source.username) &&
+      source.username.trim().isNotEmpty) {
+    final auth = await jellyfinAuthenticate(source, dio: client);
+    source = source.copyWith(username: auth.userId, secret: auth.token);
+  }
   final Response<Object?> response = await _ownServerCall(
     source,
     () => client.get<Object?>(
@@ -2124,7 +2270,7 @@ Future<List<StreamingEntry>> _browseWebDav(
   // as fallback (iwiftp refuses PROPFIND to guests).
   final StreamingSource source = normalizedOwnServerSource(rawSource);
   final String url = path ?? source.baseUrl;
-  final Dio client = dio ?? Dio();
+  final Dio client = dio ?? streamingDio();
   try {
     final List<FileListingEntry> entries = await fetchFileListing(
       client,
@@ -2427,7 +2573,7 @@ ExternalPlaylist parseYouTubeFeed(String xml) {
 Future<ExternalPlaylist?> fetchYouTubePlaylist(String raw, {Dio? dio}) async {
   final String? feed = youTubePlaylistFeedUrl(raw);
   if (feed == null) return null;
-  final Response<String> response = await (dio ?? Dio()).get<String>(
+  final Response<String> response = await (dio ?? streamingDio()).get<String>(
     feed,
     options: Options(responseType: ResponseType.plain),
   );
@@ -2475,7 +2621,7 @@ Future<List<StreamingEntry>> _browseYouTube(
   StreamingSource source, {
   Dio? dio,
 }) async {
-  final Dio client = dio ?? Dio();
+  final Dio client = dio ?? streamingDio();
   String input = source.baseUrl.trim();
   // §662: optional own YouTube Data API key. Search terms
   // (not a URL) use search.list; channel/playlist URLs keep
@@ -2565,7 +2711,7 @@ Future<List<StreamingEntry>> _browsePodcastSearch(
   StreamingSource source, {
   Dio? dio,
 }) async {
-  final Dio client = dio ?? Dio();
+  final Dio client = dio ?? streamingDio();
   final String query = source.baseUrl.trim();
   if (query.isEmpty) {
     throw const FormatException('Enter podcast search terms.');
@@ -2624,7 +2770,7 @@ Future<List<StreamingEntry>> _browseSubsonic(
   final bool searching = query.trim().isNotEmpty;
   final Response<Object?> response = await _ownServerCall(
     source,
-    () => (dio ?? Dio()).get<Object?>(
+    () => (dio ?? streamingDio()).get<Object?>(
       searching ? '$base/rest/search3.view' : '$base/rest/getRandomSongs.view',
       queryParameters: searching
           ? {...auth, 'query': query.trim(), 'songCount': 100}
@@ -2684,7 +2830,7 @@ Future<List<StreamingEntry>> _browseAmpache(
 }) async {
   final StreamingSource source = normalizedOwnServerSource(rawSource);
   final String base = source.baseUrl.replaceAll(RegExp(r'/+$'), '');
-  final Dio client = dio ?? Dio();
+  final Dio client = dio ?? streamingDio();
   String hex(List<int> bytes) =>
       bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   final int timestamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -2816,7 +2962,7 @@ bool streamingGuestAllowed(StreamingSource source) =>
 /// token + user ID); Bookmarks/Watch Later are the local
 /// personal copies sent from this source. Nothing is
 /// faked for sources without the route.
-enum StreamingBrowseMode { newStreams, follows, bookmarks, watchLater }
+enum StreamingBrowseMode { newStreams, follows, library, bookmarks, watchLater }
 
 List<StreamingBrowseMode> streamingModesFor(StreamingSource source) => [
   StreamingBrowseMode.newStreams,
@@ -2827,6 +2973,10 @@ List<StreamingBrowseMode> streamingModesFor(StreamingSource source) => [
               source.kind == StreamingSourceKind.hentaiHaven) &&
           source.isSignedIn))
     StreamingBrowseMode.follows,
+  // §700: Anikoto account library (Watch List +
+  // Continue Watching) only with a real website
+  // session; guest never sees a faked library.
+  if (anikotoHasWebSession(source)) StreamingBrowseMode.library,
   StreamingBrowseMode.bookmarks,
   StreamingBrowseMode.watchLater,
 ];
@@ -2944,14 +3094,106 @@ bool streamingCreatorPodcastCategory(String category) => const {
   'podcast',
 }.contains(category.trim().toLowerCase());
 
+/// §699 web-session rule (Okami 2026-12-18): a source
+/// that cannot sign in with a direct username+password
+/// typed in the app offers the embedded website session
+/// wherever the site itself has a sign-in. Own servers
+/// (Jellyfin/Nextcloud/WebDAV/FTP/Ampache/Subsonic/
+/// Navidrome) sign in with their own credential typed
+/// here, and guest-only kinds (radio/podcast search,
+/// Anivexa/Lustpress instances, IWIFTP) have no account
+/// sign-in to offer — those are the honest exemptions.
+bool streamingPresetOffersWebSession(StreamingPreset preset) =>
+    preset.authOptions.contains('web');
+
+/// §699: a captured website session lives in [secret] as
+/// a cookie header with authKind 'web'; it must never
+/// ride as a Bearer token / API key to the source API.
+String streamingTokenSecret(StreamingSource source) =>
+    source.authKind == 'web' || source.secret.trim().contains('=')
+    ? ''
+    : source.secret.trim();
+
+/// §700 (Okami 2026-12-18 19:48 CST): YouTube has no
+/// username to type — sign-in is the Google account
+/// (email) through OAuth / website session, or an API
+/// key for search. The Username field only shows where
+/// a username/id is really part of the credential:
+/// own servers, Anivexa (AniList ID), Lustpress (site),
+/// Twitch (numeric user ID, auto-filled), gPodder and
+/// Custom/Dev sources whose auth the user chose.
+bool streamingKindUsesUsername(StreamingSourceKind kind) => switch (kind) {
+  StreamingSourceKind.jellyfin ||
+  StreamingSourceKind.nextcloud ||
+  StreamingSourceKind.webdav ||
+  StreamingSourceKind.ftp ||
+  StreamingSourceKind.ampache ||
+  StreamingSourceKind.subsonic ||
+  StreamingSourceKind.navidrome ||
+  StreamingSourceKind.anivexa ||
+  StreamingSourceKind.komga ||
+  StreamingSourceKind.lustpress ||
+  StreamingSourceKind.twitch ||
+  StreamingSourceKind.gpodder ||
+  StreamingSourceKind.custom ||
+  StreamingSourceKind.dev => true,
+  _ => false,
+};
+
+/// §700: Anikoto account library (Okami 2026-12-18
+/// 19:50 CST). HAR panel proves the member routes:
+/// Watch List (/member/watch-list) and Continue
+/// Watching (/member/continue-watching, widget
+/// /ajax/user/playing/widget/home). A captured website
+/// session (cookie header) is sent as Cookie only to
+/// anikototv.bz; guest browse sends nothing.
+bool anikotoHasWebSession(StreamingSource source) =>
+    source.kind == StreamingSourceKind.anikoto &&
+    source.secret.trim().contains('=');
+
+Map<String, String> anikotoAuthHeaders(StreamingSource source) =>
+    anikotoHasWebSession(source) ? {'Cookie': source.secret.trim()} : const {};
+
+/// §700: validate a captured Anikoto web session
+/// against the site's own user panel (HAR
+/// /auth/ajax/user/panel: signed-in html carries the
+/// member links) before it is saved as Signed in.
+Future<void> anikotoValidateWebSession(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
+    'https://anikototv.bz/auth/ajax/user/panel',
+    options: Options(
+      headers: anikotoAuthHeaders(source),
+      validateStatus: (_) => true,
+    ),
+  );
+  final Object? body = _jsonBody(r.data);
+  final Object? result = body is Map ? body['result'] : null;
+  final String html = result is Map ? '${result['html'] ?? ''}' : '';
+  final bool ok =
+      (r.statusCode ?? 500) < 400 &&
+      html.contains('/member/watch-list') &&
+      html.contains('/auth/logout');
+  if (!ok) {
+    throw StateError(
+      'Anikoto did not accept that website session. '
+      'Sign in on anikototv.bz inside FluffyHoofs and '
+      'tap the checkmark again; nothing was saved.',
+    );
+  }
+}
+
 bool streamingCanFollowCreator(StreamingSource source) =>
     (source.kind == StreamingSourceKind.youtube &&
         source.authKind == 'oauth' &&
         source.secret.isNotEmpty) ||
-    ((source.kind == StreamingSourceKind.twitch ||
-            source.kind == StreamingSourceKind.kick ||
-            source.kind == StreamingSourceKind.hentaiHaven) &&
-        source.isSignedIn);
+    ((source.kind == StreamingSourceKind.twitch &&
+            streamingTokenSecret(source).isNotEmpty) ||
+        ((source.kind == StreamingSourceKind.kick ||
+                source.kind == StreamingSourceKind.hentaiHaven) &&
+            source.isSignedIn));
 
 bool streamingCanLikeAtOrigin(StreamingSource source) =>
     streamingCanFollowCreator(source);
@@ -3144,12 +3386,9 @@ List<StreamingEntry> parsePicartoOnline(Object? data, StreamingSource source) {
           ].where((part) => part.isNotEmpty).join(' — '),
           url:
               'https://picarto.tv/${Uri.encodeComponent(_pick(row, const ['name', 'channel', 'username']))}',
-          thumbnailUrl: _pick(row, const [
-            'thumbnails',
-            'thumbnail',
-            'preview',
-            'avatar',
-          ]),
+          thumbnailUrl: picartoLiveThumbnailUrl(
+            _pick(row, const ['thumbnails', 'thumbnail', 'preview', 'avatar']),
+          ),
           author: _pick(row, const ['name', 'channel', 'username']),
           avatarUrl: _pick(row, const ['avatar', 'avatar_url']),
           category: _pick(row, const ['category']),
@@ -3228,7 +3467,7 @@ Future<String> resolvePicartoLiveUrl(
   Dio? dio,
   String token = '',
 }) async {
-  final Dio client = dio ?? Dio();
+  final Dio client = dio ?? streamingDio();
   Object? data;
   try {
     final Response<Object?> response = await client.get<Object?>(
@@ -3276,11 +3515,12 @@ Future<List<StreamingEntry>> _browsePicarto(
       source.baseUrl.trim().isEmpty ||
       segments.isEmpty ||
       segments.first == 'explore';
-  final Dio client = dio ?? Dio();
+  final Dio client = dio ?? streamingDio();
   final Options options = Options(
     headers: {
       'Accept': 'application/json',
-      if (source.secret.isNotEmpty) 'Authorization': 'Bearer ${source.secret}',
+      if (streamingTokenSecret(source).isNotEmpty)
+        'Authorization': 'Bearer ${streamingTokenSecret(source)}',
     },
   );
   if (!explore) {
@@ -3355,12 +3595,39 @@ String twitchEmbedUrl(String channel) =>
     'https://player.twitch.tv/?channel='
     '${Uri.encodeComponent(channel)}&parent=net.e1547&muted=false';
 
+/// §698: official embed for a Twitch VOD/clip URL from
+/// a channel profile; null for a plain channel page.
+String? twitchVodClipEmbedUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null) return null;
+  final List<String> segments = uri.pathSegments
+      .where((part) => part.isNotEmpty)
+      .toList();
+  if (uri.host.contains('twitch.tv') &&
+      segments.length > 1 &&
+      segments.first == 'videos') {
+    return 'https://player.twitch.tv/?video='
+        '${Uri.encodeComponent(segments[1])}&parent=net.e1547&muted=false';
+  }
+  if (uri.host == 'clips.twitch.tv' && segments.isNotEmpty) {
+    return 'https://player.twitch.tv/?clip='
+        '${Uri.encodeComponent(segments.first)}&parent=net.e1547&muted=false';
+  }
+  if (uri.host.contains('twitch.tv') &&
+      segments.length > 2 &&
+      segments[1] == 'clip') {
+    return 'https://player.twitch.tv/?clip='
+        '${Uri.encodeComponent(segments[2])}&parent=net.e1547&muted=false';
+  }
+  return null;
+}
+
 Future<List<StreamingEntry>> _browseTwitch(
   StreamingSource source, {
   Dio? dio,
   bool follows = false,
 }) async {
-  if (source.secret.isEmpty) {
+  if (streamingTokenSecret(source).isEmpty) {
     // §677: guest Twitch — Helix needs a token, so the
     // directory cannot list real channels as guest
     // (Okami: one Twitch/directory card that does not
@@ -3395,7 +3662,7 @@ Future<List<StreamingEntry>> _browseTwitch(
   // §665: Follows is the real Helix followed-streams
   // route (token + user ID in Username), never a local
   // list dressed up as follows.
-  final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
+  final Response<Object?> response = await (dio ?? streamingDio()).get<Object?>(
     follows
         ? 'https://api.twitch.tv/helix/streams/followed'
         : 'https://api.twitch.tv/helix/streams',
@@ -3405,7 +3672,7 @@ Future<List<StreamingEntry>> _browseTwitch(
     },
     options: Options(
       headers: {
-        'Authorization': 'Bearer ${source.secret}',
+        'Authorization': 'Bearer ${streamingTokenSecret(source)}',
         'Client-Id': twitchOAuthClientId,
       },
     ),
@@ -3433,15 +3700,16 @@ Future<({String id, String login})> twitchValidateToken(
   Dio? dio,
 }) async {
   try {
-    final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
-      'https://api.twitch.tv/helix/users',
-      options: Options(
-        headers: {
-          'Authorization': 'Bearer ${token.trim()}',
-          'Client-Id': twitchOAuthClientId,
-        },
-      ),
-    );
+    final Response<Object?> response = await (dio ?? streamingDio())
+        .get<Object?>(
+          'https://api.twitch.tv/helix/users',
+          options: Options(
+            headers: {
+              'Authorization': 'Bearer ${token.trim()}',
+              'Client-Id': twitchOAuthClientId,
+            },
+          ),
+        );
     final ({String id, String login})? user = parseTwitchUser(response.data);
     if (user == null) {
       throw StateError(
@@ -3487,14 +3755,46 @@ List<StreamingEntry> parseKickLivestreams(
           ].where((part) => part.isNotEmpty).join(' — '),
           url:
               'https://kick.com/${Uri.encodeComponent(_pick(row, const ['slug', 'channel_slug', 'username']).isNotEmpty ? _pick(row, const ['slug', 'channel_slug', 'username']) : _pick(row['channel'] as Map, const ['slug', 'username']))}',
-          thumbnailUrl: _pick(row, const [
-            'thumbnail',
-            'thumbnail_url',
-            'profile_picture',
-          ]),
-          author: _pick(row, const ['slug', 'channel_slug', 'username']),
-          creatorId: _pick(row, const ['slug', 'channel_slug', 'username']),
-          avatarUrl: _pick(row, const ['profile_picture']),
+          // §698 HAR shape: thumbnail {src,srcset},
+          // channel {slug,username,profile_pic},
+          // category {name,slug}.
+          thumbnailUrl:
+              _pick(row, const [
+                'thumbnail',
+                'thumbnail_url',
+                'profile_picture',
+              ]).isNotEmpty
+              ? _pick(row, const [
+                  'thumbnail',
+                  'thumbnail_url',
+                  'profile_picture',
+                ])
+              : row['thumbnail'] is Map
+              ? _pick(row['thumbnail'] as Map, const ['src', 'url'])
+              : '',
+          author:
+              _pick(row, const ['slug', 'channel_slug', 'username']).isNotEmpty
+              ? _pick(row, const ['slug', 'channel_slug', 'username'])
+              : row['channel'] is Map
+              ? _pick(row['channel'] as Map, const ['username', 'slug'])
+              : '',
+          creatorId:
+              _pick(row, const ['slug', 'channel_slug', 'username']).isNotEmpty
+              ? _pick(row, const ['slug', 'channel_slug', 'username'])
+              : row['channel'] is Map
+              ? _pick(row['channel'] as Map, const ['slug', 'username'])
+              : '',
+          category: row['category'] is Map
+              ? _pick(row['category'] as Map, const ['name', 'slug'])
+              : _pick(row, const ['category']),
+          avatarUrl: _pick(row, const ['profile_picture']).isNotEmpty
+              ? _pick(row, const ['profile_picture'])
+              : row['channel'] is Map
+              ? _pick(row['channel'] as Map, const [
+                  'profile_pic',
+                  'profile_picture',
+                ])
+              : '',
           nsfw: source.nsfw || _truthy(row['is_mature']),
           isLive: true,
         ),
@@ -3528,16 +3828,71 @@ String? kickChannelFromUrl(String url) {
 String kickEmbedUrl(String channel) =>
     'https://player.kick.com/${Uri.encodeComponent(channel)}';
 
+/// §698: Kick has a real website session (kick.com
+/// login; HAR routes web.kick.com/api/v1/user/session,
+/// livestreams, clips and kick.com/api/v2/channels/
+/// followed + follow). A captured web session is stored
+/// as its cookie header (contains '=') and sent as
+/// Cookie; an OAuth/API token stays Bearer. Never both,
+/// never invented.
+Map<String, String> kickAuthHeaders(StreamingSource source) {
+  final String secret = source.secret.trim();
+  if (secret.isEmpty) return const {};
+  return secret.contains('=')
+      ? {'Cookie': secret}
+      : {'Authorization': 'Bearer $secret'};
+}
+
+bool kickHasWebSession(StreamingSource source) =>
+    source.kind == StreamingSourceKind.kick &&
+    source.secret.trim().contains('=');
+
+/// §698: cookie names that prove a Kick website
+/// session exists in the capture WebView. The full
+/// cookie header is what gets stored (local only);
+/// these names only gate the manual checkmark.
+bool kickSessionCookieName(String name) {
+  final String n = name.toLowerCase();
+  return n.contains('session') || n.contains('auth') || n.contains('token');
+}
+
+/// §698: validate a captured Kick web session against
+/// the site's own session route (HAR
+/// web.kick.com/api/v1/user/session) before it is
+/// saved as Signed in. Throws honestly on refusal.
+Future<void> kickValidateWebSession(StreamingSource source, {Dio? dio}) async {
+  final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
+    'https://web.kick.com/api/v1/user/session',
+    options: Options(
+      headers: kickAuthHeaders(source),
+      validateStatus: (_) => true,
+    ),
+  );
+  final Object? body = _jsonBody(r.data);
+  final Object? data = body is Map ? body['data'] : null;
+  final bool ok =
+      (r.statusCode ?? 500) < 400 &&
+      data is Map &&
+      '${data['session_id'] ?? ''}'.trim().isNotEmpty;
+  if (!ok) {
+    throw StateError(
+      'Kick did not accept that website session. Sign in '
+      'on kick.com inside FluffyHoofs and tap the '
+      'checkmark again; nothing was saved.',
+    );
+  }
+}
+
 Future<List<StreamingEntry>> _browseKick(
   StreamingSource source, {
   Dio? dio,
   bool follows = false,
 }) async {
   if (follows && source.secret.isNotEmpty) {
-    final Response<Object?> r = await (dio ?? Dio()).get<Object?>(
+    final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
       'https://kick.com/api/v2/channels/followed',
       queryParameters: {'limit': 50},
-      options: Options(headers: {'Authorization': 'Bearer ${source.secret}'}),
+      options: Options(headers: kickAuthHeaders(source)),
     );
     return parseKickLivestreams(r.data, source);
   }
@@ -3572,13 +3927,215 @@ Future<List<StreamingEntry>> _browseKick(
       ),
     ];
   }
-  final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
-    'https://api.kick.com/public/v2/livestreams',
-    queryParameters: {'limit': 50},
-    options: Options(headers: {'Authorization': 'Bearer ${source.secret}'}),
+  // §698: a web session reads the site's own livestreams
+  // route (HAR); an OAuth token reads the public API.
+  final bool web = kickHasWebSession(source);
+  final Response<Object?> response = await (dio ?? streamingDio()).get<Object?>(
+    web
+        ? 'https://web.kick.com/api/v1/livestreams'
+        : 'https://api.kick.com/public/v2/livestreams',
+    queryParameters: web
+        ? {'limit': 24, 'sort': 'viewer_count_desc'}
+        : {'limit': 50},
+    options: Options(headers: kickAuthHeaders(source)),
   );
   return parseKickLivestreams(response.data, source);
 }
+
+/// §698: one channel's profile entries — its live
+/// stream first, then VODs/clips where the source
+/// honestly lists them. Tapping the artist/channel in
+/// Streaming (card or detail) opens this, never a
+/// Gallery tag search with No posts (Okami, Twitch
+/// Tumblurr). Guest Twitch/Kick/Picarto still get the
+/// live embed entry; VOD/clips need the signed-in
+/// routes and are simply absent as guest.
+Future<List<StreamingEntry>> browseStreamingChannel(
+  StreamingSource source,
+  String channel, {
+  Dio? dio,
+}) async {
+  final String name = channel.trim();
+  if (name.isEmpty) return const [];
+  final Dio client = dio ?? streamingDio();
+  switch (source.kind) {
+    case StreamingSourceKind.twitch:
+      final StreamingEntry live = StreamingEntry(
+        title: name,
+        url: 'https://www.twitch.tv/${Uri.encodeComponent(name)}',
+        author: name,
+        creatorId: name,
+        isLive: true,
+        nsfw: source.nsfw,
+      );
+      if (streamingTokenSecret(source).isEmpty) return [live];
+      final Options options = Options(
+        headers: {
+          'Authorization': 'Bearer ${streamingTokenSecret(source)}',
+          'Client-Id': twitchOAuthClientId,
+        },
+        validateStatus: (_) => true,
+      );
+      final List<StreamingEntry> entries = [];
+      final Response<Object?> stream = await client.get<Object?>(
+        'https://api.twitch.tv/helix/streams',
+        queryParameters: {'user_login': name.toLowerCase()},
+        options: options,
+      );
+      final List<StreamingEntry> liveRows = parseTwitchStreams(
+        stream.data,
+        source,
+      );
+      entries.addAll(liveRows.isEmpty ? [live] : liveRows);
+      final Response<Object?> user = await client.get<Object?>(
+        'https://api.twitch.tv/helix/users',
+        queryParameters: {'login': name.toLowerCase()},
+        options: options,
+      );
+      final String userId = parseTwitchUser(user.data)?.id ?? '';
+      if (userId.isNotEmpty) {
+        final Response<Object?> videos = await client.get<Object?>(
+          'https://api.twitch.tv/helix/videos',
+          queryParameters: {'user_id': userId, 'first': 20},
+          options: options,
+        );
+        entries.addAll(parseTwitchVideos(videos.data, source, name));
+        final Response<Object?> clips = await client.get<Object?>(
+          'https://api.twitch.tv/helix/clips',
+          queryParameters: {'broadcaster_id': userId, 'first': 20},
+          options: options,
+        );
+        entries.addAll(parseTwitchClips(clips.data, source, name));
+      }
+      return entries;
+    case StreamingSourceKind.kick:
+      final StreamingEntry live = StreamingEntry(
+        title: name,
+        url: 'https://kick.com/${Uri.encodeComponent(name)}',
+        author: name,
+        creatorId: name,
+        isLive: true,
+        nsfw: source.nsfw,
+      );
+      if (!kickHasWebSession(source)) return [live];
+      final Options options = Options(
+        headers: kickAuthHeaders(source),
+        validateStatus: (_) => true,
+      );
+      final List<StreamingEntry> entries = [live];
+      // HAR: web.kick.com/api/v1/clips lists clips with
+      // their channel; keep only this channel's.
+      final Response<Object?> clips = await client.get<Object?>(
+        'https://web.kick.com/api/v1/clips',
+        queryParameters: {'sort': 'views', 'time': 'week'},
+        options: options,
+      );
+      entries.addAll(
+        parseKickClips(clips.data, source).where(
+          (entry) =>
+              entry.author.toLowerCase() == name.toLowerCase() ||
+              entry.creatorId.toLowerCase() == name.toLowerCase(),
+        ),
+      );
+      return entries;
+    case StreamingSourceKind.picarto:
+      return [
+        StreamingEntry(
+          title: name,
+          url: 'https://picarto.tv/${Uri.encodeComponent(name)}',
+          author: name,
+          creatorId: name,
+          isLive: true,
+          nsfw: source.nsfw,
+        ),
+      ];
+    default:
+      return const [];
+  }
+}
+
+/// §698: Twitch VOD rows (Helix videos) for a channel
+/// profile. Playback is the official VOD page embed
+/// route the detail already opens embedded.
+List<StreamingEntry> parseTwitchVideos(
+  Object? data,
+  StreamingSource source,
+  String channel,
+) => [
+  for (final Map<dynamic, dynamic> row in _mapRows(data, const ['data']))
+    if (_pick(row, const ['id']).isNotEmpty)
+      StreamingEntry(
+        title: _pick(row, const ['title']).isEmpty
+            ? channel
+            : _pick(row, const ['title']),
+        url: _pick(row, const ['url']).isNotEmpty
+            ? _pick(row, const ['url'])
+            : 'https://www.twitch.tv/videos/${_pick(row, const ['id'])}',
+        thumbnailUrl: _pick(row, const ['thumbnail_url'])
+            .replaceAll('%{width}', '640')
+            .replaceAll('%{height}', '360')
+            .replaceAll('{width}', '640')
+            .replaceAll('{height}', '360'),
+        author: _pick(row, const ['user_name']).isEmpty
+            ? channel
+            : _pick(row, const ['user_name']),
+        creatorId: channel,
+        category: 'VOD',
+        nsfw: source.nsfw,
+      ),
+];
+
+/// §698: Twitch clip rows (Helix clips) for a channel
+/// profile.
+List<StreamingEntry> parseTwitchClips(
+  Object? data,
+  StreamingSource source,
+  String channel,
+) => [
+  for (final Map<dynamic, dynamic> row in _mapRows(data, const ['data']))
+    if (_pick(row, const ['id', 'url']).isNotEmpty)
+      StreamingEntry(
+        title: _pick(row, const ['title']).isEmpty
+            ? channel
+            : _pick(row, const ['title']),
+        url: _pick(row, const ['url']).isNotEmpty
+            ? _pick(row, const ['url'])
+            : 'https://clips.twitch.tv/${_pick(row, const ['id'])}',
+        thumbnailUrl: _pick(row, const ['thumbnail_url']),
+        author: _pick(row, const ['broadcaster_name']).isEmpty
+            ? channel
+            : _pick(row, const ['broadcaster_name']),
+        creatorId: channel,
+        category: 'Clip',
+        nsfw: source.nsfw,
+      ),
+];
+
+/// §698: Kick clip rows (HAR web.kick.com/api/v1/clips:
+/// data.clips[] with channel/creator/thumbnail_url).
+List<StreamingEntry> parseKickClips(Object? data, StreamingSource source) => [
+  for (final Map<dynamic, dynamic> row in _mapRows(data, const [
+    'clips',
+    'data',
+  ]))
+    if (_pick(row, const ['id']).isNotEmpty)
+      StreamingEntry(
+        title: _pick(row, const ['title']).isEmpty
+            ? 'Clip'
+            : _pick(row, const ['title']),
+        url:
+            'https://kick.com/clips/${Uri.encodeComponent(_pick(row, const ['id']))}',
+        thumbnailUrl: _pick(row, const ['thumbnail_url', 'thumbnail']),
+        author: row['channel'] is Map
+            ? _pick(row['channel'] as Map, const ['username', 'slug'])
+            : _pick(row, const ['username', 'slug']),
+        creatorId: row['channel'] is Map
+            ? _pick(row['channel'] as Map, const ['slug', 'username'])
+            : _pick(row, const ['slug', 'username']),
+        category: 'Clip',
+        nsfw: source.nsfw || _truthy(row['is_mature']),
+      ),
+];
 
 /// §663 Anivexa self-hosted: base URL is the user's own
 /// instance, Username is the AniList ID. Episode rows are
@@ -3650,7 +4207,7 @@ Future<List<StreamingEntry>> _browseAnivexa(
       'Enter your Anivexa instance URL and an AniList ID in Username.',
     );
   }
-  final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
+  final Response<Object?> response = await (dio ?? streamingDio()).get<Object?>(
     '$base/episodes/$id',
   );
   return parseAnivexaEpisodes(response.data, source);
@@ -3751,7 +4308,7 @@ List<StreamingEntry> parseAnimeAv1Episodes(
 Future<String> resolveAnimeAv1EpisodeUrl(String episodeUrl, {Dio? dio}) async {
   final Response<String> response;
   try {
-    response = await (dio ?? Dio()).get<String>(
+    response = await (dio ?? streamingDio()).get<String>(
       episodeUrl,
       options: Options(
         responseType: ResponseType.plain,
@@ -3790,7 +4347,7 @@ Future<List<StreamingEntry>> _browseAnimeAv1(
 }) async {
   // Anime folder: its episode list from the anime page.
   if (path != null && path.contains('/media/')) {
-    final Response<String> page = await (dio ?? Dio()).get<String>(
+    final Response<String> page = await (dio ?? streamingDio()).get<String>(
       path,
       options: Options(
         responseType: ResponseType.plain,
@@ -3807,7 +4364,7 @@ Future<List<StreamingEntry>> _browseAnimeAv1(
     return episodes;
   }
   final String query = source.baseUrl.trim();
-  final Dio client = dio ?? Dio();
+  final Dio client = dio ?? streamingDio();
   final Response<Object?> response = query.isEmpty || query == 'latest'
       ? await client.get<Object?>(
           'https://animeav1.ahmedrangel.com/api/list/latest-episodes',
@@ -3896,8 +4453,8 @@ List<StreamingEntry> parseAnikotoCards(String html, StreamingSource source) {
     }
     final String originId =
         RegExp(
-          r'data-(?:id|video-id|post-id)="(\d+)"',
-        ).firstMatch(window)?.group(1) ??
+          r'data-(?:id|video-id|post-id|tip)="(\d+)"',
+        ).firstMatch(back + window)?.group(1) ??
         '';
     byUrl[url] = StreamingEntry(
       originId: originId,
@@ -3916,29 +4473,153 @@ List<StreamingEntry> parseAnikotoCards(String html, StreamingSource source) {
   return byUrl.values.toList();
 }
 
+/// §700: Anikoto episodes are NOT in the watch page
+/// HTML (Okami: selecting an anime gave "without
+/// episodes"); the site loads them from
+/// /ajax/episode/list/<anime-id>?style=&vrf= (HAR
+/// anikototv-open-anime-episode). Each li carries
+/// data-num/data-sub/data-dub and the episode title;
+/// the episode page is /watch/<slug>/ep-<num>.
+List<StreamingEntry> parseAnikotoEpisodes(
+  String html,
+  String watchUrl,
+  StreamingSource source, {
+  String poster = '',
+}) {
+  final String base = watchUrl.replaceAll(RegExp(r'/ep-\d+/?$'), '');
+  final Map<String, StreamingEntry> byUrl = {};
+  for (final RegExpMatch match in RegExp(
+    r'<li[^>]*title="([^"]*)"[^>]*>\s*<a[^>]*data-num="(\d+)"([^>]*)>',
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final String num = match.group(2) ?? '';
+    if (num.isEmpty) continue;
+    final String attrs = match.group(3) ?? '';
+    final bool hasSub = attrs.contains('data-sub="1"');
+    final bool hasDub = attrs.contains('data-dub="1"');
+    String title = (match.group(1) ?? '')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&#39;', "'")
+        .trim();
+    final String url = '$base/ep-$num';
+    byUrl[url] = StreamingEntry(
+      title: title.isEmpty ? 'Episode $num' : 'Episode $num — $title',
+      url: url,
+      author: 'Anikoto',
+      category: [if (hasSub) 'SUB', if (hasDub) 'DUB'].join(' / '),
+      thumbnailUrl: poster,
+      nsfw: source.nsfw,
+    );
+  }
+  final List<StreamingEntry> entries = byUrl.values.toList()
+    ..sort(
+      (a, b) => (int.tryParse(a.url.split('ep-').last) ?? 0).compareTo(
+        int.tryParse(b.url.split('ep-').last) ?? 0,
+      ),
+    );
+  return entries;
+}
+
+/// §700: anime id from the watch page itself
+/// (watch-wrap data-id / const mangaId), for the
+/// episode-list ajax route.
+String anikotoAnimeIdFromWatchHtml(String html) =>
+    RegExp(r'watch-wrap[^>]*data-id="(\d+)"').firstMatch(html)?.group(1) ??
+    RegExp(r'const mangaId\s*=\s*(\d+)').firstMatch(html)?.group(1) ??
+    '';
+
 Future<List<StreamingEntry>> _browseAnikoto(
   StreamingSource source, {
   Dio? dio,
   String? path,
   String? query,
+  bool library = false,
 }) async {
-  final Dio client = dio ?? Dio();
-  Future<List<StreamingEntry>> fetch(String url) async {
+  final Dio client = dio ?? streamingDio();
+  Future<String> fetchHtml(String url) async {
     final Response<String> response = await client.get<String>(
       url,
       options: Options(
         responseType: ResponseType.plain,
-        headers: const {'User-Agent': 'Mozilla/5.0'},
+        headers: {
+          'User-Agent': 'Mozilla/5.0',
+          // §700: the captured website session rides
+          // only to anikototv.bz, as Cookie — never as
+          // a token/API key, never to another host.
+          if (Uri.tryParse(url)?.host.endsWith('anikototv.bz') ?? false)
+            ...anikotoAuthHeaders(source),
+        },
       ),
     );
-    return parseAnikotoCards(response.data ?? '', source);
+    return response.data ?? '';
   }
 
-  // Anime folder: its episode list from the watch page.
+  Future<List<StreamingEntry>> fetch(String url) async =>
+      parseAnikotoCards(await fetchHtml(url), source);
+
+  // §700: account library — Watch List plus Continue
+  // Watching (member routes from the HAR user panel),
+  // read with the website session. No session, no
+  // faked library: honest sign-in error.
+  if (library) {
+    if (!anikotoHasWebSession(source)) {
+      throw StateError(
+        'Anikoto library needs sign-in. Sign in on '
+        'anikototv.bz inside FluffyHoofs first; guest '
+        'browse stays available in New.',
+      );
+    }
+    final Map<String, StreamingEntry> byUrl = {};
+    for (final String url in const [
+      'https://anikototv.bz/member/watch-list',
+      'https://anikototv.bz/member/continue-watching',
+    ]) {
+      for (final StreamingEntry entry in await fetch(url)) {
+        byUrl.putIfAbsent(entry.url, () => entry);
+      }
+    }
+    if (byUrl.isEmpty) {
+      throw StateError(
+        'Anikoto library answered without anime. The '
+        'website session may have expired — sign in '
+        'again inside FluffyHoofs.',
+      );
+    }
+    return byUrl.values.toList();
+  }
+
+  // Anime folder: episodes load by ajax, not from the
+  // watch HTML (§700 HAR). Direct ep links on the page
+  // still win when present.
   if (path != null && path.contains('/watch/')) {
-    final List<StreamingEntry> episodes = (await fetch(
-      path,
-    )).where((entry) => !entry.isFolder).toList();
+    final String watchHtml = await fetchHtml(path);
+    List<StreamingEntry> episodes = parseAnikotoCards(
+      watchHtml,
+      source,
+    ).where((entry) => !entry.isFolder).toList();
+    if (episodes.isEmpty) {
+      final String animeId = anikotoAnimeIdFromWatchHtml(watchHtml);
+      if (animeId.isNotEmpty) {
+        final String poster =
+            RegExp(
+              r'property="og:image" content="([^"]+)"',
+            ).firstMatch(watchHtml)?.group(1) ??
+            '';
+        final String body = await fetchHtml(
+          'https://anikototv.bz/ajax/episode/list/$animeId?style=&vrf=',
+        );
+        String listHtml = body;
+        try {
+          final Object? decoded = jsonDecode(body);
+          if (decoded is Map && decoded['result'] is String) {
+            listHtml = decoded['result'] as String;
+          }
+        } on Object {
+          // Plain HTML answer: parse it as-is.
+        }
+        episodes = parseAnikotoEpisodes(listHtml, path, source, poster: poster);
+      }
+    }
     if (episodes.isEmpty) {
       throw StateError('Anikoto answered without episodes for this anime.');
     }
@@ -4064,40 +4745,150 @@ List<StreamingEntry> parseAnimeOnsenCards(String html, StreamingSource source) {
   return byUrl.values.toList();
 }
 
+/// §700 AnimeOnsen real catalogue (HARs Okami
+/// 2026-12-18; the SPA home rendered no cards, leaving
+/// only the "All Anime" placeholder and an embedded
+/// detail page): guest API
+/// `GET api.animeonsen.xyz/v4/content/index?start=&limit=`
+/// and Meilisearch `POST search.animeonsen.xyz/indexes/
+/// content/search {q}` — no auth header in the HARs.
+/// Poster `api.animeonsen.xyz/v4/image/210x300/<id>`,
+/// detail `/details/<id>`, watch `/watch/<id>?episode=n`.
+List<StreamingEntry> parseAnimeOnsenIndex(
+  Object? data,
+  StreamingSource source,
+) {
+  final Object? rows = data is Map ? (data['content'] ?? data['hits']) : data;
+  return [
+    if (rows is List)
+      for (final Object? item in rows)
+        if (item is Map)
+          if ('${item['content_id'] ?? ''}'.trim().isNotEmpty)
+            StreamingEntry(
+              originId: '${item['content_id']}',
+              title: [
+                '${item['content_title_en'] ?? ''}'.trim(),
+                '${item['content_title'] ?? ''}'.trim(),
+              ].firstWhere((t) => t.isNotEmpty, orElse: () => 'AnimeOnsen'),
+              url:
+                  'https://www.animeonsen.xyz/details/'
+                  '${item['content_id']}',
+              isFolder: true,
+              author: 'AnimeOnsen',
+              thumbnailUrl:
+                  'https://api.animeonsen.xyz/v4/image/210x300/'
+                  '${item['content_id']}',
+              category: item['total_episodes'] is num
+                  ? '${(item['total_episodes'] as num).round()} episodes'
+                  : '',
+              nsfw: source.nsfw,
+            ),
+  ];
+}
+
+/// §700: episodes from `/v4/content/<id>/video/1`
+/// metadata (HAR open-episode): total_episodes plus
+/// episode[2] map of per-episode titles.
+List<StreamingEntry> parseAnimeOnsenEpisodes(
+  Object? data,
+  StreamingSource source,
+  String contentId,
+) {
+  final Map<dynamic, dynamic> metadata = data is Map && data['metadata'] is Map
+      ? data['metadata'] as Map
+      : const {};
+  final int total = metadata['total_episodes'] is num
+      ? (metadata['total_episodes'] as num).round()
+      : 0;
+  final Object? episode = metadata['episode'];
+  final Map<dynamic, dynamic> titles =
+      episode is List && episode.length > 2 && episode[2] is Map
+      ? episode[2] as Map
+      : const {};
+  final String series = '${metadata['content_title_en'] ?? ''}'.trim().isEmpty
+      ? '${metadata['content_title'] ?? 'AnimeOnsen'}'
+      : '${metadata['content_title_en']}';
+  return [
+    for (int n = 1; n <= total; n++)
+      StreamingEntry(
+        originId: contentId,
+        title: () {
+          final Object? row = titles['$n'];
+          final String epTitle = row is Map
+              ? '${row['contentTitle_episode_en'] ?? ''}'.trim()
+              : '';
+          return epTitle.isEmpty
+              ? '$series — Episode $n'
+              : '$series — Episode $n — $epTitle';
+        }(),
+        url: 'https://www.animeonsen.xyz/watch/$contentId?episode=$n',
+        author: 'AnimeOnsen',
+        thumbnailUrl: 'https://api.animeonsen.xyz/v4/image/210x300/$contentId',
+        category: 'SUB',
+        nsfw: source.nsfw,
+      ),
+  ];
+}
+
 Future<List<StreamingEntry>> _browseAnimeOnsen(
   StreamingSource source, {
   Dio? dio,
   String? path,
+  String? query,
 }) async {
-  final String stored = source.baseUrl.trim();
-  final String url = path != null && path.startsWith('http')
-      ? path
-      : stored.startsWith('http')
-      ? stored
-      : 'https://www.animeonsen.xyz';
-  final Response<String> response = await (dio ?? Dio()).get<String>(
-    url,
-    options: Options(
-      responseType: ResponseType.plain,
-      headers: const {'User-Agent': 'Mozilla/5.0'},
-    ),
+  final Dio client = dio ?? streamingDio();
+  const Map<String, String> headers = {
+    'User-Agent': 'Mozilla/5.0',
+    'Accept': 'application/json',
+  };
+  final String? detailId = path == null
+      ? null
+      : RegExp(
+          r'animeonsen\.xyz/details/([A-Za-z0-9_-]+)',
+        ).firstMatch(path)?.group(1);
+  if (detailId != null) {
+    final Response<Object?> response = await client.get<Object?>(
+      'https://api.animeonsen.xyz/v4/content/$detailId/video/1',
+      options: Options(headers: headers),
+    );
+    Object? data = response.data;
+    if (data is String) data = jsonDecode(data);
+    final List<StreamingEntry> episodes = parseAnimeOnsenEpisodes(
+      data,
+      source,
+      detailId,
+    );
+    if (episodes.isEmpty) {
+      throw StateError(
+        'AnimeOnsen answered without episodes for this '
+        'anime. Check the connection and tap Retry.',
+      );
+    }
+    return episodes;
+  }
+  if (query != null && query.trim().isNotEmpty) {
+    final Response<Object?> response = await client.post<Object?>(
+      'https://search.animeonsen.xyz/indexes/content/search',
+      data: {'q': query.trim(), 'limit': 40},
+      options: Options(headers: headers),
+    );
+    Object? data = response.data;
+    if (data is String) data = jsonDecode(data);
+    return parseAnimeOnsenIndex(data, source);
+  }
+  final Response<Object?> response = await client.get<Object?>(
+    'https://api.animeonsen.xyz/v4/content/index',
+    queryParameters: {'start': 0, 'limit': 60},
+    options: Options(headers: headers),
   );
-  final List<StreamingEntry> entries = parseAnimeOnsenCards(
-    response.data ?? '',
-    source,
-  );
+  Object? data = response.data;
+  if (data is String) data = jsonDecode(data);
+  final List<StreamingEntry> entries = parseAnimeOnsenIndex(data, source);
   if (entries.isEmpty) {
-    // SPA catalogue with no server-rendered cards: one
-    // honest page entry that opens embedded, never a
-    // fake empty catalogue.
-    return [
-      StreamingEntry(
-        title: 'AnimeOnsen — All Anime',
-        url: url,
-        author: 'AnimeOnsen',
-        nsfw: source.nsfw,
-      ),
-    ];
+    throw StateError(
+      'AnimeOnsen answered without catalogue results. '
+      'Check the connection and tap Retry.',
+    );
   }
   return entries;
 }
@@ -4210,67 +5001,137 @@ List<StreamingEntry> parseAniPmCards(String html, StreamingSource source) {
   return byUrl.values.toList();
 }
 
+/// §700 AniPM real API (HARs Okami 2026-12-18; HTML
+/// cards carried no poster — folders/episodes showed
+/// blank, Okami 2026-12-18 20:00 CST):
+/// `GET /api/anime/catalog?sort=trending&view=rail`,
+/// `GET /api/anime/search?q=`, items {id,title,poster
+/// /api/anime/cover?key=,routeId,subCount,dubCount};
+/// `GET /api/anime/series/<id>?routes=e4` episodes
+/// {number,title,thumbnail /api/anime/art/still/…,
+/// sub,dub}. Guest, no API key.
+String _aniPmAbsolute(String value) =>
+    value.startsWith('http') ? value : 'https://anipm.pk$value';
+
+List<StreamingEntry> parseAniPmItems(Object? data, StreamingSource source) {
+  final Object? rows = data is Map ? data['items'] : data;
+  return [
+    if (rows is List)
+      for (final Object? item in rows)
+        if (item is Map && '${item['title'] ?? ''}'.trim().isNotEmpty)
+          StreamingEntry(
+            originId: '${item['id'] ?? ''}',
+            title: '${item['title']}',
+            url:
+                'https://anipm.pk/anime/'
+                '${item['routeId'] ?? item['slug'] ?? item['id']}',
+            isFolder: true,
+            author: 'AniPM',
+            thumbnailUrl: _aniPmAbsolute('${item['poster'] ?? ''}'),
+            category: [
+              if ((item['subCount'] as num? ?? 0) > 0) 'SUB',
+              if ((item['dubCount'] as num? ?? 0) > 0) 'DUB',
+            ].join(' / '),
+            nsfw: source.nsfw,
+          ),
+  ];
+}
+
+List<StreamingEntry> parseAniPmEpisodes(
+  Object? data,
+  StreamingSource source,
+  String routeId,
+) {
+  final Map<dynamic, dynamic> series = data is Map ? data : const {};
+  final String title = '${series['title'] ?? 'AniPM'}';
+  final String poster = _aniPmAbsolute('${series['poster'] ?? ''}');
+  final Object? rows = series['episodes'];
+  return [
+    if (rows is List)
+      for (final Object? item in rows)
+        if (item is Map && item['number'] is num)
+          StreamingEntry(
+            originId: '${series['id'] ?? ''}',
+            title:
+                '$title — Episode '
+                '${(item['number'] as num).round()}'
+                '${'${item['title'] ?? ''}'.trim().isEmpty ? '' : ' — ${item['title']}'}',
+            url:
+                'https://anipm.pk/anime/$routeId/'
+                'episode-${(item['number'] as num).round()}',
+            author: 'AniPM',
+            thumbnailUrl: '${item['thumbnail'] ?? ''}'.trim().isEmpty
+                ? poster
+                : _aniPmAbsolute('${item['thumbnail']}'),
+            category: [
+              if (item['sub'] == true) 'SUB',
+              if (item['dub'] == true) 'DUB',
+            ].join(' / '),
+            nsfw: source.nsfw,
+          ),
+  ];
+}
+
 Future<List<StreamingEntry>> _browseAniPm(
   StreamingSource source, {
   Dio? dio,
   String? path,
   String? query,
 }) async {
-  final Dio client = dio ?? Dio();
-  Future<List<StreamingEntry>> fetch(String url) async {
-    final Response<String> response = await client.get<String>(
+  final Dio client = dio ?? streamingDio();
+  const Map<String, String> headers = {
+    'User-Agent': 'Mozilla/5.0',
+    'Accept': 'application/json',
+  };
+  Future<Object?> getJson(String url) async {
+    final Response<Object?> response = await client.get<Object?>(
       url,
-      options: Options(
-        responseType: ResponseType.plain,
-        headers: const {'User-Agent': 'Mozilla/5.0'},
-      ),
+      options: Options(headers: headers),
     );
-    return parseAniPmCards(response.data ?? '', source);
+    Object? data = response.data;
+    if (data is String) data = jsonDecode(data);
+    return data;
   }
 
-  // Anime folder: its episode list from the anime page.
-  if (path != null && path.contains('anipm.pk/anime/')) {
-    final List<StreamingEntry> episodes = (await fetch(
-      path,
-    )).where((entry) => !entry.isFolder).toList();
-    if (episodes.isEmpty) {
-      throw StateError('AniPM answered without episodes for this anime.');
+  // Anime folder: episodes with stills from series API.
+  // Route id carries the numeric id (beastars-1544-xxxx).
+  final RegExpMatch? folder = path == null
+      ? null
+      : RegExp(r'anipm\.pk/anime/([A-Za-z0-9-]+)').firstMatch(path);
+  if (folder != null && !path!.contains('/episode-')) {
+    final String routeId = folder.group(1)!;
+    final String? id = RegExp(
+      r'-(\d+)-[A-Za-z0-9]+$',
+    ).firstMatch(routeId)?.group(1);
+    if (id != null) {
+      final List<StreamingEntry> episodes = parseAniPmEpisodes(
+        await getJson('https://anipm.pk/api/anime/series/$id?routes=e4'),
+        source,
+        routeId,
+      );
+      if (episodes.isNotEmpty) return episodes;
     }
-    return episodes;
+    throw StateError(
+      'AniPM answered without episodes for this anime. '
+      'Check the connection and tap Retry.',
+    );
   }
   final String terms = (query ?? '').trim();
-  if (terms.isNotEmpty) {
-    // Search route is not HAR-proven yet: try the site's
-    // search page, then filter the browsed home cards by
-    // title — never a fake global search. If neither
-    // answers, say so honestly (tablet/HAR decides).
-    List<StreamingEntry> entries = await fetch(
-      'https://anipm.pk/search?q=${Uri.encodeQueryComponent(terms)}',
-    );
-    entries = entries
-        .where((entry) => streamingEntryMatchesQuery(entry, terms))
-        .toList();
-    if (entries.isEmpty) {
-      entries = (await fetch(
-        'https://anipm.pk',
-      )).where((entry) => streamingEntryMatchesQuery(entry, terms)).toList();
-    }
-    if (entries.isEmpty) {
-      throw StateError(
-        'AniPM answered without anime cards for "$terms". '
-        'Check the URL in Edit account or sign in with a '
-        'website session.',
-      );
-    }
-    return entries;
-  }
-  final String stored = source.baseUrl.trim();
-  final String url = stored.startsWith('http') ? stored : 'https://anipm.pk';
-  final List<StreamingEntry> entries = await fetch(url);
+  final List<StreamingEntry> entries = parseAniPmItems(
+    await getJson(
+      terms.isNotEmpty
+          ? 'https://anipm.pk/api/anime/search'
+                '?q=${Uri.encodeQueryComponent(terms)}'
+          : 'https://anipm.pk/api/anime/catalog?sort=trending&view=rail',
+    ),
+    source,
+  );
   if (entries.isEmpty) {
     throw StateError(
-      'AniPM answered without anime cards. Check the URL '
-      'in Edit account or sign in with a website session.',
+      terms.isNotEmpty
+          ? 'AniPM answered without anime for "$terms".'
+          : 'AniPM answered without anime cards. Check '
+                'the connection and tap Retry.',
     );
   }
   return entries;
@@ -4334,7 +5195,7 @@ Future<List<StreamingEntry>> _browseLustpress(
       'Enter your Lustpress instance URL (add #search terms) and a site in Username.',
     );
   }
-  final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
+  final Response<Object?> response = await (dio ?? streamingDio()).get<Object?>(
     terms.trim().isEmpty ? '$base/$site/random' : '$base/$site/search',
     queryParameters: terms.trim().isEmpty ? null : {'key': terms.trim()},
   );
@@ -4387,12 +5248,18 @@ Future<void> streamingSetFollow(
   required bool follow,
   Dio? dio,
 }) async {
-  final Dio client = dio ?? Dio();
+  final Dio client = dio ?? streamingDio();
   if (source.secret.trim().isEmpty) {
     throw StateError('Sign in on ${source.name} first to follow creators.');
   }
   switch (source.kind) {
     case StreamingSourceKind.twitch:
+      if (streamingTokenSecret(source).isEmpty) {
+        throw StateError(
+          'Twitch follow needs the OAuth sign-in; a website '
+          'session alone cannot follow from the app.',
+        );
+      }
       String targetId = entry.creatorId.trim();
       if (targetId.isEmpty) {
         final String login =
@@ -4402,7 +5269,7 @@ Future<void> streamingSetFollow(
           queryParameters: {'login': login},
           options: Options(
             headers: {
-              'Authorization': 'Bearer ${source.secret}',
+              'Authorization': 'Bearer ${streamingTokenSecret(source)}',
               'Client-Id': twitchOAuthClientId,
             },
           ),
@@ -4434,7 +5301,7 @@ Future<void> streamingSetFollow(
         },
         options: Options(
           headers: {
-            'Authorization': 'Bearer ${source.secret}',
+            'Authorization': 'Bearer ${streamingTokenSecret(source)}',
             'Client-Id': twitchOAuthClientId,
             'Content-Type': 'application/json',
           },
@@ -4456,7 +5323,9 @@ Future<void> streamingSetFollow(
       final String url =
           'https://kick.com/api/v2/channels/${Uri.encodeComponent(slug)}/follow';
       final Options options = Options(
-        headers: {'Authorization': 'Bearer ${source.secret}'},
+        // §698: web session cookie or OAuth bearer,
+        // whichever this account really signed in with.
+        headers: kickAuthHeaders(source),
         validateStatus: (_) => true,
       );
       final Response<Object?> r = follow
@@ -4491,7 +5360,7 @@ Future<void> hentaiHavenSetAction(
       'Hentai Haven item ID is missing; open it from Follows/liked first.',
     );
   final String secret = source.secret.trim();
-  final Response<Object?> r = await (dio ?? Dio()).post<Object?>(
+  final Response<Object?> r = await (dio ?? streamingDio()).post<Object?>(
     term
         ? 'https://cms.hentaihaven.xxx/api/v1/rulevideo/term/action'
         : 'https://cms.hentaihaven.xxx/api/v1/rulevideo/action',
@@ -4556,7 +5425,7 @@ Future<List<StreamingEntry>> fetchHentaiHavenFavourites(
     else if (secret.isNotEmpty)
       'Authorization': 'Bearer $secret',
   };
-  final Dio client = dio ?? Dio();
+  final Dio client = dio ?? streamingDio();
   final List<StreamingEntry> entries = [];
   final String user = source.username.trim();
   if (user.isNotEmpty) {

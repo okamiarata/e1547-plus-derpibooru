@@ -151,6 +151,66 @@ bool isEpisodePageUrl(String url) {
   return false;
 }
 
+/// §700: isolate the player on an episode page (Okami
+/// 2026-12-18 20:01 CST: "episodio aparece con página,
+/// no solo video"). Moves the largest video/iframe
+/// player container to the body root, hides everything
+/// else and sizes it to the viewport; retries while the
+/// site's player mounts. Null for official embeds
+/// (Twitch/YouTube player pages are already only video).
+String? episodePlayerIsolationJs(String url) {
+  if (!isEpisodePageUrl(url)) return null;
+  return r"""
+(function(){
+  if (window.__fluffyIsolate) return;
+  window.__fluffyIsolate = true;
+  function isolate(){
+    var cands = Array.prototype.slice.call(
+      document.querySelectorAll('video, iframe'));
+    cands = cands.filter(function(el){
+      var r = el.getBoundingClientRect();
+      return r.width > 200 && r.height > 100;
+    });
+    if (!cands.length) return false;
+    cands.sort(function(a,b){
+      var ra=a.getBoundingClientRect(), rb=b.getBoundingClientRect();
+      return rb.width*rb.height - ra.width*ra.height;
+    });
+    var player = cands[0];
+    var box = player;
+    for (var i=0;i<4 && box.parentElement;i++){
+      var p = box.parentElement;
+      var r = p.getBoundingClientRect();
+      if (r.width > window.innerWidth*1.05 ||
+          r.height > window.innerHeight*1.4) break;
+      box = p;
+      if (box === document.body) break;
+    }
+    if (box !== document.body) document.body.appendChild(box);
+    Array.prototype.forEach.call(document.body.children, function(el){
+      if (el !== box) el.style.display = 'none';
+    });
+    document.documentElement.style.background = '#000';
+    document.body.style.cssText =
+      'margin:0;padding:0;background:#000;overflow:hidden';
+    box.style.cssText =
+      'position:fixed;inset:0;width:100vw;height:100vh;' +
+      'max-width:none;max-height:none;background:#000;z-index:99999';
+    player.style.cssText =
+      'width:100%;height:100%;max-width:none;max-height:none';
+    window.scrollTo(0,0);
+    return true;
+  }
+  var tries = 0;
+  var timer = setInterval(function(){
+    tries++;
+    if (isolate() || tries > 40) clearInterval(timer);
+  }, 500);
+  isolate();
+})();
+""";
+}
+
 /// §685: the URL the embedded viewer actually loads for
 /// an embed/episode page: channel/watch pages become
 /// their official embed player, episode pages load as
@@ -301,4 +361,102 @@ bool isEmbedPlayerUrl(String url) {
     return true;
   }
   return uri.path.contains('/embed');
+}
+
+/// §698: play/pause/mute handle for one mounted embedded
+/// player (detail/fullscreen WebView). The playback bar
+/// session drives the embed through this instead of a
+/// native player: an embed is HTML (§683/§685), so mpv
+/// must never receive it, but Okami still expects the
+/// bar below the stream (Twitch detail, 2026-12-18).
+typedef EmbedPlayerControl = Future<void> Function({bool? play, bool? muted});
+
+/// §698: registry of mounted embedded players, keyed by
+/// playback-session scope + embed URL so split panels
+/// keep their own stream. Several surfaces can mount the
+/// same embed at once (detail under fullscreen): the
+/// newest registration is the audible one — registering
+/// pauses the previous surface instead of double audio,
+/// and unregistering the top hands control back to the
+/// surface underneath.
+class EmbedPlayerControls {
+  EmbedPlayerControls._();
+
+  static final Map<String, List<EmbedPlayerControl>> _byKey = {};
+  static final List<void Function()> _listeners = [];
+
+  static String _key(Object? scope, String url) =>
+      '${identityHashCode(scope)}|$url';
+
+  static void addListener(void Function() listener) => _listeners.add(listener);
+
+  static void removeListener(void Function() listener) =>
+      _listeners.remove(listener);
+
+  static void _notify() {
+    for (final void Function() listener in List.of(_listeners)) {
+      listener();
+    }
+  }
+
+  static void register({
+    Object? scope,
+    required String url,
+    required EmbedPlayerControl control,
+  }) {
+    final List<EmbedPlayerControl> stack = _byKey.putIfAbsent(
+      _key(scope, url),
+      () => [],
+    );
+    for (final EmbedPlayerControl previous in stack) {
+      if (!identical(previous, control)) {
+        // Detail under fullscreen (or a duplicate detail
+        // from the bar title): only the top surface sounds.
+        previous(play: false);
+      }
+    }
+    stack.removeWhere((entry) => identical(entry, control));
+    stack.add(control);
+    _notify();
+  }
+
+  /// Removes [control]; returns the control now on top
+  /// when the removed one was the audible surface, so the
+  /// caller can resume the surface underneath.
+  static EmbedPlayerControl? unregister({
+    Object? scope,
+    required String url,
+    required EmbedPlayerControl control,
+  }) {
+    final String key = _key(scope, url);
+    final List<EmbedPlayerControl>? stack = _byKey[key];
+    if (stack == null) return null;
+    final bool wasTop = stack.isNotEmpty && identical(stack.last, control);
+    stack.removeWhere((entry) => identical(entry, control));
+    if (stack.isEmpty) _byKey.remove(key);
+    _notify();
+    return wasTop && stack.isNotEmpty ? stack.last : null;
+  }
+
+  static EmbedPlayerControl? controlFor({Object? scope, required String url}) {
+    final List<EmbedPlayerControl>? exact = _byKey[_key(scope, url)];
+    if (exact != null && exact.isNotEmpty) return exact.last;
+    // A surface mounted outside the panel scope (primary
+    // window) still answers the bar for the same embed.
+    for (final MapEntry<String, List<EmbedPlayerControl>> entry
+        in _byKey.entries) {
+      if (entry.key.endsWith('|$url') && entry.value.isNotEmpty) {
+        return entry.value.last;
+      }
+    }
+    return null;
+  }
+
+  static bool hasControl({Object? scope, required String url}) =>
+      controlFor(scope: scope, url: url) != null;
+
+  static void clearForTest() {
+    _byKey.clear();
+    _notify();
+  }
 }

@@ -1552,6 +1552,7 @@ Future<void> pushResolvedPostDetail(
   Client? clientOverride,
   bool syntheticMultimedia = false,
   String? originHost,
+  VoidCallback? onOpenArtist,
 }) async {
   // A FurAffinity list partial resolved on the FurAffinity source
   // itself still needs its full submission fetch.
@@ -1630,6 +1631,7 @@ Future<void> pushResolvedPostDetail(
           client: client,
           child: MultimediaDetailScope(
             synthetic: syntheticMultimedia,
+            onOpenArtist: onOpenArtist,
             originHost:
                 originHost ??
                 (client == null

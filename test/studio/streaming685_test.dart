@@ -59,7 +59,10 @@ void main() {
     final String detail = File(
       'lib/post/widget/shared/video.dart',
     ).readAsStringSync();
-    expect(detail, contains('EmbeddedPagePlayer(url: post.file!)'));
+    // §698: same embed, now with the bar session scope.
+    expect(detail, contains('EmbeddedPagePlayer('));
+    expect(detail, contains('url: post.file!'));
+    expect(detail, contains('controlScope: session'));
     final String actions = File(
       'lib/post/data/actions.dart',
     ).readAsStringSync();

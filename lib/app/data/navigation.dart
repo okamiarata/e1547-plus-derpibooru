@@ -424,8 +424,14 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     // §354: a Dev Tools source shows Favourites only
     // when it declared a favourites or like endpoint.
     visible: (context) {
-      if (!_visibleAccount(context)) return false;
       final Identity identity = context.watch<IdentityClient>().identity;
+      // §703: Kurosearch favourites are local, so the
+      // entry shows even before the ID/API pair is saved
+      // (no username on the identity yet).
+      if (!_visibleAccount(context) &&
+          !(_visibleInViewer(context) && isRule34Host(identity.host))) {
+        return false;
+      }
       return sourceHasFavouritesSection(
         identity.host,
         headers: identity.headers,

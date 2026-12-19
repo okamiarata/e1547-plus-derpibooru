@@ -25,6 +25,7 @@ class MultimediaDetailScope extends InheritedWidget {
     super.key,
     required this.synthetic,
     this.originHost,
+    this.onOpenArtist,
     required super.child,
   });
 
@@ -34,6 +35,13 @@ class MultimediaDetailScope extends InheritedWidget {
   /// independent of the ambient source in another panel/tab.
   /// Local bookmark identity uses this host when present.
   final String? originHost;
+
+  /// §698: artist/channel profile of the origin source
+  /// (Twitch/Kick/Picarto channel with its stream and
+  /// clips). Null where the origin has no profile route;
+  /// the artist row/tag then stays plain instead of
+  /// opening a Gallery tag search with No posts.
+  final VoidCallback? onOpenArtist;
 
   static bool isSynthetic(BuildContext context) =>
       context
@@ -45,9 +53,15 @@ class MultimediaDetailScope extends InheritedWidget {
       .dependOnInheritedWidgetOfExactType<MultimediaDetailScope>()
       ?.originHost;
 
+  static VoidCallback? onOpenArtistOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<MultimediaDetailScope>()
+      ?.onOpenArtist;
+
   @override
   bool updateShouldNotify(MultimediaDetailScope oldWidget) =>
-      synthetic != oldWidget.synthetic || originHost != oldWidget.originHost;
+      synthetic != oldWidget.synthetic ||
+      originHost != oldWidget.originHost ||
+      onOpenArtist != oldWidget.onOpenArtist;
 }
 
 /// §409: a Creator element opened in the Gallery detail.

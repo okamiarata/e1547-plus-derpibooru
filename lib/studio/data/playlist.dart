@@ -159,6 +159,40 @@ class PlaylistItem {
   bool get isPodcast => sourceKind == PlaylistSourceKind.podcast;
   bool get isStreaming => sourceKind == PlaylistSourceKind.streaming;
 
+  /// §701: actually live, as opposed to merely filed
+  /// under Streaming. A Nextcloud/WebDAV mp4 opened from
+  /// Streaming (Okami 2026-12-18) is a finite file: the
+  /// bar showed LIVE, disabled seek and treated it as a
+  /// stream fragment. Radio is always live; a Streaming
+  /// entry is live only with its `live` tag (Picarto/
+  /// Twitch/Kick/YouTube live) or a stream URL with no
+  /// finite media file behind it (HLS, extensionless) —
+  /// never when the playable URL is a media file.
+  bool get isLive {
+    if (isRadio) return true;
+    if (tags.contains('live')) return true;
+    if (!isStreaming) return false;
+    final String path =
+        Uri.tryParse(playableUrl.trim())?.path.toLowerCase() ?? '';
+    const Set<String> finite = {
+      '.mp4',
+      '.webm',
+      '.mov',
+      '.m4v',
+      '.mkv',
+      '.avi',
+      '.mp3',
+      '.ogg',
+      '.oga',
+      '.opus',
+      '.wav',
+      '.flac',
+      '.m4a',
+      '.aac',
+    };
+    return !finite.any(path.endsWith);
+  }
+
   /// What the shared media viewer should play, if anything
   /// direct is known. Link items without a direct file fall
   /// back to their page URL (embed/browser handling there).

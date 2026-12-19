@@ -58,10 +58,6 @@ class PostsPage extends StatelessWidget {
                         appBar: const PostSelectionAppBar(
                           child: PostPageAppBar(),
                         ),
-                        floatingActionButton:
-                            context.watch<PostParamsController>().canSearch
-                            ? const PostsPageFab()
-                            : null,
                         drawer: routerDrawerFor(context),
                         endDrawer: ContextDrawer(
                           title: Text(context.tr('Posts')),

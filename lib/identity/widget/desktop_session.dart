@@ -392,7 +392,16 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     if (isCustomHostWebsiteSessionHost(widget.identity.host) ||
         isFListHost(widget.identity.host) ||
         isTailspaceHost(widget.identity.host) ||
-        isSoFurryHost(widget.identity.host)) {
+        isSoFurryHost(widget.identity.host) ||
+        isDanbooruUploadHost(widget.identity.host) ||
+        // §703: §701 manual-proof presets (MangaDex token
+        // lives in Web Storage; see mobile capture).
+        isNewgroundsHost(widget.identity.host) ||
+        isPawpalzHost(widget.identity.host) ||
+        isHanimeHost(widget.identity.host) ||
+        isSheezyHost(widget.identity.host) ||
+        isTumblrHost(widget.identity.host) ||
+        isMangaDexHost(widget.identity.host)) {
       return customHostCaptureSessionReady(
         cookies: _cookies,
         pageHtml: html,
@@ -444,6 +453,13 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       _webview = webview;
       webview.onClose.then((_) {
         unawaited(_onBrowserClosed());
+      });
+      // §703: popup ads never replace the sign-in window
+      // (same host guard as the mobile capture).
+      await webview.setOnUrlRequestCallback((String url) {
+        final Uri? uri = Uri.tryParse(url);
+        if (uri == null) return false;
+        return captureHostNavigationAllowed(widget.identity.host, uri);
       });
       await webview.launch(_signInUrl);
       _poll = Timer.periodic(const Duration(seconds: 2), (_) {
@@ -527,7 +543,15 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       isCustomHostWebsiteSessionHost(widget.identity.host) ||
       isFListHost(widget.identity.host) ||
       isTailspaceHost(widget.identity.host) ||
-      isSoFurryHost(widget.identity.host);
+      isSoFurryHost(widget.identity.host) ||
+      isDanbooruUploadHost(widget.identity.host) ||
+      // §703: see the readiness branch above.
+      isNewgroundsHost(widget.identity.host) ||
+      isPawpalzHost(widget.identity.host) ||
+      isHanimeHost(widget.identity.host) ||
+      isSheezyHost(widget.identity.host) ||
+      isTumblrHost(widget.identity.host) ||
+      isMangaDexHost(widget.identity.host);
 
   Future<({String pageHtml, Map<String, String> webStorage})?>
   _readCaptureProbe(Webview webview) async {

@@ -2168,6 +2168,16 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Warning: plain HTTP is only accepted for localhost / ':
       'Advertencia: HTTP sin cifrar solo se acepta para localhost / ',
   'Watch Later': 'Ver después',
+  'Paused': 'Pausado',
+  'View channel': 'Ver canal',
+  'Sign in on kick.com inside FluffyHoofs':
+      'Iniciar sesión en kick.com dentro de FluffyHoofs',
+  'Website-session capture needs the phone/tablet WebView; on desktop paste a token instead.':
+      'La captura de sesión web necesita el WebView del teléfono/tablet; en escritorio pega un token.',
+  'Kick session detected. Tap the checkmark to confirm; nothing is saved yet.':
+      'Sesión de Kick detectada. Toca la palomita para confirmar; aún no se guarda nada.',
+  'Sign in on kick.com here. The checkmark lights when your session exists; nothing is saved until you tap it.':
+      'Inicia sesión en kick.com aquí. La palomita se ilumina cuando exista tu sesión; nada se guarda hasta tocarla.',
   'Watch in wiki': 'Ver en wiki',
   'Ways to reach them': 'Formas de contacto',
   'Web-only content': 'Contenido solo web',

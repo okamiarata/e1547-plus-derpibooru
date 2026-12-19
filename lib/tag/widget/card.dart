@@ -13,6 +13,7 @@ class TagCard extends StatelessWidget {
     this.label,
     this.searchTag,
     this.aboutOnTap = false,
+    this.onTapOverride,
   });
 
   final String tag;
@@ -35,6 +36,13 @@ class TagCard extends StatelessWidget {
   /// in the current source, About on long-press.
   final bool aboutOnTap;
 
+  /// §698: origin route instead of a Gallery tag search
+  /// (synthetic Streaming detail: the artist tag opens
+  /// the channel profile; kind tags do nothing). When
+  /// set, long-press About is also suppressed — the tag
+  /// is not a Gallery tag at all.
+  final VoidCallback? onTapOverride;
+
   @override
   Widget build(BuildContext context) {
     final Client? client = context.read<Client?>();
@@ -46,7 +54,9 @@ class TagCard extends StatelessWidget {
                 )?.colorFor(Theme.of(context).brightness)
               : null) ??
           Colors.grey,
-      onTap: aboutOnTap
+      onTap: onTapOverride != null
+          ? onTapOverride
+          : aboutOnTap
           ? () => showTagSearchPrompt(context: context, tag: searchTag ?? tag)
           : () => Navigator.of(context).push(
               MaterialPageRoute(
@@ -71,10 +81,12 @@ class TagCard extends StatelessWidget {
                       ),
               ),
             ),
-      onLongPress: () =>
-          showTagSearchPrompt(context: context, tag: searchTag ?? tag),
-      onSecondaryTap: () =>
-          showTagSearchPrompt(context: context, tag: searchTag ?? tag),
+      onLongPress: onTapOverride != null
+          ? null
+          : () => showTagSearchPrompt(context: context, tag: searchTag ?? tag),
+      onSecondaryTap: onTapOverride != null
+          ? null
+          : () => showTagSearchPrompt(context: context, tag: searchTag ?? tag),
       icon: icon,
       child: Text(label ?? tagToTitle(tag), overflow: TextOverflow.ellipsis),
     );

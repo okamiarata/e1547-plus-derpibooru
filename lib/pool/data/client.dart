@@ -962,16 +962,11 @@ class PoolClient {
           'size': (limit ?? 30).clamp(1, 60),
           'sort': 'metadata.titleSort,asc',
         },
+        // §702: SeriesSearch has no `deleted` condition
+        // (that leaf is books-only and 400s here).
         body: {
           if ((params.name ?? '').trim().isNotEmpty)
             'fullTextSearch': params.name!.trim(),
-          'condition': {
-            'allOf': [
-              {
-                'deleted': {'operator': 'is', 'value': false},
-              },
-            ],
-          },
         },
         cancelToken: cancelToken,
       );
@@ -1039,6 +1034,52 @@ class PoolClient {
       );
       final String language =
           ref.language ?? mangaDexPoolLanguage(manga, mangaDexPreferred);
+      // §703: a chapter pool holds the chapter's pages
+      // (chapter post = page 1, children = the rest), so
+      // grid/read-down/sideways read pages, not chapter
+      // covers. The manga pool above it is the folder.
+      if (ref.kind == 'chapterPool' && ref.chapterId != null) {
+        final List<Post> chapters = await mangaDexChapters(
+          dio,
+          manga: manga,
+          language: language,
+          preferredLanguage: mangaDexPreferred,
+          cancelToken: cancelToken,
+        );
+        Post? chapter;
+        for (final Post candidate in chapters) {
+          if (candidate.id == mangaDexChapterPostId(ref.chapterId!)) {
+            chapter = candidate;
+            break;
+          }
+        }
+        if (chapter == null ||
+            postIsProhibited(
+              host: identity.host,
+              post: chapter,
+              headers: identity.headers,
+            )) {
+          throw UnsupportedError(prohibitedContentMessage);
+        }
+        final List<int> pageIds = [
+          chapter.id,
+          ...chapter.relationships.children,
+        ];
+        final DateTime now = DateTime.now();
+        return Pool(
+          id: id,
+          name: ref.name ?? chapter.description.split('\n').first,
+          createdAt: chapter.createdAt,
+          updatedAt: chapter.updatedAt ?? now,
+          description: [
+            chapter.description,
+            mangaDexChapterUrl(ref.chapterId!),
+          ].join('\n'),
+          postIds: pageIds,
+          postCount: pageIds.length,
+          active: true,
+        );
+      }
       final List<Post> chapters = await mangaDexChapters(
         dio,
         manga: manga,
@@ -1210,6 +1251,32 @@ class PoolClient {
       code: ref.code,
     ).where(_toonkotsuVisible).toList();
     final DateTime now = DateTime.now();
+    // §703: a chapter pool holds the chapter's pages
+    // (chapter post = page 1, children = the rest); the
+    // manga pool above it is the folder.
+    if (ref.kind == 'chapterPool' && ref.chapterId != null) {
+      Post? chapter;
+      for (final Post candidate in chapters) {
+        if (candidate.id == toonkotsuChapterPostId(ref.chapterId!)) {
+          chapter = candidate;
+          break;
+        }
+      }
+      if (chapter == null) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      final List<int> pageIds = [chapter.id, ...chapter.relationships.children];
+      return Pool(
+        id: id,
+        name: ref.chapterLabel ?? chapter.description.split('\n').first,
+        createdAt: chapter.createdAt,
+        updatedAt: chapter.updatedAt ?? now,
+        description: chapter.description,
+        postIds: pageIds,
+        postCount: pageIds.length,
+        active: true,
+      );
+    }
     return Pool(
       id: id,
       name: ref.title ?? manga.description.split('\n').first,
@@ -1233,13 +1300,13 @@ class PoolClient {
     CancelToken? cancelToken,
   }) async {
     final PoolParams params = PoolParams.fromQuery(query);
+    final String name = (params.name ?? '').trim();
     final Response response = await _toonkotsuGet(
-      '/cdn/v1/search',
-      queryParameters: {
-        'q': (params.name ?? '').trim(),
-        'limit': (limit ?? 30).clamp(1, 60),
-        'page': page ?? 1,
-      },
+      // §702: empty guest pools browse like Home.
+      name.isEmpty ? '/api/browse' : '/api/search',
+      queryParameters: name.isEmpty
+          ? {'sort': 'follows'}
+          : {'q': name, 'limit': (limit ?? 30).clamp(1, 60), 'page': page ?? 1},
       cancelToken: cancelToken,
     );
     return [

@@ -344,11 +344,14 @@ extension PostVideoPlaying on Post {
 
       // §438: a synthetic radio/streaming detail (negative
       // id, radio/streaming tag) is a live stream, never a
-      // looping file fragment.
+      // looping file fragment. §701: Streaming alone is
+      // not live — a Nextcloud/WebDAV mp4 filed under
+      // Streaming is a finite file with seek; only the
+      // radio/live tags mark a live detail.
       final bool live =
           id < 0 &&
           ((tags['general'] ?? const []).contains('radio') ||
-              (tags['general'] ?? const []).contains('streaming'));
+              (tags['general'] ?? const []).contains('live'));
       return service.getVideo(closestUrl, live: live);
     }
     return null;

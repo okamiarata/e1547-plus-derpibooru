@@ -18,6 +18,13 @@ class PoolPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
+    // §703: a MangaDex/ToonKotsu manga pool is the title
+    // folder (volume subfolders, chapter pools of pages),
+    // reusing Creator/Fiction Comics nesting. Chapter
+    // pools fall through to the page reader below.
+    if (isMangaFolderPool(client, pool)) {
+      return MangaFolderPage(pool: pool);
+    }
     final oldestFirst = orderByOldest ?? true;
     return FilterControllerProvider(
       create: (_) => PostFilter(client),

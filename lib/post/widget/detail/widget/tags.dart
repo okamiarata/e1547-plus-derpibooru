@@ -216,6 +216,14 @@ class _TagDisplayState extends State<TagDisplay> {
       }
     }
 
+    // §698: synthetic Multimedia detail tags are not
+    // Gallery tags. The artist tag opens the origin
+    // channel profile; kind tags (streaming/video/live)
+    // never search the ambient Gallery source (No posts).
+    final bool synthetic = MultimediaDetailScope.isSynthetic(context);
+    final VoidCallback? onOpenArtist = MultimediaDetailScope.onOpenArtistOf(
+      context,
+    );
     Widget tagCategory(String category) {
       return Wrap(
         children: [
@@ -225,6 +233,11 @@ class _TagDisplayState extends State<TagDisplay> {
               label: tag.label,
               searchTag: tag.searchTag,
               category: category,
+              onTapOverride: !synthetic
+                  ? null
+                  : category == TagCategory.artist.name && onOpenArtist != null
+                  ? onOpenArtist
+                  : () {},
               icon: denylist.contains(tag.tag)
                   ? Icons.block
                   : follows

@@ -78,6 +78,12 @@ int _fnv(String key) {
 
 int toonkotsuMangaPostId(String code) => _fnv('toonkotsu/manga/$code');
 int toonkotsuPoolId(String code) => _fnv('toonkotsu/pool/$code');
+
+/// §703: one chapter as its own pool (pages are the pool
+/// posts), inside the manga folder's volume folders —
+/// same Creator/Fiction Comics nesting as MangaDex.
+int toonkotsuChapterPoolId(String chapterKey) =>
+    _fnv('toonkotsu/chapter-pool/$chapterKey');
 int toonkotsuChapterPostId(String chapterKey) =>
     _fnv('toonkotsu/chapter/$chapterKey');
 int toonkotsuPagePostId(String chapterKey, int page) =>
@@ -269,7 +275,9 @@ String? _coverOf(Map<String, dynamic> row, String code) {
     if (url != null) {
       if (url.startsWith('http')) return url;
       if (url.startsWith('/')) return '$toonkotsuBaseUrl$url';
-      return 'https://img.toonkotsu.com/$url';
+      // §702 HAR: cover is a bare filename under
+      // /api/cover/<code>/<file>.
+      return 'https://img.toonkotsu.com/api/cover/$code/$url?s=512';
     }
   }
   // Series codes (`w…`) serve a cover by code alone.
@@ -310,11 +318,15 @@ Post? toonkotsuPostFromSeries(Map<String, dynamic> row) {
     ..._names(row['authors'] ?? row['author']),
     ..._names(row['artists'] ?? row['artist']),
   ];
-  final Rating rating = toonkotsuRating(
-    row['contentRating'] ??
-        row['content_rating'] ??
-        (row['suggestive'] == true ? 'suggestive' : null),
-  );
+  // §702 HAR browse rows: adult/porn flags, suggestive
+  // flag; numeric `rating` is the score, never content.
+  final Rating rating = (row['adult'] == true || row['porn'] == true)
+      ? Rating.e
+      : toonkotsuRating(
+          row['contentRating'] ??
+              row['content_rating'] ??
+              (row['suggestive'] == true ? 'suggestive' : null),
+        );
   final Map<String, List<String>> tags = {
     'general': ['toonkotsu'],
   };
@@ -344,6 +356,8 @@ Post? toonkotsuPostFromSeries(Map<String, dynamic> row) {
       _pick(row, const ['description', 'synopsis', 'summary']) ?? '';
   final num? score = row['score'] is num
       ? row['score'] as num
+      : row['rating'] is num
+      ? (row['rating'] as num) * 10
       : num.tryParse('${row['score'] ?? ''}');
   registerToonkotsuRef(
     toonkotsuMangaPostId(code),
@@ -534,6 +548,22 @@ Post? toonkotsuPostFromChapter(
       group: groups.firstOrNull,
     ),
   );
+  // §703 chapter pool ref: resolves to the chapter's
+  // pages, never the whole manga folder.
+  registerToonkotsuRef(
+    toonkotsuChapterPoolId(chapterId),
+    ToonkotsuRef(
+      kind: 'chapterPool',
+      code: code,
+      chapterId: chapterId,
+      title: mangaTitle,
+      cover: manga.preview,
+      author: manga.uploaderName,
+      rating: manga.rating,
+      chapterLabel: label,
+      group: groups.firstOrNull,
+    ),
+  );
   final List<int> children = [
     for (int page = 2; page <= pages; page++)
       toonkotsuPagePostId(chapterId, page),
@@ -577,8 +607,10 @@ Post? toonkotsuPostFromChapter(
   return Post(
     id: toonkotsuChapterPostId(chapterId),
     file: firstPageFile ?? manga.file,
-    sample: manga.sample,
-    preview: manga.preview,
+    // §702: reader/vision must not repeat the manga
+    // cover as page 1 when the first page is known.
+    sample: firstPageFile ?? manga.sample,
+    preview: firstPageFile ?? manga.preview,
     width: 800,
     height: 1200,
     ext: 'jpg',
@@ -611,7 +643,9 @@ Post? toonkotsuPostFromChapter(
       if (pages > 0) '$pages pages',
     ].join('\n\n'),
     sources: [toonkotsuMangaUrl(code)],
-    pools: [toonkotsuPoolId(code)],
+    // §703: the chapter's own pool (pages) first, then
+    // the manga folder pool it lives in.
+    pools: [toonkotsuChapterPoolId(chapterId), toonkotsuPoolId(code)],
     relationships: Relationships(
       parentId: null,
       hasChildren: children.isNotEmpty,

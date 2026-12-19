@@ -391,7 +391,11 @@ class VideoPlayer extends Player {
       // bare libmpv requests are the ones CDNs stall or 403.
       final String resolved = resolveMediaUrl(media);
       final Map<String, String> headers = {
-        ...?mediaHttpHeaders(resolved),
+        // §701: headers come from the ORIGINAL url —
+        // resolveMediaUrl strips WebDAV userinfo, and
+        // mediaHttpHeaders turns it into the Basic
+        // Authorization header mpv actually sends.
+        ...?mediaHttpHeaders(media),
         if (web)
           'User-Agent':
               'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
@@ -712,9 +716,31 @@ class _LeasedVideoState extends State<LeasedVideo> {
 /// "Video did not play"). Desktop has no webview_flutter
 /// widget, so there it is an honest open-externally card.
 class EmbeddedPagePlayer extends StatefulWidget {
-  const EmbeddedPagePlayer({super.key, required this.url});
+  const EmbeddedPagePlayer({
+    super.key,
+    required this.url,
+    this.controlScope,
+    this.embedShouldPlay,
+    this.embedMuted,
+    this.fill = false,
+  });
 
   final String url;
+
+  /// §698: playback-session scope (panel/tab) whose bar
+  /// controls this embed; null still registers under the
+  /// primary window.
+  final Object? controlScope;
+
+  /// §698: session pause/mute state, applied when the
+  /// page finishes loading so expanding a paused stream
+  /// does not autoplay over the bar's pause.
+  final bool Function()? embedShouldPlay;
+  final bool Function()? embedMuted;
+
+  /// §698: fullscreen surface — the WebView fills its
+  /// area, no aspect box or open-externally row.
+  final bool fill;
 
   @override
   State<EmbeddedPagePlayer> createState() => _EmbeddedPagePlayerState();
@@ -723,6 +749,54 @@ class EmbeddedPagePlayer extends StatefulWidget {
 class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   WebViewController? _controller;
 
+  /// §698: bar play/pause/mute for this WebView. The
+  /// embed page itself is loaded (player.twitch.tv,
+  /// YouTube embed, episode page), so its <video>
+  /// elements answer directly; a cross-origin iframe
+  /// player inside an episode page cannot be reached
+  /// from here and keeps its own controls.
+  late final EmbedPlayerControl _control = ({bool? play, bool? muted}) async {
+    final WebViewController? controller = _controller;
+    if (controller == null) return;
+    final String playJs = play == null
+        ? ''
+        : play
+        ? 'v.play().catch(function(){});'
+        : 'v.pause();';
+    final String muteJs = muted == null ? '' : 'v.muted=${muted};';
+    try {
+      await controller.runJavaScript(
+        'document.querySelectorAll("video").forEach(function(v){'
+        '$playJs$muteJs});',
+      );
+    } on Object {
+      // Page still loading / no video element yet: the
+      // onPageFinished apply below reasserts the state.
+    }
+  };
+
+  void _register() {
+    if (_controller == null) return;
+    EmbedPlayerControls.register(
+      scope: widget.controlScope,
+      url: widget.url,
+      control: _control,
+    );
+  }
+
+  void _applySessionState() {
+    final bool? shouldPlay = widget.embedShouldPlay?.call();
+    final bool? muted = widget.embedMuted?.call();
+    if (shouldPlay == false || muted == true) {
+      unawaited(
+        _control(
+          play: shouldPlay == false ? false : null,
+          muted: muted == true ? true : null,
+        ),
+      );
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -730,38 +804,77 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.black)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageFinished: (_) {
+            _applySessionState();
+            // §700: episode page shows only its player,
+            // not the whole site around it.
+            final String? isolate = episodePlayerIsolationJs(widget.url);
+            if (isolate != null) {
+              unawaited(
+                _controller?.runJavaScript(isolate).catchError((Object _) {}),
+              );
+            }
+          },
+        ),
+      )
       ..loadRequest(Uri.parse(embeddedPlayerUrlFor(widget.url)));
+    _register();
   }
 
   @override
   void didUpdateWidget(EmbeddedPagePlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url ||
+        !identical(oldWidget.controlScope, widget.controlScope)) {
+      EmbedPlayerControls.unregister(
+        scope: oldWidget.controlScope,
+        url: oldWidget.url,
+        control: _control,
+      );
+      _register();
+    }
     if (oldWidget.url != widget.url) {
       _controller?.loadRequest(Uri.parse(embeddedPlayerUrlFor(widget.url)));
     }
   }
 
   @override
+  void dispose() {
+    final EmbedPlayerControl? underneath = EmbedPlayerControls.unregister(
+      scope: widget.controlScope,
+      url: widget.url,
+      control: _control,
+    );
+    // §698: closing fullscreen hands the stream back to
+    // the detail underneath — unless the bar paused it.
+    if (underneath != null && (widget.embedShouldPlay?.call() ?? true)) {
+      unawaited(underneath(play: true));
+    }
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final WebViewController? controller = _controller;
+    final Widget surface = controller == null
+        ? const ColoredBox(
+            color: Colors.black,
+            child: Center(
+              child: Icon(
+                Icons.ondemand_video_outlined,
+                color: Colors.white54,
+                size: 48,
+              ),
+            ),
+          )
+        : WebViewWidget(controller: controller);
+    if (widget.fill) return surface;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        AspectRatio(
-          aspectRatio: 16 / 9,
-          child: controller == null
-              ? const ColoredBox(
-                  color: Colors.black,
-                  child: Center(
-                    child: Icon(
-                      Icons.ondemand_video_outlined,
-                      color: Colors.white54,
-                      size: 48,
-                    ),
-                  ),
-                )
-              : WebViewWidget(controller: controller),
-        ),
+        AspectRatio(aspectRatio: 16 / 9, child: surface),
         const SizedBox(height: 8),
         TextButton.icon(
           icon: const Icon(Icons.open_in_new),

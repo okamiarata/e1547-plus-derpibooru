@@ -19,6 +19,29 @@ import 'package:e1547/studio/data/feed_parser.dart';
 /// not a faked following feed. Playback opens the
 /// official channel page; like/bookmark are the local
 /// Feeds marks, no origin like is invented.
+/// §700: Picarto live thumbnail URLs are stable per
+/// channel (thumb-<edge>.picarto.tv/thumbnail/<name>
+/// _720.jpg) while the image behind them updates —
+/// early in a stream it is the site's own
+/// "NO THUMBNAIL YET" placeholder, and the image cache
+/// kept serving that placeholder after the real preview
+/// existed (Okami 2026-12-18 19:54 CST). A 5-minute
+/// cache-bucket query makes the card refetch the real
+/// preview without hammering the CDN.
+String picartoLiveThumbnailUrl(String url, {DateTime? now}) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null ||
+      !uri.host.startsWith('thumb-') ||
+      !uri.host.endsWith('.picarto.tv') ||
+      !uri.path.startsWith('/thumbnail/')) {
+    return url;
+  }
+  final int bucket = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 300000;
+  return uri
+      .replace(queryParameters: {...uri.queryParameters, 't': '$bucket'})
+      .toString();
+}
+
 const String picartoFeedUrl = 'picarto://feed';
 
 bool isPicartoFeedUrl(String url) => url.trim() == picartoFeedUrl;
@@ -101,7 +124,7 @@ FeedParseResult parsePicartoFeed(Object? data, {bool nsfw = false}) {
               link: 'https://picarto.tv/${Uri.encodeComponent(name)}',
               summary: 'Live on Picarto',
               imageUrl: thumbnail.isNotEmpty
-                  ? thumbnail
+                  ? picartoLiveThumbnailUrl(thumbnail)
                   : (avatar.isEmpty ? null : avatar),
               discoveredAt: now,
               kind: FeedItemKind.video,

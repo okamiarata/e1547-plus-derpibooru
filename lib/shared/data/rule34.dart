@@ -151,7 +151,15 @@ bool isRule34Host(String host) {
   if (uri != null && uri.host.isNotEmpty) name = uri.host;
   name = name.split('/').first;
   if (name.startsWith('www.')) name = name.substring(4);
-  return name == 'rule34.xxx' || name == 'api.rule34.xxx';
+  // §703: a saved Kurosearch identity (the only Rule34
+  // frontend, Okami) is the same source: its ID/API pair
+  // drives search and its heart is the local favourite.
+  // Before, only the internal API host counted, so a
+  // Kurosearch-host identity fell through to other
+  // sources' like/error paths (anthro.art origin error).
+  return name == 'rule34.xxx' ||
+      name == 'api.rule34.xxx' ||
+      name == 'kurosearch.com';
 }
 
 String rule34PostUrl(int id) =>

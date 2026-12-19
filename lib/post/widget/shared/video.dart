@@ -550,6 +550,11 @@ class PostVideoRouteState extends State<PostVideoRoute> {
   bool _keepPlaying = false;
   StreamSubscription<bool>? _playingSubscription;
 
+  /// §698: panel session captured while mounted, so
+  /// dispose can end an embed session without an
+  /// inherited lookup on a defunct context.
+  PlaylistPlayback? _playback;
+
   void keepPlaying() => _keepPlaying = true;
 
   /// §506: this player is the one the shared playback
@@ -573,6 +578,31 @@ class PostVideoRouteState extends State<PostVideoRoute> {
   }
 
   void _lease() {
+    _playback = PlaylistPlayback.of(context);
+    // §698: an embed detail (Twitch live, episode page)
+    // adopts the bar session on open — its WebView is
+    // the player, so there is no native playing event
+    // to wait for. A session already on this embed
+    // (Streaming card / fullscreen) is kept untouched
+    // by registerGalleryMediaPlayback's embed guard.
+    final String? file = widget.post.file;
+    if (widget.stopOnDispose &&
+        widget.post.type == PostType.video &&
+        file != null &&
+        isEmbedPlayerUrl(file)) {
+      String host = '';
+      try {
+        host = context.read<Client>().identity.host;
+      } on Object {
+        host = '';
+      }
+      registerGalleryMediaPlayback(
+        widget.post,
+        playerKey: file,
+        host: host,
+        context: context,
+      );
+    }
     VideoPlayer? next = widget.post.getVideo(context);
     if (next == player) return;
     if (player case VideoPlayer previous) {
@@ -635,6 +665,27 @@ class PostVideoRouteState extends State<PostVideoRoute> {
   @override
   void dispose() {
     unawaited(_playingSubscription?.cancel());
+    // §698: when the last embed surface for this post
+    // leaves (detail popped, fullscreen minimized back
+    // to a detail that is gone), the bar session ends
+    // with it. While another surface remains mounted
+    // (detail under fullscreen) its control is still
+    // registered and the session stays. Desktop has no
+    // WebView control, so only the detail route clears.
+    final String? file = widget.post.file;
+    final PlaylistPlayback? playback = _playback;
+    if (file != null && isEmbedPlayerUrl(file) && playback != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final bool surfaceRemains = EmbedPlayerControls.hasControl(
+          scope: playback,
+          url: file,
+        );
+        if (!surfaceRemains &&
+            (!philomenaDesktopWebView || widget.stopOnDispose)) {
+          playback.clearEmbedIf(file);
+        }
+      });
+    }
     // The lease outlives this state by a frame, so that pausing cannot land
     // on a player that has already been recycled for another video.
     if (player case VideoPlayer held) {
@@ -753,7 +804,14 @@ class PostVideoWidget extends StatelessWidget {
     // viewer (detail and fullscreen share this widget),
     // never native "Video did not play".
     if (post.file != null && isEmbedPlayerUrl(post.file!)) {
-      return EmbeddedPagePlayer(url: post.file!);
+      final PlaylistPlayback session = PlaylistPlayback.of(context);
+      return EmbeddedPagePlayer(
+        url: post.file!,
+        controlScope: session,
+        embedShouldPlay: () =>
+            session.playerKey != post.file || !session.embedPaused,
+        embedMuted: () => session.playerKey == post.file && session.embedMuted,
+      );
     }
     if (player == null) return placeholder();
 

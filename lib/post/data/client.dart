@@ -6760,7 +6760,7 @@ class PostClient {
         dio,
         mangaId: mangaId,
         follow: follow,
-        cookie: identity.headers?[HttpHeaders.cookieHeader],
+        bearerToken: mangaDexBearerToken(identity.headers),
       );
     } on MangaDexException catch (e) {
       throw UnsupportedError(e.message);
@@ -6782,7 +6782,7 @@ class PostClient {
       if (translated.follows) {
         posts = await mangaDexFollowsPage(
           dio,
-          cookie: identity.headers?[HttpHeaders.cookieHeader],
+          bearerToken: mangaDexBearerToken(identity.headers),
           preferredLanguage: mangaDexPreferred,
           page: pageNumber,
           limit: (limit ?? 30).clamp(1, 60),
@@ -6816,13 +6816,33 @@ class PostClient {
           ref.mangaId!,
           cancelToken: cancelToken,
         );
-        posts = await mangaDexChapters(
+        final List<Post> chapters = await mangaDexChapters(
           dio,
           manga: manga,
           language: translated.language ?? ref.language ?? mangaDexPreferred,
           preferredLanguage: mangaDexPreferred,
           cancelToken: cancelToken,
         );
+        // §703: pool:<chapterPool> reads the chapter's
+        // pages; pool:<mangaPool> lists every chapter of
+        // every volume (the folder page groups them).
+        if (ref.kind == 'chapterPool' && ref.chapterId != null) {
+          Post? chapter;
+          for (final Post candidate in chapters) {
+            if (candidate.id == mangaDexChapterPostId(ref.chapterId!)) {
+              chapter = candidate;
+              break;
+            }
+          }
+          posts = chapter == null
+              ? const []
+              : await byIds(
+                  ids: [chapter.id, ...chapter.relationships.children],
+                  cancelToken: cancelToken,
+                );
+        } else {
+          posts = chapters;
+        }
       } else {
         posts = await mangaDexSearchPage(
           dio,
@@ -6950,15 +6970,39 @@ class PostClient {
       if (pageNumber > 1) return const [];
       final series = await _toonkotsuSeries(ref.code, cancelToken: cancelToken);
       if (!_toonkotsuVisible(series.manga)) return const [];
+      // §703: pool:<chapterPool> reads the chapter's
+      // pages; pool:<mangaPool> lists every chapter.
+      if (ref.kind == 'chapterPool' && ref.chapterId != null) {
+        Post? chapter;
+        for (final Post candidate in series.chapters) {
+          if (candidate.id == toonkotsuChapterPostId(ref.chapterId!)) {
+            chapter = candidate;
+            break;
+          }
+        }
+        if (chapter == null || !_toonkotsuVisible(chapter)) {
+          return const [];
+        }
+        final List<Post> pages = await byIds(
+          ids: [chapter.id, ...chapter.relationships.children],
+          cancelToken: cancelToken,
+        );
+        return pages.where(_toonkotsuVisible).toList();
+      }
       return series.chapters.where(_toonkotsuVisible).toList();
     }
+    // §702: guest Home (empty q) — /api/search answers
+    // empty without a term; HAR home uses /api/browse.
+    final bool browse = parsed.searchText.trim().isEmpty;
     final Response response = await _toonkotsuGet(
-      '/api/search',
-      queryParameters: {
-        'q': parsed.searchText,
-        'limit': (limit ?? 30).clamp(1, 60),
-        'page': pageNumber,
-      },
+      browse ? '/api/browse' : '/api/search',
+      queryParameters: browse
+          ? {'sort': 'follows'}
+          : {
+              'q': parsed.searchText,
+              'limit': (limit ?? 30).clamp(1, 60),
+              'page': pageNumber,
+            },
       cancelToken: cancelToken,
     );
     final List<Post> posts = [
@@ -6969,6 +7013,12 @@ class PostClient {
     ];
     for (final Post post in posts) {
       registerToonkotsuKnownPost(post);
+    }
+    if (browse) {
+      final int size = (limit ?? 30).clamp(1, 60);
+      final int start = (pageNumber - 1) * size;
+      if (start >= posts.length) return const [];
+      return posts.sublist(start, (start + size).clamp(0, posts.length));
     }
     if (parsed.orderScore) {
       posts.sort((a, b) => b.score.compareTo(a.score));
@@ -7208,11 +7258,21 @@ class PostClient {
       queryParameters: {
         if (q.isNotEmpty) 'q': q,
         'limit': (limit ?? 50).clamp(1, 200),
-        'page': page ?? 1,
+        // §701: page 0 answers an empty page on the API;
+        // never send it.
+        'page': (page ?? 1).clamp(1, 1 << 30),
       },
       cancelToken: cancelToken,
     );
-    return yerfVclPostsFromJson(response.data)
+    // §701: a non-JSON answer (Cloudflare challenge HTML
+    // with HTTP 200 on the phone) is an honest error with
+    // Retry, never a silent empty page painting
+    // "No posts" for a guest browse that works.
+    final Object? data = response.data;
+    if (data is! Map || data['items'] is! List) {
+      throw UnsupportedError(yerfVclErrorMessage(data, response.statusCode));
+    }
+    return yerfVclPostsFromJson(data)
         .where(
           (post) => !postIsProhibited(
             host: identity.host,
@@ -7495,10 +7555,82 @@ class PostClient {
       ).firstMatch(tags);
       if (folder != null) {
         final String path = folder.group(1)!.replaceAll('_', ' ');
-        entries = await fetchFileListing(
-          dio,
-          '$iwiftpBaseUrl${path.split('/').map(Uri.encodeComponent).join('/')}/',
-        );
+        // §701 search scope: words beside folder:<path>
+        // search only inside that folder; without the
+        // folder token (All folders in the tree) the
+        // same words search the whole archive.
+        final String words = tags
+            .split(RegExp(r'\s+'))
+            .where(
+              (token) =>
+                  token.isNotEmpty &&
+                  !token.contains(':') &&
+                  !token.startsWith('-'),
+            )
+            .join(' ');
+        if (words.isNotEmpty) {
+          final List<FileListingEntry> scoped = [];
+          for (
+            int scan = 0;
+            scan < 5 && scoped.length < pageNumber * perPage;
+            scan++
+          ) {
+            final result = await searchIwiftpFiles(
+              dio,
+              words,
+              offset: scan * 200,
+              limit: 200,
+              filesOnly: true,
+            );
+            if (result.entries.isEmpty) break;
+            scoped.addAll(
+              result.entries.where(
+                (entry) =>
+                    entry.parentPath == path ||
+                    entry.parentPath.startsWith('$path/'),
+              ),
+            );
+          }
+          entries = scoped
+              .skip((pageNumber - 1) * perPage)
+              .take(perPage)
+              .toList();
+        } else {
+          // §701: root folders like Furry/Pony hold only
+          // subfolders, so a direct listing painted
+          // "No posts". Walk breadth-first (bounded
+          // listings) collecting gallery files until this
+          // page is filled; direct files come first.
+          final List<FileListingEntry> collected = [];
+          final List<String> queue = [
+            '$iwiftpBaseUrl${path.split('/').map(Uri.encodeComponent).join('/')}/',
+          ];
+          int listings = 0;
+          while (queue.isNotEmpty &&
+              collected.length < pageNumber * perPage &&
+              listings < 16) {
+            final String url = queue.removeAt(0);
+            listings++;
+            final List<FileListingEntry> listing;
+            try {
+              listing = await fetchFileListing(dio, url);
+            } on Object {
+              if (listings == 1) rethrow;
+              continue;
+            }
+            for (final FileListingEntry entry in listing) {
+              if (entry.isFolder) {
+                queue.add(entry.url);
+              } else if (fileEntryFitsGallery(entry)) {
+                collected.add(entry);
+              }
+            }
+          }
+          entries = collected
+              .skip((pageNumber - 1) * perPage)
+              .take(perPage)
+              .toList();
+        }
       } else {
         final String q = tags
             .split(RegExp(r'\s+'))
@@ -7696,15 +7828,38 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     if ((page ?? 1) > 1) return const [];
-    final Response response = await dio.get(
-      newgroundsLatestRss,
-      options: Options(
-        responseType: ResponseType.plain,
-        headers: {'Accept': 'application/rss+xml, text/xml'},
-      ),
-      cancelToken: cancelToken,
-    );
-    return newgroundsPostsFromRss(response.data.toString());
+    // §701: guest RSS can answer Forbidden/404 HTML
+    // behind the bot wall; that is an honest sign-in
+    // prompt, never the generic "Failed load".
+    try {
+      final Response response = await dio.get(
+        newgroundsLatestRss,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {'Accept': 'application/rss+xml, text/xml'},
+        ),
+        cancelToken: cancelToken,
+      );
+      final String body = response.data.toString();
+      if (!body.contains('<item>')) {
+        throw UnsupportedError(
+          'Newgrounds did not answer its guest feed. '
+          'Sign in with a website session or try again.',
+        );
+      }
+      return newgroundsPostsFromRss(body);
+    } on DioException catch (e) {
+      final int? status = e.response?.statusCode;
+      throw UnsupportedError(
+        status == 401 || status == 403 || status == 404
+            ? 'Newgrounds blocked the guest feed '
+                  '(HTTP $status). Sign in with a website '
+                  'session or try again.'
+            : 'Newgrounds did not answer'
+                  '${status == null ? '' : ' (HTTP $status)'}. '
+                  'Check your connection and try again.',
+      );
+    }
   }
 
   /// F-List image search (HAR 2026-12-10): one Gallery page is
@@ -9606,16 +9761,9 @@ class PostClient {
     // plus the §671 full page, or an honest Retry error;
     // never an eternal metadata skeleton.
     final EhentaiGallery gallery;
-    final Post post;
     try {
       gallery = await _ehentaiGallery(
         child?.gid ?? id,
-        cancelToken: cancelToken,
-      ).timeout(const Duration(seconds: 25));
-      post = await ehentaiPageFullPost(
-        dio,
-        gallery,
-        child?.page ?? 1,
         cancelToken: cancelToken,
       ).timeout(const Duration(seconds: 25));
     } on EhentaiException catch (e) {
@@ -9626,11 +9774,59 @@ class PostClient {
         'too long to load. Try again.',
       );
     }
+    final int page = child?.page ?? 1;
+    Post post;
+    try {
+      post = await ehentaiPageFullPost(
+        dio,
+        gallery,
+        page,
+        cancelToken: cancelToken,
+      ).timeout(const Duration(seconds: 25));
+    } on EhentaiException catch (e) {
+      // §704: quota/challenge/session answers stay honest
+      // errors. Any other full-page failure on page 1
+      // still shows the gallery detail (metadata, tags,
+      // author, pool, cover) instead of holding the whole
+      // detail behind the quota read; reopening retries
+      // the full page (stale-zero detail fetch).
+      final bool hard =
+          e.statusCode == 509 ||
+          e.message.contains('bot check') ||
+          e.message.contains('sad panda') ||
+          e.message.contains('approved account') ||
+          e.message.contains('website session');
+      if (hard || page > 1) throw UnsupportedError(e.message);
+      post = _ehentaiMetadataPost(gallery);
+    } on TimeoutException {
+      if (page > 1) {
+        throw UnsupportedError(
+          'That ${ehentaiDisplayName(identity.host)} page took '
+          'too long to load. Try again.',
+        );
+      }
+      post = _ehentaiMetadataPost(gallery);
+    }
     final Post shown = post.copyWith(
       isFavorited: _ehentaiFavoriteGids.contains(gallery.gid),
     );
     _ehentaiPosts[shown.id] = shown;
     return shown;
+  }
+
+  /// §704: page-1 detail from gallery metadata alone when
+  /// the full-page read fails or times out. Preview is
+  /// cleared so the post is not read as a list partial
+  /// (file == preview); sample/file carry the cover and
+  /// the description says the full page did not load.
+  Post _ehentaiMetadataPost(EhentaiGallery gallery) {
+    final Post base = gallery.toPost();
+    return base.copyWith(
+      preview: null,
+      description:
+          '${base.description}\n'
+          'Full page image could not load; reopen to retry.',
+    );
   }
 
   bool _ehentaiVisible(EhentaiGallery gallery, EhentaiSearchQuery query) {

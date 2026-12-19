@@ -662,7 +662,11 @@ Future<KomgaPage> komgaSearchPage(
     if (query.readStatus != null) {
       conditions.add(_condition('readStatus', query.readStatus));
     }
-    conditions.add(_condition('deleted', false));
+    // §702: boolean conditions use isTrue/isFalse;
+    // {operator:is,value:false} is a 400 on Komga.
+    conditions.add({
+      'deleted': {'operator': 'isFalse'},
+    });
     final Object? data = await komgaApi(
       dio,
       base: base,

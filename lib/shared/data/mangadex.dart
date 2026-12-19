@@ -105,6 +105,14 @@ int mangaDexMangaPostId(String mangaId) => _fnv1a31('mangadex/manga/$mangaId');
 int mangaDexPoolId(String mangaId, String language) =>
     _fnv1a31('mangadex/pool/$mangaId/$language');
 
+/// §703: one chapter as its own pool (its pages are the
+/// pool posts), inside the manga folder's volume folders
+/// — the Creator/Fiction Comics nesting (title folder,
+/// volume subfolders, chapter pools), not one flat pool
+/// of chapter covers.
+int mangaDexChapterPoolId(String chapterId) =>
+    _fnv1a31('mangadex/chapter-pool/$chapterId');
+
 int mangaDexChapterPostId(String chapterId) =>
     _fnv1a31('mangadex/chapter/$chapterId');
 
@@ -199,6 +207,7 @@ Future<Object?> mangaDexApi(
   CancelToken? cancelToken,
   MangaDexRateLimiter? limiter,
   String? cookie,
+  String? bearerToken,
   String method = 'GET',
 }) {
   return (limiter ?? mangaDexRateLimiter).run(() async {
@@ -211,6 +220,10 @@ Future<Object?> mangaDexApi(
           'Accept': 'application/json',
           if (cookie != null && cookie.trim().isNotEmpty)
             'Cookie': cookie.trim(),
+          // §703: MangaDex account reads are Bearer-token
+          // API calls (the web login token), not cookies.
+          if (bearerToken != null && bearerToken.trim().isNotEmpty)
+            'Authorization': 'Bearer ${bearerToken.trim()}',
         },
         validateStatus: (_) => true,
         responseType: ResponseType.json,

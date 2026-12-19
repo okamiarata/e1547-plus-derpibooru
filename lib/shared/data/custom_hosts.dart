@@ -1086,6 +1086,12 @@ bool customHostCookieAllowed(CustomHostSource source, Uri uri) {
   return host == source.host || host == 'www.${source.host}';
 }
 
+/// §699: shared candidate-session-cookie pattern, also
+/// used by the Multimedia web-session capture.
+bool isCandidateSessionCookieName(String name) {
+  return _isCandidateSessionCookie(name);
+}
+
 bool _isCandidateSessionCookie(String name) {
   final String lower = name.toLowerCase();
   if (lower.startsWith('cf_') ||

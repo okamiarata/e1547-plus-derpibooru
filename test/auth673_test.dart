@@ -98,8 +98,19 @@ void main() {
     });
 
     test('streaming web presets never offer api-key/pat/oauth', () {
+      // §699: Picarto/Twitch/Kick/YouTube keep their
+      // verified OAuth/API route and gain the website
+      // session beside it; every other web preset stays
+      // guest + web only, no invented API.
+      const oauthWeb = {
+        StreamingSourceKind.picarto,
+        StreamingSourceKind.twitch,
+        StreamingSourceKind.kick,
+        StreamingSourceKind.youtube,
+      };
       for (final preset in streamingPresets) {
         if (preset.authOptions.contains('web') &&
+            !oauthWeb.contains(preset.kind) &&
             preset.kind != StreamingSourceKind.nextcloud &&
             preset.kind != StreamingSourceKind.webdav &&
             preset.kind != StreamingSourceKind.ampache &&

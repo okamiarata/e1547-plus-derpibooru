@@ -704,13 +704,25 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
         },
       );
     }
+    // §701 Pawchive tiles flickered until loaded: the
+    // 500ms fade ran over transparency with no stable
+    // placeholder. Pawchive gets a fixed surface +
+    // hexagon placeholder and no fade, so the tile is
+    // stable from first paint to loaded image.
+    final bool pawchive = isPawchiveHost(url);
     return CachedNetworkImage(
       // A new key per attempt: the failed widget state must not
       // be reused for the retry.
       key: ValueKey<String>('$url#$_attempt'),
       fit: widget.fit,
-      fadeInDuration: fades,
-      fadeOutDuration: fades,
+      fadeInDuration: pawchive ? Duration.zero : fades,
+      fadeOutDuration: pawchive ? Duration.zero : fades,
+      placeholder: pawchive
+          ? (context, url) => ColoredBox(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: const Center(child: HexagonalLoadingIndicator(size: 30)),
+            )
+          : null,
       imageUrl: resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
       cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
       httpHeaders: _headers(url),
@@ -728,6 +740,14 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       progressIndicatorBuilder: widget.showProgress || widget.stacked
           ? (context, url, progress) {
               load?.report(url, ImageLoading(progress.progress));
+              if (pawchive) {
+                return ColoredBox(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  child: const Center(
+                    child: HexagonalLoadingIndicator(size: 30),
+                  ),
+                );
+              }
               return (widget.progressIndicatorBuilder ?? progressIndicator)(
                 context,
                 url,

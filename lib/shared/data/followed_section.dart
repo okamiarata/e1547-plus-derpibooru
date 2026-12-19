@@ -205,12 +205,14 @@ bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
   if (isCustomHostGalleryHost(host) && !isEhentaiFamilyHost(host)) {
     return false;
   }
+  // §703: Rule34/Kurosearch favourites are local in the
+  // app (§687) — the menu entry must show (Okami
+  // 2026-12-18 20:57 CST: no Favourites in the menu).
   return !isTwitterHost(host) &&
       !isYerfHost(host) &&
       !isAnthroArtHost(host) &&
       !isFursuitDbHost(host) &&
       !isFurPicHost(host) &&
-      !isRule34Host(host) &&
       !isRedditHost(host);
 }
 

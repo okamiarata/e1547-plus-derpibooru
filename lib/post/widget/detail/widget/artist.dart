@@ -67,25 +67,36 @@ class ArtistDisplay extends StatelessWidget {
     // for p.onlineradiobox.com).
     if (MultimediaDetailScope.isSynthetic(context)) {
       final String name = artistHandleFor(post);
+      // §698: with an origin channel profile the whole
+      // artist row opens it (stream + clips); without
+      // one it stays plain text, never a Gallery search.
+      final VoidCallback? onOpenArtist = MultimediaDetailScope.onOpenArtistOf(
+        context,
+      );
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
-            padding: const EdgeInsets.all(4),
-            child: Row(
-              children: [
-                const Padding(
-                  padding: EdgeInsets.only(right: 8),
-                  child: Icon(Icons.account_circle),
-                ),
-                Flexible(
-                  child: Text(
-                    name.isEmpty ? 'Multimedia' : name,
-                    overflow: TextOverflow.fade,
-                    style: const TextStyle(fontSize: 14),
+          InkWell(
+            onTap: onOpenArtist,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Row(
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(right: 8),
+                    child: Icon(Icons.account_circle),
                   ),
-                ),
-              ],
+                  Flexible(
+                    child: Text(
+                      name.isEmpty ? 'Multimedia' : name,
+                      overflow: TextOverflow.fade,
+                      style: const TextStyle(fontSize: 14),
+                    ),
+                  ),
+                  if (onOpenArtist != null)
+                    const Icon(Icons.chevron_right, size: 18),
+                ],
+              ),
             ),
           ),
           const Divider(),

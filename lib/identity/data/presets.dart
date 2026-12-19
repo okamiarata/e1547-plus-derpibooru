@@ -411,6 +411,35 @@ bool sourceWebsiteSessionOnly(String host) =>
     _bareHost(host) == 'picarto.tv' ||
     isCustomHostWebsiteSessionHost(host);
 
+/// §699 web-session rule (Okami 2026-12-18): a source
+/// that cannot sign in with a direct username+password
+/// typed in the app must offer the embedded website
+/// session (manual checkmark, never auto-saved) wherever
+/// the site itself has a sign-in. That covers the
+/// website-session-only sources above plus the API-key /
+/// OAuth sources whose password is never typed here
+/// (Philomena, Danbooru family, Inkbunny, Weasyl,
+/// itch.io, Yerf VCL sign-in to create its key,
+/// DeviantArt/SoFurry OAuth on the site, Rule34
+/// Kurosearch Account). Exempt, honestly: guest-only
+/// sources with no account at all (Yerf Archive, IWIFTP,
+/// anthro.art, FursuitDb, FurPic), Bluesky (direct
+/// identifier + app password typed in the app), Komga
+/// and own servers (own-server credential; a web cookie
+/// is not what their API reads) and paused Twitter.
+bool sourceOffersWebSession(String host) =>
+    sourceWebsiteSessionOnly(host) ||
+    isPhilomenaHost(host) ||
+    isDanbooruUploadHost(host) ||
+    _bareHost(host) == 'danbooru.donmai.us' ||
+    isInkbunnyHost(host) ||
+    isWeasylHost(host) ||
+    isItchHost(host) ||
+    isYerfVclHost(host) ||
+    isDeviantArtHost(host) ||
+    isSoFurryHost(host) ||
+    isRule34Host(host);
+
 /// Whether Add/Manage may show an API-key field for [host].
 /// False for every website-session-only source above, for
 /// OAuth-only DeviantArt and for guest-only sources.
@@ -656,9 +685,13 @@ bool isRule34KurosearchFrontendHost(String host) {
 }
 
 List<Identity> dedupeRule34Identities(List<Identity> identities) {
-  final bool hasPreset = identities.any(
-    (identity) => isRule34Host(identity.host),
-  );
+  // §703: isRule34Host now includes kurosearch.com, so
+  // the preset check must name the internal API host
+  // itself or a lone Kurosearch identity dedupes itself.
+  final bool hasPreset = identities.any((identity) {
+    final String name = _bareHost(identity.host);
+    return name == 'rule34.xxx' || name == 'api.rule34.xxx';
+  });
   if (!hasPreset) return identities;
   return [
     for (final Identity identity in identities)

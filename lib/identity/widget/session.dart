@@ -833,12 +833,32 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
   if (isPhilomenaHost(identity.host)) {
     return philomenaWebSessionCapturePage(context, identity);
   }
-  if (isPixivHost(identity.host) || isBoothHost(identity.host)) {
+  if (isPixivHost(identity.host) ||
+      isBoothHost(identity.host) ||
+      isFanboxHost(identity.host)) {
     return pixivWebSessionCapturePage(
       context,
       identity,
-      service: isBoothHost(identity.host) ? 'booth' : 'pixiv',
+      service: isBoothHost(identity.host)
+          ? 'booth'
+          : isFanboxHost(identity.host)
+          ? 'fanbox'
+          : 'pixiv',
     );
+  }
+  // §699: API-key sources also resolve to their website
+  // session capture, never the generic Cloudflare page.
+  if (isInkbunnyHost(identity.host)) {
+    return inkbunnyWebSessionCapturePage(context, identity);
+  }
+  if (isWeasylHost(identity.host)) {
+    return weasylWebSessionCapturePage(context, identity);
+  }
+  if (isItchHost(identity.host)) {
+    return itchWebSessionCapturePage(context, identity);
+  }
+  if (isDanbooruUploadHost(identity.host)) {
+    return customHostWebSessionCapturePage(context, identity);
   }
   if (isRedditHost(identity.host)) {
     return redditWebSessionCapturePage(context, identity);
@@ -1358,6 +1378,12 @@ class CustomHostWebSessionSection extends StatelessWidget {
                         'Sign in above first, then connect the '
                         'website session for account/mature content '
                         'the site gates behind sign-in.'
+                  : sourceOffersApiKeyField(shown.host)
+                  ? 'Sign-in in the app is your username + API '
+                        'key, never your password. You can also '
+                        'connect the website session here: sign '
+                        'in on the website itself and tap the '
+                        'checkmark to save it.'
                   : '$name has no API key in the app: account and '
                         'mature content need a website session. '
                         'Sign in on the website and the app saves '

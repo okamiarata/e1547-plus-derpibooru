@@ -129,6 +129,49 @@ class IdentityPage extends StatelessWidget {
           );
           return;
         }
+        // §699: API-key sources whose password is never
+        // typed in the app also offer the embedded
+        // website session right after adding (Danbooru
+        // family, Inkbunny, Weasyl, itch.io), and FANBOX
+        // its own Pixiv-family link. Closing the capture
+        // without signing in is fine; Edit account keeps
+        // the same section.
+        if (isFanboxHost(target.host)) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (context) => philomenaDesktopWebView
+                  ? PixivDesktopSessionCapturePage(
+                      identity: target,
+                      service: 'fanbox',
+                    )
+                  : pixivWebSessionCapturePage(
+                      context,
+                      target,
+                      service: 'fanbox',
+                    ),
+            ),
+          );
+          return;
+        }
+        if (isDanbooruUploadHost(target.host) ||
+            isInkbunnyHost(target.host) ||
+            isWeasylHost(target.host) ||
+            isItchHost(target.host)) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (context) => philomenaDesktopWebView
+                  ? CustomHostDesktopSessionCapturePage(identity: target)
+                  : isInkbunnyHost(target.host)
+                  ? inkbunnyWebSessionCapturePage(context, target)
+                  : isWeasylHost(target.host)
+                  ? weasylWebSessionCapturePage(context, target)
+                  : isItchHost(target.host)
+                  ? itchWebSessionCapturePage(context, target)
+                  : customHostWebSessionCapturePage(context, target),
+            ),
+          );
+          return;
+        }
         if (sourceWebsiteSessionOnly(target.host) &&
             !isFurAffinityHost(target.host) &&
             !isPixivHost(target.host) &&
@@ -222,7 +265,8 @@ class IdentityPage extends StatelessWidget {
                   ),
                 if (editedIdentity != null &&
                     (isPixivHost(editedIdentity.host) ||
-                        isBoothHost(editedIdentity.host)))
+                        isBoothHost(editedIdentity.host) ||
+                        isFanboxHost(editedIdentity.host)))
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: PixivWebSessionSection(identity: editedIdentity),
@@ -265,6 +309,18 @@ class IdentityPage extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: ItchWebSessionSection(identity: editedIdentity),
+                  ),
+                // §699: Danbooru family (e621/e926/blep)
+                // sign-in in the app is username + API key,
+                // never the password, so Edit account also
+                // offers the embedded website session.
+                if (editedIdentity != null &&
+                    isDanbooruUploadHost(editedIdentity.host))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: CustomHostWebSessionSection(
+                      identity: editedIdentity,
+                    ),
                   ),
                 if (editedIdentity != null && isItakuHost(editedIdentity.host))
                   Padding(
