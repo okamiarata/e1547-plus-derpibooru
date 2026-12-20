@@ -278,7 +278,7 @@ void main() {
     expect(kickSessionCookieName('cf_clearance'), isFalse);
   });
 
-  test('§698 artist opens channel, search on top, Kick web sign-in', () {
+  test('§698 artist/Kick; search bubble corrected by §709', () {
     final String streaming = File(
       'lib/studio/widget/streaming_sources.dart',
     ).readAsStringSync();
@@ -286,12 +286,13 @@ void main() {
     expect(streaming, contains('onOpenArtist'));
     expect(streaming, contains('KickWebSessionPage'));
     expect(streaming, contains('kickValidateWebSession'));
-    // No bottom search bubble in Multimedia Gallery.
-    expect(streaming, isNot(contains('floatingActionButton: SearchPromptFab')));
+    // §709 corrected §698: yellow bubble at the
+    // bottom everywhere, no magnifier on top.
+    expect(streaming, contains('floatingActionButton: MultimediaSearchFab'));
     final String appbar = File(
       'lib/post/widget/search/appbar.dart',
     ).readAsStringSync();
-    expect(appbar, contains('PostsPageSearchButton'));
+    expect(appbar, isNot(contains('PostsPageSearchButton')));
     for (final String path in [
       'lib/post/widget/search/page.dart',
       'lib/post/widget/search/favs.dart',
@@ -299,7 +300,7 @@ void main() {
     ]) {
       expect(
         File(path).readAsStringSync(),
-        isNot(contains('PostsPageFab')),
+        contains('floatingActionButton: const PostsPageFab()'),
         reason: path,
       );
     }

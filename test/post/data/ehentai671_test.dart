@@ -16,7 +16,8 @@ void main() {
       html,
     );
     expect(links.keys.toList()..sort(), [1, 2, 3]);
-    expect(links[1]!.thumb, 'https://e-hentai.org/thumb1.jpg');
+    // §709: srcset contributes its largest candidate.
+    expect(links[1]!.thumb, 'https://e-hentai.org/thumb1@2x.jpg');
     expect(links[2]!.thumb, 'https://ehgt.org/p2.jpg');
     expect(
       links[3]!.thumb,

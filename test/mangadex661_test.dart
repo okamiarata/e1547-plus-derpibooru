@@ -164,14 +164,16 @@ Dio _dio(_FakeMangaDex fake) =>
 
 void main() {
   group('§661 MangaDex', () {
-    test('preset is General, guest allowed, heart follow §697', () {
+    test('preset is General, guest allowed, no heart §720', () {
       final SourcePreset preset = sourcePresets.firstWhere(
         (p) => p.name == 'MangaDex',
       );
       expect(preset.host, 'https://mangadex.org');
       expect(sourceCategoryForHost(preset.host), SourceCategory.general);
       expect(sourceGuestAllowed(preset.host), isTrue);
-      expect(supportsPostFavorite(preset.host), isTrue);
+      // §720 supersedes §697 heart=follow: MangaDex has
+      // no likes; Status button instead, Bookmarks stays.
+      expect(supportsPostFavorite(preset.host), isFalse);
       expect(isMangaDexHost('https://www.mangadex.org/title/x'), isTrue);
     });
 

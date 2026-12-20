@@ -157,14 +157,8 @@ class FollowTile extends StatelessWidget {
           cover: active
               ? Hero(
                   tag: PostLinking.getPostLink(follow.latest!),
-                  child: CachedNetworkImage(
-                    imageUrl: follow.thumbnail!,
-                    errorWidget: defaultErrorBuilder,
-                    fit: BoxFit.cover,
-                    width: double.infinity,
-                    height: double.infinity,
-                    cacheManager: context.read<BaseCacheManager>(),
-                  ),
+                  // §709: sprite-crop aware.
+                  child: MediaThumbImage(url: follow.thumbnail!),
                 )
               : const Center(child: Icon(Icons.image_not_supported_outlined)),
           title: follow.name,

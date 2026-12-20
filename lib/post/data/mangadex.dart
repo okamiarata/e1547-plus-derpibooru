@@ -108,6 +108,34 @@ List<String> _relationshipNames(Map<String, dynamic> entity, String type) => [
       _string(_map(rel['attributes'])['name'])!,
 ];
 
+/// §720: author/artist relationships with their UUIDs —
+/// the site filters by `?author=<uuid>`, and a manga
+/// where the person is only the artist never answered
+/// an `authors[]`-only search (No posts).
+List<({String id, String name})> _relationshipAuthors(
+  Map<String, dynamic> manga,
+) {
+  final List<({String id, String name})> out = [];
+  final Set<String> seen = {};
+  for (final String type in const ['author', 'artist']) {
+    for (final Map<String, dynamic> rel in _relationships(manga, type)) {
+      final String? id = _string(rel['id']);
+      final String? name = _string(_map(rel['attributes'])['name']);
+      if (id == null || name == null || !seen.add(id)) continue;
+      out.add((id: id, name: name));
+      registerMangaDexRef(
+        mangaDexAuthorUserId(id),
+        MangaDexRef(kind: 'author', id: id, name: name),
+      );
+    }
+  }
+  return out;
+}
+
+bool mangaDexIsUuid(String value) => RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+).hasMatch(value.trim());
+
 String? _coverUrl(String mangaId, Map<String, dynamic> manga) {
   for (final Map<String, dynamic> rel in _relationships(manga, 'cover_art')) {
     final String? fileName = _string(_map(rel['attributes'])['fileName']);
@@ -224,12 +252,9 @@ Post? mangaDexPostFromManga(
     ),
   );
   final String? firstAuthor = authors.firstOrNull;
-  if (firstAuthor != null) {
-    registerMangaDexRef(
-      mangaDexAuthorUserId(firstAuthor),
-      MangaDexRef(kind: 'author', id: firstAuthor, name: firstAuthor),
-    );
-  }
+  final List<({String id, String name})> authorRefs = _relationshipAuthors(
+    manga,
+  );
   return Post(
     id: mangaDexMangaPostId(id),
     file: cover,
@@ -241,7 +266,9 @@ Post? mangaDexPostFromManga(
     size: 0,
     variants: null,
     tags: _mangaTags(manga, preferredLanguage),
-    uploaderId: firstAuthor == null ? 0 : mangaDexAuthorUserId(firstAuthor),
+    uploaderId: authorRefs.isEmpty
+        ? 0
+        : mangaDexAuthorUserId(authorRefs.first.id),
     uploaderName: firstAuthor,
     createdAt: _date(attrs['createdAt']),
     updatedAt: _date(attrs['updatedAt']),
@@ -445,6 +472,9 @@ Post? mangaDexPostFromChapter(
     ..._relationshipNames(manga, 'author'),
     ..._relationshipNames(manga, 'artist'),
   ];
+  final List<({String id, String name})> authorRefs = _relationshipAuthors(
+    manga,
+  );
   return Post(
     id: mangaDexChapterPostId(id),
     file: pageUrls.isNotEmpty ? pageUrls.first : cover,
@@ -466,7 +496,9 @@ Post? mangaDexPostFromChapter(
     size: 0,
     variants: null,
     tags: tags,
-    uploaderId: authors.isEmpty ? 0 : mangaDexAuthorUserId(authors.first),
+    uploaderId: authorRefs.isEmpty
+        ? 0
+        : mangaDexAuthorUserId(authorRefs.first.id),
     uploaderName: authors.firstOrNull,
     createdAt: _date(attrs['publishAt'] ?? attrs['readableAt']),
     updatedAt: _date(attrs['updatedAt']),
@@ -588,9 +620,18 @@ MangaDexSearchQuery mangaDexSearchQuery(String tags) {
     String value() => raw.substring(raw.indexOf(':') + 1).replaceAll('_', ' ');
     if (lower.startsWith('user:') ||
         lower.startsWith('uploader:') ||
-        lower.startsWith('artist:')) {
+        lower.startsWith('artist:') ||
+        // §720: author:<name|uuid> like the site filter.
+        lower.startsWith('author:')) {
       author = value();
-    } else if (lower.startsWith('tag:') || lower.startsWith('genre:')) {
+    } else if (lower.startsWith('title:')) {
+      words.add(value());
+    } else if (lower.startsWith('tag:') ||
+        lower.startsWith('genre:') ||
+        lower.startsWith('theme:') ||
+        lower.startsWith('format:') ||
+        lower.startsWith('category:') ||
+        lower.startsWith('content:')) {
       tagNames.add(value());
     } else if (lower.startsWith('lang:') || lower.startsWith('language:')) {
       language = value().trim().toLowerCase();
@@ -674,16 +715,28 @@ Future<List<String>> _authorIds(
   String name, {
   CancelToken? cancelToken,
 }) async {
-  final Object? data = await mangaDexApi(
-    dio,
-    path: '/author',
-    query: {'name': name, 'limit': 20},
-    cancelToken: cancelToken,
-  );
-  return [
-    for (final Map<String, dynamic> author in _maps(_map(data)['data']))
-      if (_string(author['id']) != null) _string(author['id'])!,
-  ];
+  // §720: `artist:<uuid>` / site `?author=<uuid>` is
+  // already the author id; no name lookup needed.
+  if (mangaDexIsUuid(name)) return [name.trim()];
+  Future<List<String>> lookup(String query) async {
+    final Object? data = await mangaDexApi(
+      dio,
+      path: '/author',
+      query: {'name': query, 'limit': 20},
+      cancelToken: cancelToken,
+    );
+    return [
+      for (final Map<String, dynamic> author in _maps(_map(data)['data']))
+        if (_string(author['id']) != null) _string(author['id'])!,
+    ];
+  }
+
+  final List<String> ids = await lookup(name);
+  if (ids.isNotEmpty) return ids;
+  // Names carry the native name in parentheses; retry
+  // with the romanized part alone.
+  final String bare = name.split('(').first.trim();
+  return bare.isEmpty || bare == name ? ids : lookup(bare);
 }
 
 /// One page of manga search results as Gallery posts.
@@ -709,9 +762,17 @@ Future<List<Post>> mangaDexSearchPage(
       ? const []
       : await _authorIds(dio, query.author!, cancelToken: cancelToken);
   if (query.author != null && authors.isEmpty) return const [];
+  // §720: an author search asks authors[] AND artists[]
+  // and unions them — artist-only manga answered
+  // No posts before. Fetch from the top so the union
+  // can be sliced by page without repeats.
+  final bool authorSearch = authors.isNotEmpty;
+  final int fetchLimit = authorSearch
+      ? (page * limit).clamp(1, 100)
+      : limit.clamp(1, 100);
   final Map<String, Object?> params = {
-    'limit': limit.clamp(1, 100),
-    'offset': (page - 1) * limit.clamp(1, 100),
+    'limit': fetchLimit,
+    'offset': authorSearch ? 0 : (page - 1) * limit.clamp(1, 100),
     'includes[]': _includes,
     'contentRating[]': _contentRatings(query.rating),
     'hasAvailableChapters': 'true',
@@ -732,22 +793,42 @@ Future<List<Post>> mangaDexSearchPage(
   }] = query.order == 'createdAtAsc' || query.order == 'title'
       ? 'asc'
       : 'desc';
-  final Object? data = await mangaDexApi(
-    dio,
-    path: '/manga',
-    query: params,
-    cancelToken: cancelToken,
+  Future<List<Post>> fetch(Map<String, Object?> queryParams) async {
+    final Object? data = await mangaDexApi(
+      dio,
+      path: '/manga',
+      query: queryParams,
+      cancelToken: cancelToken,
+    );
+    return [
+      for (final Map<String, dynamic> manga in _maps(_map(data)['data']))
+        if (mangaDexPostFromManga(
+              manga,
+              preferredLanguage: preferredLanguage,
+              poolLanguage: query.language,
+            )
+            case final Post post)
+          post,
+    ];
+  }
+
+  if (!authorSearch) return fetch(params);
+  final List<Post> byAuthor = await fetch(params);
+  final List<Post> byArtist = await fetch(
+    {...params, 'artists[]': authors}..remove('authors[]'),
   );
-  return [
-    for (final Map<String, dynamic> manga in _maps(_map(data)['data']))
-      if (mangaDexPostFromManga(
-            manga,
-            preferredLanguage: preferredLanguage,
-            poolLanguage: query.language,
-          )
-          case final Post post)
-        post,
-  ];
+  final Set<int> seen = {};
+  final List<Post> union =
+      [
+        for (final Post post in [...byAuthor, ...byArtist])
+          if (seen.add(post.id)) post,
+      ]..sort(
+        (a, b) =>
+            (b.updatedAt ?? b.createdAt).compareTo(a.updatedAt ?? a.createdAt),
+      );
+  final int start = (page - 1) * limit;
+  if (start >= union.length) return const [];
+  return union.sublist(start, (start + limit).clamp(0, union.length));
 }
 
 /// One manga by UUID, with cover/author/artist expanded.
@@ -1102,4 +1183,656 @@ Future<void> mangaDexSetFollow(
     bearerToken: bearerToken,
     cancelToken: cancelToken,
   );
+}
+
+/// §714 (Okami 2026-12-19): Manga / Series Status is
+/// the MangaDex Library, not Bookmarks. Categories in
+/// Okami's exact order; None is a followed manga with
+/// no reading status assigned.
+enum MangaLibraryStatus {
+  none,
+  reading,
+  onHold,
+  dropped,
+  planToRead,
+  completed,
+  reReading,
+}
+
+extension MangaLibraryStatusLabel on MangaLibraryStatus {
+  String get label => switch (this) {
+    MangaLibraryStatus.none => 'None',
+    MangaLibraryStatus.reading => 'Reading',
+    MangaLibraryStatus.onHold => 'On Hold',
+    MangaLibraryStatus.dropped => 'Dropped',
+    MangaLibraryStatus.planToRead => 'Plan to read',
+    MangaLibraryStatus.completed => 'Completed',
+    MangaLibraryStatus.reReading => 'Re-Reading',
+  };
+
+  /// MangaDex API value; None clears the status.
+  String? get apiValue => switch (this) {
+    MangaLibraryStatus.none => null,
+    MangaLibraryStatus.reading => 'reading',
+    MangaLibraryStatus.onHold => 'on_hold',
+    MangaLibraryStatus.dropped => 'dropped',
+    MangaLibraryStatus.planToRead => 'plan_to_read',
+    MangaLibraryStatus.completed => 'completed',
+    MangaLibraryStatus.reReading => 're_reading',
+  };
+}
+
+MangaLibraryStatus? mangaLibraryStatusFromApi(Object? value) =>
+    switch (_string(value)) {
+      'reading' => MangaLibraryStatus.reading,
+      'on_hold' => MangaLibraryStatus.onHold,
+      'dropped' => MangaLibraryStatus.dropped,
+      'plan_to_read' => MangaLibraryStatus.planToRead,
+      'completed' => MangaLibraryStatus.completed,
+      're_reading' => MangaLibraryStatus.reReading,
+      _ => null,
+    };
+
+/// `{statuses: {manga-uuid: status}}` from
+/// GET /manga/status. Unknown values are dropped,
+/// never guessed into a category.
+Map<String, MangaLibraryStatus> mangaDexLibraryStatusesFromJson(Object? data) {
+  final Map<String, dynamic> statuses = _map(_map(data)['statuses']);
+  return {
+    for (final MapEntry<String, dynamic> entry in statuses.entries)
+      if (mangaLibraryStatusFromApi(entry.value) case final status?)
+        entry.key: status,
+  };
+}
+
+/// Ids in one Library category. None = followed manga
+/// with no status; assigned categories come straight
+/// from the status map.
+List<String> mangaDexLibraryIdsFor(
+  MangaLibraryStatus status, {
+  required Map<String, MangaLibraryStatus> statuses,
+  required List<String> followedIds,
+}) => status == MangaLibraryStatus.none
+    ? [
+        for (final String id in followedIds)
+          if (!statuses.containsKey(id)) id,
+      ]
+    : [
+        for (final MapEntry<String, MangaLibraryStatus> entry
+            in statuses.entries)
+          if (entry.value == status) entry.key,
+      ];
+
+void _requireMangaDexLibrarySession(String? bearerToken) {
+  if (bearerToken == null || bearerToken.trim().isEmpty) {
+    throw const MangaDexException(
+      'MangaDex Library needs sign-in: connect the website session in Edit account (save manually with the checkmark). Guest browsing keeps working.',
+    );
+  }
+}
+
+Future<Map<String, MangaLibraryStatus>> mangaDexLibraryStatuses(
+  Dio dio, {
+  required String? bearerToken,
+  CancelToken? cancelToken,
+}) async {
+  _requireMangaDexLibrarySession(bearerToken);
+  final Object? data = await mangaDexApi(
+    dio,
+    path: '/manga/status',
+    bearerToken: bearerToken,
+    cancelToken: cancelToken,
+  );
+  return mangaDexLibraryStatusesFromJson(data);
+}
+
+Future<List<String>> _mangaDexFollowedIds(
+  Dio dio, {
+  required String? bearerToken,
+  CancelToken? cancelToken,
+}) async {
+  final List<String> ids = [];
+  for (int offset = 0; ; offset += 100) {
+    final Object? data = await mangaDexApi(
+      dio,
+      path: '/user/follows/manga',
+      bearerToken: bearerToken,
+      cancelToken: cancelToken,
+      query: {'limit': 100, 'offset': offset},
+    );
+    final List<Map<String, dynamic>> rows = _maps(_map(data)['data']);
+    ids.addAll([
+      for (final Map<String, dynamic> row in rows)
+        if (_string(row['id']) != null) _string(row['id'])!,
+    ]);
+    final int total = _map(data)['total'] is num
+        ? (_map(data)['total'] as num).round()
+        : offset + rows.length;
+    if (rows.isEmpty || offset + rows.length >= total) break;
+  }
+  return ids;
+}
+
+/// One Library category as manga posts (covers in
+/// grid, opening the manga folder like Home/Search).
+Future<List<Post>> mangaDexLibraryPage(
+  Dio dio, {
+  required MangaLibraryStatus status,
+  required String? bearerToken,
+  required String preferredLanguage,
+  CancelToken? cancelToken,
+}) async {
+  _requireMangaDexLibrarySession(bearerToken);
+  final Map<String, MangaLibraryStatus> statuses =
+      await mangaDexLibraryStatuses(
+        dio,
+        bearerToken: bearerToken,
+        cancelToken: cancelToken,
+      );
+  final List<String> followedIds = status == MangaLibraryStatus.none
+      ? await _mangaDexFollowedIds(
+          dio,
+          bearerToken: bearerToken,
+          cancelToken: cancelToken,
+        )
+      : const [];
+  final List<String> ids = mangaDexLibraryIdsFor(
+    status,
+    statuses: statuses,
+    followedIds: followedIds,
+  );
+  return mangaDexPostsByIds(
+    dio,
+    ids: ids,
+    bearerToken: bearerToken,
+    preferredLanguage: preferredLanguage,
+    cancelToken: cancelToken,
+  );
+}
+
+/// Manga posts by UUID, in id order, batches of 100.
+/// Public without a token (guest Library).
+Future<List<Post>> mangaDexPostsByIds(
+  Dio dio, {
+  required List<String> ids,
+  required String preferredLanguage,
+  String? bearerToken,
+  CancelToken? cancelToken,
+}) async {
+  final List<Post> posts = [];
+  for (int start = 0; start < ids.length; start += 100) {
+    final List<String> batch = ids.sublist(
+      start,
+      start + 100 > ids.length ? ids.length : start + 100,
+    );
+    final Object? data = await mangaDexApi(
+      dio,
+      path: '/manga',
+      bearerToken: bearerToken,
+      cancelToken: cancelToken,
+      query: {
+        'limit': 100,
+        'ids[]': batch,
+        'includes[]': _includes,
+        'contentRating[]': _contentRatings(null),
+      },
+    );
+    final Map<String, Post> byId = {};
+    for (final Map<String, dynamic> manga in _maps(_map(data)['data'])) {
+      final String? id = _string(manga['id']);
+      final Post? post = mangaDexPostFromManga(
+        manga,
+        preferredLanguage: preferredLanguage,
+      );
+      if (id != null && post != null) {
+        byId[id] = post.copyWith(isFavorited: true);
+      }
+    }
+    posts.addAll([
+      for (final String id in batch)
+        if (byId[id] != null) byId[id]!,
+    ]);
+  }
+  return posts;
+}
+
+/// Move one manga between Library categories;
+/// None clears its reading status on MangaDex.
+Future<void> mangaDexSetLibraryStatus(
+  Dio dio, {
+  required String mangaId,
+  required MangaLibraryStatus status,
+  required String? bearerToken,
+  CancelToken? cancelToken,
+}) async {
+  _requireMangaDexLibrarySession(bearerToken);
+  await mangaDexApi(
+    dio,
+    path: '/manga/${Uri.encodeComponent(mangaId)}/status',
+    method: 'POST',
+    bearerToken: bearerToken,
+    cancelToken: cancelToken,
+    data: {'status': status.apiValue},
+  );
+}
+
+/// §714 guest Library rows persist locally as
+/// `statusName|mangaId`; on sign-in they upload to
+/// the account and clear (local guest choices win).
+Map<String, MangaLibraryStatus> mangaLibraryLocalStatuses(List<String> rows) {
+  final Map<String, MangaLibraryStatus> result = {};
+  for (final String row in rows) {
+    final List<String> parts = row.split('|');
+    if (parts.length != 2 || parts[1].trim().isEmpty) continue;
+    for (final MangaLibraryStatus status in MangaLibraryStatus.values) {
+      if (status.name == parts[0]) result[parts[1].trim()] = status;
+    }
+  }
+  return result;
+}
+
+List<String> mangaLibraryLocalRowsWith(
+  List<String> rows, {
+  required String mangaId,
+  required MangaLibraryStatus status,
+}) => [
+  for (final MapEntry<String, MangaLibraryStatus> entry
+      in mangaLibraryLocalStatuses(rows).entries)
+    if (entry.key != mangaId) '${entry.value.name}|${entry.key}',
+  '${status.name}|$mangaId',
+];
+
+List<String> mangaLibraryLocalRowsWithout(
+  List<String> rows, {
+  required String mangaId,
+}) => [
+  for (final MapEntry<String, MangaLibraryStatus> entry
+      in mangaLibraryLocalStatuses(rows).entries)
+    if (entry.key != mangaId) '${entry.value.name}|${entry.key}',
+];
+
+/// Guest category posts: local ids resolved through
+/// the public API, no session needed.
+Future<List<Post>> mangaDexLocalLibraryPage(
+  Dio dio, {
+  required MangaLibraryStatus status,
+  required List<String> localRows,
+  required String preferredLanguage,
+  CancelToken? cancelToken,
+}) {
+  final List<String> ids = [
+    for (final MapEntry<String, MangaLibraryStatus> entry
+        in mangaLibraryLocalStatuses(localRows).entries)
+      if (entry.value == status) entry.key,
+  ];
+  return mangaDexPostsByIds(
+    dio,
+    ids: ids,
+    preferredLanguage: preferredLanguage,
+    cancelToken: cancelToken,
+  );
+}
+
+/// Upload every guest-local status to the signed-in
+/// account. Returns rows that failed to sync, so the
+/// caller keeps only those locally.
+Future<List<String>> mangaDexSyncLocalLibrary(
+  Dio dio, {
+  required List<String> localRows,
+  required String? bearerToken,
+  CancelToken? cancelToken,
+}) async {
+  _requireMangaDexLibrarySession(bearerToken);
+  final List<String> remaining = [];
+  for (final MapEntry<String, MangaLibraryStatus> entry
+      in mangaLibraryLocalStatuses(localRows).entries) {
+    try {
+      await mangaDexSetLibraryStatus(
+        dio,
+        mangaId: entry.key,
+        status: entry.value,
+        bearerToken: bearerToken,
+        cancelToken: cancelToken,
+      );
+    } on Object {
+      remaining.add('${entry.value.name}|${entry.key}');
+    }
+  }
+  return remaining;
+}
+
+/// §714 Following novedades: chapter rows + manga
+/// maps -> chapter posts, newest first, deduped.
+List<Post> mangaDexFeedPostsFromRows(
+  List<Map<String, dynamic>> chapters, {
+  required Map<String, Map<String, dynamic>> mangaById,
+  required String preferredLanguage,
+}) {
+  final Set<String> seen = {};
+  final List<Post> posts = [];
+  for (final Map<String, dynamic> chapter in chapters) {
+    final String? chapterId = _string(chapter['id']);
+    if (chapterId == null || !seen.add(chapterId)) continue;
+    String? mangaId;
+    for (final Map<String, dynamic> rel in _maps(chapter['relationships'])) {
+      if (rel['type'] == 'manga') mangaId = _string(rel['id']);
+    }
+    final Map<String, dynamic>? manga =
+        mangaById[mangaId] ??
+        (mangaId == null ? null : {'id': mangaId, 'attributes': const {}});
+    if (manga == null) continue;
+    final Post? post = mangaDexPostFromChapter(
+      chapter,
+      manga: manga,
+      preferredLanguage: preferredLanguage,
+    );
+    if (post != null) {
+      registerMangaDexKnownPost(post);
+      posts.add(post);
+    }
+  }
+  posts.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  return posts;
+}
+
+Future<Map<String, Map<String, dynamic>>> _mangaDexMangaMapsByIds(
+  Dio dio,
+  List<String> ids, {
+  String? bearerToken,
+  CancelToken? cancelToken,
+}) async {
+  final Map<String, Map<String, dynamic>> result = {};
+  for (int start = 0; start < ids.length; start += 100) {
+    final List<String> batch = ids.sublist(
+      start,
+      start + 100 > ids.length ? ids.length : start + 100,
+    );
+    final Object? data = await mangaDexApi(
+      dio,
+      path: '/manga',
+      bearerToken: bearerToken,
+      cancelToken: cancelToken,
+      query: {
+        'limit': 100,
+        'ids[]': batch,
+        'includes[]': _includes,
+        'contentRating[]': _contentRatings(null),
+      },
+    );
+    for (final Map<String, dynamic> manga in _maps(_map(data)['data'])) {
+      final String? id = _string(manga['id']);
+      if (id != null) result[id] = manga;
+    }
+  }
+  return result;
+}
+
+List<String> _mangaDexChapterMangaIds(List<Map<String, dynamic>> chapters) {
+  final Set<String> ids = {};
+  for (final Map<String, dynamic> chapter in chapters) {
+    for (final Map<String, dynamic> rel in _maps(chapter['relationships'])) {
+      if (rel['type'] == 'manga' && _string(rel['id']) != null) {
+        ids.add(_string(rel['id'])!);
+      }
+    }
+  }
+  return ids.toList();
+}
+
+/// Signed-in Following: new chapters of followed
+/// manga (`GET /user/follows/manga/feed`).
+Future<List<Post>> mangaDexFollowingFeed(
+  Dio dio, {
+  required String? bearerToken,
+  required String preferredLanguage,
+  int limit = 60,
+  CancelToken? cancelToken,
+}) async {
+  _requireMangaDexLibrarySession(bearerToken);
+  final Object? data = await mangaDexApi(
+    dio,
+    path: '/user/follows/manga/feed',
+    bearerToken: bearerToken,
+    cancelToken: cancelToken,
+    query: {
+      'limit': limit.clamp(1, 100),
+      'offset': 0,
+      'translatedLanguage[]': mangaDexLanguageVariants(preferredLanguage),
+      'includes[]': const ['manga', 'scanlation_group'],
+      'contentRating[]': _contentRatings(null),
+      'order[publishAt]': 'desc',
+      'includeFutureUpdates': '0',
+    },
+  );
+  final List<Map<String, dynamic>> chapters = _maps(_map(data)['data']);
+  final Map<String, Map<String, dynamic>> mangaById =
+      await _mangaDexMangaMapsByIds(
+        dio,
+        _mangaDexChapterMangaIds(chapters),
+        bearerToken: bearerToken,
+        cancelToken: cancelToken,
+      );
+  return mangaDexFeedPostsFromRows(
+    chapters,
+    mangaById: mangaById,
+    preferredLanguage: preferredLanguage,
+  );
+}
+
+/// Guest Following: newest chapters of the local
+/// Library manga, public per-manga feeds merged.
+Future<List<Post>> mangaDexLocalFollowingFeed(
+  Dio dio, {
+  required List<String> localRows,
+  required String preferredLanguage,
+  CancelToken? cancelToken,
+}) async {
+  final List<String> ids = mangaLibraryLocalStatuses(localRows).keys.toList();
+  if (ids.isEmpty) return const [];
+  final Map<String, Map<String, dynamic>> mangaById =
+      await _mangaDexMangaMapsByIds(dio, ids, cancelToken: cancelToken);
+  final List<Map<String, dynamic>> chapters = [];
+  for (final String id in ids.take(30)) {
+    final Object? data = await mangaDexApi(
+      dio,
+      path: '/manga/${Uri.encodeComponent(id)}/feed',
+      cancelToken: cancelToken,
+      query: {
+        'limit': 10,
+        'offset': 0,
+        'translatedLanguage[]': mangaDexLanguageVariants(preferredLanguage),
+        'includes[]': const ['manga', 'scanlation_group'],
+        'contentRating[]': _contentRatings(null),
+        'order[publishAt]': 'desc',
+        'includeFutureUpdates': '0',
+      },
+    );
+    chapters.addAll(_maps(_map(data)['data']));
+  }
+  return mangaDexFeedPostsFromRows(
+    chapters,
+    mangaById: mangaById,
+    preferredLanguage: preferredLanguage,
+  ).take(60).toList();
+}
+
+/// §718 (Okami 2026-12-19): MangaDex has the same
+/// Categories as ToonKotsu — Genres, Themes and
+/// Formats — plus one extra, Content. The taxonomy
+/// is the public `GET /manga/tag` list (verified
+/// live: genre/theme/format/content groups);
+/// selecting one filters through includedTags.
+enum MangaDexCategoryGroup { genre, theme, format, content }
+
+extension MangaDexCategoryGroupLabel on MangaDexCategoryGroup {
+  String get label => switch (this) {
+    MangaDexCategoryGroup.genre => 'Genres',
+    MangaDexCategoryGroup.theme => 'Themes',
+    MangaDexCategoryGroup.format => 'Formats',
+    MangaDexCategoryGroup.content => 'Content',
+  };
+}
+
+class MangaDexCategory {
+  const MangaDexCategory({
+    required this.id,
+    required this.name,
+    required this.group,
+  });
+
+  final String id;
+  final String name;
+  final MangaDexCategoryGroup group;
+
+  /// App query that filters to this category alone.
+  String get query => '${group.name}:${name.replaceAll(' ', '_')}';
+}
+
+/// Taxonomy rows -> categories, alphabetical inside
+/// each group (the API order is by UUID). Unknown
+/// groups are dropped, never guessed.
+List<MangaDexCategory> parseMangaDexCategories(Object? data) {
+  final List<MangaDexCategory> out = [];
+  final Set<String> seen = {};
+  for (final Map<String, dynamic> row in _maps(_map(data)['data'])) {
+    final Map<String, dynamic> attrs = _map(row['attributes']);
+    final MangaDexCategoryGroup? group = switch ((_string(attrs['group']) ?? '')
+        .toLowerCase()) {
+      'genre' => MangaDexCategoryGroup.genre,
+      'theme' => MangaDexCategoryGroup.theme,
+      'format' => MangaDexCategoryGroup.format,
+      'content' => MangaDexCategoryGroup.content,
+      _ => null,
+    };
+    final String? id = _string(row['id']);
+    final String name = mangaDexLocalized(attrs['name'], 'en');
+    if (group == null || id == null || name.isEmpty) continue;
+    if (!seen.add('${group.name}/$name')) continue;
+    out.add(MangaDexCategory(id: id, name: name, group: group));
+  }
+  out.sort((a, b) {
+    final int byGroup = a.group.index.compareTo(b.group.index);
+    return byGroup != 0
+        ? byGroup
+        : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  });
+  return out;
+}
+
+Future<List<MangaDexCategory>> mangaDexCategories(
+  Dio dio, {
+  CancelToken? cancelToken,
+}) async {
+  final Object? data = await mangaDexApi(
+    dio,
+    path: '/manga/tag',
+    cancelToken: cancelToken,
+  );
+  final List<MangaDexCategory> categories = parseMangaDexCategories(data);
+  if (categories.isEmpty) {
+    throw const MangaDexException(
+      'MangaDex answered without its genre and theme '
+      'list. Try again in a moment.',
+    );
+  }
+  return categories;
+}
+
+/// §717 rule on MangaDex too: a category's cover is
+/// obtained from the most recent manga of that
+/// category — newest chapter first
+/// (`order[latestUploadedChapter]=desc`), the first
+/// visible manga with a cover lends it.
+typedef MangaDexCategoryCover = ({String cover, String title});
+
+MangaDexCategoryCover? mangaDexCategoryCoverFromPosts(List<Post> posts) {
+  for (final Post post in posts) {
+    if (post.preview == null || post.preview!.isEmpty) continue;
+    return (
+      cover: post.preview!,
+      title: post.description.split('\n').first.trim(),
+    );
+  }
+  return null;
+}
+
+Future<List<Post>> mangaDexCategoryRecentPosts(
+  Dio dio, {
+  required MangaDexCategory category,
+  required String preferredLanguage,
+  int limit = 30,
+  CancelToken? cancelToken,
+}) async {
+  final Object? data = await mangaDexApi(
+    dio,
+    path: '/manga',
+    cancelToken: cancelToken,
+    query: {
+      'limit': limit.clamp(1, 100),
+      'offset': 0,
+      'includes[]': _includes,
+      'contentRating[]': _contentRatings(null),
+      'hasAvailableChapters': 'true',
+      'includedTags[]': [category.id],
+      'order[latestUploadedChapter]': 'desc',
+    },
+  );
+  return [
+    for (final Map<String, dynamic> manga in _maps(_map(data)['data']))
+      if (mangaDexPostFromManga(manga, preferredLanguage: preferredLanguage)
+          case final Post post)
+        post,
+  ];
+}
+
+/// §719 (Okami 2026-12-19): Random works like the
+/// site's own button (mangadex.org/title/random) —
+/// one manga at random, not a random-ordered grid.
+/// `GET /manga/random` verified live; it rejects
+/// `hasAvailableChapters`, accepts includes and
+/// contentRating. NSFW hidden asks safe+suggestive
+/// only (explicit never paints, like everywhere).
+List<String> mangaDexRandomContentRatings({required bool nsfwHidden}) =>
+    nsfwHidden
+    ? const ['safe', 'suggestive']
+    : const ['safe', 'suggestive', 'erotica', 'pornographic'];
+
+/// The random answer's single manga as a Gallery post
+/// (data is one object here, not a list).
+Post? parseMangaDexRandomPost(
+  Object? data, {
+  required String preferredLanguage,
+}) {
+  final Map<String, dynamic> manga = _map(_map(data)['data']);
+  if (manga.isEmpty) return null;
+  return mangaDexPostFromManga(manga, preferredLanguage: preferredLanguage);
+}
+
+Future<Post> mangaDexRandomPost(
+  Dio dio, {
+  required String preferredLanguage,
+  required bool nsfwHidden,
+  CancelToken? cancelToken,
+}) async {
+  final Object? data = await mangaDexApi(
+    dio,
+    path: '/manga/random',
+    query: {
+      'includes[]': _includes,
+      'contentRating[]': mangaDexRandomContentRatings(nsfwHidden: nsfwHidden),
+    },
+    cancelToken: cancelToken,
+  );
+  final Post? post = parseMangaDexRandomPost(
+    data,
+    preferredLanguage: preferredLanguage,
+  );
+  if (post == null) {
+    throw const MangaDexException(
+      'MangaDex answered Random without a manga. '
+      'Try again in a moment.',
+    );
+  }
+  registerMangaDexKnownPost(post);
+  return post;
 }

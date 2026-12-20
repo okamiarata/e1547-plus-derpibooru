@@ -453,6 +453,33 @@ class Settings extends NotifiedSettings {
         initialValue: const [],
       );
 
+  /// §714: guest MangaDex Library rows
+  /// (`statusName|mangaId`). Usable signed out; on
+  /// sign-in they upload to the account and clear.
+  late final ValueNotifier<List<String>> mangaLibraryLocalStatuses =
+      createSetting<List<String>>(
+        key: 'mangaLibraryLocalStatuses',
+        initialValue: const [],
+      );
+
+  /// §714: ToonKotsu Library rows
+  /// (`statusName|code|liked|title|cover`), local
+  /// until an account route is verified.
+  late final ValueNotifier<List<String>> toonkotsuLibraryLocalStatuses =
+      createSetting<List<String>>(
+        key: 'toonkotsuLibraryLocalStatuses',
+        initialValue: const [],
+      );
+
+  /// §710: last Streaming source opened, encoded
+  /// `id|kind|name` (never a secret or URL), so the
+  /// side menu shows that source family's sections
+  /// (Live / anime-hentai / video) in the drawer
+  /// instead of chips above the listing (Okami
+  /// 2026-12-18 23:50 CST).
+  late final ValueNotifier<String> activeStreamingSource =
+      createSetting<String>(key: 'activeStreamingSource', initialValue: '');
+
   void toggleIdentityPinned(int id) {
     final List<String> pins = List.of(pinnedIdentities.value);
     final String key = id.toString();

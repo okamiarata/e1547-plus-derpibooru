@@ -76,12 +76,8 @@ class HistoryImageGrid extends StatelessWidget {
                           length: urls.length,
                           crossAxisCount: perRow,
                         ),
-                        child: CachedNetworkImage(
-                          imageUrl: urls[row * perRow + col],
-                          errorWidget: defaultErrorBuilder,
-                          fit: BoxFit.cover,
-                          cacheManager: context.read<BaseCacheManager>(),
-                        ),
+                        // §709: sprite-crop aware.
+                        child: MediaThumbImage(url: urls[row * perRow + col]),
                       ),
                     ),
                     if (col < perRow - 1) const SizedBox(width: 6),

@@ -14,13 +14,11 @@ Widget _poolCover(String? url, {MediaKind kind = MediaKind.image}) =>
         borderRadius: BorderRadius.circular(4),
         child: MediaKindOverlay(
           kind: kind,
-          child: Image.network(
-            url,
+          // §709: sprite-crop aware (EH pool cover).
+          child: SizedBox(
             width: 56,
             height: 56,
-            fit: BoxFit.cover,
-            headers: mediaHttpHeaders(url),
-            errorBuilder: (_, _, _) => const Icon(Icons.auto_stories),
+            child: MediaThumbImage(url: url, errorIcon: Icons.auto_stories),
           ),
         ),
       );

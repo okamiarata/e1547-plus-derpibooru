@@ -22,8 +22,8 @@ class PostPageAppBar extends StatelessWidget implements PreferredSizeWidget {
     return DefaultAppBar(
       title: const _PostPageTitle(),
       actions: [
-        // §698: search on top, like Streaming.
-        const PostsPageSearchButton(),
+        // §709: no magnifier on top; search is the
+        // yellow bubble at the bottom (PostsPageFab).
         if (context.watch<PostParamsController>().value.hasReaderMenu(
           context.watch<Client>().identity.host,
         ))

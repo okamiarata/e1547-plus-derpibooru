@@ -232,14 +232,16 @@ class PostImageTile extends StatelessWidget {
                               // With a sample, the preview
                               // bridges while it arrives
                               // instead of a white/black tile.
-                              size:
-                                  size ??
-                                  (post.sample == null && post.preview != null
-                                      ? PostImageSize.preview
-                                      : PostImageSize.sample),
+                              // §712: video/audio tiles paint
+                              // their thumbnail alone (see
+                              // postTileImageSize); stacking
+                              // the sample under every video
+                              // tile stuttered the scroll.
+                              size: size ?? postTileImageSize(post),
                               fit: fit ?? BoxFit.cover,
                               showProgress: showProgress ?? false,
-                              withLowRes: withLowRes ?? true,
+                              withLowRes:
+                                  withLowRes ?? post.type == PostType.image,
                               cacheSize: context.watch<ImageCacheSize?>()?.size,
                             ),
                     ),
@@ -457,7 +459,19 @@ class PostTileActions extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (canShowTileFavorite(exact)) ...[
+            // §720: MangaDex has no likes — the heart
+            // bubble is the Library Status button (guest
+            // too, §714 local); Bookmarks stays.
+            if (postIsMangaDexManga(context, post)) ...[
+              bubble(MangaDexStatusButton(post: post, compact: true)),
+              if (bookmark) const SizedBox(width: 6),
+            ] else if (postIsToonkotsuManga(context, post)) ...[
+              // §720: ToonKotsu Liked heart + Status too.
+              bubble(ToonkotsuLikeButton(post: post, compact: true)),
+              const SizedBox(width: 6),
+              bubble(MangaDexStatusButton(post: post, compact: true)),
+              if (bookmark) const SizedBox(width: 6),
+            ] else if (canShowTileFavorite(exact)) ...[
               bubble(FavoriteButton(post: post)),
               if (bookmark) const SizedBox(width: 6),
             ],
@@ -1100,7 +1114,19 @@ class PostFeedTile extends StatelessWidget {
                 );
               },
             ),
-            if (canFavorite)
+            // §720: MangaDex feed tile: Status instead of
+            // the heart; Bookmarks stays below.
+            if (postIsMangaDexManga(context, post))
+              MangaDexStatusButton(post: post)
+            else if (postIsToonkotsuManga(context, post))
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ToonkotsuLikeButton(post: post),
+                  MangaDexStatusButton(post: post),
+                ],
+              )
+            else if (canFavorite)
               Row(
                 children: [
                   FavoriteButton(post: post),

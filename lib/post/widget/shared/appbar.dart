@@ -81,6 +81,14 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
       title: context.tr('Export'),
       icon: Icons.file_download_outlined,
     ),
+    // §714: MangaDex Library status, guest local /
+    // signed-in account sync.
+    if (creator == null && postHasMangaLibraryStatus(context, post))
+      PopupMenuTile(
+        value: () => showMangaLibraryStatusPicker(context, post),
+        title: context.tr('Reading status'),
+        icon: Icons.menu_book,
+      ),
     if (creator == null && post.file != null)
       PopupMenuTile(
         value: () => postDownloadingNotification(context, {post}),

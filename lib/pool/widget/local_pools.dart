@@ -280,13 +280,8 @@ class _LocalPoolTile extends StatelessWidget {
     return ElementTile(
       cover: coverUrl == null
           ? const Center(child: Icon(Icons.collections))
-          : Image.network(
-              coverUrl,
-              fit: BoxFit.cover,
-              headers: mediaHttpHeaders(coverUrl),
-              errorBuilder: (context, error, stack) =>
-                  const Center(child: Icon(Icons.collections)),
-            ),
+          // §709: sprite-crop aware (EH pool cover).
+          : MediaThumbImage(url: coverUrl, errorIcon: Icons.collections),
       title: pool.title,
       subtitle: '${pool.posts.length} posts · ${pool.host}',
       sectionIcon: Icons.collections,

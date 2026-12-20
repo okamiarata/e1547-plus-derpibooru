@@ -61,6 +61,26 @@ MediaKind mediaKindForName(String? name) {
 /// media type. This matters when a video post's thumbnail is a
 /// JPG but its full file is MP4/WebM: checking only the cover
 /// would hide the play sign.
+/// §712: true when an image widget can paint this URL.
+/// Known video/audio/book/web files are not paintable —
+/// handing one to the image cache downloads the whole
+/// media file just to fail decoding it (Rule34/Kurosearch
+/// video tiles whose sample is the mp4 itself made the
+/// Video grid stutter, Okami 2026-12-19). Extensionless
+/// or signed URLs stay paintable: they are thumbnails
+/// until proven otherwise.
+bool mediaUrlIsPaintableImage(String? url) {
+  if (url == null || url.isEmpty) return false;
+  return switch (mediaKindForName(url)) {
+    MediaKind.image || MediaKind.file => true,
+    MediaKind.folder ||
+    MediaKind.video ||
+    MediaKind.audio ||
+    MediaKind.book ||
+    MediaKind.web => _mediaExtension(url) == 'gif',
+  };
+}
+
 MediaKind mediaKindForNames(Iterable<String?> names) {
   MediaKind fallback = MediaKind.file;
   for (final String? name in names) {

@@ -1196,12 +1196,20 @@ class PoolClient {
     String path, {
     Map<String, dynamic>? queryParameters,
     CancelToken? cancelToken,
+    bool rsc = false,
   }) async {
     try {
       return await dio.get(
         '$toonkotsuBaseUrl$path',
         queryParameters: queryParameters,
-        options: Options(headers: _toonkotsuHeaders),
+        options: Options(
+          headers: {
+            ..._toonkotsuHeaders,
+            if (rsc) 'Accept': 'text/x-component',
+            if (rsc) 'RSC': '1',
+          },
+          responseType: rsc ? ResponseType.plain : null,
+        ),
         cancelToken: cancelToken,
       );
     } on DioException catch (error) {
@@ -1231,22 +1239,48 @@ class PoolClient {
         'from a Gallery search or the Pools page first.',
       );
     }
-    final Response response = await _toonkotsuGet(
-      '/cdn/v1/series/${Uri.encodeComponent(ref.code)}',
-      cancelToken: cancelToken,
-    );
-    final parts = toonkotsuSeriesParts(response.data);
-    final Post? manga = toonkotsuPostFromSeries({
-      ...parts.series,
-      if (parts.series['code'] == null && parts.series['hid'] == null)
+    // §720 (Okami: "ToonKotsu no leer pool"): same
+    // series-then-manga-page fallback as the post
+    // client; the manga page RSC carries the chapters.
+    Post? manga;
+    List<Map<String, dynamic>> chapterRows = const [];
+    try {
+      final Response response = await _toonkotsuGet(
+        '/cdn/v1/series/${Uri.encodeComponent(ref.code)}',
+        cancelToken: cancelToken,
+      );
+      final parts = toonkotsuSeriesParts(response.data);
+      manga = toonkotsuPostFromSeries({
+        ...parts.series,
+        if (parts.series['code'] == null && parts.series['hid'] == null)
+          'code': ref.code,
+      });
+      chapterRows = parts.chapters;
+    } on Object catch (error) {
+      if (error is DioException && CancelToken.isCancel(error)) rethrow;
+      manga = null;
+      chapterRows = const [];
+    }
+    if (manga == null || chapterRows.isEmpty) {
+      final Response page = await _toonkotsuGet(
+        '/manga/${Uri.encodeComponent(ref.code)}',
+        cancelToken: cancelToken,
+        rsc: true,
+      );
+      chapterRows = toonkotsuRscChapterRows('${page.data ?? ''}');
+      manga ??= toonkotsuPostFromSeries({
         'code': ref.code,
-    });
+        'title': ref.title ?? ref.code,
+        if (ref.cover != null) 'cover': ref.cover,
+        if (ref.author != null) 'authors': [ref.author],
+      });
+    }
     if (manga == null || !_toonkotsuVisible(manga)) {
       throw UnsupportedError(prohibitedContentMessage);
     }
     registerToonkotsuKnownPost(manga);
     final List<Post> chapters = toonkotsuChapterPosts(
-      parts.chapters,
+      chapterRows,
       manga: manga,
       code: ref.code,
     ).where(_toonkotsuVisible).toList();

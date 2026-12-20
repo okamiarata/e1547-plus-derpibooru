@@ -683,6 +683,11 @@ class PostVideoRouteState extends State<PostVideoRoute> {
         if (!surfaceRemains &&
             (!philomenaDesktopWebView || widget.stopOnDispose)) {
           playback.clearEmbedIf(file);
+          // §711: leaving the detail forgets a bar
+          // dismissal, so reopening adopts it again.
+          if (widget.stopOnDispose) {
+            playback.forgetDismissedEmbed(file);
+          }
         }
       });
     }

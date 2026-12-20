@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Cookie;
 
 import 'package:e1547/app/app.dart';
@@ -2416,12 +2417,38 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
               ? NavigationDecision.navigate
               : NavigationDecision.prevent;
         },
-        onPageFinished: (_) => unawaited(_refresh()),
+        onPageStarted: (_) => _pageFinished = false,
+        onPageFinished: (_) {
+          _pageFinished = true;
+          unawaited(_refresh());
+        },
       ),
     )
     ..loadRequest(Uri.parse(widget.url));
   String? _cookieHeader;
   bool _checking = false;
+  bool _pageFinished = false;
+  Timer? _readinessPoll;
+
+  @override
+  void initState() {
+    super.initState();
+    // §710: session detection polls like the Gallery
+    // capture (Okami 2026-12-18 23:53 CST) — cookies
+    // and signed-in markers can settle after
+    // onPageFinished, so the bubble must light
+    // without a manual refresh.
+    _readinessPoll = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => unawaited(_refresh()),
+    );
+  }
+
+  @override
+  void dispose() {
+    _readinessPoll?.cancel();
+    super.dispose();
+  }
 
   List<String> get _origins {
     final Uri? uri = Uri.tryParse(widget.url);
@@ -2430,12 +2457,16 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
       widget.url,
       if (host.isNotEmpty) 'https://$host/',
       if (host.isNotEmpty && !host.startsWith('www.')) 'https://www.$host/',
+      // §710 Hentai Haven session lives on the cms
+      // subdomain (HAR api/v1/user-status); read its
+      // cookies too or the bubble never lights.
+      if (host == 'hentaihaven.xxx') 'https://cms.hentaihaven.xxx/',
       ...widget.extraOrigins,
     }.toList();
   }
 
   Future<void> _refresh() async {
-    if (_checking) return;
+    if (_checking || !_pageFinished) return;
     _checking = true;
     try {
       final WebviewCookieManager manager = WebviewCookieManager();
@@ -2451,11 +2482,60 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
           // A failed read just skips this origin.
         }
       }
-      final bool ready = cookies.keys.any(
-        (name) =>
-            isCandidateSessionCookieName(name) ||
-            (widget.kickCookies && kickSessionCookieName(name)),
+      // §710: same signed-in proof as Gallery — a
+      // candidate cookie alone (guests get those too)
+      // never lights the bubble; the loaded page must
+      // prove the login, or Web Storage must carry a
+      // plausible session token.
+      ({String pageHtml, Map<String, String> webStorage}) probe = (
+        pageHtml: '',
+        webStorage: const {},
       );
+      String? pageUrl;
+      try {
+        pageUrl = await _controller.currentUrl();
+        final Object result = await _controller.runJavaScriptReturningResult(
+          customHostCaptureProbeScript,
+        );
+        // Android bridges the JSON string quoted.
+        Object? decoded = result;
+        if (decoded is String && decoded.trim().startsWith('"')) {
+          try {
+            decoded = jsonDecode(decoded);
+          } on Object {
+            // Keep the raw string; the parser copes.
+          }
+        }
+        probe = parseCustomHostCaptureProbe(decoded);
+      } on Object {
+        // A failed probe proves nothing extra.
+      }
+      final Map<String, String> proofCookies = {
+        ...cookies,
+        // Kick's session cookie names sit outside the
+        // generic candidate pattern (§698).
+        if (widget.kickCookies && cookies.keys.any(kickSessionCookieName))
+          'session': 'kick',
+      };
+      bool ready = customHostCaptureSessionReady(
+        cookies: proofCookies,
+        pageHtml: probe.pageHtml,
+        pageUrl: pageUrl,
+        webStorage: probe.webStorage,
+        host: Uri.tryParse(widget.url)?.host,
+      );
+      // §710 Hentai Haven (Okami 2026-12-18 23:58 CST:
+      // palomita opaca): the SPA page carries no logout/
+      // account marker the generic proof recognises, so
+      // validate against the site's own HAR endpoint
+      // cms.hentaihaven.xxx/api/v1/user-status with the
+      // captured cookies — isAuthenticated is the proof.
+      // Guest cookies answer false and stay opaque.
+      if (!ready &&
+          (Uri.tryParse(widget.url)?.host ?? '') == 'hentaihaven.xxx' &&
+          cookies.isNotEmpty) {
+        ready = await hentaiHavenSessionAuthenticated(cookies);
+      }
       if (mounted) {
         setState(
           () => _cookieHeader = ready
@@ -2480,19 +2560,26 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
             tooltip: context.tr('Refresh'),
             onPressed: () => unawaited(_refresh()),
           ),
-          IconButton(
-            icon: Icon(
-              Icons.check,
-              color: ready
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).disabledColor,
-            ),
+        ],
+      ),
+      // §710: confirm bubble at the bottom, opaque
+      // until the session is detected, exactly like
+      // the Gallery capture — never a small top
+      // checkmark, never auto-save/close.
+      floatingActionButtonLocation: Handedness.of(
+        context,
+      ).floatingActionButtonLocation,
+      floatingActionButton: PlaybackFabPadding(
+        child: Opacity(
+          opacity: ready ? 1 : 0.35,
+          child: FloatingActionButton(
             tooltip: context.tr('Save sign-in'),
             onPressed: ready
                 ? () => Navigator.of(context).pop(_cookieHeader)
                 : null,
+            child: const Icon(Icons.check),
           ),
-        ],
+        ),
       ),
       body: Column(
         children: [
@@ -2502,10 +2589,10 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
               context.tr(
                 ready
                     ? 'Website session detected. Tap the checkmark '
-                          'to confirm; nothing is saved yet.'
+                          'bubble below to confirm; nothing is saved yet.'
                     : 'Sign in on the website here. The checkmark '
-                          'lights when your session exists; nothing '
-                          'is saved until you tap it.',
+                          'bubble below lights when your session is '
+                          'detected; nothing is saved until you tap it.',
               ),
             ),
           ),
@@ -2592,10 +2679,13 @@ class MultimediaSearchBar extends StatelessWidget {
   }
 }
 
-/// §671: magnifier beside the sources selector; filled
-/// while a search is active in this section/source.
-class MultimediaSearchButton extends StatelessWidget {
-  const MultimediaSearchButton({
+/// §709 (Okami 2026-12-18): search is the yellow
+/// bubble at the bottom, like Gallery — no magnifier
+/// on top (corrects §698). Filled while a search is
+/// active in this section/source; tapping toggles the
+/// same search field/prompt as before.
+class MultimediaSearchFab extends StatelessWidget {
+  const MultimediaSearchFab({
     super.key,
     required this.active,
     required this.onPressed,
@@ -2606,10 +2696,11 @@ class MultimediaSearchButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      icon: Icon(active ? Icons.search : Icons.search_outlined),
+    return FloatingActionButton(
+      heroTag: 'multimedia-search-fab',
       tooltip: context.tr('Search this source'),
       onPressed: onPressed,
+      child: Icon(active ? Icons.search : Icons.search_outlined),
     );
   }
 }
@@ -2630,6 +2721,110 @@ class MultimediaSearchButton extends StatelessWidget {
   return (columns: columns, aspectRatio: columnWidth / cardHeight);
 }
 
+/// §710: one icon per §708 menu section, shared by
+/// the side-menu destinations (the chips above the
+/// listing are gone — Okami 2026-12-18 23:50 CST).
+IconData streamingMenuIcon(StreamingBrowseMode? mode) => switch (mode) {
+  null => Icons.search,
+  StreamingBrowseMode.newStreams => Icons.home,
+  StreamingBrowseMode.popular => Icons.whatshot,
+  StreamingBrowseMode.recommended => Icons.recommend_outlined,
+  StreamingBrowseMode.random => Icons.shuffle,
+  StreamingBrowseMode.categories => Icons.category_outlined,
+  StreamingBrowseMode.genres => Icons.theater_comedy,
+  StreamingBrowseMode.r34 => Icons.tag,
+  StreamingBrowseMode.subscriptions => Icons.subscriptions_outlined,
+  StreamingBrowseMode.follows => Icons.people_outline,
+  StreamingBrowseMode.myCategories => Icons.folder_special_outlined,
+  StreamingBrowseMode.clips => Icons.content_cut_outlined,
+  StreamingBrowseMode.favourites => Icons.favorite_border,
+  StreamingBrowseMode.status => Icons.playlist_play,
+  StreamingBrowseMode.playlists => Icons.queue_music_outlined,
+  StreamingBrowseMode.weekly => Icons.calendar_view_week_outlined,
+  StreamingBrowseMode.watch2gether => Icons.groups_outlined,
+  StreamingBrowseMode.profile => Icons.person_outline,
+  StreamingBrowseMode.library => Icons.video_library_outlined,
+  StreamingBrowseMode.bookmarks => Icons.bookmark_border,
+  StreamingBrowseMode.watchLater => Icons.watch_later_outlined,
+  StreamingBrowseMode.history => Icons.history,
+  StreamingBrowseMode.events => Icons.event_outlined,
+};
+
+/// §710: a side-menu Streaming section. Loads the
+/// last opened Streaming source (the one whose
+/// family shaped the menu) and opens it straight on
+/// that section — never a chip row. A removed source
+/// answers honestly with the sources button.
+class StreamingSectionPage extends StatelessWidget {
+  const StreamingSectionPage({
+    super.key,
+    required this.mode,
+    this.searchOpen = false,
+  });
+
+  final StreamingBrowseMode mode;
+  final bool searchOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final Settings settings = context.watch<Settings>();
+    final active = streamingActiveSourceParse(
+      settings.activeStreamingSource.value,
+    );
+    return FutureBuilder<List<StreamingSource>>(
+      future: StreamingSourcesRepository(
+        database: context.read<AppStorage>().sqlite,
+      ).all(),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) {
+          return const Scaffold(
+            body: Center(child: HexagonalLoadingIndicator()),
+          );
+        }
+        final StreamingSource? source = snapshot.data!
+            .where(
+              (source) =>
+                  source.category == MultimediaSourceCategory.streaming &&
+                  (active.id != null
+                      ? source.id == active.id
+                      : source.kind == active.kind),
+            )
+            .firstOrNull;
+        if (source == null) {
+          return Scaffold(
+            appBar: AppBar(
+              title: Text(context.tr('Streaming')),
+              actions: const [
+                MultimediaSourcesButton(
+                  category: MultimediaSourceCategory.streaming,
+                ),
+              ],
+            ),
+            drawer: routerDrawerFor(context),
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  context.tr(
+                    'Open a Streaming source first; its sections '
+                    'then live here in the side menu.',
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          );
+        }
+        return StreamingSourceBrowsePage(
+          source: source,
+          initialMode: mode,
+          initialSearchOpen: searchOpen,
+        );
+      },
+    );
+  }
+}
+
 class StreamingSourceBrowsePage extends StatefulWidget {
   const StreamingSourceBrowsePage({
     super.key,
@@ -2639,6 +2834,8 @@ class StreamingSourceBrowsePage extends StatefulWidget {
     this.channel,
     this.folderLevel = StreamingFolderLevel.series,
     this.title,
+    this.initialMode = StreamingBrowseMode.newStreams,
+    this.initialSearchOpen = false,
   });
 
   final StreamingSource source;
@@ -2663,6 +2860,12 @@ class StreamingSourceBrowsePage extends StatefulWidget {
   /// §674: opened from Video — lives are Streaming-only.
   final bool hideLive;
 
+  /// §710: section the side menu opened this source
+  /// on (Home/Hot/Following/...), and whether Search
+  /// arrives with its bar open.
+  final StreamingBrowseMode initialMode;
+  final bool initialSearchOpen;
+
   @override
   State<StreamingSourceBrowsePage> createState() =>
       _StreamingSourceBrowsePageState();
@@ -2673,10 +2876,12 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   // account page inside Multimedia. Signing in swaps
   // this copy only; Gallery state never moves.
   late StreamingSource _source = widget.source;
-  StreamingBrowseMode _mode = StreamingBrowseMode.newStreams;
+  late StreamingBrowseMode _mode = widget.initialMode;
   // §671: search state belongs to this page (mode +
   // source + panel); another tab/panel keeps its own.
-  bool _searchOpen = false;
+  late bool _searchOpen =
+      widget.initialSearchOpen ||
+      widget.initialMode == StreamingBrowseMode.genres;
   // §701: file-source search scope — current folder
   // by default, All folders when toggled.
   bool _searchAllFolders = false;
@@ -2684,6 +2889,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   final TextEditingController _searchController = TextEditingController();
   // §671 Gallery parity: sort order for this page only.
   bool _sortByTitle = false;
+  // §721: top variant buttons (AniPM Anime/Episodes,
+  // TikTok Friends/Favourites tabs, Twitch Videos/Clips).
+  String _definedVariant = '';
   late Future<List<StreamingEntry>> _future = _load();
 
   /// §705: raw listing transformed to this page's
@@ -2701,6 +2909,56 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         _mode == StreamingBrowseMode.watchLater) {
       return _personalEntries(
         watchLater: _mode == StreamingBrowseMode.watchLater,
+      );
+    }
+    // §721 defined sections (Okami 2026-12-19).
+    if (_mode == StreamingBrowseMode.favourites &&
+        _source.kind == StreamingSourceKind.tiktok &&
+        _source.category != MultimediaSourceCategory.streaming) {
+      return Future.error(
+        StateError(
+          'TikTok Favourites (Compartidos / Favoritos / '
+          'Me gusta) lives in profile tabs without their '
+          'own links; a sanitized HAR of each tab is '
+          'needed first. Nothing is faked meanwhile.',
+        ),
+      );
+    }
+    if ((_mode == StreamingBrowseMode.favourites ||
+            _mode == StreamingBrowseMode.status ||
+            _mode == StreamingBrowseMode.playlists) &&
+        _source.isSignedIn &&
+        streamingDefinedSectionUrl(_source, _mode) != null &&
+        _source.kind != StreamingSourceKind.anipm) {
+      return browseStreamingDefinedSection(
+        _source,
+        _mode,
+        nsfwAllowed: !nsfwHiddenSwitch.value,
+      );
+    }
+    if (_mode != StreamingBrowseMode.bookmarks &&
+        _mode != StreamingBrowseMode.watchLater &&
+        _mode != StreamingBrowseMode.subscriptions &&
+        _mode != StreamingBrowseMode.favourites &&
+        _mode != StreamingBrowseMode.status &&
+        _mode != StreamingBrowseMode.playlists &&
+        _mode != StreamingBrowseMode.profile &&
+        _mode != StreamingBrowseMode.genres &&
+        streamingMenuFor(_source).any((item) => item.mode == _mode) &&
+        _searchQuery.trim().isEmpty &&
+        widget.path == null) {
+      return browseStreamingDefinedSection(
+        _source,
+        _mode,
+        nsfwAllowed: !nsfwHiddenSwitch.value,
+        urlOverride: switch ((_source.kind, _definedVariant)) {
+          (StreamingSourceKind.anipm, 'episodes') => 'https://anipm.pk/latest',
+          (StreamingSourceKind.tiktok, 'friends') =>
+            'https://www.tiktok.com/friends',
+          (StreamingSourceKind.twitch, 'videos') =>
+            'https://www.twitch.tv/directory/all/videos/all',
+          _ => null,
+        },
       );
     }
     // §706 universal anime/hentai sections, local and
@@ -2723,8 +2981,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     // the signed-in account (or sign-in). Weekly,
     // Watch2gether and Hot without a verified popular
     // route stay honest pending-HAR states.
-    if (_mode == StreamingBrowseMode.weekly ||
-        _mode == StreamingBrowseMode.watch2gether ||
+    if (_mode == StreamingBrowseMode.watch2gether ||
         (_mode == StreamingBrowseMode.popular &&
             !streamingKindHasPopularRoute(_source.kind))) {
       final String section = switch (_mode) {
@@ -3022,6 +3279,23 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       return _categoryFolders(personal);
     }
     final List<StreamingEntry> home = await browseStreamingSource(_source);
+    if (_mode == StreamingBrowseMode.categories) {
+      // §711: listing metadata first; when it carries
+      // none (Hanime/Haven/Anikoto home cards), the
+      // source's own published category links — never
+      // "Nothing here yet" while Home has entries.
+      final List<StreamingEntry> folders = _categoryFolders(home);
+      if (folders.isNotEmpty) return folders;
+      try {
+        final List<StreamingEntry> linked = await fetchStreamingCategoryFolders(
+          _source,
+        );
+        if (linked.isNotEmpty) return linked;
+      } on Object {
+        // Fall through to the honest empty state.
+      }
+      return folders;
+    }
     return switch (_mode) {
       StreamingBrowseMode.categories => _categoryFolders(home),
       StreamingBrowseMode.clips => [
@@ -3035,26 +3309,12 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     };
   }
 
-  List<StreamingEntry> _categoryFolders(List<StreamingEntry> entries) {
-    final Map<String, StreamingEntry> byCategory = {};
-    for (final StreamingEntry entry in entries) {
-      final String category = entry.category.trim();
-      if (category.isEmpty) continue;
-      byCategory.putIfAbsent(
-        category.toLowerCase(),
-        () => StreamingEntry(
-          title: category,
-          url: 'fluffy-category://${Uri.encodeQueryComponent(category)}',
-          isFolder: true,
-          thumbnailUrl: entry.thumbnailUrl,
-          nsfw: entry.nsfw || _source.nsfw,
-        ),
+  List<StreamingEntry> _categoryFolders(List<StreamingEntry> entries) =>
+      streamingCategoryFolders(
+        entries,
+        sourceName: _source.name,
+        nsfw: _source.nsfw,
       );
-    }
-    final List<StreamingEntry> folders = byCategory.values.toList()
-      ..sort((a, b) => a.title.compareTo(b.title));
-    return folders;
-  }
 
   /// §706: set local watch status from a series
   /// folder; a personal copy keeps its metadata so
@@ -3102,13 +3362,6 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
 
   void _retry() {
     setState(() {
-      _future = _load();
-    });
-  }
-
-  void _setMode(StreamingBrowseMode mode) {
-    setState(() {
-      _mode = mode;
       _future = _load();
     });
   }
@@ -3169,6 +3422,24 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   void initState() {
     super.initState();
     nsfwHiddenSwitch.addListener(_nsfwChanged);
+    // §710: this source shapes the side menu until
+    // another Streaming source opens.
+    if (_source.category == MultimediaSourceCategory.streaming) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final Settings settings = context.read<Settings>();
+        final String row = streamingActiveSourceRow(_source);
+        if (settings.activeStreamingSource.value != row) {
+          settings.activeStreamingSource.value = row;
+        }
+      });
+    }
+    // §706/§710: Genres opens the verified genre/tag
+    // search prefilled, now from the side menu.
+    if (_mode == StreamingBrowseMode.genres) {
+      _searchController.text =
+          streamingGenreSearchPrefix(_source.kind) ?? 'genre:';
+    }
   }
 
   @override
@@ -3577,10 +3848,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
           ],
         ),
         actions: [
-          MultimediaSearchButton(
-            active: _searchQuery.trim().isNotEmpty,
-            onPressed: () => setState(() => _searchOpen = !_searchOpen),
-          ),
+          // §709: search bubble below, no top magnifier.
           IconButton(
             icon: const Icon(Icons.login_outlined),
             tooltip: context.tr('Sign in'),
@@ -3645,88 +3913,16 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
           ),
         ],
       ),
+      floatingActionButton: MultimediaSearchFab(
+        active: _searchQuery.trim().isNotEmpty,
+        onPressed: () => setState(() => _searchOpen = !_searchOpen),
+      ),
       drawer: routerDrawerFor(context),
       body: Column(
         children: [
-          // §665: New/Follows/Bookmarks/Watch Later row,
-          // same shape as Music/Video; modes the account
-          // does not honestly support are omitted.
-          if ((_source.category == MultimediaSourceCategory.streaming ||
-                  streamingModesFor(
-                    _source,
-                  ).contains(StreamingBrowseMode.library)) &&
-              widget.channel == null &&
-              widget.folderLevel == StreamingFolderLevel.series)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final StreamingMenuItem item in streamingMenuFor(
-                      _source,
-                    )) ...[
-                      CenteredChoiceChip(
-                        icon: switch (item.mode) {
-                          null => Icons.search,
-                          StreamingBrowseMode.newStreams => Icons.home,
-                          StreamingBrowseMode.popular => Icons.whatshot,
-                          StreamingBrowseMode.recommended =>
-                            Icons.recommend_outlined,
-                          StreamingBrowseMode.random => Icons.shuffle,
-                          StreamingBrowseMode.categories =>
-                            Icons.category_outlined,
-                          StreamingBrowseMode.genres => Icons.theater_comedy,
-                          StreamingBrowseMode.r34 => Icons.tag,
-                          StreamingBrowseMode.subscriptions =>
-                            Icons.subscriptions_outlined,
-                          StreamingBrowseMode.follows => Icons.people_outline,
-                          StreamingBrowseMode.myCategories =>
-                            Icons.folder_special_outlined,
-                          StreamingBrowseMode.clips =>
-                            Icons.content_cut_outlined,
-                          StreamingBrowseMode.favourites =>
-                            Icons.favorite_border,
-                          StreamingBrowseMode.status => Icons.playlist_play,
-                          StreamingBrowseMode.playlists =>
-                            Icons.queue_music_outlined,
-                          StreamingBrowseMode.weekly =>
-                            Icons.calendar_view_week_outlined,
-                          StreamingBrowseMode.watch2gether =>
-                            Icons.groups_outlined,
-                          StreamingBrowseMode.profile => Icons.person_outline,
-                          StreamingBrowseMode.library =>
-                            Icons.video_library_outlined,
-                          StreamingBrowseMode.bookmarks =>
-                            Icons.bookmark_border,
-                          StreamingBrowseMode.watchLater =>
-                            Icons.watch_later_outlined,
-                        },
-                        label: context.tr(item.label),
-                        selected: item.mode != null && _mode == item.mode,
-                        onSelected: (_) {
-                          final StreamingBrowseMode? mode = item.mode;
-                          if (mode == null) {
-                            setState(() => _searchOpen = true);
-                            return;
-                          }
-                          // §706 Genres opens the verified
-                          // genre/tag search prefilled.
-                          if (mode == StreamingBrowseMode.genres) {
-                            _searchController.text =
-                                streamingGenreSearchPrefix(_source.kind) ??
-                                'genre:';
-                            setState(() => _searchOpen = true);
-                          }
-                          _setMode(mode);
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                  ],
-                ),
-              ),
-            ),
+          // §710: no section chips above the listing;
+          // Live/Video/Anime sections live in the side
+          // menu (drawer/rail) for the active source.
           if (_searchOpen) ...[
             MultimediaSearchBar(
               controller: _searchController,
@@ -3779,6 +3975,52 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                 ),
               ),
           ],
+          // §721 top variant buttons, Gallery file-type
+          // button design, not side-menu sections.
+          if ((_source.kind == StreamingSourceKind.anipm &&
+                  _mode == StreamingBrowseMode.newStreams) ||
+              (_source.kind == StreamingSourceKind.tiktok &&
+                  (_mode == StreamingBrowseMode.newStreams ||
+                      _mode == StreamingBrowseMode.favourites)) ||
+              (_source.kind == StreamingSourceKind.twitch &&
+                  _mode == StreamingBrowseMode.clips))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+              child: Row(
+                children: [
+                  for (final (String label, String variant) in switch (_source
+                      .kind) {
+                    StreamingSourceKind.anipm => const [
+                      ('Anime', ''),
+                      ('Episodes', 'episodes'),
+                    ],
+                    StreamingSourceKind.twitch => const [
+                      ('Videos', 'videos'),
+                      ('Clips', ''),
+                    ],
+                    _ when _mode == StreamingBrowseMode.favourites => const [
+                      ('Compartidos', 'shared'),
+                      ('Favoritos', 'favourites'),
+                      ('Me gusta', 'liked'),
+                    ],
+                    _ => const [('Home', ''), ('Friends', 'friends')],
+                  }) ...[
+                    Expanded(
+                      child: CenteredChoiceChip(
+                        expand: true,
+                        label: context.tr(label),
+                        selected: _definedVariant == variant,
+                        onSelected: (_) => setState(() {
+                          _definedVariant = variant;
+                          _future = _load();
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+            ),
           Expanded(
             child: FutureBuilder<List<StreamingEntry>>(
               future: _future,
@@ -4852,11 +5094,7 @@ class _MultimediaGallerySourcePageState
           '${linkToDisplay(_identity.host)} • ${widget.category.label}',
         ),
         actions: [
-          // §671: search this source beside the selector.
-          MultimediaSearchButton(
-            active: _searchQuery.trim().isNotEmpty,
-            onPressed: () => setState(() => _searchOpen = !_searchOpen),
-          ),
+          // §709: search bubble below, no top magnifier.
           // §671 Gallery parity: refresh, grid quilt and
           // the filter drawer (blacklist/clean/tags),
           // same controls as Gallery's post page.
@@ -4887,8 +5125,12 @@ class _MultimediaGallerySourcePageState
           DrawerTagCounter(posts: _rawPosts, error: _error),
         ],
       ),
-      // §698: no bottom search bubble here either —
-      // the magnifier on top is the search (Gallery parity).
+      // §709: yellow search bubble at the bottom,
+      // like Gallery; no magnifier on top.
+      floatingActionButton: MultimediaSearchFab(
+        active: _searchQuery.trim().isNotEmpty,
+        onPressed: () => setState(() => _searchOpen = !_searchOpen),
+      ),
       body: Column(
         children: [
           MultimediaGalleryModeBar(

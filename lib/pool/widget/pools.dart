@@ -10,9 +10,12 @@ import 'package:e1547/traits/traits.dart';
 import 'package:flutter/material.dart';
 
 class PoolsPage extends StatefulWidget {
-  const PoolsPage({super.key, this.search});
+  const PoolsPage({super.key, this.search, this.initialMyPools = false});
 
   final PoolParams? search;
+
+  /// §722: ToonKotsu Collections land in My Pools.
+  final bool initialMyPools;
 
   @override
   State<StatefulWidget> createState() => _PoolsPageState();
@@ -26,7 +29,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
   // §425: Pools · My Pools — local pools created from a
   // Gallery multiple selection, shown for every source
   // (they are local, not the source's pools).
-  bool _myPools = false;
+  late bool _myPools = widget.initialMyPools;
 
   void _onTabChanged(int tab) => setState(() {
     _myPools = tab == 2;
@@ -1138,15 +1141,10 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
                           kind: postMediaKind(cover),
                           child: cover.preview == null
                               ? const Center(child: Icon(Icons.folder_outlined))
-                              : Image.network(
-                                  cover.preview!,
-                                  fit: BoxFit.cover,
-                                  width: double.infinity,
-                                  headers: mediaHttpHeaders(cover.preview!),
-                                  errorBuilder: (context, error, stack) =>
-                                      const Center(
-                                        child: Icon(Icons.folder_outlined),
-                                      ),
+                              // §709: sprite-crop aware.
+                              : MediaThumbImage(
+                                  url: cover.preview!,
+                                  errorIcon: Icons.folder_outlined,
                                 ),
                         ),
                         Positioned(
@@ -1220,15 +1218,10 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
                         kind: postMediaKind(post),
                         child: post.preview == null
                             ? const Center(child: Icon(Icons.auto_stories))
-                            : Image.network(
-                                post.preview!,
-                                fit: BoxFit.cover,
-                                width: double.infinity,
-                                headers: mediaHttpHeaders(post.preview!),
-                                errorBuilder: (context, error, stack) =>
-                                    const Center(
-                                      child: Icon(Icons.auto_stories),
-                                    ),
+                            // §709: sprite-crop aware.
+                            : MediaThumbImage(
+                                url: post.preview!,
+                                errorIcon: Icons.auto_stories,
                               ),
                       ),
                       Positioned(

@@ -209,11 +209,13 @@ Future<Object?> mangaDexApi(
   String? cookie,
   String? bearerToken,
   String method = 'GET',
+  Object? data,
 }) {
   return (limiter ?? mangaDexRateLimiter).run(() async {
     final Response<Object?> response = await dio.request<Object?>(
       '$mangaDexApiBase$path',
       queryParameters: query.isEmpty ? null : query,
+      data: data,
       options: Options(
         method: method,
         headers: {
@@ -277,4 +279,55 @@ MangaDexLink? parseMangaDexLink(String link) {
   };
   if (kind.isEmpty || parts[1].isEmpty) return null;
   return MangaDexLink(kind: kind, id: parts[1]);
+}
+
+/// §722: defined MangaDex section links (Okami
+/// 2026-12-19) resolve to the app section instead of
+/// dying as unknown links.
+String? mangaDexDefinedLinkPath(String link) {
+  final Uri? uri = Uri.tryParse(link.trim());
+  if (uri == null || !isMangaDexHost(uri.host)) return null;
+  final String path = uri.path;
+  if (path == '/my/history') return '/manga/history';
+  if (path == '/search') {
+    final String q = uri.queryParameters['q'] ?? '';
+    return q.isEmpty
+        ? '/manga/search'
+        : '/manga/search?q=${Uri.encodeQueryComponent(q)}';
+  }
+  if (path == '/titles/follows') {
+    const Map<String, String> tabs = {
+      'plan-to-read': 'Plan to read',
+      'completed': 'Completed',
+      'on-hold': 'On Hold',
+      're-reading': 'Re-Reading',
+      'dropped': 'Dropped',
+    };
+    final String? status = tabs[uri.queryParameters['tab']];
+    return status == null
+        ? '/manga/status'
+        : '/manga/status?status=${Uri.encodeQueryComponent(status)}';
+  }
+  return null;
+}
+
+/// §722: defined ToonKotsu section links.
+String? toonkotsuDefinedLinkPath(String link) {
+  final Uri? uri = Uri.tryParse(link.trim());
+  if (uri == null) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'toonkotsu.com' && host != 'www.toonkotsu.com') {
+    return null;
+  }
+  return switch (uri.path) {
+    '/random' => '/manga/random',
+    '/collections' => '/manga/collections',
+    '/history' => '/manga/history',
+    '/browse' =>
+      (uri.queryParameters['q'] ?? '').isEmpty
+          ? '/manga/search'
+          : '/manga/search?q='
+                '${Uri.encodeQueryComponent(uri.queryParameters['q']!)}',
+    _ => null,
+  };
 }

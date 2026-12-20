@@ -321,7 +321,7 @@ const List<StreamingPreset> streamingPresets = [
     note:
         'Live streams via Helix with your OAuth token; official channel page otherwise.',
     authOptions: ['none', 'web', 'oauth'],
-    defaultUrl: 'https://www.twitch.tv/directory',
+    defaultUrl: 'https://www.twitch.tv/directory/all',
   ),
   StreamingPreset(
     kind: StreamingSourceKind.vimeo,
@@ -647,7 +647,7 @@ const List<StreamingPreset> streamingPresets = [
     note:
         'Live streams via the official Kick API with your token; OAuth callback is still pending, channel page otherwise.',
     authOptions: ['none', 'web', 'oauth'],
-    defaultUrl: 'https://kick.com',
+    defaultUrl: 'https://kick.com/browse',
   ),
   StreamingPreset(
     kind: StreamingSourceKind.anivexa,
@@ -664,7 +664,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'External',
     note:
         'Anime with subtitles in many languages and English dub where available; guest home/search, episodes open embedded.',
-    defaultUrl: 'https://anikototv.bz/home',
+    defaultUrl: 'https://anikoto.cz/latest-updated',
     authOptions: ['none', 'web'],
   ),
   StreamingPreset(
@@ -788,7 +788,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'Anime',
     note:
         'Anime streaming, subtitles in many languages and English dub where available; search sub:<terms> or dub:<terms>.',
-    defaultUrl: 'https://anikototv.bz/home',
+    defaultUrl: 'https://anikoto.cz/latest-updated',
     authOptions: ['none', 'web'],
   ),
   StreamingPreset(
@@ -820,6 +820,27 @@ const List<StreamingPreset> streamingPresets = [
     note: 'Streaming page/embed only; no login or paywall bypass.',
     nsfw: true,
     authOptions: ['none', 'web'],
+  ),
+  // §721: TikTok Live and Bilibili Video stream in
+  // Streaming mode too (Okami 2026-12-19); TikTok's
+  // Video preset stays in Multimedia Video.
+  StreamingPreset(
+    kind: StreamingSourceKind.tiktok,
+    category: MultimediaSourceCategory.streaming,
+    name: 'TikTok Live',
+    group: 'External',
+    note: 'Live streams; website session for Following.',
+    authOptions: ['none', 'web'],
+    defaultUrl: 'https://www.tiktok.com/live',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.bilibili,
+    category: MultimediaSourceCategory.streaming,
+    name: 'Bilibili',
+    group: 'External',
+    note: 'Bilibili Video; website session for Following/Favourites.',
+    authOptions: ['none', 'web'],
+    defaultUrl: 'https://www.bilibili.com',
   ),
   StreamingPreset(
     kind: StreamingSourceKind.custom,
@@ -1923,9 +1944,12 @@ Future<List<StreamingEntry>> browseStreamingSource(
     case StreamingSourceKind.hanime:
     case StreamingSourceKind.hentaiHaven:
       // §706: Hanime Popular = HAR /browse/trending.
+      // §711: a category folder opens its real page.
       return _browseAdultEpisodes(
         path == 'popular' && source.kind == StreamingSourceKind.hanime
             ? source.copyWith(baseUrl: 'https://hanime.tv/browse/trending')
+            : path != null && path.startsWith('http')
+            ? source.copyWith(baseUrl: path)
             : source,
         dio: dio,
         follows: path == 'follows',
@@ -2113,7 +2137,8 @@ List<StreamingEntry> parseHentaiLaCatalogoData(
           title: title,
           url: 'https://hentaila.com/media/$slug/1',
           author: 'HentaiLa',
-          thumbnailUrl: id is int
+          // §710: id may resolve as int or numeric string.
+          thumbnailUrl: (id is int || (id is String && id.isNotEmpty))
               ? 'https://cdn.hentaila.com/covers/$id.jpg'
               : '',
           nsfw: true,
@@ -2123,6 +2148,39 @@ List<StreamingEntry> parseHentaiLaCatalogoData(
     }
   }
   return entries;
+}
+
+/// §710 Hentai Haven session proof (Okami 2026-12-18
+/// 23:58 CST: palomita opaca): the SPA page carries no
+/// logout/account marker the generic capture proof
+/// recognises, so validate the captured cookies against
+/// the site's own HAR endpoint
+/// cms.hentaihaven.xxx/api/v1/user-status —
+/// isAuthenticated is the proof; guest cookies answer
+/// false and the bubble stays opaque.
+Future<bool> hentaiHavenSessionAuthenticated(
+  Map<String, String> cookies, {
+  Dio? dio,
+}) async {
+  if (cookies.isEmpty) return false;
+  try {
+    final Response<Object?> status = await (dio ?? streamingDio()).get<Object?>(
+      'https://cms.hentaihaven.xxx/api/v1/user-status',
+      options: Options(
+        headers: {
+          'Cookie': cookies.entries
+              .map((e) => '${e.key}=${e.value}')
+              .join('; '),
+          'Referer': 'https://hentaihaven.xxx/',
+        },
+      ),
+    );
+    final Object? data = status.data;
+    final Object? inner = data is Map ? data['data'] : null;
+    return inner is Map && inner['isAuthenticated'] == true;
+  } on Object {
+    return false;
+  }
 }
 
 Future<List<StreamingEntry>> _browseHentaiLa(
@@ -2285,6 +2343,33 @@ Future<List<StreamingEntry>> searchStreamingSource(
     case StreamingSourceKind.animeonsen:
       return _browseAnimeOnsen(source, dio: dio, query: q);
     case StreamingSourceKind.youtube:
+      // §721 sp filters: playlist:/channel:/shorts:
+      if (q.contains(':') &&
+          const {
+            'playlist',
+            'channel',
+            'shorts',
+          }.contains(q.split(':').first.toLowerCase())) {
+        final String url = streamingDefinedSearchUrl(source, q)!;
+        final Response<String> response = await (dio ?? streamingDio())
+            .get<String>(
+              url,
+              options: Options(
+                responseType: ResponseType.plain,
+                headers: const {'User-Agent': 'Mozilla/5.0'},
+              ),
+            );
+        return parseStreamingDefinedCards(response.data ?? '', source, url);
+      }
+      final List<StreamingEntry> ytEntries = await browseStreamingSource(
+        source.copyWith(baseUrl: q),
+        dio: dio,
+      );
+      return source.secret.isEmpty
+          ? ytEntries
+                .where((entry) => streamingEntryMatchesQuery(entry, q))
+                .toList()
+          : ytEntries;
     case StreamingSourceKind.podcastSearch:
     case StreamingSourceKind.gpodder:
     case StreamingSourceKind.podcastIndex:
@@ -2327,6 +2412,40 @@ Future<List<StreamingEntry>> searchStreamingSource(
         ),
         dio: dio,
       );
+    case StreamingSourceKind.tiktok:
+    case StreamingSourceKind.bilibili:
+    case StreamingSourceKind.kick:
+    case StreamingSourceKind.twitch:
+    case StreamingSourceKind.picarto:
+    case StreamingSourceKind.hentaiHaven:
+      // §721 defined search routes/filters.
+      final String? url = streamingDefinedSearchUrl(source, q);
+      if (url == null) return browseStreamingSource(source, dio: dio);
+      final Response<String> response = await (dio ?? streamingDio())
+          .get<String>(
+            url,
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: {
+                'User-Agent': 'Mozilla/5.0',
+                if (source.secret.contains('=')) 'Cookie': source.secret.trim(),
+              },
+            ),
+          );
+      final List<StreamingEntry> found =
+          source.kind == StreamingSourceKind.hentaiHaven
+          ? parseAdultEpisodeCards(
+              response.data ?? '',
+              source.copyWith(baseUrl: url),
+            )
+          : parseStreamingDefinedCards(response.data ?? '', source, url);
+      if (found.isEmpty) {
+        throw StateError(
+          '${source.name} answered without search cards. '
+          'Sign in with a website session or try again.',
+        );
+      }
+      return found;
     case StreamingSourceKind.lustpress:
       final String instance = source.baseUrl.split('#').first;
       return browseStreamingSource(
@@ -3327,6 +3446,11 @@ enum StreamingBrowseMode {
   weekly,
   watch2gether,
   r34,
+  // §721 (Okami 2026-12-19 definition): History only
+  // where the source has its own; Events extra on
+  // TikTok Live / Kick.
+  history,
+  events,
 }
 
 /// §708: which menu a Streaming source shows. Live
@@ -3373,65 +3497,1056 @@ typedef StreamingMenuItem = ({String label, StreamingBrowseMode? mode});
 /// My Categories, Clips, Hot, Recommended, Random,
 /// Genres, Playlist, Weekly, Watch2gether, Status.
 /// Hentai Haven adds its extra R34 category.
-List<StreamingMenuItem> streamingMenuFor(StreamingSource source) =>
-    switch (streamingMenuFamily(source.kind)) {
-      StreamingMenuFamily.live => const [
-        (label: 'Home', mode: StreamingBrowseMode.newStreams),
-        (label: 'Categories', mode: StreamingBrowseMode.categories),
-        (label: 'Search', mode: null),
-        (label: 'Subscriptions', mode: StreamingBrowseMode.subscriptions),
-        (label: 'Following', mode: StreamingBrowseMode.follows),
-        (label: 'My Categories', mode: StreamingBrowseMode.myCategories),
-        (label: 'Clips', mode: StreamingBrowseMode.clips),
-        (label: 'Profile', mode: StreamingBrowseMode.profile),
+/// §721 (Okami 2026-12-19 definition, frozen scope):
+/// exact menu per defined source. A section the
+/// source does not have is not shown and never faked;
+/// no loose Genres button (genres live in Categories);
+/// History only where the source has its own.
+/// Sources outside the frozen definition keep the
+/// §708 family menu unchanged.
+List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
+  StreamingMenuItem item(String label, StreamingBrowseMode? mode) =>
+      (label: label, mode: mode);
+  final home = item('Home', StreamingBrowseMode.newStreams);
+  final hot = item('Hot', StreamingBrowseMode.popular);
+  final random = item('Random', StreamingBrowseMode.random);
+  final categories = item('Categories', StreamingBrowseMode.categories);
+  final search = item('Search', null);
+  final subs = item('Subscriptions', StreamingBrowseMode.subscriptions);
+  final following = item('Following', StreamingBrowseMode.follows);
+  final favourites = item('Favourites', StreamingBrowseMode.favourites);
+  final profile = item('Profile', StreamingBrowseMode.profile);
+  final playlists = item('Playlists', StreamingBrowseMode.playlists);
+  final playlist = item('Playlist', StreamingBrowseMode.playlists);
+  final status = item('Status', StreamingBrowseMode.status);
+  final history = item('History', StreamingBrowseMode.history);
+  final myCategories = item('My Categories', StreamingBrowseMode.myCategories);
+  final clips = item('Clips', StreamingBrowseMode.clips);
+  final events = item('Events', StreamingBrowseMode.events);
+  switch (source.kind) {
+    case StreamingSourceKind.hentaila:
+      return [home, hot, random, categories, search, status];
+    case StreamingSourceKind.hanime:
+      return [home, hot, random, categories, search];
+    case StreamingSourceKind.hentaiHaven:
+      return [
+        home,
+        hot,
+        random,
+        categories,
+        search,
+        item('R34', StreamingBrowseMode.r34),
+        playlist,
+        favourites,
+        profile,
+      ];
+    case StreamingSourceKind.anikoto:
+      return [
+        home,
+        hot,
+        random,
+        categories,
+        search,
+        item('Weekly', StreamingBrowseMode.weekly),
+        item('Watch2gether', StreamingBrowseMode.watch2gether),
+        status,
+        history,
+        profile,
+        item('Bookmarks', StreamingBrowseMode.bookmarks),
+      ];
+    case StreamingSourceKind.animeonsen:
+      return [home, categories, search, random, status, profile];
+    case StreamingSourceKind.anipm:
+      return [
+        home,
+        hot,
+        random,
+        categories,
+        search,
+        playlist,
+        favourites,
+        item('Weekly', StreamingBrowseMode.weekly),
+        item('Watch2gether', StreamingBrowseMode.watch2gether),
+        status,
+        history,
+        profile,
+      ];
+    case StreamingSourceKind.youtube:
+      return [
+        home,
+        search,
+        subs,
+        following,
+        favourites,
+        item('Watch Later', StreamingBrowseMode.watchLater),
+        playlists,
+        history,
+        profile,
+      ];
+    case StreamingSourceKind.tiktok:
+      // Video preset vs Live preset (Streaming mode).
+      if (source.category == MultimediaSourceCategory.streaming) {
+        return [
+          home,
+          categories,
+          search,
+          subs,
+          following,
+          myCategories,
+          events,
+          profile,
+        ];
+      }
+      return [home, hot, search, following, favourites, playlists, profile];
+    case StreamingSourceKind.bilibili:
+      return [
+        home,
+        hot,
+        categories,
+        search,
+        subs,
+        following,
+        favourites,
+        playlists,
+        profile,
+      ];
+    case StreamingSourceKind.picarto:
+      return [
+        home,
+        item('Recommended', StreamingBrowseMode.recommended),
+        categories,
+        search,
+        subs,
+        following,
+        myCategories,
+        clips,
+        profile,
+      ];
+    case StreamingSourceKind.twitch:
+      return [
+        home,
+        categories,
+        search,
+        subs,
+        following,
+        myCategories,
+        clips,
+        profile,
+      ];
+    case StreamingSourceKind.kick:
+      return [
+        home,
+        categories,
+        search,
+        subs,
+        following,
+        myCategories,
+        clips,
+        events,
+        profile,
+      ];
+    default:
+      break;
+  }
+  return switch (streamingMenuFamily(source.kind)) {
+    StreamingMenuFamily.live => [
+      home,
+      categories,
+      search,
+      subs,
+      following,
+      myCategories,
+      clips,
+      profile,
+    ],
+    StreamingMenuFamily.series => [
+      home,
+      hot,
+      item('Recommended', StreamingBrowseMode.recommended),
+      random,
+      categories,
+      if (source.kind == StreamingSourceKind.hentaiHaven)
+        item('R34', StreamingBrowseMode.r34),
+      search,
+      playlist,
+      favourites,
+      following,
+      item('Weekly', StreamingBrowseMode.weekly),
+      item('Watch2gether', StreamingBrowseMode.watch2gether),
+      status,
+      profile,
+    ],
+    StreamingMenuFamily.video => [
+      home,
+      search,
+      subs,
+      following,
+      favourites,
+      profile,
+      playlists,
+    ],
+    StreamingMenuFamily.other => [
+      for (final StreamingBrowseMode mode in streamingModesFor(source))
+        (
+          label: switch (mode) {
+            StreamingBrowseMode.newStreams => 'New',
+            StreamingBrowseMode.popular => 'Popular',
+            StreamingBrowseMode.favourites => 'Favourites',
+            StreamingBrowseMode.status => 'Status',
+            StreamingBrowseMode.playlists => 'Playlists',
+            StreamingBrowseMode.genres => 'Genres',
+            StreamingBrowseMode.follows => 'Follows',
+            StreamingBrowseMode.library => 'Library',
+            StreamingBrowseMode.bookmarks => 'Bookmarks',
+            StreamingBrowseMode.watchLater => 'Watch Later',
+            _ => mode.name,
+          },
+          mode: mode,
+        ),
+    ],
+  };
+}
+
+/// §710 (Okami 2026-12-18 23:50 CST): the §708 menu
+/// buttons live in the side menu (drawer/rail), not
+/// as chips above the listing. The drawer is static,
+/// so the last opened Streaming source is remembered
+/// as `id|kind|name` (no secret, no URL) and its
+/// family decides which sections the menu shows.
+String streamingActiveSourceRow(StreamingSource source) =>
+    '${source.id ?? ''}|${source.kind.name}|'
+    '${source.name.replaceAll('|', ' ')}';
+
+({int? id, StreamingSourceKind? kind, String name}) streamingActiveSourceParse(
+  String row,
+) {
+  final List<String> parts = row.split('|');
+  if (parts.length < 2) return (id: null, kind: null, name: '');
+  return (
+    id: int.tryParse(parts[0]),
+    kind: StreamingSourceKind.values
+        .where((kind) => kind.name == parts[1])
+        .firstOrNull,
+    name: parts.length > 2 ? parts.sublist(2).join('|') : '',
+  );
+}
+
+/// Drawer path of one §708 section. Per family, so
+/// each family's exact order ranks independently
+/// (Following/Favourites swap between Video and
+/// anime). Search keeps its own path (mode null).
+String streamingDrawerPath(
+  StreamingMenuFamily family,
+  StreamingMenuItem item,
+) => '/streaming/${family.name}/${item.mode?.name ?? 'search'}';
+
+/// Every drawer section of every family, in menu
+/// order per family — the navigation layer turns
+/// these into destinations visible only for the
+/// active source's family.
+List<({StreamingMenuFamily family, StreamingMenuItem item, String path})>
+streamingDrawerSections() {
+  // §721: union of every defined source's exact menu
+  // (per-kind menus differ inside a family now);
+  // visibility still checks the active source's menu.
+  final List<StreamingSource> reps = [
+    for (final kind in const [
+      StreamingSourceKind.twitch,
+      StreamingSourceKind.kick,
+      StreamingSourceKind.picarto,
+      StreamingSourceKind.hentaila,
+      StreamingSourceKind.hanime,
+      StreamingSourceKind.hentaiHaven,
+      StreamingSourceKind.anikoto,
+      StreamingSourceKind.animeonsen,
+      StreamingSourceKind.anipm,
+      StreamingSourceKind.youtube,
+      StreamingSourceKind.bilibili,
+      StreamingSourceKind.jellyfin,
+    ])
+      StreamingSource(name: kind.name, kind: kind, baseUrl: ''),
+    const StreamingSource(
+      name: 'tiktok-video',
+      kind: StreamingSourceKind.tiktok,
+      baseUrl: '',
+      categoryOverride: MultimediaSourceCategory.video,
+    ),
+    const StreamingSource(
+      name: 'tiktok-live',
+      kind: StreamingSourceKind.tiktok,
+      baseUrl: '',
+      categoryOverride: MultimediaSourceCategory.streaming,
+    ),
+  ];
+  final Map<
+    String,
+    ({StreamingMenuFamily family, StreamingMenuItem item, String path})
+  >
+  byPath = {};
+  for (final StreamingSource rep in reps) {
+    final StreamingMenuFamily family = streamingMenuFamily(rep.kind);
+    for (final StreamingMenuItem item in streamingMenuFor(rep)) {
+      final String path = streamingDrawerPath(family, item);
+      byPath.putIfAbsent(path, () => (family: family, item: item, path: path));
+    }
+  }
+  return byPath.values.toList();
+}
+
+/// §721: defined section URL per source (Okami
+/// 2026-12-19 sheet). Null = local section or a
+/// section needing a HAR first; never faked.
+String? streamingDefinedSectionUrl(
+  StreamingSource source,
+  StreamingBrowseMode mode,
+) {
+  final String user = source.username.trim();
+  return switch ((source.kind, mode)) {
+    (StreamingSourceKind.hentaila, StreamingBrowseMode.newStreams) =>
+      'https://hentaila.com/catalogo?order=latest_added',
+    (StreamingSourceKind.hentaila, StreamingBrowseMode.popular) =>
+      'https://hentaila.com/catalogo?order=score',
+    (StreamingSourceKind.hanime, StreamingBrowseMode.newStreams) =>
+      'https://hanime.tv/search?order=created_at_desc',
+    (StreamingSourceKind.hanime, StreamingBrowseMode.popular) =>
+      'https://hanime.tv/browse/trending',
+    (StreamingSourceKind.hanime, StreamingBrowseMode.random) =>
+      'https://hanime.tv/browse/random',
+    (StreamingSourceKind.hentaiHaven, StreamingBrowseMode.newStreams) =>
+      'https://hentaihaven.xxx/watch/?sort=latest',
+    (StreamingSourceKind.hentaiHaven, StreamingBrowseMode.popular) =>
+      'https://hentaihaven.xxx/browse/trending/',
+    (StreamingSourceKind.hentaiHaven, StreamingBrowseMode.random) =>
+      'https://hentaihaven.xxx/browse/random/',
+    (StreamingSourceKind.hentaiHaven, StreamingBrowseMode.r34) =>
+      'https://hentaihaven.xxx/rule34/',
+    (StreamingSourceKind.hentaiHaven, StreamingBrowseMode.playlists) =>
+      'https://hentaihaven.xxx/library/lists/',
+    (StreamingSourceKind.hentaiHaven, StreamingBrowseMode.favourites) =>
+      'https://hentaihaven.xxx/library/favorites/',
+    (StreamingSourceKind.anikoto, StreamingBrowseMode.newStreams) =>
+      'https://anikoto.cz/latest-updated',
+    (StreamingSourceKind.anikoto, StreamingBrowseMode.popular) =>
+      'https://anikoto.cz/most-viewed',
+    (StreamingSourceKind.anikoto, StreamingBrowseMode.random) =>
+      'https://anikoto.cz/random',
+    (StreamingSourceKind.anikoto, StreamingBrowseMode.weekly) =>
+      'https://anikoto.cz/schedule',
+    (StreamingSourceKind.anikoto, StreamingBrowseMode.watch2gether) =>
+      'https://anikoto.cz/watch2gether',
+    (StreamingSourceKind.anikoto, StreamingBrowseMode.status) =>
+      'https://anikoto.cz/member/watch-list',
+    (StreamingSourceKind.anikoto, StreamingBrowseMode.history) =>
+      'https://anikoto.cz/member/continue-watching',
+    (StreamingSourceKind.anikoto, StreamingBrowseMode.profile) =>
+      'https://anikoto.cz/member/users/profile',
+    (StreamingSourceKind.animeonsen, StreamingBrowseMode.newStreams) =>
+      'https://www.animeonsen.xyz/',
+    (StreamingSourceKind.animeonsen, StreamingBrowseMode.categories) =>
+      'https://www.animeonsen.xyz/genres',
+    (StreamingSourceKind.animeonsen, StreamingBrowseMode.profile) =>
+      'https://www.animeonsen.xyz/account',
+    (StreamingSourceKind.anipm, StreamingBrowseMode.newStreams) =>
+      'https://anipm.pk/anime?sort=newest',
+    (StreamingSourceKind.anipm, StreamingBrowseMode.popular) =>
+      'https://anipm.pk/anime?sort=score',
+    (StreamingSourceKind.anipm, StreamingBrowseMode.watch2gether) =>
+      'https://anipm.pk/watch-together',
+    (StreamingSourceKind.anipm, StreamingBrowseMode.status) =>
+      'https://anipm.pk/library',
+    (StreamingSourceKind.anipm, StreamingBrowseMode.playlists) =>
+      'https://anipm.pk/library#folders',
+    (StreamingSourceKind.anipm, StreamingBrowseMode.favourites) =>
+      'https://anipm.pk/library#liked',
+    (StreamingSourceKind.anipm, StreamingBrowseMode.history) =>
+      'https://anipm.pk/library#history',
+    (StreamingSourceKind.anipm, StreamingBrowseMode.profile) =>
+      user.isEmpty ? null : 'https://anipm.pk/user/$user',
+    (StreamingSourceKind.youtube, StreamingBrowseMode.newStreams) =>
+      'https://m.youtube.com/',
+    (StreamingSourceKind.youtube, StreamingBrowseMode.follows) =>
+      'https://m.youtube.com/feed/subscriptions',
+    (StreamingSourceKind.youtube, StreamingBrowseMode.favourites) =>
+      'https://m.youtube.com/playlist?list=LL',
+    (StreamingSourceKind.youtube, StreamingBrowseMode.watchLater) =>
+      'https://m.youtube.com/playlist?list=WL',
+    (StreamingSourceKind.youtube, StreamingBrowseMode.playlists) =>
+      'https://m.youtube.com/feed/library',
+    (StreamingSourceKind.youtube, StreamingBrowseMode.history) =>
+      'https://m.youtube.com/feed/history',
+    (StreamingSourceKind.tiktok, StreamingBrowseMode.newStreams) =>
+      source.category == MultimediaSourceCategory.streaming
+          ? 'https://www.tiktok.com/live'
+          : 'https://www.tiktok.com/foryou',
+    (StreamingSourceKind.tiktok, StreamingBrowseMode.popular) =>
+      'https://www.tiktok.com/discover',
+    (StreamingSourceKind.tiktok, StreamingBrowseMode.follows) =>
+      source.category == MultimediaSourceCategory.streaming
+          ? 'https://www.tiktok.com/live/following'
+          : 'https://www.tiktok.com/following',
+    (StreamingSourceKind.tiktok, StreamingBrowseMode.categories) =>
+      'https://www.tiktok.com/live/category',
+    (StreamingSourceKind.tiktok, StreamingBrowseMode.events) =>
+      'https://www.tiktok.com/live/event',
+    (StreamingSourceKind.tiktok, StreamingBrowseMode.profile) =>
+      user.isEmpty ? null : 'https://www.tiktok.com/@$user',
+    (StreamingSourceKind.bilibili, StreamingBrowseMode.newStreams) =>
+      'https://www.bilibili.com/',
+    (StreamingSourceKind.bilibili, StreamingBrowseMode.popular) =>
+      'https://www.bilibili.com/v/popular/all',
+    (StreamingSourceKind.bilibili, StreamingBrowseMode.follows) =>
+      'https://t.bilibili.com/',
+    (StreamingSourceKind.picarto, StreamingBrowseMode.newStreams) =>
+      'https://picarto.tv/explore/stream',
+    (StreamingSourceKind.picarto, StreamingBrowseMode.categories) =>
+      'https://picarto.tv/explore/categories',
+    (StreamingSourceKind.picarto, StreamingBrowseMode.clips) =>
+      'https://picarto.tv/explore/videos',
+    (StreamingSourceKind.picarto, StreamingBrowseMode.recommended) =>
+      'https://picarto.tv/',
+    (StreamingSourceKind.picarto, StreamingBrowseMode.profile) =>
+      user.isEmpty ? null : 'https://picarto.tv/$user/profile',
+    (StreamingSourceKind.twitch, StreamingBrowseMode.newStreams) =>
+      'https://www.twitch.tv/directory/all',
+    (StreamingSourceKind.twitch, StreamingBrowseMode.categories) =>
+      'https://www.twitch.tv/directory',
+    (StreamingSourceKind.twitch, StreamingBrowseMode.follows) =>
+      'https://www.twitch.tv/directory/following',
+    (StreamingSourceKind.twitch, StreamingBrowseMode.myCategories) =>
+      'https://www.twitch.tv/directory/following/games',
+    (StreamingSourceKind.twitch, StreamingBrowseMode.profile) =>
+      user.isEmpty ? null : 'https://www.twitch.tv/$user',
+    (StreamingSourceKind.kick, StreamingBrowseMode.newStreams) =>
+      'https://kick.com/browse',
+    (StreamingSourceKind.kick, StreamingBrowseMode.categories) =>
+      'https://kick.com/browse/categories',
+    (StreamingSourceKind.kick, StreamingBrowseMode.clips) =>
+      'https://kick.com/browse/clips',
+    (StreamingSourceKind.kick, StreamingBrowseMode.events) =>
+      'https://kick.com/events',
+    (StreamingSourceKind.kick, StreamingBrowseMode.follows) =>
+      'https://kick.com/following',
+    (StreamingSourceKind.kick, StreamingBrowseMode.myCategories) =>
+      'https://kick.com/following#categories',
+    (StreamingSourceKind.kick, StreamingBrowseMode.profile) =>
+      user.isEmpty ? null : 'https://kick.com/$user',
+    _ => null,
+  };
+}
+
+/// §721: defined search URL; filter prefixes keep the
+/// site's own filters (YouTube sp, TikTok tabs).
+String? streamingDefinedSearchUrl(StreamingSource source, String query) {
+  final String q = query.trim();
+  if (q.isEmpty) return null;
+  String enc(String v) => Uri.encodeQueryComponent(v);
+  (String, String) splitPrefix() {
+    final int i = q.indexOf(':');
+    if (i <= 0) return ('', q);
+    return (q.substring(0, i).toLowerCase(), q.substring(i + 1).trim());
+  }
+
+  final (String prefix, String rest) = splitPrefix();
+  return switch (source.kind) {
+    StreamingSourceKind.hentaila =>
+      prefix == 'genre'
+          ? 'https://hentaila.com/catalogo?genre=${enc(rest)}'
+          : prefix == 'letter'
+          ? 'https://hentaila.com/catalogo?letter=${enc(rest.toUpperCase())}'
+          : 'https://hentaila.com/catalogo?search=${enc(q)}',
+    StreamingSourceKind.hanime => hanimeSearchUrl(q),
+    StreamingSourceKind.hentaiHaven =>
+      prefix == 'genre'
+          ? 'https://hentaihaven.xxx/search/?genre=${enc(rest)}'
+          : 'https://hentaihaven.xxx/search/?q=${enc(q)}',
+    StreamingSourceKind.anikoto =>
+      prefix == 'genre'
+          ? 'https://anikoto.cz/genre/${Uri.encodeComponent(rest.toLowerCase().replaceAll(' ', '-'))}'
+          : 'https://anikoto.cz/filter?keyword=${enc(q)}',
+    StreamingSourceKind.animeonsen =>
+      prefix == 'genre'
+          ? 'https://www.animeonsen.xyz/genre/${Uri.encodeComponent(rest.toLowerCase().replaceAll(' ', '-'))}'
+          : 'https://www.animeonsen.xyz/search/${Uri.encodeComponent(q)}',
+    StreamingSourceKind.anipm =>
+      prefix == 'genre'
+          ? 'https://anipm.pk/anime?genre=${enc(rest)}'
+          : prefix == 'tag'
+          ? 'https://anipm.pk/anime?tag=${enc(rest)}'
+          : prefix == 'describe'
+          ? 'https://anipm.pk/search?mode=describe&w=${enc(rest)}'
+          : 'https://anipm.pk/search?q=${enc(q)}',
+    StreamingSourceKind.youtube => switch (prefix) {
+      'playlist' =>
+        'https://m.youtube.com/results?search_query=${enc(rest)}&sp=EgIQAw%3D%3D',
+      'channel' =>
+        'https://m.youtube.com/results?search_query=${enc(rest)}&sp=EgIQAg%3D%3D',
+      'shorts' =>
+        'https://m.youtube.com/results?search_query=${enc(rest)}&sp=EgIQCQ%3D%3D',
+      _ => 'https://m.youtube.com/results?search_query=${enc(q)}',
+    },
+    StreamingSourceKind.tiktok => switch (prefix) {
+      'user' => 'https://www.tiktok.com/search/user?q=${enc(rest)}',
+      'video' => 'https://www.tiktok.com/search/video?q=${enc(rest)}',
+      'live' => 'https://www.tiktok.com/search/live?q=${enc(rest)}',
+      'photo' => 'https://www.tiktok.com/search/photo?q=${enc(rest)}',
+      _ =>
+        source.category == MultimediaSourceCategory.streaming
+            ? 'https://www.tiktok.com/search/live?q=${enc(q)}'
+            : 'https://www.tiktok.com/search?q=${enc(q)}',
+    },
+    StreamingSourceKind.bilibili =>
+      'https://search.bilibili.com/all?keyword=${enc(q)}',
+    StreamingSourceKind.picarto =>
+      prefix == 'tag'
+          ? 'https://picarto.tv/search?q=${enc(rest)}&tag=true'
+          : 'https://picarto.tv/search?q=${enc(q)}',
+    StreamingSourceKind.twitch =>
+      prefix == 'tag'
+          ? 'https://www.twitch.tv/directory/all/tags/${Uri.encodeComponent(rest)}'
+          : 'https://www.twitch.tv/search?term=${enc(q)}',
+    StreamingSourceKind.kick => 'https://kick.com/search?query=${enc(q)}',
+    _ => null,
+  };
+}
+
+/// §721: category folders from Okami's defined lists.
+/// Adult genres stay behind the app NSFW gate; any
+/// category implying minors is never offered (hard
+/// block, checked again here).
+List<StreamingEntry> streamingDefinedCategories(
+  StreamingSource source, {
+  bool nsfwAllowed = false,
+}) {
+  StreamingEntry folder(String title, String url, {bool adult = false}) =>
+      StreamingEntry(
+        title: title,
+        url: url,
+        isFolder: true,
+        nsfw: adult || source.nsfw,
+        author: source.name,
+      );
+  bool blocked(String label) => prohibitedSignals(
+    host: Uri.tryParse(source.baseUrl)?.host ?? '',
+    tags: [label],
+    description: label,
+    rating: Rating.e,
+  );
+  List<StreamingEntry> genres(
+    List<String> names,
+    String Function(String name) urlFor, {
+    Set<String> adult = const {},
+  }) => [
+    for (final String name in names)
+      if (!blocked(name) && (nsfwAllowed || !adult.contains(name)))
+        folder(name, urlFor(name), adult: adult.contains(name)),
+  ];
+  return switch (source.kind) {
+    StreamingSourceKind.bilibili => [
+      for (final String slug in const [
+        'douga',
+        'kichiku',
+        'music',
+        'fashion',
+        'car',
+        'shortplay',
+        'food',
+        'information',
+        'tech',
+        'knowledge',
+        'ent',
+        'cinephile',
+        'dance',
+        'sports',
+        'animal',
+        'vlog',
+        'painting',
+        'ai',
+        'home',
+        'outdoors',
+        'gym',
+        'handmake',
+        'travel',
+        'rural',
+        'parenting',
+        'health',
+        'emotion',
+        'life_joy',
+        'life_experience',
+      ])
+        folder(slug, 'https://www.bilibili.com/c/$slug/'),
+    ],
+    StreamingSourceKind.anikoto => genres(
+      const [
+        'Action',
+        'Action & Adventure',
+        'Adventure',
+        'Animation',
+        'Avant Garde',
+        'Award Winning',
+        'Boys Love',
+        'Cars',
+        'Comedy',
+        'Dementia',
+        'Demons',
+        'Drama',
+        'Ecchi',
+        'Erotica',
+        'Fantasy',
+        'Game',
+        'Girls Love',
+        'Gourmet',
+        'Harem',
+        'Hentai',
+        'Historical',
+        'Horror',
+        'Isekai',
+        'Josei',
+        'Kids',
+        'Magic',
+        'Mahou Shoujo',
+        'Martial Arts',
+        'Mecha',
+        'Military',
+        'Music',
+        'Mystery',
+        'Parody',
+        'Police',
+        'Psychological',
+        'Romance',
+        'Samurai',
+        'School',
+        'Sci-Fi',
+        'Sci-Fi & Fantasy',
+        'Seinen',
+        'Shoujo',
+        'Shoujo Ai',
+        'Shounen',
+        'Shounen Ai',
+        'Slice of Life',
+        'Space',
+        'Sports',
+        'Super Power',
+        'Supernatural',
+        'Suspense',
+        'Thriller',
+        'unknown',
+        'Vampire',
       ],
-      StreamingMenuFamily.series => [
-        (label: 'Home', mode: StreamingBrowseMode.newStreams),
-        (label: 'Hot', mode: StreamingBrowseMode.popular),
-        (label: 'Recommended', mode: StreamingBrowseMode.recommended),
-        (label: 'Random', mode: StreamingBrowseMode.random),
-        (label: 'Categories', mode: StreamingBrowseMode.categories),
-        (label: 'Genres', mode: StreamingBrowseMode.genres),
-        if (source.kind == StreamingSourceKind.hentaiHaven)
-          (label: 'R34', mode: StreamingBrowseMode.r34),
-        (label: 'Search', mode: null),
-        (label: 'Playlist', mode: StreamingBrowseMode.playlists),
-        (label: 'Favourites', mode: StreamingBrowseMode.favourites),
-        (label: 'Following', mode: StreamingBrowseMode.follows),
-        (label: 'Weekly', mode: StreamingBrowseMode.weekly),
-        (label: 'Watch2gether', mode: StreamingBrowseMode.watch2gether),
-        (label: 'Status', mode: StreamingBrowseMode.status),
-        (label: 'Profile', mode: StreamingBrowseMode.profile),
+      (name) =>
+          'https://anikoto.cz/genre/'
+          '${name.toLowerCase().replaceAll('&', 'and').replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-|-$'), '')}',
+      adult: const {'Ecchi', 'Erotica', 'Hentai'},
+    ),
+    StreamingSourceKind.animeonsen => genres(
+      const [
+        'Action',
+        'Adult Cast',
+        'Adventure',
+        'Anthropomorphic',
+        'Avant Garde',
+        'Award Winning',
+        'Childcare',
+        'Combat Sports',
+        'Comedy',
+        'Cute Girls Doing Cute Things',
+        'Delinquents',
+        'Detective',
+        'Drama',
+        'Ecchi',
+        'Fantasy',
+        'Gag Humor',
+        'Gore',
+        'Gourmet',
+        'Harem',
+        'High Stakes Game',
+        'Historical',
+        'Horror',
+        'Idols (Male)',
+        'Isekai',
+        'Iyashikei',
+        'Love Polygon',
+        'Magical Sex Shift',
+        'Martial Arts',
+        'Mecha',
+        'Medical',
+        'Military',
+        'Music',
+        'Mystery',
+        'Mythology',
+        'Organized Crime',
+        'Otaku Culture',
+        'Parody',
+        'Performing Arts',
+        'Pets',
+        'Psychological',
+        'Racing',
+        'Reincarnation',
+        'Reverse Harem',
+        'Romance',
+        'Romantic Subtext',
+        'Samurai',
+        'School',
+        'Sci-Fi',
+        'Seinen',
+        'Shoujo',
+        'Shoujo Ai',
+        'Shounen',
+        'Slice of Life',
+        'Space',
+        'Sports',
+        'Strategy Game',
+        'Super Power',
+        'Supernatural',
+        'Survival',
+        'Team Sports',
+        'Suspense',
+        'Time Travel',
+        'Vampire',
+        'Video Game',
+        'Visual Arts',
+        'Workplace',
       ],
-      StreamingMenuFamily.video => const [
-        (label: 'Home', mode: StreamingBrowseMode.newStreams),
-        (label: 'Search', mode: null),
-        (label: 'Subscriptions', mode: StreamingBrowseMode.subscriptions),
-        (label: 'Following', mode: StreamingBrowseMode.follows),
-        (label: 'Favourites', mode: StreamingBrowseMode.favourites),
-        (label: 'Profile', mode: StreamingBrowseMode.profile),
-        (label: 'Playlists', mode: StreamingBrowseMode.playlists),
+      (name) =>
+          'https://www.animeonsen.xyz/genre/'
+          '${name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-|-$'), '')}',
+      adult: const {'Ecchi'},
+    ),
+    StreamingSourceKind.anipm => genres(
+      const [
+        'Action',
+        'Adventure',
+        'Cars',
+        'Comedy',
+        'Dementia',
+        'Demons',
+        'Drama',
+        'Ecchi',
+        'Fantasy',
+        'Game',
+        'Harem',
+        'Historical',
+        'Horror',
+        'Isekai',
+        'Josei',
+        'Kids',
+        'Magic',
+        'Mahou Shoujo',
+        'Martial Arts',
+        'Mecha',
+        'Military',
+        'Music',
+        'Mystery',
+        'Parody',
+        'Police',
+        'Psychological',
+        'Romance',
+        'Samurai',
+        'School',
+        'Sci-Fi',
+        'Seinen',
+        'Shoujo',
+        'Shoujo Ai',
+        'Shounen',
+        'Shounen Ai',
+        'Slice of Life',
+        'Space',
+        'Sports',
+        'Super Power',
+        'Supernatural',
+        'Suspense',
+        'Thriller',
+        'Vampire',
       ],
-      StreamingMenuFamily.other => [
-        for (final StreamingBrowseMode mode in streamingModesFor(source))
-          (
-            label: switch (mode) {
-              StreamingBrowseMode.newStreams => 'New',
-              StreamingBrowseMode.popular => 'Popular',
-              StreamingBrowseMode.favourites => 'Favourites',
-              StreamingBrowseMode.status => 'Status',
-              StreamingBrowseMode.playlists => 'Playlists',
-              StreamingBrowseMode.genres => 'Genres',
-              StreamingBrowseMode.follows => 'Follows',
-              StreamingBrowseMode.library => 'Library',
-              StreamingBrowseMode.bookmarks => 'Bookmarks',
-              StreamingBrowseMode.watchLater => 'Watch Later',
-              _ => mode.name,
-            },
-            mode: mode,
-          ),
-      ],
-    };
+      (name) =>
+          'https://anipm.pk/anime?genre=${Uri.encodeQueryComponent(name)}',
+      adult: const {'Ecchi'},
+    ),
+    StreamingSourceKind.hentaiHaven => [
+      folder('Uncensored', 'https://hentaihaven.xxx/series/uncensored/'),
+    ],
+    _ => const [],
+  };
+}
+
+/// §721: generic cards from a defined section page
+/// (YouTube/TikTok/Bilibili/Kick/Twitch/Picarto/Haven
+/// listings). Only real links of that source, hard
+/// block applied; no invented entries.
+List<StreamingEntry> parseStreamingDefinedCards(
+  String html,
+  StreamingSource source,
+  String pageUrl,
+) {
+  final Uri base = Uri.parse(pageUrl);
+  final RegExp pattern = switch (source.kind) {
+    StreamingSourceKind.youtube => RegExp(
+      r'href="((?:https?://[^"]*)?/(?:watch\?v=[A-Za-z0-9_-]+|shorts/[A-Za-z0-9_-]+|playlist\?list=[A-Za-z0-9_-]+|channel/UC[A-Za-z0-9_-]+|@[A-Za-z0-9_.-]+)[^"#]*)"',
+    ),
+    StreamingSourceKind.tiktok => RegExp(
+      r'href="((?:https?://[^"]*)?/(?:@[^"/]+(?:/video/\d+|/live)?|live/[^"#]+)[^"#]*)"',
+    ),
+    StreamingSourceKind.bilibili => RegExp(
+      r'href="((?:https?:)?//(?:www\.)?bilibili\.com/video/[^"#?]+[^"#]*|/video/[^"#?]+[^"#]*)"',
+    ),
+    StreamingSourceKind.twitch => RegExp(
+      r'href="((?:https?://[^"]*)?/(?:videos/\d+|directory/category/[^"#?]+|[^"/#?]+/clip/[^"#?]+|[^"/#?]+)[^"#]*)"',
+    ),
+    StreamingSourceKind.kick => RegExp(
+      r'href="((?:https?://[^"]*)?/(?:[^"/#?]+(?:/videos|/clips|/about)?|browse/[^"#?]+)[^"#]*)"',
+    ),
+    StreamingSourceKind.picarto => RegExp(
+      r'href="((?:https?://[^"]*)?/(?:[^"/#?]+(?:/profile(?:/videos)?)?|explore/[^"#?]+)[^"#]*)"',
+    ),
+    StreamingSourceKind.hentaiHaven => RegExp(
+      r'href="((?:https?://[^"]*)?/(?:watch|series|channel|rule34)/[^"#]+)"',
+    ),
+    _ => RegExp(r'href="((?:https?://[^"#]+|/[^"#]+))"'),
+  };
+  const Set<String> skipSegments = {
+    'login',
+    'signup',
+    'settings',
+    'about',
+    'privacy',
+    'terms',
+    'search',
+    'directory',
+    'browse',
+    'explore',
+    'following',
+    'foryou',
+    'live',
+    'events',
+    'categories',
+  };
+  final Map<String, StreamingEntry> byUrl = {};
+  for (final RegExpMatch match in pattern.allMatches(html)) {
+    String href = (match.group(1) ?? '').replaceAll('&amp;', '&');
+    if (href.isEmpty) continue;
+    if (href.startsWith('//')) href = 'https:$href';
+    final Uri uri = base.resolve(href);
+    final List<String> segments = uri.pathSegments
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (segments.isEmpty) continue;
+    if (segments.length == 1 && skipSegments.contains(segments.first)) {
+      continue;
+    }
+    final String url = uri.toString();
+    if (byUrl.containsKey(url)) continue;
+    final int start = match.start - 500 < 0 ? 0 : match.start - 500;
+    final int end = match.end + 500 > html.length
+        ? html.length
+        : match.end + 500;
+    final String window = html.substring(start, end);
+    String attr(String name) =>
+        RegExp(
+          '$name\\s*=\\s*"([^"]+)"',
+          caseSensitive: false,
+        ).firstMatch(window)?.group(1)?.trim() ??
+        '';
+    String title = attr('title');
+    if (title.isEmpty) title = attr('alt');
+    if (title.isEmpty) {
+      title = Uri.decodeComponent(
+        segments.last,
+      ).replaceAll(RegExp(r'[-_]'), ' ').trim();
+    }
+    title = title.replaceAll('&amp;', '&').trim();
+    if (title.isEmpty) continue;
+    if (prohibitedSignals(
+      host: uri.host,
+      tags: [title],
+      description: title,
+      rating: source.nsfw ? Rating.e : Rating.s,
+    )) {
+      continue;
+    }
+    String poster = attr('src');
+    if (!poster.startsWith('http') ||
+        poster.contains('logo') ||
+        poster.contains('icon')) {
+      poster = attr('data-src');
+    }
+    if (!poster.startsWith('http')) poster = '';
+    byUrl[url] = StreamingEntry(
+      title: title,
+      url: url,
+      author: source.name,
+      thumbnailUrl: poster,
+      nsfw: source.nsfw,
+      isLive:
+          uri.path.contains('/live') ||
+          (source.category == MultimediaSourceCategory.streaming &&
+              (source.kind == StreamingSourceKind.twitch ||
+                  source.kind == StreamingSourceKind.kick ||
+                  source.kind == StreamingSourceKind.picarto) &&
+              segments.length == 1),
+    );
+    if (byUrl.length >= 60) break;
+  }
+  return byUrl.values.toList();
+}
+
+/// §721: browse one defined section. Existing API
+/// routes keep winning (Picarto/Twitch/Kick live,
+/// Anikoto library, anime catalogues); defined pages
+/// parse their real cards; HAR-only parts answer
+/// honestly instead of faking data.
+Future<List<StreamingEntry>> browseStreamingDefinedSection(
+  StreamingSource source,
+  StreamingBrowseMode mode, {
+  Dio? dio,
+  bool nsfwAllowed = false,
+  String? urlOverride,
+}) async {
+  // Random imitated (Okami): one title at random with
+  // another draw on retry, never a shuffled grid.
+  if (mode == StreamingBrowseMode.random &&
+      (source.kind == StreamingSourceKind.hentaila ||
+          source.kind == StreamingSourceKind.animeonsen ||
+          source.kind == StreamingSourceKind.anipm)) {
+    final List<StreamingEntry> home = await browseStreamingDefinedSection(
+      source,
+      StreamingBrowseMode.newStreams,
+      dio: dio,
+      nsfwAllowed: nsfwAllowed,
+    );
+    if (home.isEmpty) return home;
+    final List<StreamingEntry> shuffled = List.of(home)..shuffle();
+    return [shuffled.first];
+  }
+  if (mode == StreamingBrowseMode.categories) {
+    final List<StreamingEntry> defined = streamingDefinedCategories(
+      source,
+      nsfwAllowed: nsfwAllowed,
+    );
+    if (defined.isNotEmpty) return defined;
+  }
+  if (mode == StreamingBrowseMode.r34 &&
+      source.kind == StreamingSourceKind.hentaiHaven) {
+    return const [
+      StreamingEntry(
+        title: 'Categories',
+        url: 'https://hentaihaven.xxx/rule34/categories/',
+        isFolder: true,
+        nsfw: true,
+        author: 'Hentai Haven',
+      ),
+      StreamingEntry(
+        title: 'Tags',
+        url: 'https://hentaihaven.xxx/rule34/tags/',
+        isFolder: true,
+        nsfw: true,
+        author: 'Hentai Haven',
+      ),
+      StreamingEntry(
+        title: 'Top artists',
+        url: 'https://hentaihaven.xxx/rule34/top-artists/',
+        isFolder: true,
+        nsfw: true,
+        author: 'Hentai Haven',
+      ),
+    ];
+  }
+  // HAR-only: room sync, TikTok profile tabs and the
+  // Picarto Following filter have no verified route.
+  if (mode == StreamingBrowseMode.watch2gether) {
+    throw StateError(
+      'Watch2gether on ${source.name} opens at '
+      '${streamingDefinedSectionUrl(source, mode)}; room '
+      'sync needs a sanitized HAR of a real room first. '
+      'Nothing is faked meanwhile.',
+    );
+  }
+  if (mode == StreamingBrowseMode.follows &&
+      source.kind == StreamingSourceKind.picarto) {
+    throw StateError(
+      'Picarto Following is the Siguiendo filter inside '
+      'explore/stream; its route needs a sanitized HAR '
+      'first. Manage follows keeps your followed list.',
+    );
+  }
+  // Existing verified routes first.
+  if (source.kind == StreamingSourceKind.picarto ||
+      source.kind == StreamingSourceKind.twitch ||
+      source.kind == StreamingSourceKind.kick) {
+    if (mode == StreamingBrowseMode.newStreams ||
+        mode == StreamingBrowseMode.follows) {
+      return browseStreamingSource(
+        source,
+        path: mode == StreamingBrowseMode.follows ? 'follows' : null,
+        dio: dio,
+      );
+    }
+  }
+  if (source.kind == StreamingSourceKind.anikoto &&
+      (mode == StreamingBrowseMode.status ||
+          mode == StreamingBrowseMode.history)) {
+    return browseStreamingSource(source, path: 'library', dio: dio);
+  }
+  if (source.kind == StreamingSourceKind.hentaila) {
+    return _browseHentaiLa(
+      source,
+      dio: dio,
+      query: mode == StreamingBrowseMode.popular
+          ? const {'order': 'score'}
+          : const {'order': 'latest_added'},
+    );
+  }
+  final String? url = urlOverride ?? streamingDefinedSectionUrl(source, mode);
+  if (url == null) {
+    return browseStreamingSource(source, dio: dio);
+  }
+  // Anime catalogues keep their verified API/parsers;
+  // the defined URL rides as the page to open.
+  if (source.kind == StreamingSourceKind.anikoto ||
+      source.kind == StreamingSourceKind.animeonsen ||
+      source.kind == StreamingSourceKind.anipm) {
+    if (mode == StreamingBrowseMode.newStreams ||
+        mode == StreamingBrowseMode.popular ||
+        mode == StreamingBrowseMode.random ||
+        mode == StreamingBrowseMode.weekly) {
+      return browseStreamingSource(
+        source.copyWith(baseUrl: url),
+        path: url,
+        dio: dio,
+      );
+    }
+  }
+  final String session = source.secret.trim();
+  final Response<String> response = await (dio ?? streamingDio()).get<String>(
+    url,
+    options: Options(
+      responseType: ResponseType.plain,
+      headers: {
+        'User-Agent': 'Mozilla/5.0',
+        'Accept': 'text/html,application/xhtml+xml',
+        if (session.contains('=')) 'Cookie': session,
+      },
+    ),
+  );
+  final String html = response.data ?? '';
+  List<StreamingEntry> entries =
+      source.kind == StreamingSourceKind.hanime ||
+          source.kind == StreamingSourceKind.hentaiHaven
+      ? parseAdultEpisodeCards(html, source.copyWith(baseUrl: url))
+      : parseStreamingDefinedCards(html, source, url);
+  if (entries.isEmpty &&
+      (mode == StreamingBrowseMode.categories ||
+          mode == StreamingBrowseMode.myCategories ||
+          mode == StreamingBrowseMode.clips)) {
+    entries = parseStreamingCategoryLinks(html, source);
+  }
+  if (entries.isEmpty) {
+    throw StateError(
+      '${source.name} answered without cards for this '
+      'section. Sign in with a website session or check '
+      'the URL in Edit account.',
+    );
+  }
+  return mode == StreamingBrowseMode.random ? [entries.first] : entries;
+}
 
 /// §706 (Okami 2026-12-18 22:14 CST): universal
 /// anime/hentai sections. Recent is the home listing;
@@ -3446,8 +4561,168 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) =>
 /// Follows/favourites. Watch2gether has no verified
 /// route on any of these sources, so it is not
 /// offered; it needs a HAR of a real room flow.
-bool streamingKindHasPopularRoute(StreamingSourceKind kind) =>
-    kind == StreamingSourceKind.anipm || kind == StreamingSourceKind.hanime;
+bool streamingKindHasPopularRoute(StreamingSourceKind kind) => const {
+  StreamingSourceKind.hentaila,
+  StreamingSourceKind.hanime,
+  StreamingSourceKind.hentaiHaven,
+  StreamingSourceKind.anikoto,
+  StreamingSourceKind.anipm,
+  StreamingSourceKind.tiktok,
+  StreamingSourceKind.bilibili,
+}.contains(kind);
+
+/// §711 (Okami 2026-12-19 00:09 CST: Categories
+/// "Nothing here yet"): category folders from the real
+/// listing. Compound categories split (AniPM genres +
+/// SUB/DUB), episode counts are not categories, and a
+/// listing with no category metadata falls back to its
+/// distinct authors/channels — never an empty section
+/// while Home has entries.
+List<StreamingEntry> streamingCategoryFolders(
+  List<StreamingEntry> entries, {
+  required String sourceName,
+  bool nsfw = false,
+}) {
+  final Map<String, ({StreamingEntry first, int count})> byCategory = {};
+  void add(String label, StreamingEntry entry) {
+    final String key = label.toLowerCase();
+    final ({StreamingEntry first, int count})? seen = byCategory[key];
+    byCategory[key] = (
+      first: seen?.first ?? entry,
+      count: (seen?.count ?? 0) + 1,
+    );
+  }
+
+  for (final StreamingEntry entry in entries) {
+    for (final String part in entry.category.split('/')) {
+      final String label = part.trim();
+      if (label.isEmpty ||
+          RegExp(r'^\d+ episodes?$', caseSensitive: false).hasMatch(label)) {
+        continue;
+      }
+      add(label, entry);
+    }
+  }
+  if (byCategory.isEmpty) {
+    for (final StreamingEntry entry in entries) {
+      final String author = entry.author.trim();
+      if (author.isNotEmpty &&
+          author.toLowerCase() != sourceName.trim().toLowerCase()) {
+        add(author, entry);
+      }
+    }
+  }
+  final List<StreamingEntry> folders = [
+    for (final MapEntry<String, ({StreamingEntry first, int count})> group
+        in byCategory.entries)
+      StreamingEntry(
+        title: group.value.first.category
+            .split('/')
+            .map((part) => part.trim())
+            .firstWhere(
+              (part) => part.toLowerCase() == group.key,
+              orElse: () => group.value.first.author.trim(),
+            ),
+        url:
+            'fluffy-category://'
+            '${Uri.encodeQueryComponent(group.key)}',
+        isFolder: true,
+        thumbnailUrl: group.value.first.thumbnailUrl,
+        category: '${group.value.count} entries',
+        nsfw: nsfw || group.value.first.nsfw,
+      ),
+  ]..sort((a, b) => a.title.compareTo(b.title));
+  return folders;
+}
+
+/// §711: category links the source itself publishes
+/// (HARs §696): Hanime home /browse/tags/<tag>,
+/// Anikoto /genre/<slug>, AnimeOnsen /genres page,
+/// Hentai Haven /rule34/categories/. Used when the
+/// home listing carries no category metadata, so
+/// Categories is the source's real list, not empty.
+List<StreamingEntry> parseStreamingCategoryLinks(
+  String html,
+  StreamingSource source,
+) {
+  final (
+    RegExp pattern,
+    String Function(String slug) urlFor,
+  ) = switch (source.kind) {
+    StreamingSourceKind.hanime => (
+      RegExp(r'href="/browse/tags/([^"#?]+)"'),
+      (slug) =>
+          'fluffy-category://'
+          '${Uri.encodeQueryComponent('tag:${Uri.decodeComponent(slug)}')}',
+    ),
+    StreamingSourceKind.anikoto => (
+      RegExp(r'href="(?:https?://[^"/]+)?/genre/([A-Za-z0-9_-]+)"'),
+      (slug) => 'https://anikototv.bz/genre/$slug',
+    ),
+    StreamingSourceKind.animeonsen => (
+      RegExp(r'(?:href="[^"]*/genre/|/genre/)([A-Za-z0-9_-]+)'),
+      (slug) => 'https://www.animeonsen.xyz/genre/$slug',
+    ),
+    StreamingSourceKind.hentaiHaven => (
+      RegExp(r'href="(?:https?://[^"/]+)?/rule34/category/([A-Za-z0-9_-]+)/?"'),
+      (slug) => 'https://hentaihaven.xxx/rule34/category/$slug/',
+    ),
+    _ => (RegExp(r'(?!)'), (slug) => slug),
+  };
+  final Map<String, StreamingEntry> bySlug = {};
+  for (final RegExpMatch match in pattern.allMatches(html)) {
+    final String slug = (match.group(1) ?? '').trim();
+    if (slug.isEmpty) continue;
+    final String label = Uri.decodeComponent(slug).replaceAll('-', ' ').trim();
+    if (label.isEmpty ||
+        prohibitedSignals(
+          host: Uri.tryParse(source.baseUrl)?.host ?? '',
+          tags: [label],
+          description: label,
+          rating: source.nsfw ? Rating.e : Rating.s,
+        )) {
+      continue;
+    }
+    bySlug.putIfAbsent(
+      slug.toLowerCase(),
+      () => StreamingEntry(
+        title: label[0].toUpperCase() + label.substring(1),
+        url: urlFor(slug),
+        isFolder: true,
+        nsfw: source.nsfw,
+      ),
+    );
+  }
+  return bySlug.values.toList()..sort((a, b) => a.title.compareTo(b.title));
+}
+
+Future<List<StreamingEntry>> fetchStreamingCategoryFolders(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final String? url = switch (source.kind) {
+    StreamingSourceKind.hanime => 'https://hanime.tv',
+    StreamingSourceKind.anikoto => 'https://anikototv.bz/home',
+    StreamingSourceKind.animeonsen => 'https://www.animeonsen.xyz/genres',
+    StreamingSourceKind.hentaiHaven =>
+      'https://hentaihaven.xxx/rule34/categories/',
+    _ => null,
+  };
+  if (url == null) return const [];
+  final String session = source.secret.trim();
+  final Response<String> response = await (dio ?? streamingDio()).get<String>(
+    url,
+    options: Options(
+      responseType: ResponseType.plain,
+      headers: {
+        'User-Agent': 'Mozilla/5.0',
+        'Accept': 'text/html,application/xhtml+xml',
+        if (session.contains('=')) 'Cookie': session,
+      },
+    ),
+  );
+  return parseStreamingCategoryLinks(response.data ?? '', source);
+}
 
 String? streamingGenreSearchPrefix(StreamingSourceKind kind) => switch (kind) {
   StreamingSourceKind.hentaila => 'genre:',
@@ -5045,18 +6320,46 @@ List<StreamingEntry> parseAnikotoEpisodes(
 }) {
   final String base = watchUrl.replaceAll(RegExp(r'/ep-\d+/?$'), '');
   final Map<String, StreamingEntry> byUrl = {};
+  // §710: attribute order is not guaranteed (Okami
+  // 2026-12-18 23:50 CST: Anikoto without episodes
+  // again) — match each anchor carrying data-num or
+  // an /ep-<n> href, title from the anchor or its li.
   for (final RegExpMatch match in RegExp(
-    r'<li[^>]*title="([^"]*)"[^>]*>\s*<a[^>]*data-num="(\d+)"([^>]*)>',
+    r'<a\b[^>]*>',
     caseSensitive: false,
   ).allMatches(html)) {
-    final String num = match.group(2) ?? '';
+    final String tag = match.group(0) ?? '';
+    String attrOf(String name) =>
+        RegExp(
+          '$name\\s*=\\s*"([^"]*)"',
+          caseSensitive: false,
+        ).firstMatch(tag)?.group(1) ??
+        RegExp(
+          "$name\\s*=\\s*'([^']*)'",
+          caseSensitive: false,
+        ).firstMatch(tag)?.group(1) ??
+        '';
+    String num = attrOf('data-num');
+    if (num.isEmpty) {
+      num = RegExp(r'/ep-(\d+)').firstMatch(attrOf('href'))?.group(1) ?? '';
+    }
     if (num.isEmpty) continue;
-    final String attrs = match.group(3) ?? '';
-    final bool hasSub = attrs.contains('data-sub="1"');
-    final bool hasDub = attrs.contains('data-dub="1"');
-    String title = (match.group(1) ?? '')
+    final bool hasSub = attrOf('data-sub') == '1';
+    final bool hasDub = attrOf('data-dub') == '1';
+    String title = attrOf('title');
+    if (title.isEmpty) {
+      final int backStart = match.start - 300 < 0 ? 0 : match.start - 300;
+      title =
+          RegExp(r'<li[^>]*title="([^"]*)"', caseSensitive: false)
+              .allMatches(html.substring(backStart, match.start))
+              .lastOrNull
+              ?.group(1) ??
+          '';
+    }
+    title = title
         .replaceAll('&amp;', '&')
         .replaceAll('&#39;', "'")
+        .replaceAll('&quot;', '"')
         .trim();
     final String url = '$base/ep-$num';
     byUrl[url] = StreamingEntry(
@@ -5082,7 +6385,28 @@ List<StreamingEntry> parseAnikotoEpisodes(
 /// episode-list ajax route.
 String anikotoAnimeIdFromWatchHtml(String html) =>
     RegExp(r'watch-wrap[^>]*data-id="(\d+)"').firstMatch(html)?.group(1) ??
-    RegExp(r'const mangaId\s*=\s*(\d+)').firstMatch(html)?.group(1) ??
+    RegExp(r'data-id="(\d+)"[^>]*watch-wrap').firstMatch(html)?.group(1) ??
+    RegExp(r'/ajax/episode/list/(\d+)').firstMatch(html)?.group(1) ??
+    RegExp(
+      r'data-(?:anime-id|manga-id|video-id)="(\d+)"',
+    ).firstMatch(html)?.group(1) ??
+    RegExp(
+      r'(?:const|let|var)\s+(?:mangaId|animeId|videoId)\s*=\s*"?(\d+)',
+    ).firstMatch(html)?.group(1) ??
+    '';
+
+/// §710: the vrf token the watch page itself carries
+/// for its episode-list ajax, when present — sent
+/// back exactly as the site's own request does.
+String anikotoVrfFromWatchHtml(String html) =>
+    RegExp(
+      r'''vrf["']?\s*[:=]\s*["']([^"']+)["']''',
+    ).firstMatch(html)?.group(1) ??
+    RegExp(
+      r'[?&]vrf=([^&"'
+      "'"
+      r'\s]+)',
+    ).firstMatch(html)?.group(1) ??
     '';
 
 Future<List<StreamingEntry>> _browseAnikoto(
@@ -5150,32 +6474,51 @@ Future<List<StreamingEntry>> _browseAnikoto(
   // still win when present.
   if (path != null && path.contains('/watch/')) {
     final String watchHtml = await fetchHtml(path);
-    List<StreamingEntry> episodes = parseAnikotoCards(
-      watchHtml,
-      source,
-    ).where((entry) => !entry.isFolder).toList();
-    if (episodes.isEmpty) {
-      final String animeId = anikotoAnimeIdFromWatchHtml(watchHtml);
-      if (animeId.isNotEmpty) {
-        final String poster =
-            RegExp(
-              r'property="og:image" content="([^"]+)"',
-            ).firstMatch(watchHtml)?.group(1) ??
-            '';
-        final String body = await fetchHtml(
-          'https://anikototv.bz/ajax/episode/list/$animeId?style=&vrf=',
-        );
-        String listHtml = body;
-        try {
-          final Object? decoded = jsonDecode(body);
-          if (decoded is Map && decoded['result'] is String) {
-            listHtml = decoded['result'] as String;
-          }
-        } on Object {
-          // Plain HTML answer: parse it as-is.
+    // §710: the ajax episode list (HAR route) is the
+    // authority and goes first. Direct ep links in
+    // the watch HTML are only a fallback and only
+    // for THIS slug — the page also links other
+    // anime's latest episodes, which used to satisfy
+    // the old check and skip the ajax entirely, so
+    // the series opened without its episodes (Okami
+    // 2026-12-18 23:50 CST).
+    List<StreamingEntry> episodes = const [];
+    final String animeId = anikotoAnimeIdFromWatchHtml(watchHtml);
+    if (animeId.isNotEmpty) {
+      final String poster =
+          RegExp(
+            r'property="og:image" content="([^"]+)"',
+          ).firstMatch(watchHtml)?.group(1) ??
+          '';
+      final String vrf = anikotoVrfFromWatchHtml(watchHtml);
+      final String body = await fetchHtml(
+        'https://anikototv.bz/ajax/episode/list/$animeId'
+        '?style=&vrf=${Uri.encodeQueryComponent(vrf)}',
+      );
+      String listHtml = body;
+      try {
+        final Object? decoded = jsonDecode(body);
+        if (decoded is Map && decoded['result'] is String) {
+          listHtml = decoded['result'] as String;
         }
-        episodes = parseAnikotoEpisodes(listHtml, path, source, poster: poster);
+      } on Object {
+        // Plain HTML answer: parse it as-is.
       }
+      episodes = parseAnikotoEpisodes(listHtml, path, source, poster: poster);
+    }
+    if (episodes.isEmpty) {
+      final String slug =
+          Uri.tryParse(path)?.pathSegments
+              .where((segment) => segment.isNotEmpty)
+              .elementAtOrNull(1) ??
+          '';
+      episodes = parseAnikotoCards(watchHtml, source)
+          .where(
+            (entry) =>
+                !entry.isFolder &&
+                (slug.isEmpty || entry.url.contains('/watch/$slug/')),
+          )
+          .toList();
     }
     if (episodes.isEmpty) {
       throw StateError('Anikoto answered without episodes for this anime.');
@@ -5194,6 +6537,10 @@ Future<List<StreamingEntry>> _browseAnikoto(
   final String url = terms.isNotEmpty
       ? 'https://anikototv.bz/search?keyword='
             '${Uri.encodeQueryComponent(terms)}'
+      // §711: a category folder opens its genre/status
+      // page (HAR anikototv-categories /genre/<slug>).
+      : path != null && (path.contains('/genre/') || path.contains('/status/'))
+      ? path
       : stored.startsWith('http')
       ? stored
       : 'https://anikototv.bz/home';
@@ -5433,8 +6780,17 @@ Future<List<StreamingEntry>> _browseAnimeOnsen(
     if (data is String) data = jsonDecode(data);
     return parseAnimeOnsenIndex(data, source);
   }
+  // §711: a category folder opens the genre index
+  // (HAR animeonsen-open-genre /v4/content/index/genre/<slug>).
+  final String? genre = path == null
+      ? null
+      : RegExp(
+          r'animeonsen\.xyz/genre/([A-Za-z0-9_-]+)',
+        ).firstMatch(path)?.group(1);
   final Response<Object?> response = await client.get<Object?>(
-    'https://api.animeonsen.xyz/v4/content/index',
+    genre == null
+        ? 'https://api.animeonsen.xyz/v4/content/index'
+        : 'https://api.animeonsen.xyz/v4/content/index/genre/$genre',
     queryParameters: {'start': 0, 'limit': 60},
     options: Options(headers: headers),
   );
@@ -5585,7 +6941,12 @@ List<StreamingEntry> parseAniPmItems(Object? data, StreamingSource source) {
             isFolder: true,
             author: 'AniPM',
             thumbnailUrl: _aniPmAbsolute('${item['poster'] ?? ''}'),
+            // §711: genres the API already sends were
+            // dropped, so Categories grouped nothing.
             category: [
+              if (item['genres'] is List)
+                for (final Object? genre in item['genres'] as List)
+                  if ('$genre'.trim().isNotEmpty) '$genre'.trim(),
               if ((item['subCount'] as num? ?? 0) > 0) 'SUB',
               if ((item['dubCount'] as num? ?? 0) > 0) 'DUB',
             ].join(' / '),

@@ -158,21 +158,105 @@ bool isEpisodePageUrl(String url) {
 /// else and sizes it to the viewport; retries while the
 /// site's player mounts. Null for official embeds
 /// (Twitch/YouTube player pages are already only video).
+/// §710: ad/popup hosts never isolated as the player
+/// and never navigated to (Okami 2026-12-18 23:56 CST:
+/// HentaiLa chapter black with a Stripchat popup; the
+/// HAR player iframe is yourupload.com while ads ride
+/// adtng/tsyndicate).
+const Set<String> embeddedAdHosts = {
+  'stripchat.com',
+  'tsyndicate.com',
+  'adtng.com',
+  'exoclick.com',
+  'juicyads.com',
+  'trafficjunky.net',
+  'popads.net',
+  'propellerads.com',
+  'adsterra.com',
+  'clickadu.com',
+  'hilltopads.net',
+  'doubleclick.net',
+  'googlesyndication.com',
+};
+
+bool isEmbeddedAdHost(String host) {
+  final String h = host.toLowerCase();
+  return embeddedAdHosts.any((ad) => h == ad || h.endsWith('.$ad'));
+}
+
+/// §710: main-frame navigation inside the embedded
+/// player stays on the episode/embed host family (or a
+/// known official player host); popups to ad hosts are
+/// refused. Subframes load freely except ad hosts, so
+/// the site's own player iframe (yourupload etc.) works.
+bool embeddedNavigationAllowed({
+  required String pageUrl,
+  required String requestUrl,
+  required bool isMainFrame,
+}) {
+  final Uri? request = Uri.tryParse(requestUrl.trim());
+  if (request == null || request.host.isEmpty) return true;
+  final String host = request.host.toLowerCase();
+  if (isEmbeddedAdHost(host)) return false;
+  if (!isMainFrame) return true;
+  final Uri? page = Uri.tryParse(pageUrl.trim());
+  final String pageHost = (page?.host ?? '').toLowerCase();
+  bool sameFamily(String a, String b) =>
+      a == b || a.endsWith('.$b') || b.endsWith('.$a');
+  if (pageHost.isNotEmpty && sameFamily(host, pageHost)) return true;
+  const Set<String> playerHosts = {
+    'youtube.com',
+    'youtu.be',
+    'youtube-nocookie.com',
+    'twitch.tv',
+    'kick.com',
+    'vimeo.com',
+    'dailymotion.com',
+    'ok.ru',
+    'picarto.tv',
+    'yourupload.com',
+    'vidcache.net',
+    'bilibili.com',
+    'tiktok.com',
+  };
+  return playerHosts.any((known) => sameFamily(host, known));
+}
+
 String? episodePlayerIsolationJs(String url) {
   if (!isEpisodePageUrl(url)) return null;
   return r"""
 (function(){
   if (window.__fluffyIsolate) return;
   window.__fluffyIsolate = true;
+  var adHosts = ['stripchat.com','tsyndicate.com','adtng.com',
+    'exoclick.com','juicyads.com','trafficjunky.net','popads.net',
+    'propellerads.com','adsterra.com','clickadu.com',
+    'hilltopads.net','doubleclick.net','googlesyndication.com'];
+  function isAd(el){
+    var src = (el.getAttribute && (el.getAttribute('src')||'')) || '';
+    return adHosts.some(function(h){ return src.indexOf(h) >= 0; });
+  }
+  function killAds(){
+    document.querySelectorAll('iframe, ins, a[target="_blank"]')
+      .forEach(function(el){ if (isAd(el)) el.remove(); });
+  }
+  // Popups never open; the player keeps its own controls.
+  window.open = function(){ return null; };
   function isolate(){
+    killAds();
     var cands = Array.prototype.slice.call(
       document.querySelectorAll('video, iframe'));
     cands = cands.filter(function(el){
+      if (isAd(el)) return false;
       var r = el.getBoundingClientRect();
       return r.width > 200 && r.height > 100;
     });
     if (!cands.length) return false;
+    // A real <video> wins; then the largest player iframe.
     cands.sort(function(a,b){
+      var av = a.tagName === 'VIDEO' ? 1 : 0;
+      var bv = b.tagName === 'VIDEO' ? 1 : 0;
+      if (av !== bv) return bv - av;
       var ra=a.getBoundingClientRect(), rb=b.getBoundingClientRect();
       return rb.width*rb.height - ra.width*ra.height;
     });
@@ -186,25 +270,40 @@ String? episodePlayerIsolationJs(String url) {
       box = p;
       if (box === document.body) break;
     }
-    if (box !== document.body) document.body.appendChild(box);
-    Array.prototype.forEach.call(document.body.children, function(el){
-      if (el !== box) el.style.display = 'none';
-    });
+    // §710: never move the box in the DOM — reparenting
+    // an iframe reloads it and some players (HentaiLa /
+    // yourupload) come back black. Hide everything that
+    // is not an ancestor of the box, in place.
+    var node = box;
+    while (node && node !== document.body){
+      var parent = node.parentElement;
+      if (!parent) break;
+      Array.prototype.forEach.call(parent.children, function(el){
+        if (el !== node) el.style.display = 'none';
+      });
+      parent.style.margin = '0';
+      parent.style.padding = '0';
+      parent.style.background = '#000';
+      node = parent;
+    }
     document.documentElement.style.background = '#000';
-    document.body.style.cssText =
-      'margin:0;padding:0;background:#000;overflow:hidden';
+    document.body.style.margin = '0';
+    document.body.style.padding = '0';
+    document.body.style.background = '#000';
+    document.body.style.overflow = 'hidden';
     box.style.cssText =
       'position:fixed;inset:0;width:100vw;height:100vh;' +
       'max-width:none;max-height:none;background:#000;z-index:99999';
     player.style.cssText =
-      'width:100%;height:100%;max-width:none;max-height:none';
+      'width:100%;height:100%;max-width:none;max-height:none;border:0';
     window.scrollTo(0,0);
     return true;
   }
   var tries = 0;
   var timer = setInterval(function(){
     tries++;
-    if (isolate() || tries > 40) clearInterval(timer);
+    killAds();
+    if ((isolate() && tries > 10) || tries > 120) clearInterval(timer);
   }, 500);
   isolate();
 })();

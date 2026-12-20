@@ -1,12 +1,11 @@
 import 'dart:io';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 /// One cover image: a URL image, a local file from the notes
 /// folder (`studio_notes/`), or a post link resolved to the
@@ -145,35 +144,16 @@ class _CoverImageState extends State<CoverImage> {
                   : widget.interactive
                   ? InkWell(
                       onTap: () => pushResolvedPostDetail(context, post),
-                      child: CachedNetworkImage(
-                        imageUrl: publicationPostCoverUrl(post)!,
-                        httpHeaders: mediaHttpHeaders(
-                          publicationPostCoverUrl(post)!,
-                        ),
-                        cacheManager: context.read<BaseCacheManager>(),
+                      child: MediaThumbImage(
+                        url: publicationPostCoverUrl(post)!,
                         fit: widget.fit,
-                        // Gapless: keep the old image up across
-                        // rebuilds instead of flashing the
-                        // placeholder for a frame (item 10).
-                        useOldImageOnUrlChange: true,
-                        placeholder: (context, url) =>
-                            const Center(child: HexagonalLoadingIndicator()),
-                        errorWidget: (context, url, error) =>
-                            const Icon(Icons.image_not_supported, size: 48),
+                        errorIcon: Icons.image_not_supported,
                       ),
                     )
-                  : CachedNetworkImage(
-                      imageUrl: publicationPostCoverUrl(post)!,
-                      httpHeaders: mediaHttpHeaders(
-                        publicationPostCoverUrl(post)!,
-                      ),
-                      cacheManager: context.read<BaseCacheManager>(),
+                  : MediaThumbImage(
+                      url: publicationPostCoverUrl(post)!,
                       fit: widget.fit,
-                      useOldImageOnUrlChange: true,
-                      placeholder: (context, url) =>
-                          const Center(child: HexagonalLoadingIndicator()),
-                      errorWidget: (context, url, error) =>
-                          const Icon(Icons.image_not_supported, size: 48),
+                      errorIcon: Icons.image_not_supported,
                     ),
             PublicationLinkFailed() => _unresolvedTile(context),
             PublicationLinkUnsupported() => _unresolvedTile(context),
@@ -182,18 +162,11 @@ class _CoverImageState extends State<CoverImage> {
         },
       );
     }
-    final Widget image = CachedNetworkImage(
-      imageUrl: widget.image.value,
-      httpHeaders: mediaHttpHeaders(widget.image.value),
-      cacheManager: context.read<BaseCacheManager>(),
+    // §709: sprite-crop aware (stored EH pool cover).
+    final Widget image = MediaThumbImage(
+      url: widget.image.value,
       fit: widget.fit,
-      // Gapless: keep the old image up across rebuilds instead
-      // of flashing the placeholder for a frame (item 10).
-      useOldImageOnUrlChange: true,
-      placeholder: (context, url) =>
-          const Center(child: HexagonalLoadingIndicator()),
-      errorWidget: (context, url, error) =>
-          const Icon(Icons.image_not_supported, size: 48),
+      errorIcon: Icons.image_not_supported,
     );
     if (!widget.interactive) return image;
     return InkWell(

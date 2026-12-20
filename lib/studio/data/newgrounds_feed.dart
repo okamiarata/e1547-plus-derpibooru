@@ -405,7 +405,7 @@ Future<List<FeedItem>> fetchNewgroundsSocialFeed({
           HttpHeaders.cookieHeader: newgroundsWebsiteCookie(headers),
           HttpHeaders.userAgentHeader:
               'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
-              '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+              '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
           HttpHeaders.acceptHeader:
               'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         },
@@ -413,11 +413,21 @@ Future<List<FeedItem>> fetchNewgroundsSocialFeed({
     );
   } on DioException catch (error) {
     final int? status = error.response?.statusCode;
+    // §711: session confirmed, favourites page 404 —
+    // fall back to the signed-in social page (both HAR
+    // routes) instead of a bare 404.
+    if (favourites && status == 404) {
+      return fetchNewgroundsSocialFeed(headers: headers, dio: dio, nsfw: nsfw);
+    }
     throw FeedParseException(
       status == 401 || status == 403
           ? 'Newgrounds refused the saved session (HTTP $status). '
                 'Reconnect the website session from your '
                 'Newgrounds account and try again.'
+          : status == 404
+          ? 'Newgrounds answered 404 with the saved '
+                'session. Reconnect the website session '
+                'from your Newgrounds account and try again.'
           : 'Newgrounds social feed could not load'
                 '${status == null ? '' : ' (HTTP $status)'}.',
     );

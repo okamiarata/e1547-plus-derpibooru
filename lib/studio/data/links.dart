@@ -11,6 +11,8 @@ import 'package:e1547/shared/data/fursuitdb.dart';
 import 'package:e1547/shared/data/inkbunny.dart';
 import 'package:e1547/shared/data/itaku.dart';
 import 'package:e1547/shared/data/komga.dart';
+import 'package:e1547/shared/data/mangadex.dart';
+import 'package:e1547/shared/data/hosts.dart';
 import 'package:e1547/shared/data/rule34.dart';
 import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/reddit.dart';
@@ -56,23 +58,28 @@ String _bareHost(String host) {
 /// FurAffinity keeps it too (its adapter translates it to
 /// `@username`).
 String uploaderSearchTag(String host, String username) =>
-    isDanbooruUploadHost(host) ||
-        isBlueskyHost(host) ||
-        isPixivHost(host) ||
-        isRedditHost(host) ||
-        isAnthroArtHost(host) ||
-        isFursuitDbHost(host) ||
-        isTailspaceHost(host) ||
-        isFurPicHost(host) ||
-        isCustomHostGalleryHost(host) ||
-        isWildDreamHost(host) ||
-        isBoothHost(host) ||
-        isWeasylHost(host) ||
-        isSoFurryHost(host) ||
-        isDeviantArtHost(host) ||
-        isTwitterHost(host) ||
-        isFListHost(host) ||
-        isYerfHost(host)
+    // §720: MangaDex/ToonKotsu authors search as
+    // artist:<name_with_underscores> (spaces would split
+    // the token and the name became a title search).
+    isMangaDexHost(host) || isToonkotsuHost(host)
+    ? 'artist:${username.trim().replaceAll(' ', '_')}'
+    : isDanbooruUploadHost(host) ||
+          isBlueskyHost(host) ||
+          isPixivHost(host) ||
+          isRedditHost(host) ||
+          isAnthroArtHost(host) ||
+          isFursuitDbHost(host) ||
+          isTailspaceHost(host) ||
+          isFurPicHost(host) ||
+          isCustomHostGalleryHost(host) ||
+          isWildDreamHost(host) ||
+          isBoothHost(host) ||
+          isWeasylHost(host) ||
+          isSoFurryHost(host) ||
+          isDeviantArtHost(host) ||
+          isTwitterHost(host) ||
+          isFListHost(host) ||
+          isYerfHost(host)
     ? 'user:$username'
     : 'uploader:$username';
 

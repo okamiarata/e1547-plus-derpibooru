@@ -89,8 +89,10 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          appBar: AppBar(
-            actions: [MultimediaSearchButton(active: false, onPressed: () {})],
+          // §709: yellow bubble at the bottom.
+          floatingActionButton: MultimediaSearchFab(
+            active: false,
+            onPressed: () {},
           ),
           body: MultimediaSearchBar(
             controller: controller,

@@ -274,7 +274,7 @@ EhentaiGallery? ehentaiGalleryFromMetadata(
     token: token,
     title: _decoded(json['title']) ?? _decoded(json['title_jpn']) ?? '',
     category: _string(json['category']) ?? '',
-    thumb: _string(json['thumb']),
+    thumb: _ehentaiMediaUrl(_string(json['thumb'])),
     uploader: _decoded(json['uploader']),
     posted: posted > 0
         ? DateTime.fromMillisecondsSinceEpoch(posted * 1000)
@@ -364,20 +364,18 @@ Map<int, ({String? thumb, String pageUrl})> ehentaiGalleryPageLinks(
     // so each page carries its own <img>. A lazy data-src
     // wins over a placeholder src.
     // §671: lazy variants across EH/EX layouts.
-    String? thumb =
-        img?.attributes['data-src'] ??
-        img?.attributes['data-original'] ??
-        img?.attributes['data-lazy-src'] ??
-        img?.attributes['srcset']?.split(',').first.trim().split(' ').first ??
-        img?.attributes['src'];
-    if (thumb != null &&
-        (thumb.contains('blank.gif') || thumb.contains('/g/blank'))) {
-      thumb = null;
-    }
-    if (thumb != null && thumb.startsWith('//')) thumb = 'https:$thumb';
-    if (thumb != null && thumb.startsWith('/')) {
-      thumb = '${ehentaiBaseUrl(host)}$thumb';
-    }
+    // §709: a lazy attribute that is present but empty, a
+    // data: placeholder or blank.gif must not shadow the
+    // real src/srcset/sprite behind it — the first
+    // non-null attribute won before, so `data-src=""` (or
+    // a 1px data URI) painted as the pool thumb and every
+    // page read broken (Okami 2026-12-18). Walk every
+    // candidate and take the first usable one; srcset
+    // (and lazy data-srcset) contributes its largest
+    // candidate, not the tiny first one.
+    String? thumb = img == null
+        ? null
+        : _ehentaiThumbCandidate(host, img.attributes);
     // §554: large thumbnails (inline_set=ts_l) need the
     // account perk; without it the gallery answers normal
     // sprite thumbs — one sheet for the whole HTML page,
@@ -428,6 +426,8 @@ String? _ehentaiSpriteThumb(Element anchor) {
     final String style = node.attributes['style'] ?? '';
     // §671: shorthand, background-image + position, and
     // the style may sit on the anchor/img wrapper itself.
+    // §709: background-position may precede
+    // background-image in the style; both orders parse.
     final RegExpMatch? bg =
         RegExp(
           r'background:[^;]*url\(([^)]+)\)\s+(-?\d+)(?:px)?\s+(-?\d+)(?:px)?',
@@ -435,7 +435,8 @@ String? _ehentaiSpriteThumb(Element anchor) {
         RegExp(
           r'background-image:\s*url\(([^)]+)\).*?background-position:\s*(-?\d+)(?:px)?\s+(-?\d+)(?:px)?',
           dotAll: true,
-        ).firstMatch(style);
+        ).firstMatch(style) ??
+        _ehentaiSpritePositionFirst(style);
     if (bg != null) {
       String sheet = bg
           .group(1)!
@@ -444,23 +445,131 @@ String? _ehentaiSpriteThumb(Element anchor) {
           .replaceAll("'", '');
       if (sheet.startsWith('//')) sheet = 'https:$sheet';
       if (sheet.startsWith('/')) sheet = 'https://ehgt.org$sheet';
+      // §709: an http:// sheet is cleartext-blocked on
+      // Android; the same ehgt/hath path serves https.
+      sheet = _ehentaiMediaUrl(sheet) ?? sheet;
       final int x = -(int.tryParse(bg.group(2)!) ?? 0);
       final int y = -(int.tryParse(bg.group(3)!) ?? 0);
+      final Element? img = anchor.querySelector('img');
       final int w =
           int.tryParse(
             RegExp(r'width:\s*(\d+)px').firstMatch(style)?.group(1) ?? '',
           ) ??
+          int.tryParse(img?.attributes['width'] ?? '') ??
           0;
       final int h =
           int.tryParse(
             RegExp(r'height:\s*(\d+)px').firstMatch(style)?.group(1) ?? '',
           ) ??
+          int.tryParse(img?.attributes['height'] ?? '') ??
           0;
       if (sheet.isEmpty || w <= 0 || h <= 0) continue;
       return '$sheet#ehcrop=$x-$y-$w-$h';
     }
   }
   return null;
+}
+
+/// §709: EH/EX media over plain http is cleartext-blocked
+/// on Android (no usesCleartextTraffic); ehgt/hath and the
+/// two gallery hosts serve the same path over https.
+String? _ehentaiMediaUrl(String? url) {
+  if (url == null) return null;
+  final String text = url.trim();
+  if (text.isEmpty) return null;
+  final Uri? uri = Uri.tryParse(text);
+  if (uri == null || uri.scheme != 'http') return text;
+  final String host = uri.host.toLowerCase();
+  final bool ehHost =
+      host == 'ehgt.org' ||
+      host.endsWith('.ehgt.org') ||
+      host == 'hath.network' ||
+      host.endsWith('.hath.network') ||
+      host == 'e-hentai.org' ||
+      host == 'exhentai.org';
+  return ehHost ? uri.replace(scheme: 'https').toString() : text;
+}
+
+bool _ehentaiUsableThumb(String? value) {
+  final String text = (value ?? '').trim();
+  return text.isNotEmpty &&
+      !text.startsWith('data:') &&
+      !text.contains('blank.gif') &&
+      !text.contains('/g/blank');
+}
+
+/// Largest candidate of a srcset (`url 200w, url2 400w` /
+/// `url 1x, url2 2x`), skipping placeholders; null when
+/// no candidate is usable.
+String? _ehentaiSrcsetThumb(String? srcset) {
+  if (srcset == null || srcset.trim().isEmpty) return null;
+  String? best;
+  double bestScore = -1;
+  for (final String part in srcset.split(',')) {
+    final List<String> bits = part.trim().split(RegExp(r'\s+'));
+    if (bits.isEmpty || !_ehentaiUsableThumb(bits.first)) continue;
+    double score = 1;
+    if (bits.length > 1) {
+      final String descriptor = bits[1].toLowerCase();
+      score = double.tryParse(descriptor.replaceAll(RegExp(r'[wx]$'), '')) ?? 1;
+      if (descriptor.endsWith('w')) score /= 100;
+    }
+    if (score >= bestScore) {
+      bestScore = score;
+      best = bits.first;
+    }
+  }
+  return best;
+}
+
+/// First usable thumb URL from one gallery <img>: lazy
+/// attributes, lazy/plain srcset, then src — empty,
+/// data: and blank.gif placeholders never shadow the
+/// real thumb (or the sprite fallback) behind them.
+String? _ehentaiThumbCandidate(String host, Map<Object, String> attributes) {
+  final List<String?> candidates = [
+    attributes['data-src'],
+    attributes['data-original'],
+    attributes['data-lazy-src'],
+    attributes['data-lazy'],
+    _ehentaiSrcsetThumb(attributes['data-srcset']),
+    _ehentaiSrcsetThumb(attributes['srcset']),
+    attributes['src'],
+  ];
+  for (final String? candidate in candidates) {
+    if (!_ehentaiUsableThumb(candidate)) continue;
+    String thumb = candidate!.trim();
+    if (thumb.startsWith('//')) thumb = 'https:$thumb';
+    if (thumb.startsWith('/')) {
+      thumb = '${ehentaiBaseUrl(host)}$thumb';
+    } else if (!thumb.contains('://')) {
+      thumb = '${ehentaiBaseUrl(host)}/$thumb';
+    }
+    return _ehentaiMediaUrl(thumb);
+  }
+  return null;
+}
+
+/// Sprite style with background-position written before
+/// background-image (§709), reshaped to the same groups
+/// (sheet, x, y) as the other sprite patterns.
+RegExpMatch? _ehentaiSpritePositionFirst(String style) {
+  final RegExpMatch? position = RegExp(
+    r'background-position:\s*(-?\d+)(?:px)?\s+(-?\d+)(?:px)?',
+  ).firstMatch(style);
+  final RegExpMatch? image = RegExp(
+    r'background-image:\s*url\(([^)]+)\)',
+  ).firstMatch(style);
+  if (position == null || image == null) return null;
+  // Re-run one combined pattern over a normalized style
+  // so callers keep reading groups 1-3 uniformly.
+  return RegExp(
+    r'background-image:\s*url\(([^)]+)\).*?background-position:\s*(-?\d+)(?:px)?\s+(-?\d+)(?:px)?',
+    dotAll: true,
+  ).firstMatch(
+    'background-image:url(${image.group(1)}) '
+    'background-position:${position.group(1)} ${position.group(2)}',
+  );
 }
 
 /// Full image URL from an image page (`/s/...`): the
@@ -475,7 +584,7 @@ String? ehentaiImageUrlFromPage(String html) {
   String? src = img?.attributes['src'];
   if (src == null || src.isEmpty) return null;
   if (src.startsWith('//')) src = 'https:$src';
-  return src;
+  return _ehentaiMediaUrl(src);
 }
 
 enum EhentaiQueryKind { listing, gallery, children }

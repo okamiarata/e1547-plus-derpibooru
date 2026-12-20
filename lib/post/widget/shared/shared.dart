@@ -3,6 +3,7 @@ export 'connector.dart';
 export 'frame.dart';
 export 'hidden.dart';
 export 'image.dart';
+export 'manga_status_action.dart';
 export 'overlay.dart';
 export 'post_share.dart';
 export 'route.dart';

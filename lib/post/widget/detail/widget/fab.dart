@@ -79,9 +79,46 @@ class PostDetailActions extends StatelessWidget {
           onPressed: () {},
           child: LocalBookmarkButton(post: post),
         ),
+        // §720: MangaDex has no likes — the heart FAB is
+        // the Library Status button (guest too, §714
+        // local); the Bookmark FAB above stays.
+        if (postIsToonkotsuManga(context, post)) ...[
+          // §720: ToonKotsu Liked heart + Status FABs;
+          // the Bookmark FAB above stays.
+          const SizedBox(height: 12),
+          FloatingActionButton.small(
+            heroTag: null,
+            clipBehavior: Clip.antiAlias,
+            backgroundColor: Theme.of(context).cardColor,
+            foregroundColor: Theme.of(context).iconTheme.color,
+            tooltip: context.tr('Reading status'),
+            onPressed: () => showMangaLibraryStatusPicker(context, post),
+            child: const Icon(Icons.menu_book),
+          ),
+          const SizedBox(height: 12),
+          FloatingActionButton(
+            heroTag: null,
+            clipBehavior: Clip.antiAlias,
+            backgroundColor: Theme.of(context).cardColor,
+            foregroundColor: Theme.of(context).iconTheme.color,
+            onPressed: () {},
+            child: ToonkotsuLikeButton(post: post),
+          ),
+        ] else if (postIsMangaDexManga(context, post)) ...[
+          const SizedBox(height: 12),
+          FloatingActionButton(
+            heroTag: null,
+            clipBehavior: Clip.antiAlias,
+            backgroundColor: Theme.of(context).cardColor,
+            foregroundColor: Theme.of(context).iconTheme.color,
+            tooltip: context.tr('Reading status'),
+            onPressed: () => showMangaLibraryStatusPicker(context, post),
+            child: const Icon(Icons.menu_book),
+          ),
+        ]
         // F-List's heart is the character bookmark; its identity
         // may carry only the website session, no username.
-        if ((context.read<Client>().hasLogin ||
+        else if ((context.read<Client>().hasLogin ||
                 hasFListSession(context.read<Client>().identity.headers)) &&
             canShowFavoriteButton(context)) ...[
           const SizedBox(height: 12),

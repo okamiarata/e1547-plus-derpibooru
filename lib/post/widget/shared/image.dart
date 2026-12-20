@@ -505,9 +505,13 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       ..._e926MirrorUrls(widget.post),
     ];
     for (final String? candidate in candidates) {
+      // §712: never fall back to a media file the image
+      // widget cannot paint (a video post's mp4 sample):
+      // retrying it downloads the whole video per tile.
       if (candidate == null ||
           candidate == current ||
-          _fallbackTried.contains(candidate)) {
+          _fallbackTried.contains(candidate) ||
+          !mediaUrlIsPaintableImage(candidate)) {
         continue;
       }
       return candidate;
@@ -592,13 +596,16 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       _retryTimer?.cancel();
       _retryTimer = null;
       _armTimeout();
-    } else if (_url != _retryUrl) {
-      _attempt = 0;
-      _retryUrl = null;
-      _retryTimer?.cancel();
-      _retryTimer = null;
-      _armTimeout();
     }
+    // §709: an unrelated rebuild (grid strip, selection,
+    // paging) must not re-arm the load timeout. It did,
+    // and _armTimeout cleared _loaded: a sprite thumb
+    // (§554 crop, whose onLoaded fires only on the sheet
+    // stream event, unlike CachedNetworkImage's
+    // imageBuilder) turned into the warning icon 15s
+    // after any rebuild and evicted the shared sheet —
+    // EH pool thumbs broken in the grid (Okami
+    // 2026-12-18). Only a real URL change re-arms above.
     _hold();
   }
 
@@ -660,7 +667,12 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
         ),
       );
     }
-    final Duration fades = widget.stacked
+    // §712: tile thumbnails (preview tier) paint at once
+    // with no fade — a 500ms fade per tile repainting
+    // during scroll stuttered the video grid, same
+    // lesson as the §701 Pawchive placeholder.
+    final Duration fades =
+        widget.stacked || widget.size == PostImageSize.preview
         ? Duration.zero
         : const Duration(milliseconds: 500);
 
@@ -686,7 +698,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     // so the whole pool window downloads it once).
     final ({int x, int y, int w, int h})? crop = mediaSpriteCrop(url);
     if (crop != null) {
-      return _SpriteCropImage(
+      return MediaSpriteCropImage(
         key: ValueKey<String>('$url#$_attempt'),
         url: mediaUrlWithoutSpriteCrop(url),
         crop: crop,
@@ -767,20 +779,69 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   }
 }
 
+/// §709: one thumb URL painted correctly on every
+/// surface — an E-Hentai sprite thumb (#ehcrop fragment)
+/// paints its crop rect of the shared sheet, any other
+/// URL paints as a cached network image with its media
+/// headers. Direct Image.network/CachedNetworkImage
+/// paints of a stored preview (pool cover, history,
+/// follow tile, local pool, studio cover) squeezed the
+/// whole sheet into the tile or broke on the fragment;
+/// they all go through here now.
+class MediaThumbImage extends StatelessWidget {
+  const MediaThumbImage({
+    super.key,
+    required this.url,
+    this.fit = BoxFit.cover,
+    this.errorIcon = Icons.image_not_supported_outlined,
+  });
+
+  final String url;
+  final BoxFit fit;
+  final IconData errorIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    final ({int x, int y, int w, int h})? crop = mediaSpriteCrop(url);
+    final BaseCacheManager cacheManager = context.read<BaseCacheManager>();
+    if (crop != null) {
+      return MediaSpriteCropImage(
+        url: mediaUrlWithoutSpriteCrop(url),
+        crop: crop,
+        fit: fit,
+        headers: mediaHttpHeaders(url),
+        cacheManager: cacheManager,
+        errorWidget: Center(child: Icon(errorIcon)),
+      );
+    }
+    return CachedNetworkImage(
+      imageUrl: resolveMediaUrl(url),
+      cacheKey: mediaCacheKeyForUrl(url),
+      httpHeaders: mediaHttpHeaders(url),
+      cacheManager: cacheManager,
+      fit: fit,
+      width: double.infinity,
+      height: double.infinity,
+      errorWidget: (context, url, error) => Center(child: Icon(errorIcon)),
+    );
+  }
+}
+
 /// §554 paints one crop rect of a shared thumbnail sheet
 /// (E-Hentai sprite thumbs). The sheet provider is the
 /// same cached one every page uses, so a pool window
 /// downloads the sheet once and each page paints its rect.
-class _SpriteCropImage extends StatefulWidget {
-  const _SpriteCropImage({
+class MediaSpriteCropImage extends StatefulWidget {
+  const MediaSpriteCropImage({
     super.key,
     required this.url,
     required this.crop,
     required this.fit,
     required this.headers,
     required this.cacheManager,
-    required this.onLoaded,
-    required this.onError,
+    this.onLoaded,
+    this.onError,
+    this.errorWidget,
   });
 
   final String url;
@@ -788,24 +849,34 @@ class _SpriteCropImage extends StatefulWidget {
   final BoxFit fit;
   final Map<String, String>? headers;
   final BaseCacheManager cacheManager;
-  final VoidCallback onLoaded;
-  final ValueChanged<Object> onError;
+  final VoidCallback? onLoaded;
+  final ValueChanged<Object>? onError;
+
+  /// §709: shown when the sheet fails, instead of the
+  /// loading hexagon forever on surfaces with no retry.
+  final Widget? errorWidget;
 
   @override
-  State<_SpriteCropImage> createState() => _SpriteCropImageState();
+  State<MediaSpriteCropImage> createState() => _MediaSpriteCropImageState();
 }
 
-class _SpriteCropImageState extends State<_SpriteCropImage> {
+class _MediaSpriteCropImageState extends State<MediaSpriteCropImage> {
   ui.Image? _image;
+  bool _failed = false;
   ImageStream? _stream;
   late final ImageStreamListener _listener = ImageStreamListener(
     (info, _) {
       if (!mounted) return;
-      setState(() => _image = info.image);
-      widget.onLoaded();
+      setState(() {
+        _image = info.image;
+        _failed = false;
+      });
+      widget.onLoaded?.call();
     },
     onError: (error, _) {
-      if (mounted) widget.onError(error);
+      if (!mounted) return;
+      setState(() => _failed = true);
+      widget.onError?.call(error);
     },
   );
 
@@ -831,6 +902,9 @@ class _SpriteCropImageState extends State<_SpriteCropImage> {
   Widget build(BuildContext context) {
     final ui.Image? image = _image;
     if (image == null) {
+      if (_failed && widget.errorWidget != null) {
+        return widget.errorWidget!;
+      }
       return const Center(child: HexagonalLoadingIndicator(size: 30));
     }
     return ClipRect(

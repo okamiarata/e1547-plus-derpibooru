@@ -74,6 +74,53 @@ bool _visibleInStreaming(BuildContext context) =>
 bool _visibleInManga(BuildContext context) =>
     _drawerMode(context) == DrawerMode.manga;
 
+/// §710: kind of the last opened Streaming source;
+/// its family shapes the side menu sections.
+StreamingSourceKind? _activeStreamingKind(BuildContext context) =>
+    streamingActiveSourceParse(
+      context.watch<Settings>().activeStreamingSource.value,
+    ).kind;
+
+bool _streamingHasActiveSource(BuildContext context) =>
+    _activeStreamingKind(context) != null;
+
+/// §710: one §708 section in the side menu, visible
+/// only in Streaming mode while the active source's
+/// own menu carries it (Haven R34 only on Haven).
+bool _visibleStreamingSection(
+  BuildContext context,
+  StreamingMenuFamily family,
+  StreamingMenuItem item,
+) {
+  if (!_visibleInStreaming(context)) return false;
+  final StreamingSourceKind? kind = _activeStreamingKind(context);
+  if (kind == null) return false;
+  // §721: per-kind menus; TikTok Video/Live share the
+  // kind, so either of its menus may show the section.
+  final List<StreamingSource> reps = kind == StreamingSourceKind.tiktok
+      ? const [
+          StreamingSource(
+            name: 'tiktok',
+            kind: StreamingSourceKind.tiktok,
+            baseUrl: '',
+            categoryOverride: MultimediaSourceCategory.video,
+          ),
+          StreamingSource(
+            name: 'tiktok',
+            kind: StreamingSourceKind.tiktok,
+            baseUrl: '',
+            categoryOverride: MultimediaSourceCategory.streaming,
+          ),
+        ]
+      : [StreamingSource(name: kind.name, kind: kind, baseUrl: '')];
+  return reps.any(
+    (rep) => streamingMenuFor(rep).any(
+      (candidate) =>
+          candidate.label == item.label && candidate.mode == item.mode,
+    ),
+  );
+}
+
 /// §326: Home and Search open the Creator drawer together
 /// with Timeline; in Gallery they stay in the discovery
 /// section (§325).
@@ -196,6 +243,11 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     unique: true,
     group: _drawerDiscoveryGroup,
     groupBuilder: _topGroup,
+    // §710: Manga/Series and an active Streaming
+    // source carry their own Home in the side menu.
+    visible: (context) =>
+        !_visibleInManga(context) &&
+        !(_visibleInStreaming(context) && _streamingHasActiveSource(context)),
   ),
   NamedRouterDrawerDestination(
     path: '/hot',
@@ -204,8 +256,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     builder: (context) => const HotPage(),
     unique: true,
     group: _drawerDiscoveryGroup,
-    // §708: Hot is in the Manga / Series menu too.
-    visible: _visibleInGalleryVariant,
+    visible: _visibleInViewer,
   ),
   // §321/§324 Followed: newest works from artists followed
   // on the source itself, only where the original site has
@@ -395,6 +446,9 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     },
     group: _drawerDiscoveryGroup,
     groupBuilder: _topGroup,
+    visible: (context) =>
+        !_visibleInManga(context) &&
+        !(_visibleInStreaming(context) && _streamingHasActiveSource(context)),
   ),
   NamedRouterDrawerDestination(
     path: '/yerf/artists',
@@ -440,7 +494,14 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/favorites',
     name: 'Favourites',
     icon: const Icon(Icons.favorite),
-    builder: (context) => const FavPage(),
+    // §720: ToonKotsu Favourites are its Library Liked.
+    builder: (context) =>
+        isToonkotsuHost(context.read<IdentityClient>().identity.host)
+        ? const MangaStatusPage(
+            initialToonkotsuStatus: ToonkotsuLibraryStatus.liked,
+            title: 'Favourites',
+          )
+        : const FavPage(),
     unique: true,
     group: _drawerAccountGroup,
     // §354: a Dev Tools source shows Favourites only
@@ -450,8 +511,11 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
       // §703: Kurosearch favourites are local, so the
       // entry shows even before the ID/API pair is saved
       // (no username on the identity yet).
-      if (!_visibleAccount(context) &&
-          !(_visibleInGalleryVariant(context) && isRule34Host(identity.host))) {
+      if (!_visibleInViewer(context) ||
+          (!_visibleAccount(context) &&
+              !isRule34Host(identity.host) &&
+              // §720: ToonKotsu Liked is local, guest too.
+              !isToonkotsuHost(identity.host))) {
         return false;
       }
       return sourceHasFavouritesSection(
@@ -482,7 +546,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     builder: (context) => const NewComicsPage(activeSourceOnly: true),
     unique: true,
     group: _drawerLocalGroup,
-    visible: _visibleInGalleryVariant,
+    visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
     path: '/timeline',
@@ -496,9 +560,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     unique: true,
     group: _drawerLocalGroup,
     groupBuilder: _timelineGroup,
-    visible: (context) =>
-        _visibleInViewerCreatorOrCharacters(context) ||
-        _visibleInManga(context),
+    visible: _visibleInViewerCreatorOrCharacters,
   ),
   NamedRouterDrawerDestination(
     path: '/gallery/comics-timeline',
@@ -511,7 +573,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     builder: (context) => const ComicsTimelinePage(activeSourceOnly: true),
     unique: true,
     group: _drawerLocalGroup,
-    visible: _visibleInGalleryVariant,
+    visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
     path: '/new-submissions',
@@ -605,7 +667,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     builder: (context) => const FollowsSubscriptionsPage(),
     unique: true,
     group: _drawerLocalGroup,
-    visible: _visibleInGalleryVariant,
+    visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
     path: '/bookmarks',
@@ -614,7 +676,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     builder: (context) => const FollowsBookmarkPage(),
     unique: true,
     group: _drawerLocalGroup,
-    visible: _visibleInGalleryVariant,
+    visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
     path: '/pools',
@@ -623,24 +685,41 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     builder: (context) => const PoolsPage(),
     unique: true,
     group: _drawerDiscoveryGroup,
-    visible: _visibleInGalleryVariant,
+    visible: _visibleInViewer,
   ),
-  // §708 Manga / Series menu (Okami 2026-12-18
-  // 23:20 CST): Home, Hot, Random, Categories,
-  // Search, Favourites, Subscriptions, Bookmarks,
-  // Following, Status, Collections, Profile,
-  // Timeline. Home/Hot/Search/Favourites/
-  // Subscriptions/Bookmarks/Profile/Timeline reuse
-  // the Gallery destinations above; these are the
-  // manga-only buttons. Random/Categories search the
-  // active manga source; Status/Collections are the
-  // local reading sections (status copies, pools).
+  // §708/§710 Manga / Series side menu (Okami
+  // 2026-12-18 23:20 + 23:50 CST), §720 order: Home,
+  // Hot, Random, Categories, Search, Favourites,
+  // Following (Updates), Status, Subscriptions,
+  // Bookmarks, Collections, Profile, Timeline — Status
+  // next to Following/Favourites. Own paths so
+  // Gallery order never moves; shared Gallery
+  // entries hide in this mode.
+  NamedRouterDrawerDestination(
+    path: '/manga/home',
+    name: 'Home',
+    icon: const Icon(Icons.home),
+    builder: (context) => const HomePage(),
+    unique: true,
+    group: _drawerDiscoveryGroup,
+    visible: _visibleInManga,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/manga/hot',
+    name: 'Hot',
+    icon: const Icon(Icons.whatshot),
+    builder: (context) => const HotPage(),
+    unique: true,
+    group: _drawerDiscoveryGroup,
+    visible: _visibleInManga,
+  ),
   NamedRouterDrawerDestination(
     path: '/manga/random',
     name: 'Random',
     icon: const Icon(Icons.shuffle),
-    builder: (context) =>
-        const PostsPage(params: PostParams(tags: 'order:random')),
+    // §719: one manga at random like the MangaDex
+    // button, not a random-ordered grid.
+    builder: (context) => const MangaRandomPage(),
     unique: true,
     group: _drawerDiscoveryGroup,
     visible: _visibleInManga,
@@ -649,36 +728,139 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/manga/categories',
     name: 'Categories',
     icon: const Icon(Icons.category_outlined),
-    builder: (context) => const PoolsPage(),
+    // §716: ToonKotsu Genres/Themes columns.
+    builder: (context) => const MangaCategoriesPage(),
     unique: true,
     group: _drawerDiscoveryGroup,
     visible: _visibleInManga,
   ),
   NamedRouterDrawerDestination(
-    path: '/manga/following',
-    name: 'Following',
-    icon: const Icon(Icons.people_outline),
-    builder: (context) => const FollowsTimelinePage(),
+    path: '/manga/search',
+    name: 'Search',
+    icon: const Icon(Icons.search),
+    builder: (context) => const PostsPage(),
     unique: true,
-    group: _drawerAccountGroup,
+    group: _drawerDiscoveryGroup,
+    visible: _visibleInManga,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/manga/favourites',
+    name: 'Favourites',
+    icon: const Icon(Icons.favorite),
+    // §720: ToonKotsu Favourites are its Library Liked;
+    // MangaDex has none and the entry hides there.
+    builder: (context) =>
+        isToonkotsuHost(context.read<IdentityClient>().identity.host)
+        ? const MangaStatusPage(
+            initialToonkotsuStatus: ToonkotsuLibraryStatus.liked,
+            title: 'Favourites',
+          )
+        : const FavPage(),
+    unique: true,
+    group: _drawerDiscoveryGroup,
+    visible: (context) {
+      if (!_visibleInManga(context)) return false;
+      final Identity identity = context.watch<IdentityClient>().identity;
+      if (!_signedIn(context) &&
+          !isRule34Host(identity.host) &&
+          !isToonkotsuHost(identity.host)) {
+        return false;
+      }
+      return sourceHasFavouritesSection(
+        identity.host,
+        headers: identity.headers,
+      );
+    },
+  ),
+  NamedRouterDrawerDestination(
+    path: '/manga/following',
+    name: 'Updates',
+    icon: const Icon(Icons.people_outline),
+    // §714: Updates — new chapters of followed manga.
+    builder: (context) => const MangaFollowingPage(),
+    unique: true,
+    group: _drawerDiscoveryGroup,
     visible: _visibleInManga,
   ),
   NamedRouterDrawerDestination(
     path: '/manga/status',
     name: 'Status',
     icon: const Icon(Icons.playlist_play),
-    builder: (context) => const FollowsBookmarkPage(),
+    // §714: MangaDex Library categories, not Bookmarks.
+    builder: (context) => const MangaStatusPage(),
     unique: true,
-    group: _drawerLocalGroup,
+    group: _drawerDiscoveryGroup,
     visible: _visibleInManga,
   ),
   NamedRouterDrawerDestination(
-    path: '/manga/collections',
-    name: 'Collections',
-    icon: const Icon(Icons.collections_bookmark_outlined),
-    builder: (context) => const PoolsPage(),
+    path: '/manga/subscriptions',
+    name: 'Subscriptions',
+    icon: const Icon(Icons.person_add),
+    builder: (context) => const FollowsSubscriptionsPage(),
     unique: true,
-    group: _drawerLocalGroup,
+    group: _drawerDiscoveryGroup,
+    visible: _visibleInManga,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/manga/bookmarks',
+    name: 'Bookmarks',
+    icon: const Icon(Icons.bookmark),
+    builder: (context) => const FollowsBookmarkPage(),
+    unique: true,
+    group: _drawerDiscoveryGroup,
+    visible: _visibleInManga,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/manga/history',
+    name: 'History',
+    icon: const Icon(Icons.history),
+    // §722: only MangaDex/ToonKotsu have own history.
+    builder: (context) => const MangaHistoryPage(),
+    unique: true,
+    group: _drawerDiscoveryGroup,
+    visible: (context) =>
+        _visibleInManga(context) &&
+        (isMangaDexHost(context.watch<IdentityClient>().identity.host) ||
+            isToonkotsuHost(context.watch<IdentityClient>().identity.host)),
+  ),
+  NamedRouterDrawerDestination(
+    path: '/manga/collections',
+    name: 'My Pools',
+    icon: const Icon(Icons.collections_bookmark_outlined),
+    // §722: ToonKotsu Collections go to My Pools, not
+    // a separate Collections section.
+    builder: (context) => PoolsPage(
+      initialMyPools: isToonkotsuHost(
+        context.read<IdentityClient>().identity.host,
+      ),
+    ),
+    unique: true,
+    group: _drawerDiscoveryGroup,
+    visible: _visibleInManga,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/manga/profile',
+    name: 'Profile',
+    icon: const Icon(Icons.person),
+    builder: (context) => UserLoadingPage.name(_profileName(context)!),
+    unique: true,
+    group: _drawerDiscoveryGroup,
+    visible: (context) =>
+        _visibleInManga(context) &&
+        sourceHasProfileSection(
+          context.watch<IdentityClient>().identity.host,
+          headers: context.watch<IdentityClient>().identity.headers,
+        ) &&
+        _profileName(context) != null &&
+        _signedIn(context),
+  ),
+  NamedRouterDrawerDestination(
+    path: '/manga/timeline',
+    name: 'Timeline',
+    icon: const Icon(Icons.feed),
+    builder: (context) => const FollowsTimelinePage(),
+    unique: true,
+    group: _drawerDiscoveryGroup,
     visible: _visibleInManga,
   ),
   NamedRouterDrawerDestination(
@@ -1279,7 +1461,8 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     ),
     unique: true,
     group: _drawerStreamingGroup,
-    visible: _visibleInStreaming,
+    visible: (context) =>
+        _visibleInStreaming(context) && !_streamingHasActiveSource(context),
   ),
   // §707: Streaming marks are Streaming-only, like
   // Gallery sections belong to Gallery mode.
@@ -1294,7 +1477,8 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     ),
     unique: true,
     group: _drawerStreamingMarksGroup,
-    visible: _visibleInStreaming,
+    visible: (context) =>
+        _visibleInStreaming(context) && !_streamingHasActiveSource(context),
   ),
   NamedRouterDrawerDestination(
     path: '/streaming/history',
@@ -1307,7 +1491,8 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     ),
     unique: true,
     group: _drawerStreamingMarksGroup,
-    visible: _visibleInStreaming,
+    visible: (context) =>
+        _visibleInStreaming(context) && !_streamingHasActiveSource(context),
   ),
   NamedRouterDrawerDestination(
     path: '/streaming/watch-later',
@@ -1320,8 +1505,27 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     ),
     unique: true,
     group: _drawerStreamingMarksGroup,
-    visible: _visibleInStreaming,
+    visible: (context) =>
+        _visibleInStreaming(context) && !_streamingHasActiveSource(context),
   ),
+  // §710: §708 Streaming sections in the side menu
+  // (drawer/rail), per active source family — Live,
+  // anime/hentai, video, other — never chips above
+  // the listing (Okami 2026-12-18 23:50 CST).
+  for (final section in streamingDrawerSections())
+    NamedRouterDrawerDestination(
+      path: section.path,
+      name: section.item.label,
+      icon: Icon(streamingMenuIcon(section.item.mode)),
+      builder: (context) => StreamingSectionPage(
+        mode: section.item.mode ?? StreamingBrowseMode.newStreams,
+        searchOpen: section.item.mode == null,
+      ),
+      unique: true,
+      group: _drawerStreamingGroup,
+      visible: (context) =>
+          _visibleStreamingSection(context, section.family, section.item),
+    ),
   NamedRouterDrawerDestination(
     path: '/multimedia/new-submissions',
     name: 'New Submissions',
@@ -1560,84 +1764,112 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
 /// entries are invisible in the other modes, so their ranks
 /// interleave without moving Gallery/Feeds; the shared
 /// bottom block (History … How to use?) stays last.
-int _destinationRank(String? path) => switch (path) {
-  '/' => 0,
-  '/hot' => 1,
-  '/pools' => 2,
-  '/newest-by-users' => 3,
-  '/r18-new' => 4,
-  '/r18-following' => 5,
-  '/r18-rankings' => 6,
-  '/yerf/artists' => 7,
-  '/search' => 8,
-  '/profile' => 10,
-  '/favorites' => 11,
-  '/follows' => 12,
-  '/newest-followed' => 13,
-  '/comic-updates' => 14,
-  '/subscriptions' => 20,
-  '/bookmarks' => 21,
-  '/timeline' => 22,
-  '/gallery/comics-timeline' => 23,
-  '/gallery/new-submissions' => 24,
-  '/gallery/new-comics' => 25,
-  '/new-submissions' => 30,
-  '/feeds/new-comics' => 31,
-  '/feeds/timeline' => 32,
-  '/feeds/comics-timeline' => 33,
-  '/feeds/gallery-favourites' => 34,
-  '/feeds/fanbox' => 35,
-  '/feeds/random-fursuit' => 36,
-  '/wiki' => 40,
-  '/forum' => 41,
-  '/projects' => 50,
-  '/requests' => 51,
-  '/custom-templates' => 52,
-  '/unfinished' => 53,
-  '/finished' => 54,
-  '/upload' => 55,
-  '/references' => 60,
-  '/calculator' => 61,
-  '/all-works' => 70,
-  '/artworks' => 71,
-  '/commissions' => 72,
-  '/comics' => 73,
-  '/fan-arts' => 74,
-  '/ych' => 75,
-  '/art-trades' => 76,
-  '/photography' => 77,
-  '/crafting' => 78,
-  '/music-video' => 79,
-  '/writing' => 80,
-  '/mixed-media-others' => 81,
-  '/commission-platforms' => 90,
-  '/materials' => 91,
-  '/services' => 92,
-  '/shop-lists' => 93,
-  '/multimedia/music' => 94,
-  '/multimedia/video' => 95,
-  '/multimedia/radio' => 96,
-  // §431: Podcasts sits between Radio and Streaming in
-  // the Multimedia menu — without a rank it fell to the
-  // very bottom, out of sight.
-  '/multimedia/podcasts' => 97,
-  '/multimedia/streaming' => 98,
-  '/multimedia/new-submissions' => 99,
-  '/multimedia/timeline' => 100,
-  '/multimedia/gallery-favourites' => 101,
-  '/multimedia/favourites' => 102,
-  '/multimedia/history' => 103,
-  '/multimedia/watch-later' => 104,
-  '/streaming/favourites' => 105,
-  '/streaming/history' => 106,
-  '/streaming/watch-later' => 107,
-  '/manga/random' => 3,
-  '/manga/categories' => 4,
-  '/manga/following' => 14,
-  '/manga/status' => 22,
-  '/manga/collections' => 23,
-  _ => 110,
-};
+int _destinationRank(String? path) {
+  // §710: Streaming family sections rank in their
+  // family's exact menu order; Manga/Series paths
+  // rank in Okami's exact order below. Both sit
+  // above the shared bottom block (110+).
+  if (path != null && path.startsWith('/streaming/')) {
+    final sections = streamingDrawerSections();
+    final int index = sections.indexWhere((e) => e.path == path);
+    if (index >= 0) {
+      final family = sections[index].family;
+      final int familyIndex = sections
+          .where((e) => e.family == family)
+          .toList()
+          .indexWhere((e) => e.path == path);
+      return 90 + familyIndex;
+    }
+  }
+  return switch (path) {
+    '/' => 0,
+    '/hot' => 1,
+    '/pools' => 2,
+    '/newest-by-users' => 3,
+    '/r18-new' => 4,
+    '/r18-following' => 5,
+    '/r18-rankings' => 6,
+    '/yerf/artists' => 7,
+    '/search' => 8,
+    '/profile' => 10,
+    '/favorites' => 11,
+    '/follows' => 12,
+    '/newest-followed' => 13,
+    '/comic-updates' => 14,
+    '/subscriptions' => 20,
+    '/bookmarks' => 21,
+    '/timeline' => 22,
+    '/gallery/comics-timeline' => 23,
+    '/gallery/new-submissions' => 24,
+    '/gallery/new-comics' => 25,
+    '/new-submissions' => 30,
+    '/feeds/new-comics' => 31,
+    '/feeds/timeline' => 32,
+    '/feeds/comics-timeline' => 33,
+    '/feeds/gallery-favourites' => 34,
+    '/feeds/fanbox' => 35,
+    '/feeds/random-fursuit' => 36,
+    '/wiki' => 40,
+    '/forum' => 41,
+    '/projects' => 50,
+    '/requests' => 51,
+    '/custom-templates' => 52,
+    '/unfinished' => 53,
+    '/finished' => 54,
+    '/upload' => 55,
+    '/references' => 60,
+    '/calculator' => 61,
+    '/all-works' => 70,
+    '/artworks' => 71,
+    '/commissions' => 72,
+    '/comics' => 73,
+    '/fan-arts' => 74,
+    '/ych' => 75,
+    '/art-trades' => 76,
+    '/photography' => 77,
+    '/crafting' => 78,
+    '/music-video' => 79,
+    '/writing' => 80,
+    '/mixed-media-others' => 81,
+    '/commission-platforms' => 90,
+    '/materials' => 91,
+    '/services' => 92,
+    '/shop-lists' => 93,
+    '/multimedia/music' => 94,
+    '/multimedia/video' => 95,
+    '/multimedia/radio' => 96,
+    // §431: Podcasts sits between Radio and Streaming in
+    // the Multimedia menu — without a rank it fell to the
+    // very bottom, out of sight.
+    '/multimedia/podcasts' => 97,
+    '/multimedia/streaming' => 98,
+    '/multimedia/new-submissions' => 99,
+    '/multimedia/timeline' => 100,
+    '/multimedia/gallery-favourites' => 101,
+    '/multimedia/favourites' => 102,
+    '/multimedia/history' => 103,
+    '/multimedia/watch-later' => 104,
+    '/streaming/favourites' => 105,
+    '/streaming/history' => 106,
+    '/streaming/watch-later' => 107,
+    '/manga/home' => 0,
+    '/manga/hot' => 1,
+    '/manga/random' => 2,
+    '/manga/categories' => 3,
+    '/manga/search' => 4,
+    // §720: Status sits with Favourites/Following.
+    '/manga/favourites' => 5,
+    '/manga/following' => 6,
+    '/manga/status' => 7,
+    '/manga/subscriptions' => 8,
+    '/manga/bookmarks' => 9,
+    '/manga/history' => 10,
+    '/manga/collections' => 11,
+    '/manga/profile' => 11,
+    '/manga/timeline' => 12,
+    _ => 110,
+  };
+}
 
 List<RouterDrawerDestination> _orderedDestinations(
   List<RouterDrawerDestination> destinations,
@@ -1712,8 +1944,11 @@ List<RouterDrawerDestination> rootDestinationsWithCustomCategories({
             group: category == 'streaming'
                 ? _drawerStreamingGroup
                 : _drawerMultimediaGroup,
+            // §710: the Streaming side menu is the
+            // active source's sections; pinned cards
+            // stay on Home / At a glance.
             visible: category == 'streaming'
-                ? _visibleInStreaming
+                ? (_) => false
                 : _visibleInMultimedia,
           ),
         );

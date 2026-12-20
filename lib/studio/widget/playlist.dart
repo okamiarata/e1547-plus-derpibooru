@@ -132,6 +132,16 @@ class PlaylistPlayback extends ChangeNotifier {
   /// registered embed control, close. Okami 2026-12-18:
   /// Twitch detail reproduced with no bar at all.
   bool get isEmbed => playerKey != null && isEmbedPlayerUrl(playerKey!);
+
+  /// §711 (Okami 2026-12-19 00:07 CST): closing the bar
+  /// on an embed (to watch it fullscreen in its own
+  /// surface) dismisses the bar for that embed. The
+  /// detail/fullscreen adoption must not resurrect it
+  /// on the next dependency change — that left the
+  /// bar's reserved height as a black box under the
+  /// video with no bar in it. An explicit play (card,
+  /// queue) or leaving the detail forgets the dismissal.
+  String? dismissedEmbedKey;
   bool embedPaused = false;
   bool embedMuted = false;
 
@@ -165,6 +175,12 @@ class PlaylistPlayback extends ChangeNotifier {
   /// so a bar claiming the stream still plays would lie.
   void clearEmbedIf(String key) {
     if (isEmbed && playerKey == key) clear();
+  }
+
+  /// §711: the embed's detail left for good; reopening
+  /// it adopts the bar again like a fresh open.
+  void forgetDismissedEmbed(String key) {
+    if (dismissedEmbedKey == key) dismissedEmbedKey = null;
   }
 
   /// §368: honest playback failure (radio offline/bad
@@ -383,6 +399,10 @@ class PlaylistPlayback extends ChangeNotifier {
     if (isEmbed && this.playerKey != playerKey) {
       unawaited(_embedControl?.call(play: false));
     }
+    // §711: an explicit start is a fresh play, never
+    // blocked by an earlier bar dismissal. Adoption
+    // paths check [dismissedEmbedKey] before starting.
+    dismissedEmbedKey = null;
     this.item = item;
     this.playerKey = playerKey;
     this.queue = queue;
@@ -405,10 +425,17 @@ class PlaylistPlayback extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clear() {
-    // §698: Stop/X on an embed pauses its WebView; the
+  void clear({bool userStopped = false, bool pauseEmbed = true}) {
+    // §698: Stop on an embed pauses its WebView; the
     // detail underneath stays readable, silent.
-    if (isEmbed) unawaited(_embedControl?.call(play: false));
+    // §711: the bar's X on an embed only dismisses the
+    // bar (pauseEmbed false) so the episode keeps
+    // playing fullscreen in its own surface, and the
+    // dismissal stops adoption resurrecting the bar.
+    if (isEmbed && pauseEmbed) {
+      unawaited(_embedControl?.call(play: false));
+    }
+    if (userStopped && isEmbed) dismissedEmbedKey = playerKey;
     embedPaused = false;
     embedMuted = false;
     _leasePlayer(null);
@@ -626,7 +653,27 @@ class _PanelPlaybackShellState extends State<PanelPlaybackShell> {
   final ValueNotifier<double> _barHeight = ValueNotifier<double>(0);
 
   @override
+  void initState() {
+    super.initState();
+    _playback.addListener(_syncBarHeight);
+  }
+
+  /// §711: the reserved height follows the session, not
+  /// the bar widget. Closing the bar while it was hidden
+  /// (fullscreen interface, drawer) unmounted the height
+  /// reporter before it could reset, so the shell kept
+  /// reserving the bar's height as a black box under
+  /// the fullscreen video. No session, no reserve.
+  void _syncBarHeight() {
+    if (_playback.item != null || _barHeight.value == 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _playback.item == null) _barHeight.value = 0;
+    });
+  }
+
+  @override
   void dispose() {
+    _playback.removeListener(_syncBarHeight);
     if (widget.playback == null) {
       _playback.clear();
       _playback.dispose();
@@ -871,6 +918,11 @@ void registerGalleryMediaPlayback(
   final PlaylistPlayback playback = context == null
       ? PlaylistPlayback.instance
       : PlaylistPlayback.of(context);
+  // §711: the user closed the bar on this embed; the
+  // detail/fullscreen re-adopting on every dependency
+  // change must not bring it (and its black reserve)
+  // back. Explicit plays use start() directly.
+  if (playback.dismissedEmbedKey == playerKey) return;
   if (playback.playerKey == playerKey && playback.item != null) {
     // §654: a radio/streaming item already playing keeps
     // its station identity, ICY subscription and local
@@ -1378,7 +1430,7 @@ class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
         case 'previous':
           _playlistStep(context, -1);
         case 'stop':
-          playback.clear();
+          playback.clear(userStopped: true);
       }
       _sync(force: true);
       return null;
@@ -1978,7 +2030,9 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
         body: EmbeddedPagePlayer(
           url: widget.playerKey,
           controlScope: session,
-          embedShouldPlay: () => !session.embedPaused,
+          embedShouldPlay: () =>
+              session.dismissedEmbedKey == widget.playerKey ||
+              (session.item != null && !session.embedPaused),
           embedMuted: () => session.embedMuted,
           fill: true,
         ),
@@ -2704,12 +2758,20 @@ class PlaylistPlaybackBar extends StatelessWidget {
                               ),
                               iconSize: 24,
                               icon: const Icon(Icons.close),
-                              tooltip: context.tr('Stop'),
+                              tooltip: context.tr(embed ? 'Close bar' : 'Stop'),
                               onPressed: () {
-                                // §698: embed Stop pauses the
-                                // WebView inside clear().
-                                player?.pause();
-                                session.clear();
+                                // §711: X on an embed dismisses
+                                // only the bar — the episode
+                                // keeps playing in its detail/
+                                // fullscreen surface with its
+                                // own controls, no black reserve
+                                // left underneath. Native media
+                                // still stops, as before.
+                                if (!embed) player?.pause();
+                                session.clear(
+                                  userStopped: true,
+                                  pauseEmbed: !embed,
+                                );
                               },
                             ),
                             const SizedBox(width: 4),
@@ -3609,10 +3671,7 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
           // Home too, same bottom sheet as the sections
           // (§427) — it was only inside the sections.
           actions: [
-            MultimediaSearchButton(
-              active: _searchQuery.trim().isNotEmpty,
-              onPressed: () => setState(() => _searchOpen = !_searchOpen),
-            ),
+            // §709: search bubble below, no top magnifier.
             MultimediaSourcesButton(
               personal: true,
               allowedCategories: widget.streamingMode
@@ -3625,12 +3684,25 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
       drawer: routerDrawerFor(context),
       // §413: Multimedia Home gets the same "+" as Fiction/
       // Creator Home, with the unified Home add menu.
-      floatingActionButton: HomeAddFab(
-        tooltip: context.tr(
-          widget.streamingMode ? 'Add to Streaming' : 'Add to Multimedia',
-        ),
-        onPressed: () =>
-            showAddMultimediaMenu(context, streamingMode: widget.streamingMode),
+      // §709: yellow search bubble above the "+" bubble.
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          MultimediaSearchFab(
+            active: _searchQuery.trim().isNotEmpty,
+            onPressed: () => setState(() => _searchOpen = !_searchOpen),
+          ),
+          const SizedBox(height: 12),
+          HomeAddFab(
+            tooltip: context.tr(
+              widget.streamingMode ? 'Add to Streaming' : 'Add to Multimedia',
+            ),
+            onPressed: () => showAddMultimediaMenu(
+              context,
+              streamingMode: widget.streamingMode,
+            ),
+          ),
+        ],
       ),
       // §669: silent refresh, same as Fiction/Creator Home.
       body: KeepLastDataFutureBuilder<List<PlaylistItem>>(
@@ -4120,6 +4192,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
   _future = _load();
 
   // §249: search/sort/favorites state.
+  // §709: search field opens from the yellow bubble.
+  bool _searchOpen = false;
+  final TextEditingController _searchController = TextEditingController();
   String _query = '';
   PlaylistSort _sort = PlaylistSort.date;
   bool _ascending = true;
@@ -4237,6 +4312,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   void dispose() {
     PlaylistRepository.version.removeListener(_refresh);
     nsfwHiddenSwitch.removeListener(_refresh);
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -5724,6 +5800,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
           ],
         ),
       ),
+      floatingActionButton: MultimediaSearchFab(
+        active: _query.trim().isNotEmpty,
+        onPressed: () => setState(() => _searchOpen = !_searchOpen),
+      ),
       drawer: routerDrawerFor(context),
       body: Column(
         children: [
@@ -5734,17 +5814,21 @@ class _PlaylistPageState extends State<PlaylistPage> {
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
             child: Column(
               children: [
-                TextField(
-                  decoration: const InputDecoration(
-                    // §250: also by artist.
-                    labelText: 'Search name, artist, tag or folder',
-                    prefixIcon: Icon(Icons.search),
-                    border: OutlineInputBorder(),
-                    isDense: true,
+                if (_searchOpen) ...[
+                  TextField(
+                    controller: _searchController,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      // §250: also by artist.
+                      labelText: 'Search name, artist, tag or folder',
+                      prefixIcon: Icon(Icons.search),
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    onChanged: (value) => setState(() => _query = value),
                   ),
-                  onChanged: (value) => setState(() => _query = value),
-                ),
-                const SizedBox(height: 8),
+                  const SizedBox(height: 8),
+                ],
                 // §311: wrap instead of overflowing on narrow
                 // phones; sort and Favorites stay reachable.
                 Wrap(

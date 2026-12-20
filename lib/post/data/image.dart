@@ -71,16 +71,49 @@ String? furAffinityDetailThumbUrl(String? url) {
 /// a FurAffinity list post has no file URL, only its thumb
 /// as sample/preview, and the file tier paints the same
 /// thumb at the detail size @600.
-String? postImageDisplayUrl(PostSummary post, PostImageSize size) =>
-    switch (size) {
-      PostImageSize.preview => post.preview ?? post.sample ?? post.file,
-      PostImageSize.sample => post.sample ?? post.file ?? post.preview,
-      PostImageSize.file =>
-        post.file ??
-            furAffinityDetailThumbUrl(post.sample ?? post.preview) ??
-            post.sample ??
-            post.preview,
-    };
+String? postImageDisplayUrl(PostSummary post, PostImageSize size) {
+  // §712: the painter only ever receives a paintable
+  // image. A video post whose sample/file is the mp4
+  // itself (Rule34/Kurosearch) falls to its thumbnail
+  // instead of downloading the whole video into the
+  // image cache per grid tile; no paintable tier at all
+  // paints the honest icon, never a media download.
+  final List<String?> tiers = switch (size) {
+    PostImageSize.preview => [post.preview, post.sample, post.file],
+    PostImageSize.sample => [post.sample, post.file, post.preview],
+    PostImageSize.file => [
+      post.file,
+      furAffinityDetailThumbUrl(post.sample ?? post.preview),
+      post.sample,
+      post.preview,
+    ],
+  };
+  for (final String? url in tiers) {
+    if (mediaUrlIsPaintableImage(url)) return url;
+  }
+  return null;
+}
+
+/// §712: the tier a grid tile paints. A video/audio tile
+/// is a still with a play sign and paints ONE tier: its
+/// sample when that is a real still, else its thumbnail.
+/// Stacking the thumbnail under the sample doubled the
+/// download+decode of every video tile — and where the
+/// sample is the media file itself, the stacked tier
+/// downloaded the whole video to fail decoding it —
+/// which made scrolling the Rule34/Kurosearch Video
+/// grid stutter (Okami, 2026-12-19). Image posts keep
+/// the sharp stacked sample (§145).
+PostImageSize postTileImageSize(PostSummary post) {
+  if (post.type != PostType.image) {
+    return mediaUrlIsPaintableImage(post.sample)
+        ? PostImageSize.sample
+        : PostImageSize.preview;
+  }
+  return post.sample == null && post.preview != null
+      ? PostImageSize.preview
+      : PostImageSize.sample;
+}
 
 Future<void> preloadPostImage({
   required BuildContext context,

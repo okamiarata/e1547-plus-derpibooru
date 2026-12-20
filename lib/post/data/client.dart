@@ -6885,18 +6885,257 @@ class PostClient {
     String path, {
     Map<String, dynamic>? queryParameters,
     CancelToken? cancelToken,
+    bool rsc = false,
   }) async {
     try {
       return await dio.get(
         '$toonkotsuBaseUrl$path',
         queryParameters: queryParameters,
-        options: Options(headers: _toonkotsuHeaders),
+        options: Options(
+          headers: {
+            ..._toonkotsuHeaders,
+            // §715 Latest server component payload.
+            if (rsc) 'Accept': 'text/x-component',
+            if (rsc) 'RSC': '1',
+          },
+          responseType: rsc ? ResponseType.plain : null,
+        ),
         cancelToken: cancelToken,
       );
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
       throw UnsupportedError(toonkotsuErrorMessage(error.response?.statusCode));
     }
+  }
+
+  /// §716 Categories columns from the site taxonomy
+  /// (`GET /api/tags`, genre + theme groups).
+  Future<List<ToonkotsuCategory>> toonkotsuCategories() async {
+    final Response response = await _toonkotsuGet('/api/tags');
+    final List<ToonkotsuCategory> categories = parseToonkotsuCategories(
+      response.data,
+    );
+    if (categories.isEmpty) {
+      throw UnsupportedError(
+        'ToonKotsu answered without its genre and theme '
+        'list. Try again in a moment.',
+      );
+    }
+    return categories;
+  }
+
+  /// §717 category covers seeded from one Latest
+  /// answer: the most recent manga of each category
+  /// present there lends its cover. A Latest failure
+  /// seeds nothing; rows then resolve one by one.
+  Future<Map<String, ToonkotsuCategoryCover>> toonkotsuLatestCategoryCovers(
+    List<ToonkotsuCategory> categories,
+  ) async {
+    try {
+      final Response response = await _toonkotsuGet('/latest', rsc: true);
+      final List<Post> posts = [
+        for (final Post post in toonkotsuLatestPosts('${response.data ?? ''}'))
+          if (_toonkotsuVisible(post)) post,
+      ];
+      for (final Post post in posts) {
+        registerToonkotsuKnownPost(post);
+      }
+      return toonkotsuCategoryCoversFromPosts(posts, categories);
+    } on Object catch (_) {
+      return const {};
+    }
+  }
+
+  /// §717 one category's cover, from the most recent
+  /// manga of that category in its browse answer
+  /// (`/browse?tags=<Name>`; the browse order itself
+  /// is follows, so recency is read from `updatedAt`).
+  Future<ToonkotsuCategoryCover?> toonkotsuCategoryCover(
+    ToonkotsuCategory category,
+  ) async {
+    final Response response = await _toonkotsuGet(
+      '/browse',
+      queryParameters: {'tags': category.name},
+      rsc: true,
+    );
+    final ToonkotsuQuery parsed = toonkotsuParseQuery(category.query);
+    final List<Post> posts = [
+      for (final Post post in toonkotsuBrowsePosts('${response.data ?? ''}'))
+        if (_toonkotsuVisible(post) && toonkotsuPostMatches(parsed, post)) post,
+    ];
+    for (final Post post in posts) {
+      registerToonkotsuKnownPost(post);
+    }
+    return toonkotsuCoverOf(toonkotsuMostRecentCoverPost(posts));
+  }
+
+  /// §718 MangaDex Categories: Genres, Themes,
+  /// Formats and the extra Content column, from the
+  /// public taxonomy. Guest, no session needed.
+  Future<List<MangaDexCategory>> mangaDexCategoryList() async {
+    try {
+      return await mangaDexCategories(dio);
+    } on MangaDexException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §718 one MangaDex category's cover, from the
+  /// most recent manga of that category (§717 rule).
+  Future<MangaDexCategoryCover?> mangaDexCategoryCover(
+    MangaDexCategory category,
+  ) async {
+    try {
+      final List<Post> posts = await mangaDexCategoryRecentPosts(
+        dio,
+        category: category,
+        preferredLanguage: mangaDexPreferred,
+      );
+      return mangaDexCategoryCoverFromPosts([
+        for (final Post post in posts)
+          if (!postIsProhibited(
+                host: identity.host,
+                post: post,
+                headers: identity.headers,
+              ) &&
+              !(nsfwHiddenSwitch.value && post.rating == Rating.e))
+            post,
+      ]);
+    } on MangaDexException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §719 Random: one manga at random like
+  /// mangadex.org/title/random. A prohibited or
+  /// (NSFW hidden) explicit draw is re-rolled, never
+  /// painted; bounded so it ends in an honest error.
+  Future<Post> mangaDexRandom() async {
+    try {
+      for (int attempt = 0; attempt < 5; attempt++) {
+        final Post post = await mangaDexRandomPost(
+          dio,
+          preferredLanguage: mangaDexPreferred,
+          nsfwHidden: nsfwHiddenSwitch.value,
+        );
+        if (postIsProhibited(
+              host: identity.host,
+              post: post,
+              headers: identity.headers,
+            ) ||
+            (nsfwHiddenSwitch.value && post.rating == Rating.e)) {
+          continue;
+        }
+        return post;
+      }
+      throw UnsupportedError(
+        'Random kept drawing manga hidden by your '
+        'filters. Try again.',
+      );
+    } on MangaDexException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §722: ToonKotsu Random is its own /random route
+  /// (Okami 2026-12-19): one manga at random, like
+  /// MangaDex, never a shuffled grid.
+  Future<Post> toonkotsuRandom() async {
+    final Response response = await _toonkotsuGet('/random');
+    final String body = '${response.data ?? ''}';
+    final String landed = response.realUri.path;
+    final String? code =
+        RegExp(r'/manga/([A-Za-z0-9_-]+)').firstMatch(landed)?.group(1) ??
+        RegExp(r'/manga/([A-Za-z0-9_-]+)').firstMatch(body)?.group(1);
+    if (code == null) {
+      throw UnsupportedError(
+        'ToonKotsu /random answered without a manga. '
+        'Try again, or sign in with a website session.',
+      );
+    }
+    registerToonkotsuRef(
+      toonkotsuMangaPostId(code),
+      ToonkotsuRef(kind: 'manga', code: code),
+    );
+    final Post post = await _getToonkotsu(toonkotsuMangaPostId(code));
+    if (!_toonkotsuVisible(post)) {
+      throw UnsupportedError(
+        'Random drew a manga hidden by your filters. '
+        'Draw another.',
+      );
+    }
+    return post;
+  }
+
+  /// §722: source History (MangaDex my/history,
+  /// ToonKotsu /history) read with the account session;
+  /// guest gets the honest sign-in message, no faked
+  /// local history. Account data route still wants a
+  /// HAR to confirm on device.
+  Future<List<Post>> mangaHistory() async {
+    final bool dex = isMangaDexHost(identity.host);
+    if (!dex && !_isToonkotsu) {
+      throw UnsupportedError('This source has no History section of its own.');
+    }
+    final String url = dex
+        ? 'https://mangadex.org/my/history'
+        : 'https://toonkotsu.com/history';
+    final Response response = await dio.get<String>(
+      url,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {'User-Agent': 'Mozilla/5.0', ...?identity.headers},
+      ),
+    );
+    final String html = '${response.data ?? ''}';
+    final List<Post> posts = [];
+    if (dex) {
+      final Set<String> seen = {};
+      for (final RegExpMatch match in RegExp(
+        r'/title/([0-9a-fA-F-]{36})',
+      ).allMatches(html)) {
+        final String id = match.group(1)!;
+        if (!seen.add(id)) continue;
+        try {
+          final Post? post = mangaDexPostFromManga(
+            await mangaDexManga(dio, id),
+            preferredLanguage: mangaDexPreferred,
+          );
+          if (post != null && _toonkotsuVisible(post)) posts.add(post);
+        } on Object {
+          continue;
+        }
+        if (posts.length >= 30) break;
+      }
+    } else {
+      final Set<String> seen = {};
+      for (final RegExpMatch match in RegExp(
+        r'/manga/([A-Za-z0-9_-]+)',
+      ).allMatches(html)) {
+        final String code = match.group(1)!;
+        if (!seen.add(code)) continue;
+        registerToonkotsuRef(
+          toonkotsuMangaPostId(code),
+          ToonkotsuRef(kind: 'manga', code: code),
+        );
+        try {
+          final Post post = await _getToonkotsu(toonkotsuMangaPostId(code));
+          if (_toonkotsuVisible(post)) posts.add(post);
+        } on Object {
+          continue;
+        }
+        if (posts.length >= 30) break;
+      }
+    }
+    if (posts.isEmpty) {
+      throw UnsupportedError(
+        'No history came back from $url. Sign in with a '
+        'website session first; if it still answers '
+        'empty, a sanitized HAR of History will pin the '
+        'account route.',
+      );
+    }
+    return posts;
   }
 
   bool _toonkotsuVisible(Post post) =>
@@ -6912,27 +7151,65 @@ class PostClient {
     String code, {
     CancelToken? cancelToken,
   }) async {
-    final Response response = await _toonkotsuGet(
-      '/cdn/v1/series/${Uri.encodeComponent(code)}',
+    // §720 (Okami: "ToonKotsu no leer pool"): the pool
+    // is the manga page's own chapter list. The
+    // plugin-docs series route is tried first; when it
+    // errors or answers without chapters, the manga
+    // page RSC (HAR toonkotsu-open-manga) is the pool.
+    Object? seriesError;
+    try {
+      final Response response = await _toonkotsuGet(
+        '/cdn/v1/series/${Uri.encodeComponent(code)}',
+        cancelToken: cancelToken,
+      );
+      final parts = toonkotsuSeriesParts(response.data);
+      final Map<String, dynamic> row = {
+        ...parts.series,
+        if (parts.series['code'] == null && parts.series['hid'] == null)
+          'code': code,
+      };
+      final Post? manga = toonkotsuPostFromSeries(row);
+      if (manga != null && parts.chapters.isNotEmpty) {
+        registerToonkotsuKnownPost(manga);
+        return (
+          manga: manga,
+          chapters: toonkotsuChapterPosts(
+            parts.chapters,
+            manga: manga,
+            code: code,
+          ),
+        );
+      }
+    } on Object catch (error) {
+      if (error is DioException && CancelToken.isCancel(error)) rethrow;
+      seriesError = error;
+    }
+    final Response page = await _toonkotsuGet(
+      '/manga/${Uri.encodeComponent(code)}',
       cancelToken: cancelToken,
+      rsc: true,
     );
-    final parts = toonkotsuSeriesParts(response.data);
-    final Map<String, dynamic> row = {
-      ...parts.series,
-      if (parts.series['code'] == null && parts.series['hid'] == null)
-        'code': code,
-    };
-    final Post? manga = toonkotsuPostFromSeries(row);
-    if (manga == null) {
+    final List<Map<String, dynamic>> rows = toonkotsuRscChapterRows(
+      '${page.data ?? ''}',
+    );
+    final ToonkotsuRef? ref = toonkotsuRefForId(toonkotsuPoolId(code));
+    final Post? manga = toonkotsuPostFromSeries({
+      'code': code,
+      'title': ref?.title ?? code,
+      if (ref?.cover != null) 'cover': ref!.cover,
+      if (ref?.author != null) 'authors': [ref!.author],
+    });
+    if (manga == null || rows.isEmpty) {
       throw UnsupportedError(
-        'ToonKotsu answered the manga without its data. '
-        'Try again in a moment.',
+        seriesError?.toString() ??
+            'ToonKotsu answered the manga without its '
+                'chapters. Try again in a moment.',
       );
     }
     registerToonkotsuKnownPost(manga);
     return (
       manga: manga,
-      chapters: toonkotsuChapterPosts(parts.chapters, manga: manga, code: code),
+      chapters: toonkotsuChapterPosts(rows, manga: manga, code: code),
     );
   }
 
@@ -6991,18 +7268,136 @@ class PostClient {
       }
       return series.chapters.where(_toonkotsuVisible).toList();
     }
-    // §702: guest Home (empty q) — /api/search answers
-    // empty without a term; HAR home uses /api/browse.
+    // §720 (Okami 2026-12-19): an author search is the
+    // site's author page (/author/itagaki-paru), never a
+    // title search for the author's name. Tags stay on
+    // browse ?tags= (Okami 2026-12-19: "?tags= mejor
+    // que tag/"), the §716 route below.
+    if (parsed.text.isEmpty && parsed.author != null) {
+      for (final String slug in toonkotsuAuthorSlugs(parsed.author!)) {
+        try {
+          final Response response = await _toonkotsuGet(
+            '/author/$slug',
+            cancelToken: cancelToken,
+            rsc: true,
+          );
+          final List<Post> posts = [
+            for (final Post post in toonkotsuBrowsePosts(
+              '${response.data ?? ''}',
+            ))
+              if (_toonkotsuVisible(post)) post,
+          ];
+          if (posts.isEmpty) continue;
+          for (final Post post in posts) {
+            registerToonkotsuKnownPost(post);
+          }
+          final int size = (limit ?? 30).clamp(1, 60);
+          final int start = (pageNumber - 1) * size;
+          if (start >= posts.length) return const [];
+          return posts.sublist(start, (start + size).clamp(0, posts.length));
+        } on Object catch (error) {
+          if (error is DioException && CancelToken.isCancel(error)) {
+            rethrow;
+          }
+          continue;
+        }
+      }
+      if (pageNumber == 1) {
+        throw UnsupportedError(
+          'ToonKotsu answered that author without titles. '
+          'Try again in a moment.',
+        );
+      }
+      return const [];
+    }
+    // §716: a lone genre:/theme:/tag: filter is the
+    // site browse (toonkotsu.com/browse?tags=Action),
+    // never a title search for the category name.
+    if (parsed.text.isEmpty &&
+        parsed.author == null &&
+        parsed.tagNames.isNotEmpty) {
+      final Response response = await _toonkotsuGet(
+        '/browse',
+        queryParameters: {'tags': parsed.tagNames.join(',')},
+        cancelToken: cancelToken,
+        rsc: true,
+      );
+      final List<Post> posts = [
+        for (final Post post in toonkotsuBrowsePosts('${response.data ?? ''}'))
+          if (_toonkotsuVisible(post) && toonkotsuPostMatches(parsed, post))
+            post,
+      ];
+      if (posts.isEmpty && pageNumber == 1) {
+        throw UnsupportedError(
+          'ToonKotsu answered that category without '
+          'titles. Try again in a moment.',
+        );
+      }
+      for (final Post post in posts) {
+        registerToonkotsuKnownPost(post);
+      }
+      final int size = (limit ?? 30).clamp(1, 60);
+      final int start = (pageNumber - 1) * size;
+      if (start >= posts.length) return const [];
+      return posts.sublist(start, (start + size).clamp(0, posts.length));
+    }
+    // §715: Home (empty q) is Latest
+    // (toonkotsu.com/latest, newest chapter first),
+    // replacing §702 browse sort=follows. Latest is
+    // server-rendered; read its RSC payload. A payload
+    // without titles is an honest error, never a
+    // silent popular list under the Latest name.
     final bool browse = parsed.searchText.trim().isEmpty;
+    if (browse) {
+      // Hot (order:rank/score, no text) stays the
+      // popular browse; plain Home is Latest.
+      final bool hot = parsed.orderScore;
+      final Response response = hot
+          ? await _toonkotsuGet(
+              '/api/browse',
+              queryParameters: {'sort': 'follows'},
+              cancelToken: cancelToken,
+            )
+          : await _toonkotsuGet('/latest', cancelToken: cancelToken, rsc: true);
+      final List<Post> posts = hot
+          ? [
+              for (final Map<String, dynamic> row in toonkotsuSearchRows(
+                response.data,
+              ))
+                if (toonkotsuPostFromSeries(row) case final Post post)
+                  if (_toonkotsuVisible(post) &&
+                      toonkotsuPostMatches(parsed, post))
+                    post,
+            ]
+          : [
+              for (final Post post in toonkotsuLatestPosts(
+                '${response.data ?? ''}',
+              ))
+                if (_toonkotsuVisible(post) &&
+                    toonkotsuPostMatches(parsed, post))
+                  post,
+            ];
+      if (posts.isEmpty) {
+        throw UnsupportedError(
+          'ToonKotsu ${hot ? 'Hot' : 'Latest'} answered without titles. '
+          'Try again in a moment, or search by title.',
+        );
+      }
+      for (final Post post in posts) {
+        registerToonkotsuKnownPost(post);
+      }
+      final int size = (limit ?? 30).clamp(1, 60);
+      final int start = (pageNumber - 1) * size;
+      if (start >= posts.length) return const [];
+      return posts.sublist(start, (start + size).clamp(0, posts.length));
+    }
     final Response response = await _toonkotsuGet(
-      browse ? '/api/browse' : '/api/search',
-      queryParameters: browse
-          ? {'sort': 'follows'}
-          : {
-              'q': parsed.searchText,
-              'limit': (limit ?? 30).clamp(1, 60),
-              'page': pageNumber,
-            },
+      '/api/search',
+      queryParameters: {
+        'q': parsed.searchText,
+        'limit': (limit ?? 30).clamp(1, 60),
+        'page': pageNumber,
+      },
       cancelToken: cancelToken,
     );
     final List<Post> posts = [
@@ -7013,12 +7408,6 @@ class PostClient {
     ];
     for (final Post post in posts) {
       registerToonkotsuKnownPost(post);
-    }
-    if (browse) {
-      final int size = (limit ?? 30).clamp(1, 60);
-      final int start = (pageNumber - 1) * size;
-      if (start >= posts.length) return const [];
-      return posts.sublist(start, (start + size).clamp(0, posts.length));
     }
     if (parsed.orderScore) {
       posts.sort((a, b) => b.score.compareTo(a.score));
@@ -7119,11 +7508,30 @@ class PostClient {
     }
     final String chapterId =
         toonkotsuRefForId(chapterPost.id)?.chapterId ?? ref.chapterKey;
-    final Response response = await _toonkotsuGet(
-      '/api/manga/chapter/${Uri.encodeComponent(chapterId)}',
-      cancelToken: cancelToken,
-    );
-    final List<ToonkotsuPage> pages = toonkotsuPagesFromJson(response.data);
+    List<ToonkotsuPage> pages = const [];
+    try {
+      final Response response = await _toonkotsuGet(
+        '/api/manga/chapter/${Uri.encodeComponent(chapterId)}',
+        cancelToken: cancelToken,
+      );
+      pages = toonkotsuPagesFromJson(response.data);
+    } on Object catch (error) {
+      if (error is DioException && CancelToken.isCancel(error)) rethrow;
+      pages = const [];
+    }
+    if (pages.isEmpty && chapterId.contains('~x~')) {
+      // §720: the site reader's own page images
+      // (img.toonkotsu.com/api/page/<slug>/data/<n>,
+      // HAR toonkotsu-read-manga) for the chapter's
+      // known page count.
+      final int count = chapterPost.relationships.children.length + 1;
+      if (count > 1) {
+        pages = [
+          for (int page = 1; page <= count; page++)
+            ToonkotsuPage(url: toonkotsuPageImageUrl(chapterId, page)),
+        ];
+      }
+    }
     if (pages.isEmpty) {
       throw UnsupportedError(
         'ToonKotsu answered the chapter without pages. '
@@ -7843,13 +8251,46 @@ class PostClient {
       final String body = response.data.toString();
       if (!body.contains('<item>')) {
         throw UnsupportedError(
-          'Newgrounds did not answer its guest feed. '
-          'Sign in with a website session or try again.',
+          newgroundsHasSessionCookie(identity.headers)
+              ? 'Newgrounds session is saved, but its '
+                    'feed served no items. Reconnect the '
+                    'website session or try again.'
+              : 'Newgrounds did not answer its guest feed. '
+                    'Sign in with a website session or try again.',
         );
       }
       return newgroundsPostsFromRss(body);
     } on DioException catch (e) {
       final int? status = e.response?.statusCode;
+      // §711: session just confirmed and the guest RSS
+      // still answers 404 — read the signed-in /social
+      // page with the saved session instead of asking
+      // to sign in again.
+      if ((status == 401 || status == 403 || status == 404) &&
+          newgroundsHasSessionCookie(identity.headers)) {
+        try {
+          final Response social = await dio.get(
+            'https://www.newgrounds.com/social',
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: {'Accept': 'text/html,application/xhtml+xml'},
+            ),
+            cancelToken: cancelToken,
+          );
+          final List<Post> posts = newgroundsPostsFromSocialHtml(
+            social.data.toString(),
+          );
+          if (posts.isNotEmpty) return posts;
+        } on Object {
+          // Honest error below.
+        }
+        throw UnsupportedError(
+          'Newgrounds session is saved, but its feed '
+          'answered HTTP $status and the signed-in page '
+          'served no readable cards. Reconnect the '
+          'website session or try again.',
+        );
+      }
       throw UnsupportedError(
         status == 401 || status == 403 || status == 404
             ? 'Newgrounds blocked the guest feed '

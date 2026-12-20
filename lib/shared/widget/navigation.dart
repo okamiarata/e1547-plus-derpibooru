@@ -1964,6 +1964,15 @@ class _OneMenu extends StatelessWidget {
                                         : Colors.transparent,
                                   ),
                                   onPressed: () async {
+                                    // §713: same as the expanded
+                                    // switcher — roll the menu
+                                    // before the variant sheet
+                                    // (a mid-animation/hover
+                                    // unroll covered it) and
+                                    // apply the pick from
+                                    // captured refs, never from
+                                    // a possibly unmounted
+                                    // context.
                                     DrawerMode chosen = mode;
                                     if ((mode.isMultimediaVariant ||
                                             mode.isGalleryVariant) &&
@@ -1981,6 +1990,7 @@ class _OneMenu extends StatelessWidget {
                                       final BuildContext sheetHost =
                                           sheetNavigator?.overlay?.context ??
                                           context;
+                                      drawerExpandedSwitch.value = false;
                                       final DrawerMode? picked =
                                           await showDrawerVariantChooser(
                                             sheetHost,
@@ -1992,7 +2002,7 @@ class _OneMenu extends StatelessWidget {
                                                 ? current
                                                 : mode,
                                           );
-                                      if (picked == null || !context.mounted) {
+                                      if (picked == null) {
                                         return;
                                       }
                                       chosen = picked;

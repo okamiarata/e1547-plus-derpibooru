@@ -806,6 +806,17 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       ..setBackgroundColor(Colors.black)
       ..setNavigationDelegate(
         NavigationDelegate(
+          // §710: popups (Stripchat on HentaiLa) never
+          // take the player view; ad hosts are refused,
+          // the episode/player hosts navigate freely.
+          onNavigationRequest: (request) =>
+              embeddedNavigationAllowed(
+                pageUrl: widget.url,
+                requestUrl: request.url,
+                isMainFrame: request.isMainFrame,
+              )
+              ? NavigationDecision.navigate
+              : NavigationDecision.prevent,
           onPageFinished: (_) {
             _applySessionState();
             // §700: episode page shows only its player,

@@ -71,6 +71,7 @@ class HomeAddFab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FloatingActionButton(
+      heroTag: 'home-add-fab',
       onPressed: onPressed,
       tooltip: tooltip,
       child: const Icon(Icons.add),

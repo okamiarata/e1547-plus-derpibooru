@@ -625,10 +625,15 @@ class PostGridSliver extends StatelessWidget {
       itemBuilder: itemBuilder,
     );
 
+    // §712: each tile paints in its own layer, so a
+    // thumbnail landing or a heart flipping repaints one
+    // tile, not the visible grid while scrolling.
     Widget itemBuilder(BuildContext context, Post item, int index) =>
-        ImageCacheSizeProvider(
-          size: TileLayout.of(context).tileSize * 2,
-          child: PostTile(post: item),
+        RepaintBoundary(
+          child: ImageCacheSizeProvider(
+            size: TileLayout.of(context).tileSize * 2,
+            child: PostTile(post: item),
+          ),
         );
 
     return SliverSkeletonPaging<Post>(

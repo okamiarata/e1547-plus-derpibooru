@@ -13,6 +13,7 @@ import 'package:e1547/shared/data/itaku.dart';
 import 'package:e1547/shared/data/itch.dart';
 import 'package:e1547/shared/data/json_gallery.dart';
 import 'package:e1547/shared/data/komga.dart';
+import 'package:e1547/shared/data/mangadex.dart';
 import 'package:e1547/shared/data/philomena.dart';
 import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/reddit.dart';
@@ -205,6 +206,10 @@ bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
   if (isCustomHostGalleryHost(host) && !isEhentaiFamilyHost(host)) {
     return false;
   }
+  // §720: MangaDex has no likes/favourites (Okami
+  // 2026-12-19) — no Favourites section; Bookmarks and
+  // the Library Status button replace it.
+  if (isMangaDexHost(host)) return false;
   // §703: Rule34/Kurosearch favourites are local in the
   // app (§687) — the menu entry must show (Okami
   // 2026-12-18 20:57 CST: no Favourites in the menu).

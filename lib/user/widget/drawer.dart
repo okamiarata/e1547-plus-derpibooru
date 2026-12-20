@@ -171,6 +171,31 @@ class DrawerModeSwitcher extends StatelessWidget {
                               : colorScheme.onSurfaceVariant,
                         ),
                         onPressed: () async {
+                          // §713 (Okami 2026-12-19): capture
+                          // everything BEFORE the chooser.
+                          // The unrolled shell menu sits ABOVE
+                          // the Navigator, so it covered the
+                          // variant sheet and ate its taps
+                          // (the collapsed rail, t=0, worked).
+                          // Rolling the menu first — the §605
+                          // split-picker pattern — uncovers
+                          // the sheet, but it also unmounts
+                          // this header, so applying the pick
+                          // must not depend on this context
+                          // still being mounted.
+                          final bool hadMenuNavigator =
+                              MenuNavigatorScope.maybeOf(context) != null;
+                          final NavigatorState? navigator =
+                              MenuNavigatorScope.maybeOf(context) ??
+                              Navigator.maybeOf(context, rootNavigator: true);
+                          final String? currentPath = ModalRoute.of(
+                            context,
+                          )?.settings.name;
+                          final RouterDrawerController controller = context
+                              .read<RouterDrawerController>();
+                          final ScaffoldState? scaffold = Scaffold.maybeOf(
+                            context,
+                          );
                           DrawerMode chosen = value;
                           if (variantGroup &&
                               drawerVariantChoices(
@@ -178,49 +203,38 @@ class DrawerModeSwitcher extends StatelessWidget {
                                     settings.enabledDrawerModes,
                                   ).length >
                                   1) {
-                            final NavigatorState? sheetNavigator =
-                                MenuNavigatorScope.maybeOf(context) ??
-                                Navigator.maybeOf(context, rootNavigator: true);
                             final BuildContext sheetHost =
-                                sheetNavigator?.overlay?.context ?? context;
+                                navigator?.overlay?.context ?? context;
+                            drawerExpandedSwitch.value = false;
+                            scaffold?.closeDrawer();
                             final DrawerMode? picked =
                                 await showDrawerVariantChooser(
                                   sheetHost,
                                   settings.enabledDrawerModes,
                                   current: active ? mode : value,
                                 );
-                            if (picked == null || !context.mounted) return;
+                            if (picked == null) return;
                             chosen = picked;
                           }
-                          // §418: in the unrolled menu there is
-                          // no Navigator ancestor; use the menu's.
-                          final NavigatorState? navigator =
-                              MenuNavigatorScope.maybeOf(context);
-                          if (navigator == null) return;
-                          final String? currentPath = ModalRoute.of(
-                            context,
-                          )?.settings.name;
-                          final RouterDrawerController controller = context
-                              .read<RouterDrawerController>();
                           if (scope != null) {
                             scope.onModeChanged(chosen);
                           } else {
-                            context.read<Settings>().drawerMode.value = chosen;
+                            settings.drawerMode.value = chosen;
                           }
                           controller.refresh();
                           drawerExpandedSwitch.value = false;
-                          Scaffold.maybeOf(context)?.closeDrawer();
-                          if (!controller.destinations.any(
-                            (destination) => destination.path == '/',
-                          )) {
+                          scaffold?.closeDrawer();
+                          if (navigator == null ||
+                              !controller.destinations.any(
+                                (destination) => destination.path == '/',
+                              )) {
                             return;
                           }
                           // Task 8: the tapped mode's Home, with
                           // back returning to where the user was
                           // (pushed), and no stacked Homes when
                           // already on one (replaced).
-                          if (drawerCollapsedSwitch.value &&
-                              MenuNavigatorScope.maybeOf(context) != null) {
+                          if (drawerCollapsedSwitch.value && hadMenuNavigator) {
                             // §420: mode buttons in the open
                             // collapsed menu work exactly like
                             // the rail's: switch + Home reset,

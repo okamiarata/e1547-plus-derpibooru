@@ -158,9 +158,14 @@ class ArtistDisplay extends StatelessWidget {
               ),
               TagListActions(
                 tag:
-                    !byHandle &&
-                        !isPixiv &&
-                        filterArtists(post.tags['artist'] ?? []).isNotEmpty
+                    // §720: MangaDex artist tags are plain
+                    // names; subscribing the plain name
+                    // searched titles. Subscribe artist:<name>.
+                    isMangaDexHost(host) || isToonkotsuHost(host)
+                    ? uploaderSearchTag(host, artistHandleFor(post))
+                    : !byHandle &&
+                          !isPixiv &&
+                          filterArtists(post.tags['artist'] ?? []).isNotEmpty
                     ? filterArtists(post.tags['artist'] ?? []).first
                     : uploaderSearchTag(
                         host,

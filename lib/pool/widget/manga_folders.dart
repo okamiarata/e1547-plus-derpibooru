@@ -117,6 +117,19 @@ class _MangaFolderPageState extends State<MangaFolderPage> {
       appBar: DefaultAppBar(
         title: Text(tagToName(widget.pool.name)),
         actions: [
+          // §720: MangaDex has no likes/Favourites; the
+          // manga folder carries the Library Status
+          // button instead.
+          if (isMangaDexHost(context.read<Client>().identity.host) &&
+              mangaDexRefForId(widget.pool.id)?.mangaId != null)
+            IconButton(
+              icon: const Icon(Icons.menu_book),
+              tooltip: context.tr('Reading status'),
+              onPressed: () => showMangaDexLibraryStatusPicker(
+                context,
+                mangaDexRefForId(widget.pool.id)!.mangaId!,
+              ),
+            ),
           MangaDexPoolLanguageButton(pool: widget.pool),
           IconButton(
             icon: const Icon(Icons.info_outline),

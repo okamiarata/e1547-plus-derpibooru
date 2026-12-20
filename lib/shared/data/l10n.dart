@@ -346,6 +346,7 @@ const Map<String, String> spanishUiStrings = <String, String>{
       'Límite de Android: el lanzador solo puede usar los predefinidos ',
   'Anonymous': 'Anónimo',
   'Another photo': 'Otra foto',
+  'Another random manga': 'Otro manga al azar',
   'App name & icon': 'Nombre e icono de la app',
   'Appearance': 'Apariencia',
   'Apply hot window': 'Aplicar ventana de populares',

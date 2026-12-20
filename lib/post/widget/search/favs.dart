@@ -44,6 +44,7 @@ class FavPage extends StatelessWidget {
                           appBar: const PostSelectionAppBar(
                             child: PostPageAppBar(),
                           ),
+                          floatingActionButton: const PostsPageFab(),
                           drawer: routerDrawerFor(context),
                           endDrawer: ContextDrawer(
                             title: Text(context.tr('Posts')),

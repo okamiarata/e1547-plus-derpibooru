@@ -58,6 +58,14 @@ void registerMediaReferer(String? url, String? referer) {
     _mediaReferers.remove(_mediaReferers.keys.first);
   }
   _mediaReferers[url.trim()] = referer.trim();
+  // §709: a sprite thumb registers with its #ehcrop
+  // fragment, but the sheet is also requested bare
+  // (pool cover, history, stored covers). Register the
+  // bare sheet too, or those surfaces fell back to the
+  // E-Hentai origin and an ExHentai sheet answered
+  // broken with the wrong side's Referer.
+  final String bare = mediaUrlWithoutSpriteCrop(url.trim());
+  if (bare != url.trim()) _mediaReferers[bare] = referer.trim();
 }
 
 void registerMediaApiKeyHeaders(String base, {String? apiKey}) {
@@ -237,7 +245,10 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // that served it (registered by the adapter), not the
     // E-Hentai origin. Unregistered media keeps the
     // E-Hentai fallback.
-    fallback = _mediaReferers[url.trim()] ?? 'https://e-hentai.org/';
+    fallback =
+        _mediaReferers[url.trim()] ??
+        _mediaReferers[mediaUrlWithoutSpriteCrop(url.trim())] ??
+        'https://e-hentai.org/';
   } else if (host == 'img.itch.zone' || host.endsWith('.itch.zone')) {
     // §529 itch.io Home grey tiles under a 429: covers on
     // img.itch.zone are only hotlinked from itch.io pages;
@@ -249,6 +260,12 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // only hotlinked from fanbox.cc pages; bare export
     // downloads failed and images vanished from the PDF.
     fallback = 'https://www.fanbox.cc/';
+  } else if (host == 'cdn.hentaila.com' || host.endsWith('.hentaila.com')) {
+    // §710 HentaiLa covers (cdn.hentaila.com/covers/
+    // <id>.jpg, HAR 200 with Referer hentaila.com/) came
+    // back blank bare in the app grid (Okami 2026-12-18
+    // 23:57 CST: sin portadas). Referer + browser UA.
+    fallback = 'https://hentaila.com/';
   } else if (host == 'preview.redd.it' ||
       host == 'i.redd.it' ||
       host == 'external-preview.redd.it' ||
@@ -281,6 +298,7 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
         fallback == 'https://e926.net/' ||
         fallback == 'https://inkbunny.net/' ||
         fallback == 'https://itch.io/' ||
+        fallback == 'https://hentaila.com/' ||
         fallback == 'https://www.fanbox.cc/' ||
         (fallback?.startsWith('https://e-hentai.org/') ?? false) ||
         (fallback?.startsWith('https://exhentai.org/') ?? false))

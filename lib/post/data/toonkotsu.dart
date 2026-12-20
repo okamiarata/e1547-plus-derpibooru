@@ -769,7 +769,12 @@ ToonkotsuQuery toonkotsuParseQuery(String tags) {
         lower.startsWith('uploader:') ||
         lower.startsWith('author:')) {
       author = value();
-    } else if (lower.startsWith('tag:') || lower.startsWith('genre:')) {
+    } else if (lower.startsWith('tag:') ||
+        lower.startsWith('genre:') ||
+        lower.startsWith('theme:') ||
+        lower.startsWith('format:') ||
+        lower.startsWith('content:') ||
+        lower.startsWith('category:')) {
       tagNames.add(value());
     } else if (lower.startsWith('rating:')) {
       rating = lower.substring(7);
@@ -778,6 +783,9 @@ ToonkotsuQuery toonkotsuParseQuery(String tags) {
         'score',
         'popular',
         'rating',
+        // §715 Hot page sends order:rank; with no text
+        // that is browse sort=follows, not Latest.
+        'rank',
       }.contains(lower.substring(6));
     } else if (lower.startsWith('pool:')) {
       poolRef = raw.substring(5);
@@ -810,10 +818,12 @@ bool toonkotsuPostMatches(ToonkotsuQuery query, Post post) {
     if (post.rating != want) return false;
   }
   if (query.author != null &&
-      !(post.uploaderName ?? '').toLowerCase().contains(
-        query.author!.toLowerCase(),
-      ) &&
-      !post.allTags.contains(toonkotsuTag(query.author!))) {
+      !toonkotsuAuthorMatches(query.author!, post.uploaderName) &&
+      !post.allTags.contains(toonkotsuTag(query.author!)) &&
+      !(post.tags['artist'] ?? const []).any(
+        (tag) =>
+            toonkotsuAuthorMatches(query.author!, tag.replaceAll('_', ' ')),
+      )) {
     return false;
   }
   for (final String tag in query.tagNames) {
@@ -1050,4 +1060,483 @@ Uint8List _aesEncryptBlock(Uint8List input, List<Uint8List> roundKeys) {
     addRoundKey(round);
   }
   return state;
+}
+
+/// §714 (Okami 2026-12-19): ToonKotsu Status
+/// categories, exact order. No verified account
+/// Library route yet, so rows stay local (guest
+/// usable) instead of faking sync.
+enum ToonkotsuLibraryStatus {
+  all,
+  reading,
+  planToRead,
+  completed,
+  dropped,
+  liked,
+}
+
+extension ToonkotsuLibraryStatusLabel on ToonkotsuLibraryStatus {
+  String get label => switch (this) {
+    ToonkotsuLibraryStatus.all => 'All',
+    ToonkotsuLibraryStatus.reading => 'Reading',
+    ToonkotsuLibraryStatus.planToRead => 'Plan to read',
+    ToonkotsuLibraryStatus.completed => 'Completed',
+    ToonkotsuLibraryStatus.dropped => 'Dropped',
+    ToonkotsuLibraryStatus.liked => 'Liked',
+  };
+}
+
+/// Local row: `statusName|code|liked|title|cover`.
+/// All/Liked are views, never stored as status;
+/// a liked-only row stores status `all`.
+typedef ToonkotsuLibraryRow = ({
+  ToonkotsuLibraryStatus status,
+  String code,
+  bool liked,
+  String title,
+  String? cover,
+});
+
+List<ToonkotsuLibraryRow> toonkotsuLibraryRows(List<String> rows) {
+  final Map<String, ToonkotsuLibraryRow> byCode = {};
+  for (final String raw in rows) {
+    final List<String> parts = raw.split('|');
+    if (parts.length < 3 || parts[1].trim().isEmpty) continue;
+    ToonkotsuLibraryStatus? status;
+    for (final ToonkotsuLibraryStatus candidate
+        in ToonkotsuLibraryStatus.values) {
+      if (candidate.name == parts[0]) status = candidate;
+    }
+    if (status == null || status == ToonkotsuLibraryStatus.liked) continue;
+    byCode[parts[1].trim()] = (
+      status: status,
+      code: parts[1].trim(),
+      liked: parts[2] == '1',
+      title: parts.length > 3 && parts[3].trim().isNotEmpty
+          ? parts[3].trim()
+          : parts[1].trim(),
+      cover: parts.length > 4 && parts[4].trim().isNotEmpty
+          ? parts.sublist(4).join('|').trim()
+          : null,
+    );
+  }
+  return byCode.values.toList();
+}
+
+String _toonkotsuRowText(ToonkotsuLibraryRow row) =>
+    '${row.status.name}|${row.code}|${row.liked ? 1 : 0}|'
+    '${row.title.replaceAll('|', ' ')}|${row.cover ?? ''}';
+
+List<String> toonkotsuLibraryRowsWith(
+  List<String> rows, {
+  required String code,
+  required String title,
+  String? cover,
+  ToonkotsuLibraryStatus? status,
+  bool? liked,
+}) {
+  final List<ToonkotsuLibraryRow> current = toonkotsuLibraryRows(rows);
+  final ToonkotsuLibraryRow? existing = current
+      .where((row) => row.code == code)
+      .firstOrNull;
+  final ToonkotsuLibraryRow next = (
+    status: status ?? existing?.status ?? ToonkotsuLibraryStatus.all,
+    code: code,
+    liked: liked ?? existing?.liked ?? false,
+    title: title,
+    cover: cover ?? existing?.cover,
+  );
+  return [
+    for (final ToonkotsuLibraryRow row in current)
+      if (row.code != code) _toonkotsuRowText(row),
+    _toonkotsuRowText(next),
+  ];
+}
+
+List<ToonkotsuLibraryRow> toonkotsuLibraryRowsFor(
+  ToonkotsuLibraryStatus status,
+  List<String> rows,
+) => [
+  for (final ToonkotsuLibraryRow row in toonkotsuLibraryRows(rows))
+    if (status == ToonkotsuLibraryStatus.all ||
+        (status == ToonkotsuLibraryStatus.liked
+            ? row.liked
+            : row.status == status))
+      row,
+];
+
+Post? toonkotsuPostFromLibraryRow(ToonkotsuLibraryRow row) =>
+    toonkotsuPostFromSeries({
+      'code': row.code,
+      'title': row.title,
+      if (row.cover != null) 'cover': row.cover,
+    });
+
+/// §715 (Okami 2026-12-19): Home is the site's Latest
+/// section (https://toonkotsu.com/latest) — titles by
+/// newest chapter, not browse sort=follows. Latest is
+/// server-rendered (HAR toonkotsu-latest: no JSON API
+/// call; the RSC payload carries
+/// `"first":[{manga:{...},chapters:[...],more:n}]`,
+/// 99 titles). Parse that array out of the payload
+/// (plain RSC or escaped HTML flight data); each title
+/// keeps its newest chapter + group in the description
+/// and updatedAt, cover/author/tags/rating as browse.
+List<Post> toonkotsuLatestPosts(String body) {
+  final List<Map<String, dynamic>> entries = _rscMaps(body, '"first":[');
+  if (entries.isEmpty) return const [];
+  final List<Post> out = [];
+  final Set<int> seen = {};
+  for (final Map<String, dynamic> entry in entries) {
+    final Map<String, dynamic> manga = _map(entry['manga']);
+    if (manga.isEmpty) continue;
+    final Post? post = toonkotsuPostFromSeries(manga);
+    if (post == null || !seen.add(post.id)) continue;
+    final List<Map<String, dynamic>> chapters = _maps(entry['chapters']);
+    if (chapters.isEmpty) {
+      out.add(post);
+      continue;
+    }
+    final Map<String, dynamic> newest = chapters.first;
+    final String label = toonkotsuChapterLabel(newest);
+    final List<String> groups = _names(newest['groups'] ?? newest['group']);
+    final DateTime date = _date(newest['date'] ?? manga['updatedAt']);
+    out.add(
+      post.copyWith(
+        updatedAt: date,
+        description: [
+          post.description,
+          'Latest: $label${groups.isEmpty ? '' : ' · ${groups.join(', ')}'}',
+        ].join('\n\n'),
+      ),
+    );
+  }
+  return out;
+}
+
+/// §716 (Okami 2026-12-19): Categories is the site's
+/// own taxonomy — Genres and Themes columns (HAR
+/// toonkotsu-search-and-collection: `GET /api/tags`
+/// answers `{tags:[{id,name,group}]}` with groups
+/// genre/theme/content/format; genre, theme and
+/// format are the Categories columns Okami named). Selecting one
+/// filters through the site's browse
+/// (`/browse?tags=<Name>`, HAR toonkotsu-genres), whose
+/// RSC payload carries `"result":{"items":[...]}`.
+enum ToonkotsuCategoryGroup { genre, theme, format }
+
+extension ToonkotsuCategoryGroupLabel on ToonkotsuCategoryGroup {
+  String get label => switch (this) {
+    ToonkotsuCategoryGroup.genre => 'Genres',
+    ToonkotsuCategoryGroup.theme => 'Themes',
+    ToonkotsuCategoryGroup.format => 'Formats',
+  };
+}
+
+class ToonkotsuCategory {
+  const ToonkotsuCategory({
+    required this.id,
+    required this.name,
+    required this.group,
+  });
+
+  final String id;
+  final String name;
+  final ToonkotsuCategoryGroup group;
+
+  /// App query that filters to this category alone.
+  String get query => '${group.name}:${name.replaceAll(' ', '_')}';
+}
+
+List<ToonkotsuCategory> parseToonkotsuCategories(Object? data) {
+  Object? decoded = data;
+  if (data is String) {
+    try {
+      decoded = jsonDecode(data);
+    } on FormatException {
+      return const [];
+    }
+  }
+  final List<ToonkotsuCategory> out = [];
+  final Set<String> seen = {};
+  for (final Map<String, dynamic> row in _maps(
+    decoded is Map ? decoded['tags'] : decoded,
+  )) {
+    final ToonkotsuCategoryGroup? group = switch (_string(row['group'])) {
+      'genre' => ToonkotsuCategoryGroup.genre,
+      'theme' => ToonkotsuCategoryGroup.theme,
+      'format' => ToonkotsuCategoryGroup.format,
+      _ => null,
+    };
+    final String? name = _string(row['name']);
+    if (group == null || name == null) continue;
+    if (!seen.add('${group.name}/$name')) continue;
+    out.add(
+      ToonkotsuCategory(
+        id: _string(row['id']) ?? toonkotsuTag(name),
+        name: name,
+        group: group,
+      ),
+    );
+  }
+  return out;
+}
+
+/// Maps of the JSON array after [marker] in an RSC
+/// payload (plain or escaped HTML flight data).
+List<Map<String, dynamic>> _rscMaps(String body, String marker) {
+  String text = body;
+  int start = text.indexOf(marker);
+  if (start < 0) {
+    text = text.replaceAll(r'\"', '"');
+    start = text.indexOf(marker);
+  }
+  if (start < 0) return const [];
+  final int arrayStart = text.indexOf('[', start);
+  if (arrayStart < 0) return const [];
+  int depth = 0;
+  bool inString = false;
+  bool escaped = false;
+  for (int i = arrayStart; i < text.length; i++) {
+    final String char = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (char == r'\') {
+        escaped = true;
+      } else if (char == '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (char == '"') {
+      inString = true;
+    } else if (char == '[' || char == '{') {
+      depth++;
+    } else if (char == ']' || char == '}') {
+      depth--;
+      if (depth == 0) {
+        try {
+          return _maps(jsonDecode(text.substring(arrayStart, i + 1)));
+        } on FormatException {
+          return const [];
+        }
+      }
+    }
+  }
+  return const [];
+}
+
+/// Manga of one `/browse?tags=<Name>` answer.
+List<Post> toonkotsuBrowsePosts(String body) {
+  final List<Post> out = [];
+  final Set<int> seen = {};
+  for (final Map<String, dynamic> row in _rscMaps(body, '"items":[')) {
+    final Post? post = toonkotsuPostFromSeries(row);
+    if (post != null && seen.add(post.id)) out.add(post);
+  }
+  return out;
+}
+
+/// §720 (Okami 2026-12-19): the manga page itself
+/// (`/manga/<code>`, HAR toonkotsu-open-manga) carries
+/// the chapter list the pool reads:
+/// `"chapters":{"heads":["<code>~x~<group>~",...],
+/// "names":[<group>,...],"chapters":[{"id":"0|ch0001",
+/// "number":"1","title":...,"pages":75,"groups":[0]}]}`.
+/// A chapter's read slug is heads[groups.first] + the
+/// `chXXXX` part, and its pages are plain images at
+/// img.toonkotsu.com/api/page/<slug>/data/<n>. This is
+/// the pool fallback when the plugin-docs series route
+/// answers without chapters (Okami: "ToonKotsu no leer
+/// pool").
+List<Map<String, dynamic>> toonkotsuRscChapterRows(String body) {
+  final List<String> heads = _rscStrings(body, '"heads":[');
+  final List<String> names = _rscStrings(body, '"names":[');
+  final List<Map<String, dynamic>> out = [];
+  for (final Map<String, dynamic> row in _rscMaps(body, '"chapters":[{')) {
+    final String rawId = _string(row['id']) ?? '';
+    final List<String> parts = rawId.split('|');
+    if (parts.length != 2) continue;
+    final int? headIndex = int.tryParse(parts.first);
+    final List<dynamic> groups = row['groups'] is List
+        ? row['groups'] as List<dynamic>
+        : const [];
+    final int groupIndex = groups.isNotEmpty && groups.first is num
+        ? (groups.first as num).round()
+        : headIndex ?? 0;
+    if (groupIndex < 0 || groupIndex >= heads.length) continue;
+    out.add({
+      'id': '${heads[groupIndex]}${parts.last}',
+      if (row['number'] != null) 'number': row['number'],
+      if (row['title'] != null) 'title': row['title'],
+      if (row['volume'] != null) 'volume': row['volume'],
+      if (row['pages'] != null) 'pages': row['pages'],
+      if (groupIndex < names.length) 'group': names[groupIndex],
+      if (row['added'] is String && (row['added'] as String).isNotEmpty)
+        'date': row['added'],
+    });
+  }
+  return out;
+}
+
+List<String> _rscStrings(String body, String marker) {
+  String text = body;
+  int start = text.indexOf(marker);
+  if (start < 0) {
+    text = text.replaceAll(r'\"', '"');
+    start = text.indexOf(marker);
+  }
+  if (start < 0) return const [];
+  final int arrayStart = text.indexOf('[', start);
+  if (arrayStart < 0) return const [];
+  int depth = 0;
+  bool inString = false;
+  bool escaped = false;
+  for (int i = arrayStart; i < text.length; i++) {
+    final String char = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (char == r'\') {
+        escaped = true;
+      } else if (char == '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (char == '"') {
+      inString = true;
+    } else if (char == '[' || char == '{') {
+      depth++;
+    } else if (char == ']' || char == '}') {
+      depth--;
+      if (depth == 0) {
+        try {
+          final Object? decoded = jsonDecode(text.substring(arrayStart, i + 1));
+          return decoded is List
+              ? [
+                  for (final Object? item in decoded)
+                    if (item is String) item,
+                ]
+              : const [];
+        } on FormatException {
+          return const [];
+        }
+      }
+    }
+  }
+  return const [];
+}
+
+/// §720: author pages are `/author/<slug>` (Okami's
+/// example https://toonkotsu.com/author/itagaki-paru):
+/// surname-first slug even when cards print the name
+/// given-first ("Paru Itagaki"), so both orders are
+/// candidates, surname-first first.
+List<String> toonkotsuAuthorSlugs(String name) {
+  final List<String> tokens = name
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .toList();
+  if (tokens.isEmpty) return const [];
+  final String forward = tokens.join('-');
+  final String reversed = tokens.reversed.join('-');
+  return [reversed, if (forward != reversed) forward];
+}
+
+/// §720: tag slug form (https://toonkotsu.com/tag/
+/// animals exists, but Okami chose browse `?tags=` for
+/// search; kept for link parsing).
+String toonkotsuTagSlug(String name) => name
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+    .replaceAll(RegExp(r'^-+|-+$'), '');
+
+/// §720: one reader page image of a chapter slug
+/// (HAR toonkotsu-read-manga preloads exactly these).
+String toonkotsuPageImageUrl(String chapterSlug, int page) =>
+    'https://img.toonkotsu.com/api/page/$chapterSlug/data/${page - 1}';
+
+/// §720: author match is token-set based, so
+/// "Itagaki Paru" (MangaDex order) matches the
+/// "Paru Itagaki" ToonKotsu prints.
+bool toonkotsuAuthorMatches(String want, String? have) {
+  if (have == null || have.isEmpty) return false;
+  Set<String> tokens(String value) => value
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .toSet();
+  final Set<String> wantTokens = tokens(want);
+  final Set<String> haveTokens = tokens(have);
+  return wantTokens.isNotEmpty && wantTokens.every(haveTokens.contains);
+}
+
+/// §717 (Okami 2026-12-19): a category's cover is
+/// obtained from the most recent manga of that
+/// category — newest `updatedAt` (newest chapter),
+/// never the browse default order (follows, so the
+/// first browse row is the most followed, not the
+/// most recent). A manga without a cover cannot lend
+/// one; ties keep the site order.
+typedef ToonkotsuCategoryCover = ({String cover, String title});
+
+Post? toonkotsuMostRecentCoverPost(List<Post> posts) {
+  Post? best;
+  for (final Post post in posts) {
+    if (post.preview == null || post.preview!.isEmpty) continue;
+    if (best == null ||
+        (post.updatedAt ?? post.createdAt).isAfter(
+          best.updatedAt ?? best.createdAt,
+        )) {
+      best = post;
+    }
+  }
+  return best;
+}
+
+ToonkotsuCategoryCover? toonkotsuCoverOf(Post? post) {
+  if (post == null || post.preview == null || post.preview!.isEmpty) {
+    return null;
+  }
+  return (
+    cover: post.preview!,
+    title: post.description.split('\n').first.trim(),
+  );
+}
+
+/// Category covers seeded from one Latest answer
+/// (§715: titles by newest chapter, each carrying
+/// its `tagNames`): the first — most recent — manga
+/// of each category lends its cover, keyed by the
+/// category query. Categories absent from Latest
+/// are resolved per row from their browse answer.
+Map<String, ToonkotsuCategoryCover> toonkotsuCategoryCoversFromPosts(
+  List<Post> posts,
+  List<ToonkotsuCategory> categories,
+) {
+  final List<Post> recentFirst = [...posts]
+    ..sort(
+      (a, b) =>
+          (b.updatedAt ?? b.createdAt).compareTo(a.updatedAt ?? a.createdAt),
+    );
+  final Map<String, ToonkotsuCategoryCover> out = {};
+  for (final ToonkotsuCategory category in categories) {
+    final String tag = toonkotsuTag(category.name);
+    for (final Post post in recentFirst) {
+      if (!post.allTags.contains(tag)) continue;
+      final ToonkotsuCategoryCover? cover = toonkotsuCoverOf(post);
+      if (cover != null) {
+        out[category.query] = cover;
+        break;
+      }
+    }
+  }
+  return out;
 }

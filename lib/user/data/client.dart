@@ -93,6 +93,8 @@ class UserClient {
 
   bool get _isKomga => isKomgaIdentity(identity.headers);
 
+  bool get _isMangaDex => isMangaDexHost(identity.host);
+
   String get _komgaBase =>
       normalizeKomgaServerUrl(identity.host) ?? identity.host;
 
@@ -1402,6 +1404,25 @@ class UserClient {
         'Use the username instead.',
       );
     }
+    if (_isMangaDex) {
+      // §720: author profile by synthetic id; the ref
+      // carries the author UUID (site ?author=<uuid>)
+      // and name. Posts load via artist:<name>.
+      final MangaDexRef? ref = mangaDexRefForId(id);
+      if (ref == null || ref.kind != 'author') {
+        throw UnsupportedError(
+          'MangaDex authors cannot be looked up by numeric '
+          'id. Use the author name instead.',
+        );
+      }
+      return User(
+        id: id,
+        name: ref.name ?? ref.id,
+        avatarId: null,
+        about: null,
+        stats: null,
+      );
+    }
     if (_isKomga) {
       final KomgaRef? ref = komgaRefForId(id);
       if (ref == null || ref.kind != 'author') {
@@ -1565,6 +1586,18 @@ class UserClient {
     required String name,
     CancelToken? cancelToken,
   }) async {
+    if (_isMangaDex) {
+      // §720: author by name/UUID; their manga load via
+      // artist:<name> (authors[] + artists[] union).
+      final String author = name.trim().replaceFirst('@', '');
+      return User(
+        id: mangaDexAuthorUserId(author),
+        name: author,
+        avatarId: null,
+        about: null,
+        stats: null,
+      );
+    }
     if (_isFList) {
       // F-List users are characters (/c/<name>); the account
       // username itself may not be a character, so the own
