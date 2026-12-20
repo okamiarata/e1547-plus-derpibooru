@@ -42,6 +42,8 @@ void main() {
         'Search',
         'Status',
         'Playlist',
+        // §824: Bookmarks in every menu.
+        'Bookmarks',
       ]);
       expect(labels(src(StreamingSourceKind.hentaiHaven)), [
         'Home',
@@ -54,6 +56,7 @@ void main() {
         'Favourites',
         // §780: Hentai Haven gains local Status.
         'Status',
+        'Bookmarks',
         'Profile',
       ]);
     });
@@ -71,6 +74,7 @@ void main() {
         // §781: local Playlist joins AnimeOnsen.
         'Playlist',
         'Status',
+        'Bookmarks',
         'Profile',
       ]);
       expect(labels(src(StreamingSourceKind.anipm)), contains('History'));
@@ -89,6 +93,7 @@ void main() {
         'Watch Later',
         'Playlists',
         'History',
+        'Bookmarks',
         'Profile',
       ]);
       final video = src(

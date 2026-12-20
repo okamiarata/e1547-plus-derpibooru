@@ -10,7 +10,10 @@
 /// hard prohibited rule apply like everywhere else.
 library;
 
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
+
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 
@@ -1224,6 +1227,34 @@ Future<Post> mangaDexSubmission(
 /// refresh token never rides as the access token.
 String? _mangaDexRawToken(String? raw) {
   String value = (raw ?? '').trim();
+  // §822: a stored entry can be the JSON wrapper the
+  // web app keeps ({token/refresh/session: ...}); the
+  // whitespace guard below rejected it whole, so the
+  // refresh token never registered and Status died as
+  // «session expired» although §810 fixed the body.
+  if (value.startsWith('{')) {
+    try {
+      final Object? decoded = jsonDecode(value);
+      if (decoded is Map) {
+        for (final String key in const [
+          'token',
+          'refresh',
+          'refreshToken',
+          'session',
+          'accessToken',
+          'value',
+        ]) {
+          final Object? nested = decoded[key];
+          if (nested is String && nested.trim().isNotEmpty) {
+            value = nested.trim();
+            break;
+          }
+        }
+      }
+    } on Object {
+      // Judge the raw value below.
+    }
+  }
   if (value.length >= 2 &&
       ((value.startsWith('"') && value.endsWith('"')) ||
           (value.startsWith("'") && value.endsWith("'")))) {
@@ -1241,6 +1272,25 @@ String? _mangaDexRawToken(String? raw) {
     return null;
   }
   return value;
+}
+
+/// §822: whether a JWT's exp claim has passed (with a
+/// small skew). Non-JWT values are not called expired.
+bool mangaDexJwtExpired(String token) {
+  final List<String> parts = token.split('.');
+  if (parts.length != 3) return false;
+  try {
+    String payload = parts[1].replaceAll('-', '+').replaceAll('_', '/');
+    payload = payload.padRight((payload.length + 3) ~/ 4 * 4, '=');
+    final Object? claims = jsonDecode(utf8.decode(base64Decode(payload)));
+    if (claims is Map && claims['exp'] is num) {
+      return (claims['exp'] as num) * 1000 <
+          DateTime.now().millisecondsSinceEpoch + 30 * 1000;
+    }
+  } on Object {
+    return false;
+  }
+  return false;
 }
 
 String? mangaDexBearerToken(Map<String, String>? headers) {
@@ -1314,14 +1364,20 @@ Future<String?> mangaDexResolveBearerToken(
   Map<String, String>? headers,
 ) async {
   final String? bearer = mangaDexBearerToken(headers);
-  if (bearer != null) return bearer;
   final String? refresh = mangaDexRefreshToken(headers);
-  if (refresh == null) return null;
-  try {
-    return await mangaDexRenewSession(dio, refresh);
-  } on Object {
-    return null;
+  // §822: renew up front when the saved access JWT has
+  // already aged out instead of sending it and hoping
+  // the 401 retry finds the registered pair; a failed
+  // renew still falls back to the saved bearer.
+  if (refresh != null && (bearer == null || mangaDexJwtExpired(bearer))) {
+    try {
+      final String? renewed = await mangaDexRenewSession(dio, refresh);
+      if (renewed != null) return renewed;
+    } on Object {
+      // Fall through to the saved bearer / guest.
+    }
   }
+  return bearer;
 }
 
 /// §697 HAR: signed-in follows feed/list. Bearer token

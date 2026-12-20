@@ -556,7 +556,19 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       isSheezyHost(widget.identity.host) ||
       isTumblrHost(widget.identity.host) ||
       isMangaDexHost(widget.identity.host) ||
-      isToonkotsuHost(widget.identity.host);
+      isToonkotsuHost(widget.identity.host) ||
+      // §819: Picarto/Itaku/Pawchive joined the
+      // readiness branch in §766 but not this probe
+      // list, so their page was read as outerHTML:
+      // the SPA's hidden login modal (password field
+      // + Log in text in script/DOM) vetoed the
+      // signed-in proof and the check stayed opaque
+      // with the session visible (Okami 2026-12-20
+      // 15:24 CST, Picarto avatar + bell). Visible
+      // text + hrefs probe like their §701 sisters.
+      isPicartoHost(widget.identity.host) ||
+      isItakuHost(widget.identity.host) ||
+      isPawchiveHost(widget.identity.host);
 
   Future<({String pageHtml, Map<String, String> webStorage})?>
   _readCaptureProbe(Webview webview) async {

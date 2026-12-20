@@ -1135,7 +1135,11 @@ const String customHostWebStorageSessionHeader =
 const String customHostCaptureProbeScript = r'''
 JSON.stringify((() => {
   const storage = {};
-  const wanted = /(token|auth|session|jwt|user|account|login)/i;
+  // §825: SPA stores (redux-persist/pinia/vuex)
+  // keep the token under persist:/state keys and
+  // the blob can exceed the old 8 KB cap, so the
+  // AnimeOnsen capture never saw its Bearer token.
+  const wanted = /(token|auth|session|jwt|user|account|login|persist|redux|vuex|pinia|state|credential|bearer|access|refresh|profile)/i;
   const blocked = /(csrf|xsrf|consent|locale|theme|language|analytics)/i;
   for (const store of [window.localStorage, window.sessionStorage]) {
     try {
@@ -1143,7 +1147,7 @@ JSON.stringify((() => {
         const key = store.key(i);
         if (!key || !wanted.test(key) || blocked.test(key)) continue;
         const value = store.getItem(key);
-        if (value && value.length <= 8192) storage[key] = value;
+        if (value && value.length <= 65536) storage[key] = value;
       }
     } catch (e) {}
   }
@@ -1213,7 +1217,9 @@ bool _isCandidateWebStorageKey(String key) {
       lower.contains('analytics')) {
     return false;
   }
-  return RegExp(r'(token|auth|session|jwt|user|account|login)').hasMatch(lower);
+  return RegExp(
+    r'(token|auth|session|jwt|user|account|login|persist|redux|vuex|pinia|state|credential|bearer|access|refresh|profile)',
+  ).hasMatch(lower);
 }
 
 String? _normalizedSessionToken(String raw) {
@@ -1437,8 +1443,7 @@ Map<String, String> customHostWebStorageRawEntries(
     if (decoded is Map) {
       return {
         for (final MapEntry<Object?, Object?> entry in decoded.entries)
-          if (entry.value case final String value)
-            entry.key.toString(): value,
+          if (entry.value case final String value) entry.key.toString(): value,
       };
     }
   } on Object {
@@ -1754,11 +1759,21 @@ bool customHostCaptureSessionReady({
     final bool strongMarker =
         html.contains('settings/connections') ||
         html.contains('/notifications');
+    // §819: Okami's Picarto renders in Spanish
+    // (avatar + bell visible, check opaque), so the
+    // signed markers include the Spanish labels and
+    // the expected username (avatar alt / profile
+    // href in the visible-text probe).
+    final String picartoUsername = (expectedUsername ?? '')
+        .trim()
+        .toLowerCase();
     final bool signedMarker =
         strongMarker ||
         html.contains('/settings') ||
         html.contains('notifications') ||
-        html.contains('/profile');
+        html.contains('notificaciones') ||
+        html.contains('/profile') ||
+        (picartoUsername.isNotEmpty && html.contains('/$picartoUsername'));
     final bool realCookie = cookies.entries.any((entry) {
       final String name = entry.key.toLowerCase();
       return entry.value.isNotEmpty &&

@@ -284,11 +284,12 @@ String? _coverOf(Map<String, dynamic> row, String code) {
       return 'https://img.toonkotsu.com/api/cover/$code/$url?s=512';
     }
   }
-  // Series codes (`w…`) serve a cover by code alone.
-  if (RegExp(r'^w[a-z0-9]+$').hasMatch(code)) {
-    return toonkotsuCoverUrl(code);
-  }
-  return null;
+  // §823 (Okami 2026-12-20 15:29 CST: Home tiles
+  // empty): rows without a cover field painted blank
+  // tiles. The image host serves a cover by series
+  // code alone (verified for `w…` codes); ask for it
+  // for every code instead of leaving the tile empty.
+  return toonkotsuCoverUrl(code);
 }
 
 String _codeOf(Map<String, dynamic> row) =>

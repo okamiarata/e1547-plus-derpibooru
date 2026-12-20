@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Cookie;
 
+import 'package:e1547/account/account.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
@@ -12,6 +13,7 @@ import 'package:e1547/studio/studio.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:e1547/user/user.dart';
+import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_cookie_manager_plus/webview_cookie_manager_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -1048,6 +1050,41 @@ Future<StreamingSource?> showEditStreamingSourcePage(
                 border: const OutlineInputBorder(),
               ),
             ),
+            // §831 (Okami 2026-12-20 16:19-16:20 CST):
+            // Edit carries Gallery's Sign in / Guest
+            // selector — a guest source can switch to
+            // Sign in here (its real flow), and a
+            // signed-in one back to Guest (disconnect,
+            // source/bookmarks stay).
+            if (streamingSourceCanSignIn(current)) ...[
+              const SizedBox(height: 16),
+              AuthModeSelector(
+                withAuth: current.isSignedIn,
+                showGuest: streamingPreset(
+                  current.kind,
+                ).authOptions.contains('none'),
+                showSignIn: true,
+                onChanged: (value) async {
+                  if (value) {
+                    if (current.isSignedIn) return;
+                    final StreamingSource? signed =
+                        await showStreamingSignInPage(context, current);
+                    if (signed != null && context.mounted) {
+                      setPageState(() => current = signed);
+                    }
+                  } else if (current.isSignedIn) {
+                    final StreamingSource disconnected =
+                        disconnectedStreamingSource(current);
+                    await StreamingSourcesRepository(
+                      database: context.read<AppStorage>().sqlite,
+                    ).updateSecret(disconnected);
+                    if (context.mounted) {
+                      setPageState(() => current = disconnected);
+                    }
+                  }
+                },
+              ),
+            ],
             const SizedBox(height: 12),
             TextField(
               controller: name,
@@ -2010,63 +2047,65 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
                     null) ...[
               const SizedBox(height: 8),
               OutlinedButton.icon(
-                onPressed: philomenaDesktopWebView
-                    ? null
-                    : () async {
-                        final target = streamingWebSessionTarget(
-                          StreamingSource(
-                            name: _preset.name,
-                            kind: _preset.kind,
-                            baseUrl: _base.text.trim().isEmpty
-                                ? _preset.defaultUrl
-                                : _base.text.trim(),
+                // §831: desktop opens the native
+                // browser-window capture (WebView2/
+                // WebKitGTK, like Gallery); the button
+                // is never disabled for being desktop.
+                onPressed: () async {
+                  final target = streamingWebSessionTarget(
+                    StreamingSource(
+                      name: _preset.name,
+                      kind: _preset.kind,
+                      baseUrl: _base.text.trim().isEmpty
+                          ? _preset.defaultUrl
+                          : _base.text.trim(),
+                    ),
+                  )!;
+                  final String? cookie = await Navigator.of(context)
+                      .push<String>(
+                        MaterialPageRoute(
+                          builder: (_) => streamingWebSessionCapturePage(
+                            name: target.name,
+                            url: target.url,
+                            extraOrigins: switch (_preset.kind) {
+                              StreamingSourceKind.kick => const [
+                                'https://web.kick.com/',
+                              ],
+                              StreamingSourceKind.youtube => const [
+                                'https://m.youtube.com/',
+                                'https://www.youtube.com/',
+                              ],
+                              // §757: Bilibili session
+                              // cookies live on
+                              // .bilibili.com; read the
+                              // mobile/space origins too.
+                              StreamingSourceKind.bilibili => const [
+                                'https://www.bilibili.com/',
+                                'https://m.bilibili.com/',
+                                'https://space.bilibili.com/',
+                              ],
+                              // §760: Picarto session
+                              // cookies may sit on the
+                              // api/oauth origins too.
+                              StreamingSourceKind.picarto => const [
+                                'https://api.picarto.tv/',
+                                'https://oauth.picarto.tv/',
+                              ],
+                              StreamingSourceKind.animeonsen => const [
+                                'https://api.animeonsen.xyz/',
+                                'https://search.animeonsen.xyz/',
+                              ],
+                              _ => const [],
+                            },
+                            kickCookies:
+                                _preset.kind == StreamingSourceKind.kick,
                           ),
-                        )!;
-                        final String? cookie = await Navigator.of(context)
-                            .push<String>(
-                              MaterialPageRoute(
-                                builder: (_) => StreamingWebSessionPage(
-                                  name: target.name,
-                                  url: target.url,
-                                  extraOrigins: switch (_preset.kind) {
-                                    StreamingSourceKind.kick => const [
-                                      'https://web.kick.com/',
-                                    ],
-                                    StreamingSourceKind.youtube => const [
-                                      'https://m.youtube.com/',
-                                      'https://www.youtube.com/',
-                                    ],
-                                    // §757: Bilibili session
-                                    // cookies live on
-                                    // .bilibili.com; read the
-                                    // mobile/space origins too.
-                                    StreamingSourceKind.bilibili => const [
-                                      'https://www.bilibili.com/',
-                                      'https://m.bilibili.com/',
-                                      'https://space.bilibili.com/',
-                                    ],
-                                    // §760: Picarto session
-                                    // cookies may sit on the
-                                    // api/oauth origins too.
-                                    StreamingSourceKind.picarto => const [
-                                      'https://api.picarto.tv/',
-                                      'https://oauth.picarto.tv/',
-                                    ],
-                                    StreamingSourceKind.animeonsen => const [
-                                      'https://api.animeonsen.xyz/',
-                                      'https://search.animeonsen.xyz/',
-                                    ],
-                                    _ => const [],
-                                  },
-                                  kickCookies:
-                                      _preset.kind == StreamingSourceKind.kick,
-                                ),
-                              ),
-                            );
-                        if (cookie != null && mounted) {
-                          setState(() => _webCookie = cookie);
-                        }
-                      },
+                        ),
+                      );
+                  if (cookie != null && mounted) {
+                    setState(() => _webCookie = cookie);
+                  }
+                },
                 icon: const Icon(Icons.lock_outline),
                 label: Text(
                   context.tr(
@@ -2283,73 +2322,68 @@ Future<StreamingSource?> showStreamingSignInPage(
             if (streamingWebSessionTarget(source) case final target?) ...[
               const SizedBox(height: 12),
               OutlinedButton.icon(
-                onPressed: philomenaDesktopWebView
-                    ? null
-                    : () async {
-                        final String? cookieHeader = await Navigator.of(context)
-                            .push<String>(
-                              MaterialPageRoute(
-                                builder: (_) => StreamingWebSessionPage(
-                                  name: target.name,
-                                  url: target.url,
-                                  extraOrigins: switch (source.kind) {
-                                    StreamingSourceKind.kick => const [
-                                      'https://web.kick.com/',
-                                    ],
-                                    StreamingSourceKind.youtube => const [
-                                      'https://m.youtube.com/',
-                                      'https://www.youtube.com/',
-                                    ],
-                                    // §757: Bilibili session
-                                    // cookies live on
-                                    // .bilibili.com; read the
-                                    // mobile/space origins too.
-                                    StreamingSourceKind.bilibili => const [
-                                      'https://www.bilibili.com/',
-                                      'https://m.bilibili.com/',
-                                      'https://space.bilibili.com/',
-                                    ],
-                                    // §760: Picarto session
-                                    // cookies may sit on the
-                                    // api/oauth origins too.
-                                    StreamingSourceKind.picarto => const [
-                                      'https://api.picarto.tv/',
-                                      'https://oauth.picarto.tv/',
-                                    ],
-                                    StreamingSourceKind.animeonsen => const [
-                                      'https://api.animeonsen.xyz/',
-                                      'https://search.animeonsen.xyz/',
-                                    ],
-                                    _ => const [],
-                                  },
-                                  kickCookies:
-                                      source.kind == StreamingSourceKind.kick,
-                                ),
-                              ),
-                            );
-                        if (cookieHeader == null) return;
-                        setDialogState(() {
-                          // Filled, not saved: Save sign-in
-                          // below validates + confirms.
-                          secret.text = cookieHeader;
-                          embeddedStatus =
-                              'Website session detected inside '
-                              'FluffyHoofs. Tap Save sign-in to '
-                              'confirm; nothing is saved yet.';
-                        });
-                      },
+                // §831: desktop opens the native
+                // browser-window capture (WebView2/
+                // WebKitGTK, like Gallery); the button
+                // is never disabled for being desktop.
+                onPressed: () async {
+                  final String? cookieHeader = await Navigator.of(context)
+                      .push<String>(
+                        MaterialPageRoute(
+                          builder: (_) => streamingWebSessionCapturePage(
+                            name: target.name,
+                            url: target.url,
+                            extraOrigins: switch (source.kind) {
+                              StreamingSourceKind.kick => const [
+                                'https://web.kick.com/',
+                              ],
+                              StreamingSourceKind.youtube => const [
+                                'https://m.youtube.com/',
+                                'https://www.youtube.com/',
+                              ],
+                              // §757: Bilibili session
+                              // cookies live on
+                              // .bilibili.com; read the
+                              // mobile/space origins too.
+                              StreamingSourceKind.bilibili => const [
+                                'https://www.bilibili.com/',
+                                'https://m.bilibili.com/',
+                                'https://space.bilibili.com/',
+                              ],
+                              // §760: Picarto session
+                              // cookies may sit on the
+                              // api/oauth origins too.
+                              StreamingSourceKind.picarto => const [
+                                'https://api.picarto.tv/',
+                                'https://oauth.picarto.tv/',
+                              ],
+                              StreamingSourceKind.animeonsen => const [
+                                'https://api.animeonsen.xyz/',
+                                'https://search.animeonsen.xyz/',
+                              ],
+                              _ => const [],
+                            },
+                            kickCookies:
+                                source.kind == StreamingSourceKind.kick,
+                          ),
+                        ),
+                      );
+                  if (cookieHeader == null) return;
+                  setDialogState(() {
+                    // Filled, not saved: Save sign-in
+                    // below validates + confirms.
+                    secret.text = cookieHeader;
+                    embeddedStatus =
+                        'Website session detected inside '
+                        'FluffyHoofs. Tap Save sign-in to '
+                        'confirm; nothing is saved yet.';
+                  });
+                },
                 icon: const Icon(Icons.lock_outline),
                 label: Text(
                   context.tr('Sign in on the website inside FluffyHoofs'),
                 ),
               ),
-              if (philomenaDesktopWebView)
-                Text(
-                  context.tr(
-                    'Website-session capture needs the phone/tablet '
-                    'WebView; on desktop paste a token instead.',
-                  ),
-                ),
             ],
             if (embeddedStatus != null) ...[
               const SizedBox(height: 12),
@@ -2898,13 +2932,330 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
   }
 }
 
+/// §831 (Okami 2026-12-20 16:18 CST, desktop): the
+/// website-session button was disabled on desktop
+/// ("paste a token instead") even though Gallery
+/// already captures there through a native browser
+/// window. Streaming/Manga sign-in uses that same
+/// window now; mobile keeps the embedded WebView.
+/// Confirm stays opaque until the same session proof
+/// as mobile passes, and only the tap returns the
+/// cookie header — never auto-saved.
+Widget streamingWebSessionCapturePage({
+  required String name,
+  required String url,
+  List<String> extraOrigins = const [],
+  bool kickCookies = false,
+}) => philomenaDesktopWebView
+    ? StreamingDesktopWebSessionPage(
+        name: name,
+        url: url,
+        extraOrigins: extraOrigins,
+        kickCookies: kickCookies,
+      )
+    : StreamingWebSessionPage(
+        name: name,
+        url: url,
+        extraOrigins: extraOrigins,
+        kickCookies: kickCookies,
+      );
+
+/// §831: cookie header (plus AnimeOnsen Bearer, §805)
+/// a capture returns, shared by mobile/desktop shape.
+String streamingCaptureSecret({
+  required Map<String, String> cookies,
+  required String host,
+  Map<String, String> webStorage = const {},
+}) {
+  final String header = cookies.entries
+      .map((e) => '${e.key}=${e.value}')
+      .join('; ');
+  return host.endsWith('animeonsen.xyz')
+      ? animeOnsenWebSessionSecret(header, webStorage)
+      : header;
+}
+
+class StreamingDesktopWebSessionPage extends StatefulWidget {
+  const StreamingDesktopWebSessionPage({
+    super.key,
+    required this.name,
+    required this.url,
+    this.extraOrigins = const [],
+    this.kickCookies = false,
+  });
+
+  final String name;
+  final String url;
+  final List<String> extraOrigins;
+  final bool kickCookies;
+
+  @override
+  State<StreamingDesktopWebSessionPage> createState() =>
+      _StreamingDesktopWebSessionPageState();
+}
+
+class _StreamingDesktopWebSessionPageState
+    extends State<StreamingDesktopWebSessionPage> {
+  Webview? _webview;
+  Timer? _poll;
+  bool _creating = true;
+  bool _browserClosed = false;
+  bool _done = false;
+  bool _checking = false;
+  String? _error;
+  String? _cookieHeader;
+
+  String get _host => Uri.tryParse(widget.url)?.host ?? '';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_open());
+  }
+
+  Future<void> _open() async {
+    setState(() {
+      _creating = true;
+      _browserClosed = false;
+      _error = null;
+    });
+    try {
+      if (!await WebviewWindow.isWebviewAvailable()) {
+        if (!mounted) return;
+        setState(() {
+          _creating = false;
+          _error =
+              'The WebView2 runtime is not installed on this '
+              'computer, so the sign-in window cannot open. '
+              'Install "Microsoft Edge WebView2 Runtime" '
+              'from Microsoft and try again.';
+        });
+        return;
+      }
+      final Webview webview = await WebviewWindow.create(
+        configuration: CreateConfiguration(
+          title: 'Sign in • ${widget.name}',
+          windows: WindowsWebviewOptions(
+            userDataFolder: await philomenaDesktopWebView2UserDataFolder(),
+          ),
+        ),
+      );
+      _webview = webview;
+      webview.onClose.then((_) {
+        if (_done || !mounted) return;
+        _poll?.cancel();
+        _webview = null;
+        setState(() => _browserClosed = true);
+      });
+      await webview.setOnUrlRequestCallback((String url) {
+        final Uri? uri = Uri.tryParse(url);
+        if (uri == null) return false;
+        return captureHostNavigationAllowed(widget.url, uri);
+      });
+      await webview.launch(widget.url);
+      _poll = Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => unawaited(_refresh()),
+      );
+      unawaited(_refresh());
+      if (mounted) setState(() => _creating = false);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _creating = false;
+        _error =
+            'The sign-in window could not open ($e). On '
+            'Linux this usually means WebKitGTK is missing: '
+            'install libwebkit2gtk-4.1-0 and try again.';
+      });
+    }
+  }
+
+  Future<void> _refresh() async {
+    final Webview? webview = _webview;
+    if (webview == null || _done || _checking) return;
+    _checking = true;
+    try {
+      final List<WebviewCookie> all = await webview.getAllCookies();
+      // §808: main host wins duplicate names.
+      final List<Map<String, String>> perOrigin = [
+        selectDesktopSessionCookies(all, identityHost: _host),
+        for (final String origin in widget.extraOrigins)
+          selectDesktopSessionCookies(
+            all,
+            identityHost: Uri.tryParse(origin)?.host ?? origin,
+          ),
+      ];
+      final Map<String, String> cookies = mergeStreamingCaptureCookies(
+        perOrigin,
+      );
+      ({String pageHtml, Map<String, String> webStorage}) probe = (
+        pageHtml: '',
+        webStorage: const {},
+      );
+      try {
+        final Object? result = await webview.evaluateJavaScript(
+          customHostCaptureProbeScript,
+        );
+        if (result != null) {
+          probe = parseCustomHostCaptureProbe(
+            result is String ? decodeJavaScriptString(result) : result,
+          );
+        }
+      } on Object {
+        // A failed probe proves nothing extra.
+      }
+      String? pageUrl;
+      try {
+        pageUrl = webview.navigationState.value.url;
+      } on Object {
+        pageUrl = null;
+      }
+      final Map<String, String> proofCookies = {
+        ...cookies,
+        if (widget.kickCookies && cookies.keys.any(kickSessionCookieName))
+          'session': 'kick',
+      };
+      bool ready = customHostCaptureSessionReady(
+        cookies: proofCookies,
+        pageHtml: probe.pageHtml,
+        pageUrl: pageUrl,
+        webStorage: probe.webStorage,
+        host: _host,
+      );
+      if (!ready && _host == 'hentaihaven.xxx' && cookies.isNotEmpty) {
+        ready = await hentaiHavenSessionAuthenticated(cookies);
+      }
+      if (!ready && isAnikotoHost(_host) && cookies.isNotEmpty) {
+        ready = await anikotoSessionAuthenticated(cookies);
+      }
+      if (!ready && _host.endsWith('kick.com') && cookies.isNotEmpty) {
+        ready = await kickSessionAuthenticated(cookies);
+      }
+      if (mounted) {
+        setState(
+          () => _cookieHeader = ready
+              ? streamingCaptureSecret(
+                  cookies: cookies,
+                  host: _host,
+                  webStorage: probe.webStorage,
+                )
+              : null,
+        );
+      }
+    } on Object {
+      // Window closed between calls; onClose deals with it.
+    } finally {
+      _checking = false;
+    }
+  }
+
+  Future<void> _close() async {
+    _poll?.cancel();
+    final Webview? webview = _webview;
+    _webview = null;
+    if (webview != null) {
+      try {
+        await webview.close();
+      } on Object {
+        // Already gone.
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _done = true;
+    unawaited(_close());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool ready = _cookieHeader != null;
+    return Scaffold(
+      appBar: AppBar(title: Text('${context.tr('Sign in')} • ${widget.name}')),
+      floatingActionButtonLocation: Handedness.of(
+        context,
+      ).floatingActionButtonLocation,
+      floatingActionButton: PlaybackFabPadding(
+        child: Opacity(
+          opacity: ready ? 1 : 0.35,
+          child: FloatingActionButton(
+            tooltip: context.tr('Save sign-in'),
+            onPressed: ready
+                ? () async {
+                    _done = true;
+                    final String secret = _cookieHeader!;
+                    await _close();
+                    if (mounted) Navigator.of(context).pop(secret);
+                  }
+                : null,
+            child: const Icon(Icons.check),
+          ),
+        ),
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: _creating
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(_error!),
+                  const SizedBox(height: 16),
+                  OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: Text(context.tr('Close')),
+                  ),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    context.tr(
+                      ready
+                          ? 'Website session detected. Tap the '
+                                'checkmark bubble below to confirm; '
+                                'nothing is saved yet.'
+                          : 'Sign in on the website in the browser '
+                                'window that just opened. The '
+                                'checkmark bubble below lights when '
+                                'your session is detected; nothing '
+                                'is saved until you tap it.',
+                    ),
+                  ),
+                  if (_browserClosed) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      context.tr(
+                        'The browser window was closed without '
+                        'saving. Reopen it, finish signing in, '
+                        'and tap the checkmark when it lights up.',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: () => unawaited(_open()),
+                      child: Text(context.tr('Reopen sign-in window')),
+                    ),
+                  ],
+                ],
+              ),
+      ),
+    );
+  }
+}
+
 /// §698 Kick capture, now the generic §699 page with
 /// Kick's origins/cookie names.
 class KickWebSessionPage extends StatelessWidget {
   const KickWebSessionPage({super.key});
 
   @override
-  Widget build(BuildContext context) => const StreamingWebSessionPage(
+  Widget build(BuildContext context) => streamingWebSessionCapturePage(
     name: 'Kick',
     url: 'https://kick.com/',
     extraOrigins: ['https://web.kick.com/'],
@@ -3756,6 +4107,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       for (final PlaylistItem item in items)
         if (item.isStreaming &&
             item.watchLater == watchLater &&
+            // §824: Bookmarks lists bookmark saves only,
+            // never every personal copy.
+            (watchLater || item.tags.contains('bookmark')) &&
             (host.isEmpty || item.sourceHost == host) &&
             playlistItemMatches(item, _searchQuery))
           StreamingEntry(
@@ -3934,6 +4288,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       for (final PlaylistItem item in items)
         if (item.isStreaming &&
             (host.isEmpty || item.sourceHost == host) &&
+            // §824: bookmark saves stay in Bookmarks,
+            // out of Playlist, unless also filed into a
+            // named playlist.
+            (_mode != StreamingBrowseMode.playlists ||
+                !streamingItemIsBookmarkOnly(item.tags)) &&
             playlistItemMatches(item, _searchQuery))
           StreamingEntry(
             title: item.title,
@@ -4149,7 +4508,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   void _submitSearch(String value) {
     setState(() {
       _searchQuery = value.trim();
-      _mode = StreamingBrowseMode.newStreams;
+      // §828: Twitch Videos/Clips search stays in the
+      // section so §797 tag filtering actually runs.
+      _mode = streamingSearchModeAfterSubmit(_source.kind, _mode);
       _future = _load();
     });
   }
@@ -4159,7 +4520,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     setState(() {
       _searchQuery = '';
       _searchOpen = false;
-      _mode = StreamingBrowseMode.newStreams;
+      _mode = streamingSearchModeAfterSubmit(_source.kind, _mode);
       _future = _load();
     });
   }
@@ -4639,6 +5000,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         like: liked,
       );
     }
+    if (_source.kind == StreamingSourceKind.bilibili && _source.isSignedIn) {
+      // §830: heart sends the video to the account
+      // favlist; un-heart removes it from that folder.
+      await bilibiliSetFavourite(_source, entry, favourite: liked);
+    }
     final List<String> next = List.of(settings.likedStreamingEntries.value);
     if (liked) {
       if (!next.contains(key)) next.add(key);
@@ -4670,7 +5036,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
           context.tr(
             // §800: the heart only exists where it syncs
             // with the account; no local-like message.
-            'Liked on Hentai Haven',
+            _source.kind == StreamingSourceKind.bilibili
+                ? (nowLiked
+                      ? 'Saved to Bilibili favourites'
+                      : 'Removed from Bilibili favourites')
+                : 'Liked on Hentai Haven',
           ),
         ),
       ),

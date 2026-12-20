@@ -56,6 +56,7 @@ void main() {
       'Status',
       // §781: local Playlist joins too.
       'Playlist',
+      'Bookmarks',
     ]);
     expect(labels(StreamingSourceKind.hentaiHaven), [
       'Home',
@@ -67,6 +68,7 @@ void main() {
       'Playlist',
       'Favourites',
       'Status',
+      'Bookmarks',
       'Profile',
     ]);
   });

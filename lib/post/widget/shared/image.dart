@@ -324,7 +324,12 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     // CDN — most tiles warned while reader modes (full
     // page resolve) loaded. Give the shared sheet longer.
     final bool sprite = mediaSpriteCrop(_url) != null;
-    _timeoutTimer = Timer(Duration(seconds: sprite ? 60 : 15), () {
+    // §821: Newgrounds medium_views renditions are ~1 MB
+    // each; a grid burst on mobile data needs longer
+    // than 15s before the tile warns and evicts the
+    // partial download.
+    final bool ngfiles = (_url ?? '').contains('.ngfiles.com/');
+    _timeoutTimer = Timer(Duration(seconds: sprite || ngfiles ? 60 : 15), () {
       if (!mounted || _loaded) return;
       setState(() => _timedOut = true);
       _scheduleRetry();

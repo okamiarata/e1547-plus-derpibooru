@@ -100,6 +100,7 @@ void main() {
         'Subscriptions',
         'Following',
         'Clips',
+        'Bookmarks',
         'Profile',
       ]);
     });

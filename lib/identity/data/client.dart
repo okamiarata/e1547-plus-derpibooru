@@ -20,8 +20,14 @@ class IdentityClient extends IdentityRepository with ChangeNotifier {
     mangaDexOnTokensRefreshed = (oldRefresh, entries) async {
       for (final Identity identity in await all()) {
         if (!isMangaDexHost(identity.host)) continue;
-        final Map<String, String> stored =
-            customHostWebStorageSessionFromHeaders(identity.headers);
+        // §822: raw entries too — the validated reader
+        // drops aged JWTs, so the rotated pair was never
+        // persisted and the next start reused the dead
+        // refresh token.
+        final Map<String, String> stored = {
+          ...customHostWebStorageRawEntries(identity.headers),
+          ...customHostWebStorageSessionFromHeaders(identity.headers),
+        };
         if (!stored.values.contains(oldRefresh)) continue;
         final String? encoded = encodeCustomHostWebStorageSession({
           ...stored,

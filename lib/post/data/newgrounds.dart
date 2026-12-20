@@ -132,6 +132,53 @@ bool newgroundsHasSessionCookie(Map<String, String>? headers) {
   return false;
 }
 
+
+/// §821 (Okami 2026-12-20 15:27 CST: Home thumbs still
+/// warning tiles on §817): the social card's real img is
+/// the medium_views rendition (~1 MB) or, when the art
+/// is small enough, the images/ original itself (up to
+/// ~14 MB); the ngImageViewer script beside it carries
+/// the other tier JSON-escaped. Preview/sample/file all
+/// pointed at the one parsed URL, so a grid burst of
+/// multi-MB originals timed out per tile (15s) with no
+/// smaller fallback tier to try. Split the tiers: the
+/// grid paints medium_views, the detail file stays the
+/// images/ original.
+({String? preview, String? file}) newgroundsTierUrls(
+  String? image,
+  String window,
+) {
+  String? medium;
+  String? full;
+  final String unescaped = window
+      .replaceAll(r'\/', '/')
+      .replaceAll(r'\"', '"');
+  // The window can still hold the previous card; tiers
+  // of this card share the parsed image's filename.
+  final String? stem = image == null
+      ? null
+      : Uri.tryParse(image)?.pathSegments.lastOrNull;
+  for (final RegExpMatch m in RegExp(
+    r'https://art\.ngfiles\.com/(medium_views|images)/[^"\s]+',
+  ).allMatches(unescaped)) {
+    final String url = m.group(0)!;
+    if (stem != null && !url.contains('/$stem')) continue;
+    // Last in the window is this card's own tier.
+    if (m.group(1) == 'medium_views') {
+      medium = url;
+    } else {
+      full = url;
+    }
+  }
+  if (image != null && image.contains('/medium_views/')) {
+    medium ??= image;
+  }
+  if (image != null && image.contains('/images/')) {
+    full ??= image;
+  }
+  return (preview: medium ?? image, file: full ?? medium ?? image);
+}
+
 List<Post> newgroundsPostsFromSocialHtml(String html) {
   final List<Post> posts = [];
   final Set<String> seen = {};
@@ -195,9 +242,10 @@ List<Post> newgroundsPostsFromSocialHtml(String html) {
       noteScale(img.group(0) ?? '');
       break;
     }
+    final int windowFrom = (match.start - 12000).clamp(0, html.length);
+    final String window = html.substring(windowFrom, match.start);
     if (image == null) {
-      final int from = (match.start - 12000).clamp(0, html.length);
-      final String before = html.substring(from, match.start);
+      final String before = window;
       for (final RegExpMatch img in RegExp(
         r'<img\b[^>]*src="([^"]+)"[^>]*>',
         caseSensitive: false,
@@ -251,9 +299,9 @@ List<Post> newgroundsPostsFromSocialHtml(String html) {
     posts.add(
       Post(
         id: link.hashCode.abs() % 900000000 + 100000000,
-        file: image,
-        sample: image,
-        preview: image,
+        file: newgroundsTierUrls(image, window).file,
+        sample: newgroundsTierUrls(image, window).preview,
+        preview: newgroundsTierUrls(image, window).preview,
         width: imgWidth ?? 1000,
         height: imgHeight ?? 1000,
         ext: image == null

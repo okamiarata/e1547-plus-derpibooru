@@ -31,6 +31,14 @@ import 'package:flutter/services.dart';
 ///
 /// Below [SplitViewLayout.breakpoint] no tab bar shows
 /// and the primary app renders exactly as before.
+/// §832: a tab drag ending well below the bar and not
+/// accepted by a target (reorder/split) detaches into a
+/// new window; an accepted drop never also detaches.
+bool workspaceTabDragDetaches({
+  required double endDy,
+  required bool wasAccepted,
+}) => !wasAccepted && endDy > 160;
+
 class WorkspaceTabsLayout extends StatefulWidget {
   const WorkspaceTabsLayout({super.key, required this.child});
 
@@ -146,7 +154,7 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
         '${spec.identityId}',
         spec.route,
       ], mode: ProcessStartMode.detached);
-      _closeTab(settings, index);
+      if (index >= 0) _closeTab(settings, index);
     } on Object catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -345,13 +353,24 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
         ),
       ),
     );
-    if (spec == null) return chip;
-    // §606/§609: drag a tab to reorder it; drag it well
-    // below the bar to detach it into its own window.
-    // Dropping a post on a tab opens it in that tab.
+    // §832 (Okami 2026-12-20 16:22 CST): tabs drag
+    // with a plain mouse/touch drag, not only long
+    // press (desktop never discovered it, and the
+    // primary tab was not draggable at all). Drag
+    // onto another tab to reorder, into the content
+    // to activate split view, or well below the bar
+    // to detach into a new window. Dropping a post
+    // on a tab opens it in that tab.
+    final WorkspaceTabSpec effectiveSpec =
+        spec ??
+        WorkspaceTabSpec(
+          mode: settings.drawerMode.value,
+          identityId: settings.identity.value,
+        );
     return DragTarget<FluffyDragItem>(
       onAcceptWithDetails: (details) {
         settings.activeWorkspaceTab.value = tabIndex;
+        if (spec == null) return;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           final BuildContext? ctx = _keyFor(_ids[tabIndex - 1]).currentContext;
           if (ctx != null && ctx.mounted) {
@@ -368,18 +387,50 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
                 ),
               )
             : null,
-        child: LongPressDraggable<int>(
-          data: tabIndex - 1,
-          feedback: Material(elevation: 6, child: chip),
-          onDragEnd: (details) {
-            if (details.offset.dy > 120) {
-              _detach(context, settings, tabIndex - 1, spec);
+        child: DragTarget<int>(
+          onWillAcceptWithDetails: (details) => details.data != tabIndex,
+          onAcceptWithDetails: (details) {
+            // Extra tabs reorder among themselves;
+            // dropping on the primary tab moves the
+            // extra to the first extra position.
+            if (details.data > 0) {
+              _reorder(
+                settings,
+                details.data - 1,
+                tabIndex == 0 ? 0 : tabIndex - 1,
+              );
             }
           },
-          child: DragTarget<int>(
-            onAcceptWithDetails: (details) =>
-                _reorder(settings, details.data, tabIndex - 1),
-            builder: (context, candidate, rejected) => chip,
+          builder: (context, candidate, rejected) => Container(
+            decoration: candidate.isNotEmpty
+                ? BoxDecoration(
+                    border: Border(
+                      left: BorderSide(
+                        color: theme.colorScheme.primary,
+                        width: 3,
+                      ),
+                    ),
+                  )
+                : null,
+            child: Draggable<int>(
+              data: tabIndex,
+              feedback: Material(elevation: 6, child: chip),
+              childWhenDragging: Opacity(opacity: 0.35, child: chip),
+              onDragEnd: (details) {
+                if (workspaceTabDragDetaches(
+                  endDy: details.offset.dy,
+                  wasAccepted: details.wasAccepted,
+                )) {
+                  _detach(
+                    context,
+                    settings,
+                    spec == null ? -1 : tabIndex - 1,
+                    effectiveSpec,
+                  );
+                }
+              },
+              child: chip,
+            ),
           ),
         ),
       ),
@@ -517,35 +568,80 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
                       padding: media.padding.copyWith(top: 0),
                       viewPadding: media.viewPadding.copyWith(top: 0),
                     ),
-                    child: IndexedStack(
-                      index: active,
-                      children: [
-                        MoveSplitToTabScope(
-                          onMove: (mode, identityId, routes) {
-                            _newTab(
-                              settings,
-                              spec: WorkspaceTabSpec(
-                                mode: mode,
-                                identityId: identityId,
-                                route: routes.isEmpty ? '/' : routes.first,
+                    child: DragTarget<int>(
+                      // §832: drag a tab into the content
+                      // to activate split view with it.
+                      onAcceptWithDetails: (details) {
+                        final WorkspaceTabSpec dropped = details.data == 0
+                            ? WorkspaceTabSpec(
+                                mode: settings.drawerMode.value,
+                                identityId: settings.identity.value,
+                              )
+                            : specs[details.data - 1];
+                        _moveToSplit(settings, dropped);
+                      },
+                      builder: (context, candidate, rejected) => Stack(
+                        children: [
+                          IndexedStack(
+                            index: active,
+                            children: [
+                              MoveSplitToTabScope(
+                                onMove: (mode, identityId, routes) {
+                                  _newTab(
+                                    settings,
+                                    spec: WorkspaceTabSpec(
+                                      mode: mode,
+                                      identityId: identityId,
+                                      route: routes.isEmpty
+                                          ? '/'
+                                          : routes.first,
+                                    ),
+                                  );
+                                  if (routes.length > 1) {
+                                    WidgetsBinding.instance
+                                        .addPostFrameCallback((_) {
+                                          final NavigatorState? nav = _keyFor(
+                                            _ids.last,
+                                          ).currentState;
+                                          for (final String route
+                                              in routes.skip(1)) {
+                                            nav?.pushNamed(route);
+                                          }
+                                        });
+                                  }
+                                },
+                                child: widget.child,
                               ),
-                            );
-                            if (routes.length > 1) {
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                final NavigatorState? nav = _keyFor(
-                                  _ids.last,
-                                ).currentState;
-                                for (final String route in routes.skip(1)) {
-                                  nav?.pushNamed(route);
-                                }
-                              });
-                            }
-                          },
-                          child: widget.child,
-                        ),
-                        for (int i = 0; i < specs.length; i++)
-                          _tabContent(context, settings, i, specs[i]),
-                      ],
+                              for (int i = 0; i < specs.length; i++)
+                                _tabContent(context, settings, i, specs[i]),
+                            ],
+                          ),
+                          if (candidate.isNotEmpty)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    border: Border.all(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.primary,
+                                      width: 3,
+                                    ),
+                                    color: Theme.of(context).colorScheme.primary
+                                        .withValues(alpha: 0.08),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    'Drop to open in split view',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleMedium,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

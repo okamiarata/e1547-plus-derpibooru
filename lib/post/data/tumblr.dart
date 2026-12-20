@@ -122,14 +122,37 @@ List<Post> tumblrPostsFromRss(String xml, {required String blog}) {
 /// or `/s540x810/` path segment), each a distinct URL.
 /// Identity is the image without its size variant; the
 /// largest variant seen wins so cards are not blurry.
-String tumblrMediaKey(String url) => url
-    .replaceAll(RegExp(r'_s\d+x\d+(?=\.)'), '')
-    .replaceAll(RegExp(r'/s\d+x\d+/'), '/')
-    .split('?')
-    .first;
+String tumblrMediaKey(String url) {
+  final String clean = url.split('?').first.toLowerCase();
+  // §820 (Okami 2026-12-20 15:24 CST, Hot still
+  // duplicated on §817): modern renditions differ in
+  // more than the size segment — each size carries its
+  // own leading hash and filename hash
+  // (`/<hash>/<id>-<hex>/s540x810/<hash>.jpg`), so the
+  // §817 key still saw distinct images. The stable
+  // identity is the `<id>-<hex>` segment.
+  final RegExpMatch? modern = RegExp(
+    r'media\.tumblr\.com/[0-9a-f]+/([0-9a-f]+-[0-9a-f]+)/s\d+x\d+/',
+  ).firstMatch(clean);
+  if (modern != null) return 'tumblr-media:${modern.group(1)}';
+  // Legacy renditions: `tumblr_<id>_<size>.jpg` (75sq,
+  // 100, 250, 400, 500, 540, 1280) and `_s<w>x<h>`
+  // suffixes, on any numbered CDN host.
+  return clean
+      .replaceAll(RegExp(r'://\d+\.media\.tumblr\.com'), '://media.tumblr.com')
+      .replaceAll(RegExp(r'_s\d+x\d+(?=\.)'), '')
+      .replaceAll(
+        RegExp(r'_(?:\d+sq|75|100|250|400|500|540|640|1280)(?=\.)'),
+        '',
+      )
+      .replaceAll(RegExp(r'/s\d+x\d+/'), '/');
+}
 
 int _tumblrMediaWidth(String url) =>
     int.tryParse(RegExp(r'[_/]s(\d+)x\d+').firstMatch(url)?.group(1) ?? '') ??
+    int.tryParse(
+      RegExp(r'_(\d+)(?:sq)?(?=\.)').firstMatch(url)?.group(1) ?? '',
+    ) ??
     100000;
 
 List<Post> tumblrPostsFromDashboardHtml(String html) {

@@ -7015,10 +7015,16 @@ class PostClient {
         }
         return Response(
           requestOptions: RequestOptions(path: uri.toString()),
+          // §823: the flight payload inside the document
+          // script is JSON-escaped (\"first\":[...]);
+          // unescape it or the RSC parser finds no rows
+          // and Home paints empty tiles.
           data: html
               .replaceAll('&quot;', '"')
               .replaceAll('&#34;', '"')
-              .replaceAll('&amp;', '&'),
+              .replaceAll('&amp;', '&')
+              .replaceAll(r'\"', '"')
+              .replaceAll(r'\/', '/'),
           statusCode: 200,
         );
       }
@@ -10780,16 +10786,24 @@ class PostClient {
     // 2026-12-20) while the public guest listing carries
     // galleries — the saved session's front-page filters
     // can answer an empty listing. A public listing that
-    // fails or comes back empty with a session saved
-    // retries once as guest (session kept, never blamed
-    // or cleared); Favorites/Watched need the session and
-    // ExHentai has no guest, so neither retries.
+    // fails or comes back empty retries once as guest
+    // (session kept, never blamed or cleared);
+    // Favorites/Watched need the session and ExHentai
+    // has no guest, so neither retries.
+    // §818: Home still "No posts" on §817 while Hot
+    // loaded — the retry was gated on hasEhentaiSession,
+    // which demands ipb_pass_hash in the saved Cookie;
+    // a capture that saved the member cookie without
+    // that pair (forum-scoped) never retried, and the
+    // filtered front page answered a legit-looking
+    // empty. The public listing is guest-readable, so
+    // the retry no longer depends on recognising the
+    // saved session's exact cookie names.
     final bool guestRetryable =
         pageNumber <= 1 &&
         !isExhentaiHost(identity.host) &&
         translated.path != '/favorites.php' &&
-        translated.path != '/watched' &&
-        hasEhentaiSession(identity.headers, identity.host);
+        translated.path != '/watched';
     List<Post> collected;
     try {
       collected = await walk(guest: false);

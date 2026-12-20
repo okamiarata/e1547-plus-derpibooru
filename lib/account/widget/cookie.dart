@@ -457,7 +457,19 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       isMangaDexHost(_targetHost) ||
       // §736: ToonKotsu was missing here and in the
       // readiness branch, so its check never lit.
-      isToonkotsuHost(_targetHost);
+      isToonkotsuHost(_targetHost) ||
+      // §819: Picarto/Itaku/Pawchive joined the
+      // readiness branch in §766 but not this probe
+      // list, so their page was read as outerHTML:
+      // the SPA's hidden login modal (password field
+      // + Log in text in script/DOM) vetoed the
+      // signed-in proof and the check stayed opaque
+      // with the session visible (Okami 2026-12-20
+      // 15:24 CST, Picarto avatar + bell). Visible
+      // text + hrefs probe like their §701 sisters.
+      isPicartoHost(_targetHost) ||
+      isItakuHost(_targetHost) ||
+      isPawchiveHost(_targetHost);
 
   /// Visible-text + Web Storage probe for SPA website
   /// sessions (see [customHostCaptureProbeScript]). Only runs

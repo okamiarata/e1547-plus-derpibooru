@@ -16,6 +16,7 @@ import 'package:e1547/shared/data/custom_hosts.dart'
         encodeCustomHostWebStorageSession;
 import 'package:e1547/shared/data/hosts.dart' show isIwiftpHost;
 import 'package:e1547/shared/data/komga.dart';
+import 'package:e1547/shared/data/md5.dart';
 import 'package:e1547/shared/data/sha256.dart';
 import 'package:e1547/shared/data/website_document.dart';
 import 'package:e1547/studio/data/feed_client.dart';
@@ -2452,7 +2453,7 @@ Future<bool> hentaiHavenSessionAuthenticated(
     final String text = await fetcher(
       pageUrl: 'https://hentaihaven.xxx/',
       url: 'https://cms.hentaihaven.xxx/api/v1/user-status',
-    );
+    ).timeout(const Duration(seconds: 25));
     final Object? data = _jsonBody(text);
     final Object? inner = data is Map ? data['data'] : null;
     return inner is Map && inner['isAuthenticated'] == true;
@@ -2628,6 +2629,13 @@ List<StreamingEntry> bilibiliEntriesFromApi(Object? data) {
               thumbnailUrl: pic,
               author: author,
               category: '${node['tname'] ?? node['typename'] ?? ''}',
+              // §830: numeric aid for the favlist write;
+              // rows name it aid (rcmd/arc) or id (fav
+              // resources / search).
+              originId: () {
+                final String aid = '${node['aid'] ?? node['id'] ?? ''}';
+                return RegExp(r'^\d+$').hasMatch(aid) ? aid : '';
+              }(),
             ),
           );
         }
@@ -2841,20 +2849,308 @@ Future<List<StreamingEntry>> browseBilibiliFavourites(
   return browseBilibiliFavFolder(source, fid, dio: dio);
 }
 
-/// §796: Profile = the account's own uploads, not
-/// one generic «Bilibili» card.
+/// §829: Bilibili WBI signing — the space uploads
+/// route moved behind `x/space/wbi/arc/search` with a
+/// `w_rid` signature; the unsigned §796 route now
+/// answers risk-control (-352/-799/412, verified live
+/// 2026-12-20) and Profile showed «without uploads»
+/// signed in. Keys come from the nav endpoint's
+/// wbi_img pair, permuted into the mixin key.
+String bilibiliWbiMixinKey(String imgKey, String subKey) {
+  const List<int> perm = [
+    46,
+    47,
+    18,
+    2,
+    53,
+    8,
+    23,
+    32,
+    15,
+    50,
+    10,
+    31,
+    58,
+    3,
+    45,
+    35,
+    27,
+    43,
+    5,
+    49,
+    33,
+    9,
+    42,
+    19,
+    29,
+    28,
+    14,
+    39,
+    12,
+    38,
+    41,
+    13,
+    37,
+    48,
+    7,
+    16,
+    24,
+    55,
+    40,
+    61,
+    26,
+    17,
+    0,
+    1,
+    60,
+    51,
+    30,
+    4,
+    22,
+    25,
+    54,
+    21,
+    56,
+    59,
+    6,
+    63,
+    57,
+    62,
+    11,
+    36,
+    20,
+    34,
+    44,
+    52,
+  ];
+  final String raw = '$imgKey$subKey';
+  return String.fromCharCodes(
+    perm.where((i) => i < raw.length).map((i) => raw.codeUnitAt(i)),
+  ).substring(0, 32);
+}
+
+Map<String, String> bilibiliWbiSignedParams(
+  Map<String, String> params,
+  String mixinKey, {
+  required int wts,
+}) {
+  final Map<String, String> signed = {...params, 'wts': '$wts'};
+  final List<String> keys = signed.keys.toList()..sort();
+  final String query = keys
+      .map((k) => '$k=${Uri.encodeQueryComponent(signed[k]!)}')
+      .join('&');
+  signed['w_rid'] = md5Hex('$query$mixinKey');
+  return signed;
+}
+
+Future<Object?> _bilibiliApiJsonSafe(
+  StreamingSource source,
+  String url, {
+  Dio? dio,
+  String referer = 'https://www.bilibili.com/',
+}) async {
+  try {
+    final Response<Object?> response = await (dio ?? streamingDio())
+        .get<Object?>(
+          url,
+          options: Options(
+            validateStatus: (_) => true,
+            headers: {
+              ...adultSiteHeaders(source, referer: referer),
+              'Accept': 'application/json',
+            },
+          ),
+        );
+    return _jsonBody(response.data);
+  } on Object {
+    return null;
+  }
+}
+
+/// §796/§829: Profile = the account's own uploads,
+/// not one generic «Bilibili» card. Signed WBI route
+/// first; if risk control still walls plain HTTP, the
+/// same signed URL through the hidden WebView XHR
+/// (real browser, live session, §808 pattern); an
+/// account with no uploads (or a walled uploads
+/// route) still shows its real profile card from
+/// `x/web-interface/card` instead of an error.
 Future<List<StreamingEntry>> browseBilibiliProfile(
   StreamingSource source, {
   Dio? dio,
 }) async {
   final String uid = bilibiliAccountUid(source);
   if (uid.isEmpty) return const [];
-  return _bilibiliApiEntries(
+  final String referer = 'https://space.bilibili.com/$uid/video';
+  String uploadsUrl =
+      'https://api.bilibili.com/x/space/arc/search'
+      '?mid=$uid&pn=1&ps=20&order=pubdate';
+  final Object? nav = await _bilibiliApiJsonSafe(
     source,
-    'https://api.bilibili.com/x/space/arc/search'
-    '?mid=$uid&pn=1&ps=20&order=pubdate',
+    'https://api.bilibili.com/x/web-interface/nav',
+    dio: dio,
+    referer: referer,
+  );
+  final Object? wbiImg = nav is Map && nav['data'] is Map
+      ? (nav['data'] as Map)['wbi_img']
+      : null;
+  if (wbiImg is Map) {
+    String keyOf(Object? url) =>
+        '${url ?? ''}'.split('/').last.split('.').first;
+    final String imgKey = keyOf(wbiImg['img_url']);
+    final String subKey = keyOf(wbiImg['sub_url']);
+    if (imgKey.isNotEmpty && subKey.isNotEmpty) {
+      final Map<String, String> params = bilibiliWbiSignedParams(
+        {
+          'mid': uid,
+          'pn': '1',
+          'ps': '20',
+          'order': 'pubdate',
+          'platform': 'web',
+          'web_location': '333.1387',
+        },
+        bilibiliWbiMixinKey(imgKey, subKey),
+        wts: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      );
+      uploadsUrl = Uri.https(
+        'api.bilibili.com',
+        '/x/space/wbi/arc/search',
+        params,
+      ).toString();
+    }
+  }
+  Object? data = await _bilibiliApiJsonSafe(
+    source,
+    uploadsUrl,
+    dio: dio,
+    referer: referer,
+  );
+  List<StreamingEntry> uploads = bilibiliEntriesFromApi(data);
+  if (uploads.isEmpty) {
+    final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+    if (fetcher != null) {
+      try {
+        final String text = await fetcher(
+          pageUrl: referer,
+          url: uploadsUrl,
+        ).timeout(const Duration(seconds: 25));
+        data = _jsonBody(text);
+        uploads = bilibiliEntriesFromApi(data);
+      } on Object {
+        // Profile card fallback below.
+      }
+    }
+  }
+  if (uploads.isNotEmpty) return uploads;
+  final Object? cardData = await _bilibiliApiJsonSafe(
+    source,
+    'https://api.bilibili.com/x/web-interface/card?mid=$uid',
+    dio: dio,
+    referer: referer,
+  );
+  final Object? card = cardData is Map && cardData['data'] is Map
+      ? (cardData['data'] as Map)['card']
+      : null;
+  if (card is Map && '${card['name'] ?? ''}'.trim().isNotEmpty) {
+    final String sign = '${card['sign'] ?? ''}'.trim();
+    return [
+      StreamingEntry(
+        title: '${card['name']}'.trim(),
+        url: 'https://space.bilibili.com/$uid',
+        thumbnailUrl: '${card['face'] ?? ''}',
+        author: sign.isEmpty ? 'Bilibili' : sign,
+        category: '${card['fans'] ?? 0} followers · no uploads yet',
+        isFolder: true,
+      ),
+    ];
+  }
+  return const [];
+}
+
+/// §830 (Okami 2026-12-20 16:12 CST: «Falta el boton
+/// de favoritos que envia el video al favlist de
+/// bilibili»): the heart writes to the account's
+/// first favourite folder (§795) through the site's
+/// own fav deal route — rid=aid, type=2 (video),
+/// add/del_media_ids=folder, csrf=bili_jct from the
+/// saved session (never logged). Aid comes from the
+/// card row (§830 originId) or the view API by bvid.
+Future<void> bilibiliSetFavourite(
+  StreamingSource source,
+  StreamingEntry entry, {
+  required bool favourite,
+  Dio? dio,
+}) async {
+  final String csrf =
+      RegExp(r'bili_jct=([^;]+)').firstMatch(source.secret)?.group(1) ?? '';
+  if (csrf.isEmpty) {
+    throw StateError(
+      'Bilibili favourites need the website session: '
+      'Reconnect in Edit account and try again.',
+    );
+  }
+  String aid = entry.originId.trim();
+  if (!RegExp(r'^\d+$').hasMatch(aid)) {
+    final String bvid =
+        RegExp(r'(BV[0-9A-Za-z]+)').firstMatch(entry.url)?.group(1) ?? '';
+    final Object? view = bvid.isEmpty
+        ? null
+        : await _bilibiliApiJsonSafe(
+            source,
+            'https://api.bilibili.com/x/web-interface/view?bvid=$bvid',
+            dio: dio,
+            referer: entry.url,
+          );
+    final Object? viewData = view is Map ? view['data'] : null;
+    aid = viewData is Map ? '${viewData['aid'] ?? ''}' : '';
+  }
+  if (!RegExp(r'^\d+$').hasMatch(aid)) {
+    throw StateError(
+      'Bilibili did not name this video\'s id, so it '
+      'cannot be sent to your favlist yet.',
+    );
+  }
+  final List<StreamingEntry> folders = await browseBilibiliPlaylists(
+    source,
     dio: dio,
   );
+  final String fid = folders.isEmpty
+      ? ''
+      : Uri.parse(folders.first.url).queryParameters['fid'] ?? '';
+  if (fid.isEmpty) {
+    throw StateError(
+      'Bilibili answered without a favourite folder '
+      'for your account; nothing was saved.',
+    );
+  }
+  final Response<Object?> response = await (dio ?? streamingDio())
+      .post<Object?>(
+        'https://api.bilibili.com/x/v3/fav/resource/deal',
+        data: {
+          'rid': aid,
+          'type': '2',
+          'add_media_ids': favourite ? fid : '',
+          'del_media_ids': favourite ? '' : fid,
+          'csrf': csrf,
+        },
+        options: Options(
+          validateStatus: (_) => true,
+          contentType: Headers.formUrlEncodedContentType,
+          headers: {
+            ...adultSiteHeaders(source, referer: entry.url),
+            'Accept': 'application/json',
+          },
+        ),
+      );
+  final Object? body = _jsonBody(response.data);
+  final int code = body is Map ? (body['code'] as num?)?.toInt() ?? -1 : -1;
+  if (code != 0) {
+    throw StateError(
+      'Bilibili refused the favourite (code $code). '
+      'Reconnect the website session in Edit account '
+      'or try again; nothing was faked locally.',
+    );
+  }
 }
 
 /// §808: a Cloudflare interstitial, not the page —
@@ -2887,7 +3183,14 @@ Future<String?> _adultHtmlViaWebView(String url) async {
   final Uri? uri = Uri.tryParse(url);
   if (reader == null || uri == null || uri.host.isEmpty) return null;
   try {
-    final String html = await reader(host: 'https://${uri.host}/', url: url);
+    // §826 (Okami 2026-12-20 15:35 CST: Hentai Haven
+    // cargando sin fin): the hidden WebView read had
+    // no bound; a stuck page spun forever. Bound it
+    // and fall through to the honest error.
+    final String html = await reader(
+      host: 'https://${uri.host}/',
+      url: url,
+    ).timeout(const Duration(seconds: 25));
     if (html.trim().isNotEmpty && !adultHtmlIsChallenge(html)) {
       return html;
     }
@@ -2946,7 +3249,7 @@ Future<Object?> adultSiteJsonGet(
     final String text = await fetcher(
       pageUrl: 'https://hentaihaven.xxx/',
       url: full,
-    );
+    ).timeout(const Duration(seconds: 25));
     return _jsonBody(text) ?? data;
   } on Object {
     return data;
@@ -5369,6 +5672,11 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
   final history = item('History', StreamingBrowseMode.history);
   final clips = item('Clips', StreamingBrowseMode.clips);
   final events = item('Events', StreamingBrowseMode.events);
+  // §824 (Okami 2026-12-20 15:33 CST: «No hay
+  // bookmarks en el menu»): Bookmarks is the local
+  // save on every Streaming source (§800), so every
+  // menu carries it, not only HentaiLa/Anikoto.
+  final bookmarks = item('Bookmarks', StreamingBrowseMode.bookmarks);
   switch (source.kind) {
     case StreamingSourceKind.hentaila:
       // §779 (Okami 2026-12-20 00:58 CST): local
@@ -5387,13 +5695,22 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
         // can be created new (local) or synced with the
         // account where the source has them.
         playlist,
-        item('Bookmarks', StreamingBrowseMode.bookmarks),
+        bookmarks,
       ];
     case StreamingSourceKind.hanime:
       // §780 (Okami 2026-12-20 01:00 CST): local Status
       // for anime/hentai sources without one of their
       // own — Hanime has none, so the full local lists.
-      return [home, hot, random, categories, search, status, playlist];
+      return [
+        home,
+        hot,
+        random,
+        categories,
+        search,
+        status,
+        playlist,
+        bookmarks,
+      ];
     case StreamingSourceKind.hentaiHaven:
       return [
         home,
@@ -5408,6 +5725,7 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
         // (its lists are Playlist) — local Status joins
         // the menu, Playlist/Favourites untouched.
         status,
+        bookmarks,
         profile,
       ];
     case StreamingSourceKind.anikoto:
@@ -5423,10 +5741,19 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
         status,
         history,
         profile,
-        item('Bookmarks', StreamingBrowseMode.bookmarks),
+        bookmarks,
       ];
     case StreamingSourceKind.animeonsen:
-      return [home, categories, search, random, playlist, status, profile];
+      return [
+        home,
+        categories,
+        search,
+        random,
+        playlist,
+        status,
+        bookmarks,
+        profile,
+      ];
     case StreamingSourceKind.anipm:
       return [
         home,
@@ -5440,6 +5767,7 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
         item('Watch2gether', StreamingBrowseMode.watch2gether),
         status,
         history,
+        bookmarks,
         profile,
       ];
     case StreamingSourceKind.youtube:
@@ -5452,14 +5780,33 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
         item('Watch Later', StreamingBrowseMode.watchLater),
         playlists,
         history,
+        bookmarks,
         profile,
       ];
     case StreamingSourceKind.tiktok:
       // §756: Video vs Live by variant, not category.
       if (tiktokIsLive(source)) {
-        return [home, categories, search, subs, following, events, profile];
+        return [
+          home,
+          categories,
+          search,
+          subs,
+          following,
+          events,
+          bookmarks,
+          profile,
+        ];
       }
-      return [home, hot, search, following, favourites, playlists, profile];
+      return [
+        home,
+        hot,
+        search,
+        following,
+        favourites,
+        playlists,
+        bookmarks,
+        profile,
+      ];
     case StreamingSourceKind.bilibili:
       return [
         home,
@@ -5470,6 +5817,7 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
         following,
         favourites,
         playlists,
+        bookmarks,
         profile,
       ];
     case StreamingSourceKind.picarto:
@@ -5478,9 +5826,27 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
       // the root HTML (only favicon/logo assets came
       // back) and §721 said only if it can be extracted,
       // never faked.
-      return [home, categories, search, subs, following, clips, profile];
+      return [
+        home,
+        categories,
+        search,
+        subs,
+        following,
+        clips,
+        bookmarks,
+        profile,
+      ];
     case StreamingSourceKind.twitch:
-      return [home, categories, search, subs, following, clips, profile];
+      return [
+        home,
+        categories,
+        search,
+        subs,
+        following,
+        clips,
+        bookmarks,
+        profile,
+      ];
     case StreamingSourceKind.kick:
       return [
         home,
@@ -5490,6 +5856,7 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
         following,
         clips,
         events,
+        bookmarks,
         profile,
       ];
     default:
@@ -5503,6 +5870,7 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
       subs,
       following,
       clips,
+      bookmarks,
       profile,
     ],
     StreamingMenuFamily.series => [
@@ -5520,6 +5888,7 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
       item('Weekly', StreamingBrowseMode.weekly),
       item('Watch2gether', StreamingBrowseMode.watch2gether),
       status,
+      bookmarks,
       profile,
     ],
     StreamingMenuFamily.video => [
@@ -5528,6 +5897,7 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
       subs,
       following,
       favourites,
+      bookmarks,
       profile,
       playlists,
     ],
@@ -5552,6 +5922,15 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
     ],
   };
 }
+
+/// §824: a saved copy tagged only `bookmark` belongs
+/// to Bookmarks, never to Playlist (Okami 2026-12-20
+/// 15:33 CST: «los bookmarks se estan mandando a
+/// playlists»). A copy also filed into a named
+/// playlist (`playlist:<name>`) shows in both.
+bool streamingItemIsBookmarkOnly(List<String> tags) =>
+    tags.contains('bookmark') &&
+    !tags.any((tag) => tag.startsWith('playlist:'));
 
 /// §749 (Okami 2026-12-19 23:08 CST): My Categories
 /// is not a side-menu button; it is a top button
@@ -8134,7 +8513,11 @@ bool streamingCanLikeAtOrigin(StreamingSource source) =>
 /// follow, so YouTube/Twitch/Kick hearts stayed local
 /// while the message claimed otherwise).
 bool streamingLikeSyncsWithAccount(StreamingSource source) =>
-    source.kind == StreamingSourceKind.hentaiHaven && source.isSignedIn;
+    source.isSignedIn &&
+    (source.kind == StreamingSourceKind.hentaiHaven ||
+        // §830: Bilibili heart = send to the account
+        // favlist (bilibiliSetFavourite), a real write.
+        source.kind == StreamingSourceKind.bilibili);
 
 String twitchOAuthAuthorizeUrl({String state = ''}) =>
     Uri.https('id.twitch.tv', '/oauth2/authorize', {
@@ -8811,6 +9194,20 @@ Future<List<StreamingEntry>> _searchTwitch(
 /// in Videos and Clips: resolve the term to a Helix
 /// category, then list that category's videos or
 /// clips only — never channels, never general Search.
+/// §828 (Okami 2026-12-20 16:07 CST: «Al buscar en
+/// videos sigue apareciendo la busqueda normal»):
+/// §797 wired the tag route, but submitting a search
+/// forced the page back to Home (newStreams), so the
+/// Clips branch was never reached and the general
+/// channel search answered. Searching inside Twitch
+/// Videos/Clips stays in that section.
+StreamingBrowseMode streamingSearchModeAfterSubmit(
+  StreamingSourceKind kind,
+  StreamingBrowseMode current,
+) => kind == StreamingSourceKind.twitch && current == StreamingBrowseMode.clips
+    ? StreamingBrowseMode.clips
+    : StreamingBrowseMode.newStreams;
+
 Future<List<StreamingEntry>> searchTwitchVideosClips(
   StreamingSource source,
   String query, {
@@ -9439,23 +9836,60 @@ Map<String, String> kickAuthHeaders(StreamingSource source) {
 /// saved session — kick.com/api bot-checks the bare
 /// mobile agent. The HAR requests carry a desktop
 /// browser agent plus x-app-platform/sec-ch-ua.
-Map<String, String> kickApiHeaders(StreamingSource source, String referer) => {
-  ...kickAuthHeaders(source),
-  'User-Agent':
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
-      'AppleWebKit/537.36 (KHTML, like Gecko) '
-      'Chrome/131.0.0.0 Safari/537.36',
-  'Referer': referer,
-  'Accept': 'application/json',
-  'Accept-Language': 'en-US,en;q=0.9,es;q=0.8',
-  'x-app-platform': 'web',
-  'sec-ch-ua': '"Chromium";v="131", "Google Chrome";v="131"',
-  'sec-ch-ua-mobile': '?0',
-  'sec-ch-ua-platform': '"Windows"',
-  'sec-fetch-dest': 'empty',
-  'sec-fetch-mode': 'cors',
-  'sec-fetch-site': 'same-origin',
-};
+/// §827 (Okami 2026-12-20 16:05 CST: «Kick sigue sin
+/// funcionar, pero hubo una build donde si funciono»,
+/// 403 even guest): §773's desktop shape claimed
+/// sec-fetch-site same-origin for web.kick.com /
+/// search.kick.com calls issued from kick.com and
+/// sent no Origin — fetch metadata no real browser
+/// produces (HAR kick-home: Origin https://kick.com,
+/// sec-fetch-site same-site, display_language=es).
+/// The bot check flags the inconsistency. Emit the
+/// HAR shape: Origin from the referer and the real
+/// fetch-site relation between referer and target.
+String kickFetchSite(String referer, String? url) {
+  final Uri? from = Uri.tryParse(referer);
+  final Uri? to = url == null ? null : Uri.tryParse(url);
+  if (from == null || to == null || to.host.isEmpty) {
+    return 'same-origin';
+  }
+  if (from.host == to.host) return 'same-origin';
+  String registrable(String host) {
+    final List<String> parts = host.split('.');
+    return parts.length <= 2 ? host : parts.sublist(parts.length - 2).join('.');
+  }
+
+  return registrable(from.host) == registrable(to.host)
+      ? 'same-site'
+      : 'cross-site';
+}
+
+Map<String, String> kickApiHeaders(
+  StreamingSource source,
+  String referer, {
+  String? url,
+}) {
+  final Uri? ref = Uri.tryParse(referer);
+  return {
+    ...kickAuthHeaders(source),
+    'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/131.0.0.0 Safari/537.36',
+    'Referer': referer,
+    if (ref != null && ref.host.isNotEmpty)
+      'Origin': '${ref.scheme}://${ref.host}',
+    'Accept': 'application/json',
+    'Accept-Language': 'es-MX,es-US;q=0.9,es;q=0.8,en-US;q=0.7,en;q=0.6',
+    'x-app-platform': 'web',
+    'sec-ch-ua': '"Chromium";v="131", "Google Chrome";v="131"',
+    'sec-ch-ua-mobile': '?0',
+    'sec-ch-ua-platform': '"Windows"',
+    'sec-fetch-dest': 'empty',
+    'sec-fetch-mode': 'cors',
+    'sec-fetch-site': kickFetchSite(referer, url),
+  };
+}
 
 /// §803 (Okami 2026-12-20: «Ya no carga kick», Home
 /// 403 signed in): Kick's bot check rejects the saved
@@ -9477,7 +9911,7 @@ Future<Response<Object?>> kickPublicGet(
     url,
     queryParameters: queryParameters,
     options: Options(
-      headers: kickApiHeaders(source, referer),
+      headers: kickApiHeaders(source, referer, url: url),
       validateStatus: (_) => true,
     ),
   );
@@ -9488,10 +9922,47 @@ Future<Response<Object?>> kickPublicGet(
       url,
       queryParameters: queryParameters,
       options: Options(
-        headers: kickApiHeaders(guest, referer),
+        headers: kickApiHeaders(guest, referer, url: url),
         validateStatus: (_) => true,
       ),
     );
+  }
+  if (response.statusCode == 401 || response.statusCode == 403) {
+    // §827: plain HTTP still walled even guest — last
+    // try is the site's own XHR inside the hidden
+    // WebView (real browser, live session), the
+    // §808/§811 pattern. Bounded; honest 403 below.
+    final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+    final Uri? uri = Uri.tryParse(url);
+    if (fetcher != null && uri != null) {
+      try {
+        final String full = uri
+            .replace(
+              queryParameters: queryParameters == null
+                  ? uri.queryParameters
+                  : {
+                      ...uri.queryParameters,
+                      for (final e in queryParameters.entries)
+                        e.key: '${e.value}',
+                    },
+            )
+            .toString();
+        final String text = await fetcher(
+          pageUrl: 'https://kick.com/',
+          url: full,
+        ).timeout(const Duration(seconds: 25));
+        final Object? data = _jsonBody(text);
+        if (data != null) {
+          return Response<Object?>(
+            requestOptions: response.requestOptions,
+            statusCode: 200,
+            data: data,
+          );
+        }
+      } on Object {
+        // Honest 403 error at the caller.
+      }
+    }
   }
   return response;
 }
@@ -9579,7 +10050,11 @@ Future<List<StreamingEntry>> _browseKick(
       'https://kick.com/api/v2/channels/followed',
       queryParameters: {'limit': 50},
       options: Options(
-        headers: kickApiHeaders(source, 'https://kick.com/following'),
+        headers: kickApiHeaders(
+          source,
+          'https://kick.com/following',
+          url: 'https://kick.com/api/v2/channels/followed',
+        ),
         validateStatus: (_) => true,
       ),
     );
@@ -9645,7 +10120,7 @@ Future<List<StreamingEntry>> _browseKick(
         : 'https://api.kick.com/public/v2/livestreams',
     referer: 'https://kick.com/',
     queryParameters: web
-        ? {'limit': 24, 'sort': 'viewer_count_desc'}
+        ? {'limit': 24, 'sort': 'viewer_count_desc', 'display_language': 'es'}
         : {'limit': 50},
     dio: dio,
   );
@@ -9656,7 +10131,11 @@ Future<List<StreamingEntry>> _browseKick(
       source,
       'https://kick.com/api/v2/livestreams',
       referer: 'https://kick.com/browse',
-      queryParameters: {'limit': 24, 'sort': 'viewer_count_desc'},
+      queryParameters: {
+        'limit': 24,
+        'sort': 'viewer_count_desc',
+        'display_language': 'es',
+      },
       dio: dio,
     );
     live = parseKickLivestreams(response.data, source);
@@ -9866,7 +10345,11 @@ Future<List<StreamingEntry>> browseStreamingChannel(
       return entries;
     case StreamingSourceKind.kick:
       final Options options = Options(
-        headers: kickApiHeaders(source, 'https://kick.com/'),
+        headers: kickApiHeaders(
+          source,
+          'https://kick.com/',
+          url: 'https://kick.com/api/v2/channels/',
+        ),
         validateStatus: (_) => true,
       );
       // §752: channel info says whether it is live;
