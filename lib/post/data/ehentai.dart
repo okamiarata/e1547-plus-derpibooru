@@ -353,7 +353,17 @@ Map<int, ({String? thumb, String pageUrl})> ehentaiGalleryPageLinks(
     if (match == null) continue;
     final bool ownGallery = int.parse(match.group(2)!) == gid;
     final int page = int.parse(match.group(3)!);
-    if ((ownGallery ? result : fallback).containsKey(page)) continue;
+    // §764: a thumb-less first anchor for a page (nav /
+    // jump link to the same /s/ page) must not shadow the
+    // real thumb anchor later in the HTML: grid tiles
+    // painted the broken-image icon (preview/sample/file
+    // all null) while reader modes resolved the full page
+    // and loaded. Only a page that already has a thumb
+    // is final.
+    final Map<int, ({String? thumb, String pageUrl})> target = ownGallery
+        ? result
+        : fallback;
+    if (target[page]?.thumb != null) continue;
     final Element? img = anchor.querySelector('img');
     // §497: normal-size gallery thumbs are CSS sprites —
     // the <img> is a blank.gif placeholder and the real
@@ -391,10 +401,14 @@ Map<int, ({String? thumb, String pageUrl})> ehentaiGalleryPageLinks(
     if (thumb == null) {
       thumb = _ehentaiSpriteThumb(anchor);
     }
-    (ownGallery ? result : fallback)[page] = (
-      thumb: thumb,
-      pageUrl: href.startsWith('http') ? href : '${ehentaiBaseUrl(host)}$href',
-    );
+    if (thumb != null || !target.containsKey(page)) {
+      target[page] = (
+        thumb: thumb,
+        pageUrl: href.startsWith('http')
+            ? href
+            : '${ehentaiBaseUrl(host)}$href',
+      );
+    }
   }
   return result.isNotEmpty ? result : fallback;
 }
@@ -451,18 +465,25 @@ String? _ehentaiSpriteThumb(Element anchor) {
       final int x = -(int.tryParse(bg.group(2)!) ?? 0);
       final int y = -(int.tryParse(bg.group(3)!) ?? 0);
       final Element? img = anchor.querySelector('img');
-      final int w =
-          int.tryParse(
-            RegExp(r'width:\s*(\d+)px').firstMatch(style)?.group(1) ?? '',
-          ) ??
-          int.tryParse(img?.attributes['width'] ?? '') ??
-          0;
-      final int h =
-          int.tryParse(
-            RegExp(r'height:\s*(\d+)px').firstMatch(style)?.group(1) ?? '',
-          ) ??
-          int.tryParse(img?.attributes['height'] ?? '') ??
-          0;
+      // §764: width/height may sit on the wrapper while
+      // the background sits on the inner div (or the
+      // reverse); read dimensions from every candidate
+      // node and the img, not only the bg node's style.
+      int dim(String name) {
+        for (final Element node in candidates) {
+          final int? value = int.tryParse(
+            RegExp(
+                  '$name:\\s*(\\d+)px',
+                ).firstMatch(node.attributes['style'] ?? '')?.group(1) ??
+                '',
+          );
+          if (value != null && value > 0) return value;
+        }
+        return int.tryParse(img?.attributes[name] ?? '') ?? 0;
+      }
+
+      final int w = dim('width');
+      final int h = dim('height');
       if (sheet.isEmpty || w <= 0 || h <= 0) continue;
       return '$sheet#ehcrop=$x-$y-$w-$h';
     }

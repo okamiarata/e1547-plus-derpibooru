@@ -27,14 +27,21 @@ void main() {
         'Random',
         'Categories',
         'Search',
+        'Subscriptions',
         'Status',
+        // §781: local Playlist joins HentaiLa.
+        'Playlist',
+        'Bookmarks',
       ]);
+      // §780/§781: Hanime gains local Status + Playlist.
       expect(labels(src(StreamingSourceKind.hanime)), [
         'Home',
         'Hot',
         'Random',
         'Categories',
         'Search',
+        'Status',
+        'Playlist',
       ]);
       expect(labels(src(StreamingSourceKind.hentaiHaven)), [
         'Home',
@@ -45,6 +52,8 @@ void main() {
         'R34',
         'Playlist',
         'Favourites',
+        // §780: Hentai Haven gains local Status.
+        'Status',
         'Profile',
       ]);
     });
@@ -59,6 +68,8 @@ void main() {
         'Categories',
         'Search',
         'Random',
+        // §781: local Playlist joins AnimeOnsen.
+        'Playlist',
         'Status',
         'Profile',
       ]);
@@ -92,10 +103,7 @@ void main() {
       expect(labels(live), contains('Events'));
       expect(labels(live), isNot(contains('Clips')));
       expect(labels(src(StreamingSourceKind.bilibili)), contains('Hot'));
-      expect(
-        labels(src(StreamingSourceKind.picarto)),
-        isNot(contains('Hot')),
-      );
+      expect(labels(src(StreamingSourceKind.picarto)), isNot(contains('Hot')));
       expect(labels(src(StreamingSourceKind.twitch)), contains('Clips'));
       expect(labels(src(StreamingSourceKind.kick)), contains('Events'));
     });
@@ -162,7 +170,10 @@ void main() {
     });
     test('search urls and filters', () {
       expect(
-        streamingDefinedSearchUrl(src(StreamingSourceKind.youtube), 'shorts:furry'),
+        streamingDefinedSearchUrl(
+          src(StreamingSourceKind.youtube),
+          'shorts:furry',
+        ),
         contains('sp=EgIQCQ'),
       );
       expect(
@@ -174,11 +185,17 @@ void main() {
         'https://search.bilibili.com/all?keyword=furry',
       );
       expect(
-        streamingDefinedSearchUrl(src(StreamingSourceKind.animeonsen), 'Beastars'),
+        streamingDefinedSearchUrl(
+          src(StreamingSourceKind.animeonsen),
+          'Beastars',
+        ),
         'https://www.animeonsen.xyz/search/Beastars',
       );
       expect(
-        streamingDefinedSearchUrl(src(StreamingSourceKind.anipm), 'describe:wolf'),
+        streamingDefinedSearchUrl(
+          src(StreamingSourceKind.anipm),
+          'describe:wolf',
+        ),
         'https://anipm.pk/search?mode=describe&w=wolf',
       );
     });

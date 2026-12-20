@@ -818,7 +818,13 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             isSheezyHost(host) ||
             isTumblrHost(host) ||
             isMangaDexHost(host) ||
-            isToonkotsuHost(host)) {
+            isToonkotsuHost(host) ||
+            // §766: Picarto/Itaku/Pawchive were missing
+            // from this list, so §760's proof never ran
+            // in Gallery and the check stayed opaque.
+            isPicartoHost(host) ||
+            isItakuHost(host) ||
+            isPawchiveHost(host)) {
           if (!_ehentaiExRedirected &&
               ehentaiCaptureNeedsExhentaiDetour(
                 cookies: byName,

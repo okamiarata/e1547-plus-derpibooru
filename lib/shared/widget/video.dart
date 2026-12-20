@@ -29,6 +29,32 @@ bool videoFailedBannerVisible({
     !(playing && duration > Duration.zero) &&
     position <= Duration.zero;
 
+/// §785: a WebDAV/Nextcloud file URL carries its Basic
+/// credential as URL userinfo. The first load strips it
+/// and sends a real Authorization header (§701); when
+/// that transport never opens the demuxer on device
+/// (Okami 2026-12-20: Nextcloud mp4 at 00:00/00:00,
+/// "Video did not play", §754's frame watchdog never
+/// armed because no params/duration ever arrived), one
+/// retry keeps the userinfo in the URL so ffmpeg's own
+/// HTTP auth carries it, with software decode. Only
+/// before anything initialized, only once, and the
+/// credential still never reaches logs or errors.
+bool videoShouldRetryWithUserInfo({
+  required String? media,
+  required bool alreadyRetried,
+  required bool hasDuration,
+  required bool rendered,
+}) {
+  if (media == null || alreadyRetried || hasDuration || rendered) {
+    return false;
+  }
+  final Uri? uri = Uri.tryParse(media.trim());
+  return uri != null &&
+      (uri.scheme == 'http' || uri.scheme == 'https') &&
+      uri.userInfo.contains(':');
+}
+
 class VideoPlayer extends Player {
   VideoPlayer({
     super.platformPlayer,
@@ -41,6 +67,10 @@ class VideoPlayer extends Player {
         _update();
       }),
       stream.error.listen((event) {
+        // §785: a DAV file whose header-auth load never
+        // opened retries once with userinfo transport
+        // instead of failing at 00:00/00:00.
+        if (_retryWithUserInfo()) return;
         // §648: a transient mpv error while the shared
         // player is actually playing (bar 00:09/00:44)
         // must not stick as detail 'Video did not play'.
@@ -251,6 +281,11 @@ class VideoPlayer extends Player {
   bool _hasParams = false;
   bool _softwareDecodeRetry = false;
   int _watchdogExtensions = 0;
+  // §785: DAV auth-transport retry state (see
+  // videoShouldRetryWithUserInfo).
+  bool _userinfoRetryUsed = false;
+  bool _useUserinfoTransport = false;
+  int _loadWatchdogExtensions = 0;
   Timer? _frameWatchdog;
   bool _hasDuration = false;
   bool _failed = false;
@@ -295,6 +330,34 @@ class VideoPlayer extends Player {
     if (_hasParams && !_rendered && !_failed) _armFrameWatchdog();
     if (_initialized.value == value) return;
     _initialized.add(value);
+  }
+
+  /// §785: one alternate-transport retry for a DAV
+  /// file that never opened. Returns true when the
+  /// retry started (caller must not mark failure).
+  bool _retryWithUserInfo() {
+    if (!videoShouldRetryWithUserInfo(
+      media: _media,
+      alreadyRetried: _userinfoRetryUsed,
+      hasDuration: _hasDuration,
+      rendered: _rendered,
+    )) {
+      return false;
+    }
+    _userinfoRetryUsed = true;
+    _useUserinfoTransport = true;
+    // The same retry also switches decode: a codec the
+    // hardware path refuses looks identical at 00:00.
+    _softwareDecodeRetry = true;
+    final String media = _media!;
+    final bool playing = _wantPlaying;
+    unawaited(() async {
+      await load(media, live: _live);
+      if (_media == media && playing && !state.playing) {
+        await play();
+      }
+    }());
+    return true;
   }
 
   /// §631: Linux black-video watchdog. Progress ran
@@ -349,6 +412,11 @@ class VideoPlayer extends Player {
   }
 
   Future<void> load(String media, {bool live = false}) async {
+    if (_media != media) {
+      _userinfoRetryUsed = false;
+      _useUserinfoTransport = false;
+      _softwareDecodeRetry = false;
+    }
     _media = media;
     if (live) markLive();
     _setStreamTitle(null);
@@ -366,16 +434,33 @@ class VideoPlayer extends Player {
     final bool web =
         uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
     if (web) {
-      _loadWatchdog = Timer(loadTimeout, () {
-        if (_media != media || _initialized.value) return;
-        _setFailed(true);
-        _update();
-        if (!_loadErrors.isClosed) {
-          _loadErrors.add(
-            'Timed out loading ${mediaUrlWithoutUserInfo(media)}',
-          );
-        }
-      });
+      _loadWatchdogExtensions = 0;
+      void armLoadWatchdog() {
+        _loadWatchdog = Timer(loadTimeout, () {
+          if (_media != media || _initialized.value) return;
+          // §785: §754 extended only the frame watchdog,
+          // which arms after params arrive; a large DAV
+          // mp4 (moov at the end, range buffering) can
+          // spend the whole load timeout before any
+          // params/duration exist. While mpv is actively
+          // buffering, wait instead of failing at 00:00.
+          if (state.buffering && _loadWatchdogExtensions < 12) {
+            _loadWatchdogExtensions++;
+            armLoadWatchdog();
+            return;
+          }
+          if (_retryWithUserInfo()) return;
+          _setFailed(true);
+          _update();
+          if (!_loadErrors.isClosed) {
+            _loadErrors.add(
+              'Timed out loading ${mediaUrlWithoutUserInfo(media)}',
+            );
+          }
+        });
+      }
+
+      armLoadWatchdog();
     }
     try {
       if (platform case NativePlayer native) {
@@ -397,6 +482,15 @@ class VideoPlayer extends Player {
           await native.setProperty('mute', 'no');
           await native.setProperty('volume', '100');
         }
+        if (web && !_live) {
+          // §785: a finite web file (DAV mp4) needs the
+          // demuxer cache on so range buffering and a
+          // moov-at-the-end index can arrive without
+          // restarting the stream from zero.
+          await native.setProperty('cache', 'yes');
+          await native.setProperty('demuxer-max-bytes', '64MiB');
+          await native.setProperty('demuxer-max-back-bytes', '32MiB');
+        }
         if (_live) {
           // §438: continuous live playback — never loop
           // the buffered fragment, never treat the stream
@@ -415,7 +509,12 @@ class VideoPlayer extends Player {
       // images get (Inkbunny sid, SoFurry/Pixiv/FA Referer,
       // session/API-key headers) plus a browser User-Agent:
       // bare libmpv requests are the ones CDNs stall or 403.
-      final String resolved = resolveMediaUrl(media);
+      // §785: on the retry, the userinfo stays in the
+      // requested URL (ffmpeg HTTP auth) and no duplicate
+      // Authorization header rides along.
+      final String resolved = _useUserinfoTransport
+          ? media.trim()
+          : resolveMediaUrl(media);
       final Map<String, String> headers = {
         // §701: headers come from the ORIGINAL url —
         // resolveMediaUrl strips WebDAV userinfo, and
@@ -427,6 +526,9 @@ class VideoPlayer extends Player {
               'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
               '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
       };
+      if (_useUserinfoTransport) {
+        headers.removeWhere((key, _) => key.toLowerCase() == 'authorization');
+      }
       await open(
         Media(resolved, httpHeaders: headers.isEmpty ? null : headers),
         play: false,
@@ -452,6 +554,9 @@ class VideoPlayer extends Player {
     _frameWatchdog?.cancel();
     _softwareDecodeRetry = false;
     _watchdogExtensions = 0;
+    _userinfoRetryUsed = false;
+    _useUserinfoTransport = false;
+    _loadWatchdogExtensions = 0;
     _reconnectTimer?.cancel();
     _wantPlaying = false;
     _live = false;
@@ -535,7 +640,9 @@ class VideoService extends ChangeNotifier {
         break;
       }
       _logger.debug('Evicting {spare}, {loaded} of {max} videos loaded', {
-        'spare': spare,
+        // §785: a DAV key carries its credential as
+        // userinfo; never log it raw.
+        'spare': mediaUrlWithoutUserInfo(spare),
         'loaded': _videos.length,
         'max': maxLoaded,
       });
@@ -734,6 +841,32 @@ class _LeasedVideoState extends State<LeasedVideo> {
   }
 }
 
+/// §790 (Okami 2026-12-20 01:24 CST: fullscreen not
+/// centered after rotating — video stuck top-left with
+/// black only on the right/bottom): the largest 16:9
+/// box that fits [available], so the fullscreen embed
+/// can be explicitly centered at the rotated size
+/// instead of keeping its portrait geometry.
+Size embeddedFullscreenBoxSize(
+  Size available, {
+  double aspectRatio = 16 / 9,
+}) {
+  if (!available.width.isFinite ||
+      !available.height.isFinite ||
+      available.isEmpty ||
+      !aspectRatio.isFinite ||
+      aspectRatio <= 0) {
+    return available;
+  }
+  double width = available.width;
+  double height = width / aspectRatio;
+  if (height > available.height) {
+    height = available.height;
+    width = height * aspectRatio;
+  }
+  return Size(width, height);
+}
+
 /// §685: embedded viewer for an embed/episode page
 /// (Hanime/HentaiLa/Hentai Haven/Anikoto episode,
 /// Twitch/Kick/YouTube/Vimeo/Picarto embed): the page
@@ -859,10 +992,17 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     if (philomenaDesktopWebView) return;
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      // §748: same real browser agent the session
-      // capture uses; the default WebView agent left
-      // AniPM's player black.
-      ..setUserAgent(AppInfo.instance.userAgent)
+      // §784 (Okami 2026-12-20 01:08 CST: AniPM player
+      // still «did not start»): AppInfo's agent is not
+      // a browser agent at all (appName/version), and
+      // §748 set exactly that — AniPM's player never
+      // mounts under it. Use the real Chrome agent the
+      // session capture and browse fetches send (§783).
+      ..setUserAgent(
+        'Mozilla/5.0 (Linux; Android 14) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/131.0 Mobile Safari/537.36',
+      )
       ..setBackgroundColor(Colors.black)
       ..setNavigationDelegate(
         NavigationDelegate(
@@ -932,6 +1072,12 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   @override
   Widget build(BuildContext context) {
     final WebViewController? controller = _controller;
+    // §790: key the platform view by orientation so
+    // rotating recreates/resizes it at the new size
+    // (same controller, no page reload) instead of
+    // leaving a portrait-sized view top-left.
+    final Size screen = MediaQuery.sizeOf(context);
+    final bool landscape = screen.width >= screen.height;
     final Widget surface = controller == null
         ? const ColoredBox(
             color: Colors.black,
@@ -943,7 +1089,10 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
               ),
             ),
           )
-        : WebViewWidget(controller: controller);
+        : WebViewWidget(
+            key: ValueKey<bool>(landscape),
+            controller: controller,
+          );
     final Widget boxed = _playerStalled
         ? Stack(
             fit: StackFit.expand,
@@ -981,7 +1130,34 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             ],
           )
         : surface;
-    if (widget.fill) return boxed;
+    if (widget.fill) {
+      // §790: fullscreen embed is an explicitly centered
+      // 16:9 stage at the current (rotated) size; black
+      // bars, when the screen is wider than 16:9, split
+      // evenly on both sides. Portrait keeps filling.
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          if (!landscape ||
+              !constraints.maxWidth.isFinite ||
+              !constraints.maxHeight.isFinite) {
+            return SizedBox.expand(child: boxed);
+          }
+          final Size box = embeddedFullscreenBoxSize(
+            constraints.biggest,
+          );
+          return ColoredBox(
+            color: Colors.black,
+            child: Center(
+              child: SizedBox(
+                width: box.width,
+                height: box.height,
+                child: boxed,
+              ),
+            ),
+          );
+        },
+      );
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [

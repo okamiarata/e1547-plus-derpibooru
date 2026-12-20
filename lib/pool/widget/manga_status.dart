@@ -27,6 +27,7 @@ class _MangaStatusPageState extends State<MangaStatusPage> {
   late ToonkotsuLibraryStatus _toonkotsuStatus =
       widget.initialToonkotsuStatus ?? ToonkotsuLibraryStatus.all;
   Future<List<Post>>? _posts;
+  bool? _signedIn;
 
   @override
   void didChangeDependencies() {
@@ -49,7 +50,14 @@ class _MangaStatusPageState extends State<MangaStatusPage> {
     if (!isMangaDexHost(client.identity.host)) {
       return const [];
     }
-    final String? bearer = mangaDexBearerToken(client.identity.headers);
+    // §789: confirmed session = account Library,
+    // even when the access JWT aged out (renew from
+    // the saved refresh token before calling guest).
+    final String? bearer = await mangaDexResolveBearerToken(
+      client.dio,
+      client.identity.headers,
+    );
+    _signedIn = bearer != null;
     if (bearer == null) {
       // Guest usable: local Library, public covers.
       return mangaDexLocalLibraryPage(
@@ -154,7 +162,13 @@ class _MangaStatusPageState extends State<MangaStatusPage> {
                   toonkotsu
                       ? 'Your ToonKotsu Library on this device: All, Reading, Plan to read, Completed, Dropped and Liked.'
                       : mangaDex
-                      ? mangaDexBearerToken(client.identity.headers) == null
+                      ? !(_signedIn ??
+                                (mangaDexBearerToken(client.identity.headers) !=
+                                        null ||
+                                    mangaDexRefreshToken(
+                                          client.identity.headers,
+                                        ) !=
+                                        null))
                             ? 'Guest Library on this device. Sign in and it syncs to your MangaDex account.'
                             : 'Your MangaDex Library, by reading status.'
                       : 'Reading status syncs with the MangaDex Library. This source has no verified Library route yet.',

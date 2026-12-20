@@ -137,6 +137,23 @@ class PostImageTile extends StatelessWidget {
   /// lands; a chapter whose pages already resolved has no
   /// cover stand-in and asks nothing.
   Widget _maybeFirstPage(BuildContext context, bool clean) {
+    // §764: an EH/EX pool page whose thumb never parsed
+    // (preview/sample/file all null) painted the
+    // broken-image icon in grid, while reader modes
+    // resolved the full page and loaded. A visible grid
+    // tile resolves its thumb window (gallery HTML, no
+    // image quota) like the reader resolves the page.
+    if (showActions &&
+        isEhentaiPartialPost(post) &&
+        post.preview == null &&
+        post.sample == null &&
+        post.file == null) {
+      return _EhentaiThumbTile(
+        post: post,
+        client: actionClient,
+        builder: (display) => _build(context, clean, display),
+      );
+    }
     final bool coverStandIn = (post.preview ?? '').contains(
       'uploads.mangadex.org/covers/',
     );
@@ -418,6 +435,83 @@ class _MangaDexFirstPageTileState extends State<_MangaDexFirstPageTile> {
           : widget.post.copyWith(file: url, sample: url, preview: url),
     );
   }
+}
+
+/// §764 visible EH/EX grid tile with no thumb: after a
+/// short settle, resolve the page thumb through byIds
+/// (gallery HTML window, cached, no quota) and swap it
+/// in. Failure keeps the honest icon; disposal cancels.
+class _EhentaiThumbTile extends StatefulWidget {
+  const _EhentaiThumbTile({
+    required this.post,
+    required this.client,
+    required this.builder,
+  });
+
+  final Post post;
+  final Client? client;
+  final Widget Function(Post display) builder;
+
+  @override
+  State<_EhentaiThumbTile> createState() => _EhentaiThumbTileState();
+}
+
+class _EhentaiThumbTileState extends State<_EhentaiThumbTile> {
+  Timer? _settle;
+  CancelToken? _cancel;
+  Post? _resolved;
+
+  @override
+  void initState() {
+    super.initState();
+    _settle = Timer(const Duration(milliseconds: 400), _resolve);
+  }
+
+  @override
+  void didUpdateWidget(_EhentaiThumbTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id != widget.post.id) {
+      _resolved = null;
+      _cancel?.cancel();
+      _settle?.cancel();
+      _settle = Timer(const Duration(milliseconds: 400), _resolve);
+    }
+  }
+
+  Future<void> _resolve() async {
+    if (!mounted) return;
+    final Client? client = widget.client ?? context.read<Client?>();
+    if (client == null || !isEhentaiFamilyHost(client.identity.host)) {
+      return;
+    }
+    _cancel = CancelToken();
+    try {
+      final List<Post> found = await client.posts.byIds(
+        ids: [widget.post.id],
+        cancelToken: _cancel,
+      );
+      if (!mounted) return;
+      for (final Post post in found) {
+        if (post.id == widget.post.id && post.preview != null) {
+          setState(() => _resolved = post);
+          return;
+        }
+      }
+    } on Object {
+      // Keep the honest icon; reopening retries.
+    }
+  }
+
+  @override
+  void dispose() {
+    _settle?.cancel();
+    _cancel?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(_resolved ?? widget.post);
 }
 
 class PostImageTag extends StatelessWidget {

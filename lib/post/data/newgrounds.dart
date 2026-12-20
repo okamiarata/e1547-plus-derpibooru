@@ -10,18 +10,30 @@ import 'package:e1547/post/post.dart';
 const String newgroundsLatestRss =
     'https://www.newgrounds.com/feeds/latestsubmissions.rss';
 
+/// §765: titles arrived with raw entities
+/// (&quot;, &lt;3) — decode all of them, numeric too.
+String newgroundsDecodeEntities(String value) {
+  String out = value
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#34;', '"')
+      .replaceAll('&apos;', "'")
+      .replaceAll('&#39;', "'")
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&nbsp;', ' ');
+  out = out.replaceAllMapped(RegExp(r'&#(\d+);'), (m) {
+    final int? code = int.tryParse(m.group(1) ?? '');
+    return code == null ? m.group(0)! : String.fromCharCode(code);
+  });
+  return out.replaceAll('&amp;', '&');
+}
+
 String _text(String xml, String tag) {
   final RegExpMatch? m = RegExp(
     '<$tag>(?:<!\\[CDATA\\[)?(.*?)(?:\\]\\]>)?</$tag>',
     dotAll: true,
   ).firstMatch(xml);
-  return (m?.group(1) ?? '')
-      .replaceAll('&amp;', '&')
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&quot;', '"')
-      .replaceAll('&#39;', "'")
-      .trim();
+  return newgroundsDecodeEntities(m?.group(1) ?? '').trim();
 }
 
 List<Post> newgroundsPostsFromRss(String xml) {
@@ -141,46 +153,87 @@ List<Post> newgroundsPostsFromSocialHtml(String html) {
     }
     final String link = 'https://${uri.host}${uri.path}';
     if (!seen.add(link)) continue;
-    final int from = (match.start - 1500).clamp(0, html.length);
-    final int to = (match.end + 1500).clamp(0, html.length);
-    final String segment = html.substring(from, to);
+    // §765 (Okami 2026-12-20 00:29 CST, HAR
+    // newgrounds-home-categories): the real image sits
+    // BEFORE the title anchor (medium_views img +
+    // ngImageViewer script), often >1500 chars away,
+    // and the ±1500 window picked the theme/logo img
+    // or nothing — NG placeholder / ⚠ cards. Prefer
+    // an img inside the anchor (portal featured
+    // picon), else the nearest preceding ngfiles img,
+    // never themes/avatar/logo.
+    bool usableImage(String src) {
+      final String lower = src.toLowerCase();
+      return !src.startsWith('data:') &&
+          !lower.contains('avatar') &&
+          !lower.contains('logo') &&
+          !lower.contains('/themes/') &&
+          !lower.contains('user-icon') &&
+          !lower.endsWith('.svg');
+    }
+
     String? image;
     for (final RegExpMatch img in RegExp(
       r'<img\b[^>]*src="([^"]+)"',
       caseSensitive: false,
-    ).allMatches(segment)) {
+    ).allMatches(match.group(2) ?? '')) {
       final String src = img.group(1) ?? '';
-      final String lower = src.toLowerCase();
-      if (src.startsWith('data:') ||
-          lower.contains('avatar') ||
-          lower.contains('logo') ||
-          lower.endsWith('.svg')) {
-        continue;
-      }
+      if (!usableImage(src)) continue;
       image = src.startsWith('//') ? 'https:$src' : src;
-      if (lower.contains('ngfiles.com') || lower.contains('ungrounded.net')) {
-        break;
+      break;
+    }
+    if (image == null) {
+      final int from = (match.start - 12000).clamp(0, html.length);
+      final String before = html.substring(from, match.start);
+      for (final RegExpMatch img in RegExp(
+        r'<img\b[^>]*src="([^"]+)"',
+        caseSensitive: false,
+      ).allMatches(before)) {
+        final String src = img.group(1) ?? '';
+        if (!usableImage(src)) continue;
+        final String lower = src.toLowerCase();
+        if (lower.contains('ngfiles.com') ||
+            lower.contains('ungrounded.net')) {
+          image = src.startsWith('//') ? 'https:$src' : src;
+        }
       }
     }
-    String title = (match.group(2) ?? '')
-        .replaceAll(RegExp(r'<[^>]+>'), ' ')
-        .replaceAll('&amp;', '&')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+    String title = newgroundsDecodeEntities(
+      (match.group(2) ?? '').replaceAll(RegExp(r'<[^>]+>'), ' '),
+    ).replaceAll(RegExp(r'\s+'), ' ').trim();
     if (title.isEmpty) {
-      title =
-          RegExp(
-            r'alt="([^"]+)"',
-            caseSensitive: false,
-          ).firstMatch(match.group(2) ?? '')?.group(1)?.trim() ??
-          '';
+      title = newgroundsDecodeEntities(
+        RegExp(
+          r'alt="([^"]+)"',
+          caseSensitive: false,
+        ).firstMatch(match.group(2) ?? '')?.group(1)?.trim() ?? '',
+      );
     }
     if (title.isEmpty) {
       title = uri.pathSegments.last.replaceAll('-', ' ').trim();
     }
-    final String? author = RegExp(
-      r'https?://([A-Za-z0-9_-]+)\.newgrounds\.com/?"',
-    ).firstMatch(segment)?.group(1);
+    // §765: art author lives in the path
+    // (art/view/<author>/<slug>); the old subdomain
+    // scan found www/favorites and fell back to
+    // «Newgrounds» for every card.
+    String? author;
+    if (uri.pathSegments.length >= 3 &&
+        uri.pathSegments[0] == 'art' &&
+        uri.pathSegments[1] == 'view') {
+      author = uri.pathSegments[2];
+    } else {
+      final int to = (match.end + 1500).clamp(0, html.length);
+      final String segment = html.substring(match.start, to);
+      for (final RegExpMatch user in RegExp(
+        r'https?://([A-Za-z0-9_-]+)\.newgrounds\.com(/[^"]*)?"',
+      ).allMatches(segment)) {
+        final String name = user.group(1) ?? '';
+        final String rest = user.group(2) ?? '';
+        if (name == 'www' || rest.startsWith('/favorites')) continue;
+        author = name;
+        break;
+      }
+    }
     posts.add(
       Post(
         id: link.hashCode.abs() % 900000000 + 100000000,

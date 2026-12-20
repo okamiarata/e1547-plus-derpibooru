@@ -402,7 +402,10 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         isSheezyHost(widget.identity.host) ||
         isTumblrHost(widget.identity.host) ||
         isMangaDexHost(widget.identity.host) ||
-        isToonkotsuHost(widget.identity.host)) {
+        isToonkotsuHost(widget.identity.host) ||
+        isPicartoHost(widget.identity.host) ||
+        isItakuHost(widget.identity.host) ||
+        isPawchiveHost(widget.identity.host)) {
       return customHostCaptureSessionReady(
         cookies: _cookies,
         pageHtml: html,

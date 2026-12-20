@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/shared/data/video_embed.dart';
 import 'package:flutter/foundation.dart';
 
 /// Playlist (§189, Okami 2026-12-12): a general section in
@@ -172,6 +173,19 @@ class PlaylistItem {
     if (isRadio) return true;
     if (tags.contains('live')) return true;
     if (!isStreaming) return false;
+    // §784 (Okami 2026-12-20 01:08 CST): an AniPM
+    // episode page carried streaming/live/video tags.
+    // Episode pages and VOD pages are finite, however
+    // extensionless their URL; only the explicit live
+    // tag / HLS / stream shape below is live.
+    if (isEpisodePageUrl(playableUrl)) return false;
+    final Uri? uri = Uri.tryParse(playableUrl.trim());
+    final String host = (uri?.host ?? '').toLowerCase();
+    if (host.endsWith('youtube.com') ||
+        host.endsWith('tiktok.com') ||
+        host.endsWith('bilibili.com')) {
+      return false;
+    }
     final String path =
         Uri.tryParse(playableUrl.trim())?.path.toLowerCase() ?? '';
     const Set<String> finite = {

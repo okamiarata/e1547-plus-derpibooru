@@ -647,7 +647,16 @@ MangaDexSearchQuery mangaDexSearchQuery(String tags) {
       rating = lower.substring(7);
     } else if (lower.startsWith('order:')) {
       order = switch (lower.substring(6)) {
-        'score' || 'popular' => 'followedCount',
+        // §788 (Okami 2026-12-20 01:15 CST: Home and
+        // Hot identical): Hot sends order:rank, which
+        // fell through to latestUploadedChapter — the
+        // Home order. Rank/hot is followedCount, like
+        // ToonKotsu's §715 handling.
+        'score' ||
+        'popular' ||
+        'rank' ||
+        'hot' ||
+        'favcount' => 'followedCount',
         'date_asc' || 'oldest' => 'createdAtAsc',
         'title' || 'name' => 'title',
         _ => 'latestUploadedChapter',
@@ -1213,29 +1222,54 @@ Future<Post> mangaDexSubmission(
 /// manual website-session confirmer (local storage
 /// auth._token.local), for Bearer account reads. The
 /// refresh token never rides as the access token.
+String? _mangaDexRawToken(String? raw) {
+  String value = (raw ?? '').trim();
+  if (value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) ||
+          (value.startsWith("'") && value.endsWith("'")))) {
+    value = value.substring(1, value.length - 1).trim();
+  }
+  if (value.toLowerCase().startsWith('bearer ')) {
+    value = value.substring(7).trim();
+  }
+  final String lower = value.toLowerCase();
+  if (value.length < 20 ||
+      value.contains(RegExp(r'\s')) ||
+      lower == 'null' ||
+      lower.contains('guest') ||
+      lower.contains('anonymous')) {
+    return null;
+  }
+  return value;
+}
+
 String? mangaDexBearerToken(Map<String, String>? headers) {
-  final Map<String, String> entries = customHostWebStorageSessionFromHeaders(
-    headers,
-  );
+  // §789: raw entries first — the validated reader
+  // drops the access JWT once its ~15 minutes pass,
+  // which made Updates/Status read as guest although
+  // the session (and refresh token) was confirmed.
+  // An expired access token is fine here: mangaDexApi
+  // refreshes on 401 and retries (§733).
+  final Map<String, String> entries = {
+    ...customHostWebStorageRawEntries(headers),
+    ...customHostWebStorageSessionFromHeaders(headers),
+  };
   for (final String key in const [
     'auth._token.local',
     'auth._token',
     'access_token',
     'accessToken',
   ]) {
-    final String? value = entries[key];
-    if (value != null && value.trim().isNotEmpty) {
-      final String bearer = value.trim();
+    final String? bearer = _mangaDexRawToken(entries[key]);
+    if (bearer != null) {
       mangaDexRegisterSession(bearer, mangaDexRefreshToken(headers));
       return bearer;
     }
   }
   for (final MapEntry<String, String> entry in entries.entries) {
     final String key = entry.key.toLowerCase();
-    if (key.contains('token') &&
-        !key.contains('refresh') &&
-        entry.value.trim().isNotEmpty) {
-      final String bearer = entry.value.trim();
+    final String? bearer = _mangaDexRawToken(entry.value);
+    if (key.contains('token') && !key.contains('refresh') && bearer != null) {
       mangaDexRegisterSession(bearer, mangaDexRefreshToken(headers));
       return bearer;
     }
@@ -1248,25 +1282,46 @@ String? mangaDexBearerToken(Map<String, String>? headers) {
 /// access token instead of expiring Updates/Status/
 /// Follows right after confirming.
 String? mangaDexRefreshToken(Map<String, String>? headers) {
-  final Map<String, String> entries = customHostWebStorageSessionFromHeaders(
-    headers,
-  );
+  final Map<String, String> entries = {
+    ...customHostWebStorageRawEntries(headers),
+    ...customHostWebStorageSessionFromHeaders(headers),
+  };
   for (final String key in const [
     'auth._refresh_token.local',
     'auth._refresh_token',
     'refresh_token',
     'refreshToken',
   ]) {
-    final String? value = entries[key];
-    if (value != null && value.trim().isNotEmpty) return value.trim();
+    final String? value = _mangaDexRawToken(entries[key]);
+    if (value != null) return value;
   }
   for (final MapEntry<String, String> entry in entries.entries) {
-    if (entry.key.toLowerCase().contains('refresh') &&
-        entry.value.trim().isNotEmpty) {
-      return entry.value.trim();
+    final String? value = _mangaDexRawToken(entry.value);
+    if (entry.key.toLowerCase().contains('refresh') && value != null) {
+      return value;
     }
   }
   return null;
+}
+
+/// §789: account bearer for Updates — saved access
+/// token (even expired; §733 refreshes on 401), or a
+/// fresh one renewed from the saved refresh token
+/// alone when no access token survived storage.
+/// Null only for a real guest / rejected refresh.
+Future<String?> mangaDexResolveBearerToken(
+  Dio dio,
+  Map<String, String>? headers,
+) async {
+  final String? bearer = mangaDexBearerToken(headers);
+  if (bearer != null) return bearer;
+  final String? refresh = mangaDexRefreshToken(headers);
+  if (refresh == null) return null;
+  try {
+    return await mangaDexRenewSession(dio, refresh);
+  } on Object {
+    return null;
+  }
 }
 
 /// §697 HAR: signed-in follows feed/list. Bearer token

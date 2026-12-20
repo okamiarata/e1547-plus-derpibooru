@@ -59,9 +59,17 @@ bool _isHanimeImage(String url) {
   ].any(path.endsWith);
   if (!imageExt) return false;
   final String host = uri.host.toLowerCase();
+  // §769 (Okami 2026-12-20 00:34 CST, HAR
+  // hanime-gallery): gallery images are served from
+  // cu-images.image*.top, which matched none of the
+  // old host words, so every card was dropped and
+  // Gallery answered «without image cards».
   return host.contains('hanime') ||
       host.contains('htv-services') ||
-      host.contains('cdn');
+      host.contains('cdn') ||
+      host.startsWith('cu-images.') ||
+      RegExp(r'^image[a-z]\.top$').hasMatch(host) ||
+      host.endsWith('.image.top');
 }
 
 /// Image cards from a browse/images page: `<img>` tags

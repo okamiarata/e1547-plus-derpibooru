@@ -2177,6 +2177,14 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Warning: plain HTTP is only accepted for localhost / ':
       'Advertencia: HTTP sin cifrar solo se acepta para localhost / ',
   'Watch Later': 'Ver después',
+  'Add to Bookmarks': 'Agregar a Bookmarks',
+  'Added to Bookmarks': 'Agregado a Bookmarks',
+  'Watching': 'Viendo',
+  'Plan to watch': 'Por ver',
+  'Completed': 'Completado',
+  'On hold': 'Pausado',
+  'Dropped': 'Descartado',
+  'Rewatching': 'Volviendo a ver',
   'Paused': 'Pausado',
   'View channel': 'Ver canal',
   'Sign in on kick.com inside FluffyHoofs':

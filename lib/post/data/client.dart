@@ -2404,7 +2404,7 @@ class PostClient {
       return _searchTumblr(page: page, query: query, cancelToken: cancelToken);
     }
     if (_isNewgrounds) {
-      return _searchNewgrounds(page: page, cancelToken: cancelToken);
+      return _searchNewgrounds(page: page, query: query, cancelToken: cancelToken);
     }
     if (_isPawpalz) {
       return _searchPawpalz(page: page, query: query, cancelToken: cancelToken);
@@ -8385,13 +8385,139 @@ class PostClient {
 
   Future<List<Post>> _searchNewgrounds({
     int? page,
+    QueryMap? query,
     CancelToken? cancelToken,
   }) async {
-    if ((page ?? 1) > 1) return const [];
-    // §701: guest RSS can answer Forbidden/404 HTML
-    // behind the bot wall; that is an honest sign-in
-    // prompt, never the generic "Failed load".
+    // §765 (Okami 2026-12-20 00:31 CST): query was
+    // ignored and page 2+ returned empty, so every
+    // section and Search repeated Home and the list
+    // cut off. Each section now reads its own route
+    // (HARs newgrounds-search-tag / art-popular /
+    // home-categories) with real pagination.
+    final int pageNumber = page ?? 1;
+    final List<String> tokens = (query?['tags'] ?? '')
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    bool hot = false;
+    bool favourites = false;
+    String? artist;
+    String? type;
+    final List<String> terms = [];
+    for (final String token in tokens) {
+      final String lower = token.toLowerCase();
+      if (lower.startsWith('order:')) {
+        hot = lower != 'order:id' && lower != 'order:created_at';
+      } else if (lower.startsWith('fav:') || lower == 'my:faves') {
+        favourites = true;
+      } else if (lower.startsWith('artist:')) {
+        artist = token.substring(7);
+      } else if (lower.startsWith('type:')) {
+        type = lower.substring(5);
+      } else if (!lower.contains(':')) {
+        terms.add(token);
+      }
+    }
+    final bool signedIn = newgroundsHasSessionCookie(identity.headers);
+
+    Future<String> fetchHtml(String url) async {
+      final Response response = await dio.get(
+        url,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {'Accept': 'text/html,application/xhtml+xml'},
+        ),
+        cancelToken: cancelToken,
+      );
+      return response.data.toString();
+    }
+
+    List<Post> typed(List<Post> posts) {
+      if (type == null) return posts;
+      return posts.where((post) {
+        final String link = post.sources.firstOrNull ?? '';
+        return switch (type) {
+          'image' || 'reading' => link.contains('/art/view/'),
+          'video' => link.contains('/portal/view/'),
+          'music' || 'audio' => link.contains('/audio/listen/'),
+          _ => true,
+        };
+      }).toList();
+    }
+
+    // Signed-in feed pages chain through the embedded
+    // continuation URL (social/feeds/lflw/.../last/<id>).
+    Future<List<Post>> feedChain(String firstUrl) async {
+      String html = await fetchHtml(firstUrl);
+      for (int i = 1; i < pageNumber; i++) {
+        final String? next = RegExp(
+          r'https://www\.newgrounds\.com/social/feeds/[^"\s]*?/last/\d+',
+        ).firstMatch(html)?.group(0);
+        if (next == null) return const [];
+        html = await fetchHtml(
+          '$next?___ng_design=2015&isAjaxRequest=1',
+        );
+      }
+      return typed(newgroundsPostsFromSocialHtml(html));
+    }
+
     try {
+      if (terms.isNotEmpty) {
+        final String q = Uri.encodeQueryComponent(terms.join(' '));
+        final String offset = pageNumber > 1
+            ? '&offset=${(pageNumber - 1) * 20}&inner=1'
+            : '';
+        final List<Post> posts = typed(
+          newgroundsPostsFromSocialHtml(
+            await fetchHtml(
+              'https://www.newgrounds.com/search/summary?terms=$q$offset',
+            ),
+          ),
+        );
+        if (posts.isEmpty && pageNumber == 1) {
+          throw UnsupportedError(
+            'Newgrounds search found nothing for '
+            '"${terms.join(' ')}".',
+          );
+        }
+        return posts;
+      }
+      if (artist != null && artist.isNotEmpty) {
+        if (pageNumber > 1) return const [];
+        return typed(
+          newgroundsPostsFromSocialHtml(
+            await fetchHtml('https://$artist.newgrounds.com/art'),
+          ),
+        );
+      }
+      if (hot) {
+        final String offset = pageNumber > 1
+            ? '&offset=${(pageNumber - 1) * 28}&inner=1'
+            : '';
+        return typed(
+          newgroundsPostsFromSocialHtml(
+            await fetchHtml(
+              'https://www.newgrounds.com/art/popular'
+              '?interval=month&sort=views$offset',
+            ),
+          ),
+        );
+      }
+      if (favourites) {
+        if (!signedIn) {
+          throw UnsupportedError(
+            'Newgrounds favourites need your website '
+            'session. Sign in and try again.',
+          );
+        }
+        return feedChain(
+          'https://www.newgrounds.com/social/feeds/show/favorite-artists',
+        );
+      }
+      if (signedIn) {
+        return feedChain('https://www.newgrounds.com/social');
+      }
+      if (pageNumber > 1) return const [];
       final Response response = await dio.get(
         newgroundsLatestRss,
         options: Options(
@@ -8403,51 +8529,24 @@ class PostClient {
       final String body = response.data.toString();
       if (!body.contains('<item>')) {
         throw UnsupportedError(
-          newgroundsHasSessionCookie(identity.headers)
-              ? 'Newgrounds session is saved, but its '
-                    'feed served no items. Reconnect the '
-                    'website session or try again.'
-              : 'Newgrounds did not answer its guest feed. '
-                    'Sign in with a website session or try again.',
+          'Newgrounds did not answer its guest feed. '
+          'Sign in with a website session or try again.',
         );
       }
-      return newgroundsPostsFromRss(body);
+      return typed(newgroundsPostsFromRss(body));
+    } on UnsupportedError {
+      rethrow;
     } on DioException catch (e) {
       final int? status = e.response?.statusCode;
-      // §711: session just confirmed and the guest RSS
-      // still answers 404 — read the signed-in /social
-      // page with the saved session instead of asking
-      // to sign in again.
-      if ((status == 401 || status == 403 || status == 404) &&
-          newgroundsHasSessionCookie(identity.headers)) {
-        try {
-          final Response social = await dio.get(
-            'https://www.newgrounds.com/social',
-            options: Options(
-              responseType: ResponseType.plain,
-              headers: {'Accept': 'text/html,application/xhtml+xml'},
-            ),
-            cancelToken: cancelToken,
-          );
-          final List<Post> posts = newgroundsPostsFromSocialHtml(
-            social.data.toString(),
-          );
-          if (posts.isNotEmpty) return posts;
-        } on Object {
-          // Honest error below.
-        }
-        throw UnsupportedError(
-          'Newgrounds session is saved, but its feed '
-          'answered HTTP $status and the signed-in page '
-          'served no readable cards. Reconnect the '
-          'website session or try again.',
-        );
-      }
       throw UnsupportedError(
         status == 401 || status == 403 || status == 404
-            ? 'Newgrounds blocked the guest feed '
-                  '(HTTP $status). Sign in with a website '
-                  'session or try again.'
+            ? (signedIn
+                  ? 'Newgrounds answered HTTP $status with '
+                        'your saved session. Reconnect the '
+                        'website session or try again.'
+                  : 'Newgrounds blocked the guest feed '
+                        '(HTTP $status). Sign in with a '
+                        'website session or try again.')
             : 'Newgrounds did not answer'
                   '${status == null ? '' : ' (HTTP $status)'}. '
                   'Check your connection and try again.',

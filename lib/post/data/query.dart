@@ -105,10 +105,27 @@ extension PostQuerying on PostClient {
         // §672: EH/EX pool thumbs must never overwrite the
         // full page detail already cached.
         : isEhentaiFamilyHost(identity.host)
-        ? (existing, incoming) =>
-              isEhentaiPartialPost(incoming) && !isEhentaiPartialPost(existing)
-              ? existing
-              : incoming
+        ? (existing, incoming) {
+            if (isEhentaiPartialPost(incoming) &&
+                !isEhentaiPartialPost(existing)) {
+              return existing;
+            }
+            // §764: a thumb-less EH/EX partial must never
+            // overwrite a cached post that has a thumb
+            // (grid broken-image icons while the reader,
+            // resolving the full page, loaded).
+            if (incoming.preview == null &&
+                incoming.sample == null &&
+                incoming.file == null &&
+                existing.preview != null) {
+              return incoming.copyWith(
+                preview: existing.preview,
+                sample: existing.sample,
+                file: existing.file,
+              );
+            }
+            return incoming;
+          }
         : null,
   );
 

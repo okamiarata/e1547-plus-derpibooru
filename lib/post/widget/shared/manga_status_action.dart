@@ -206,7 +206,13 @@ Future<void> setMangaLibraryStatus(
 }) async {
   final Client client = context.read<Client>();
   final Settings settings = context.read<Settings>();
-  final String? bearer = mangaDexBearerToken(client.identity.headers);
+  // §789: renew from the saved refresh token when
+  // the access JWT aged out, so Status syncs to the
+  // account instead of saving guest-local.
+  final String? bearer = await mangaDexResolveBearerToken(
+    client.dio,
+    client.identity.headers,
+  );
   try {
     if (bearer == null) {
       settings.mangaLibraryLocalStatuses.value = mangaLibraryLocalRowsWith(

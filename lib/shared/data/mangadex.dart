@@ -242,6 +242,16 @@ void mangaDexRegisterSession(String? bearer, String? refresh) {
 void Function(String oldRefresh, Map<String, String> entries)?
 mangaDexOnTokensRefreshed;
 
+/// §789: renew from the saved refresh token alone,
+/// when no usable access token survived storage
+/// (expired JWT filtered out). Null when MangaDex
+/// rejects the refresh; the caller stays guest/honest.
+Future<String?> mangaDexRenewSession(
+  Dio dio,
+  String refresh, {
+  CancelToken? cancelToken,
+}) => _mangaDexRefreshSession(dio, refresh, cancelToken: cancelToken);
+
 Future<String?> _mangaDexRefreshSession(
   Dio dio,
   String refresh, {

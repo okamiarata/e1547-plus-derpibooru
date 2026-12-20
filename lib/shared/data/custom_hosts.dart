@@ -1150,7 +1150,13 @@ JSON.stringify((() => {
   const labels = Array.from(
     document.querySelectorAll('[aria-label], [title], img[alt]')
   ).map((e) => e.getAttribute('aria-label') || e.getAttribute('title') ||
-    e.getAttribute('alt') || '').join(' ');
+    e.getAttribute('alt') || '').join(' ') + ' ' +
+    // §787: ToonKotsu's signed-in proof lives in
+    // data-profile-button="in", which innerText/aria
+    // labels never carried into the probe page.
+    Array.from(document.querySelectorAll('[data-profile-button]'))
+      .map((e) => 'data-profile-button="' +
+        (e.getAttribute('data-profile-button') || '') + '"').join(' ');
   return {
     page: (document.body ? document.body.innerText : '') + ' ' +
       Array.from(document.querySelectorAll('a')).map((a) => a.href).join(' ') +
@@ -1333,8 +1339,39 @@ Map<String, String> customHostWebStorageSessionEntries(
   try {
     final Object? decoded = jsonDecode(raw.trim());
     if (decoded is! Map) return null;
-    final String user = '${decoded['user'] ?? ''}'.trim();
-    final String name = '${decoded['name'] ?? ''}'.trim();
+    // §787: accept the id/name spellings the account
+    // object can carry (user/id/userId/username/email,
+    // name/displayName/username); a nested user object
+    // counts by its own id/name. Guest null/garbage
+    // still drops.
+    String pick(List<String> keys, [Map<dynamic, dynamic>? map]) {
+      for (final String key in keys) {
+        final Object? value = (map ?? decoded)[key];
+        if (value is String && value.trim().isNotEmpty) {
+          return value.trim();
+        }
+        if (value is num) return '$value';
+      }
+      return '';
+    }
+
+    String user = pick(const ['user', 'id', 'userId', 'user_id', 'email']);
+    final Object? nested = decoded['user'];
+    if (user.isEmpty && nested is Map) {
+      user = pick(const [
+        'id',
+        'userId',
+        'user_id',
+        'username',
+        'email',
+      ], nested);
+    }
+    if (user.isEmpty) user = pick(const ['username']);
+    String name = pick(const ['name', 'displayName', 'display_name']);
+    if (name.isEmpty && nested is Map) {
+      name = pick(const ['name', 'displayName', 'username'], nested);
+    }
+    if (name.isEmpty) name = pick(const ['username']);
     if (user.isEmpty || user == 'null') return null;
     return (user: user, name: name);
   } on Object {
@@ -1370,6 +1407,39 @@ Map<String, String> customHostWebStorageSessionFromHeaders(
           if (entry.value is String)
             entry.key.toString(): entry.value as String,
       });
+    }
+  } on Object {
+    return const {};
+  }
+  return const {};
+}
+
+/// §789: raw saved Web Storage entries, without the
+/// plausibility/expiry filter. MangaDex's access JWT
+/// lives ~15 minutes, so the validated reader drops it
+/// soon after confirming and Updates fell back to the
+/// guest Library although the refresh token was saved.
+/// Sources with a verified refresh flow read their own
+/// known keys from here and renew instead.
+Map<String, String> customHostWebStorageRawEntries(
+  Map<String, String>? headers,
+) {
+  if (headers == null) return const {};
+  String? raw;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == customHostWebStorageSessionHeader) {
+      raw = entry.value;
+    }
+  }
+  if (raw == null || raw.isEmpty) return const {};
+  try {
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is Map) {
+      return {
+        for (final MapEntry<Object?, Object?> entry in decoded.entries)
+          if (entry.value case final String value)
+            entry.key.toString(): value,
+      };
     }
   } on Object {
     return const {};
@@ -1572,15 +1642,47 @@ bool customHostCaptureSessionReady({
   // create an account"). Guest keeps tk:account null
   // and the sign-in label, so §728 stays intact.
   if (host != null && bareCustomHostName(host) == 'toonkotsu.com') {
-    if (html.contains('sign in or create an account')) return false;
     final bool account =
         toonkotsuAccountFromStorage(webStorage['tk:account']) != null;
-    final bool cookie = (cookies['tk-session'] ?? '').isNotEmpty;
+    // §787: the session cookie name can vary; any
+    // tk-* cookie counts, but only alongside the
+    // account object or the signed-in profile marker.
+    final bool cookie = cookies.entries.any(
+      (entry) =>
+          entry.value.isNotEmpty &&
+          (entry.key.toLowerCase().startsWith('tk-') ||
+              entry.key.toLowerCase().startsWith('tk_')),
+    );
     final bool profileIn =
         html.contains('data-profile-button="in"') ||
         html.contains('your profile and account') ||
         (html.contains('continue reading') && html.contains('your library'));
-    return (account && (cookie || profileIn)) || (cookie && profileIn);
+    // The profile button itself is definitive: guest
+    // renders data-profile-button="out" with the
+    // sign-in label, never "in" / "your profile and
+    // account", so it lights even if the storage or
+    // cookie probe missed.
+    final bool profileStrong =
+        html.contains('data-profile-button="in"') ||
+        html.contains('your profile and account');
+    final bool signed =
+        profileStrong ||
+        (account && (cookie || profileIn)) ||
+        (cookie && profileIn);
+    if (signed) return true;
+    // §787 (Okami 2026-12-20 01:14 CST: session
+    // visible, check still opaque): the guest label
+    // veto ran FIRST, so a signed-in page whose DOM
+    // still carries "Sign in or create an account"
+    // (hidden menu/label) never lit. The veto now
+    // only blocks when no signed proof exists; guest
+    // (tk:account null, profile out) still never
+    // lights, so §728 stays intact.
+    if (html.contains('sign in or create an account') ||
+        html.contains('data-profile-button="out"')) {
+      return false;
+    }
+    return false;
   }
   // §753: YouTube false negative (Okami 2026-12-19
   // 23:19 CST: Home with avatar in «Tú», session
@@ -1683,6 +1785,132 @@ bool customHostCaptureSessionReady({
       return true;
     }
     if (bareHost == 'picarto.tv' && guestPrompt) return false;
+  }
+  // §767: Pawchive false negative (Okami 2026-12-20
+  // 00:32 CST: Logout visible in the bar, check
+  // opaque) and Itaku audit (§736 note). Both were
+  // missing from the Gallery capture branch (§766)
+  // and their cookie names can fall outside the
+  // generic candidate gate, so the logout marker
+  // never got evaluated. Proof: a real
+  // (non-transport) cookie plus a signed-only marker
+  // (logout/account/dashboard/messages) and no
+  // password form; guests get Log in / Sign up and
+  // none of those markers, so §728 stays intact.
+  if (pageHost.endsWith('pawchive.pw') ||
+      bareHost == 'pawchive.pw' ||
+      pageHost.endsWith('itaku.ee') ||
+      bareHost == 'itaku.ee') {
+    final bool guestPrompt =
+        html.contains('log in') ||
+        html.contains('sign up') ||
+        html.contains('iniciar sesión') ||
+        html.contains('registrarse');
+    final bool signedMarker =
+        html.contains('logout') ||
+        html.contains('log out') ||
+        html.contains('/account') ||
+        html.contains('/dashboard') ||
+        html.contains('/messages') ||
+        html.contains('/notifications') ||
+        html.contains('/settings');
+    final bool realCookie = cookies.entries.any((entry) {
+      final String name = entry.key.toLowerCase();
+      return entry.value.isNotEmpty &&
+          !name.startsWith('cf_') &&
+          !name.startsWith('__cf') &&
+          !name.startsWith('_ga') &&
+          !name.startsWith('_gid') &&
+          !name.contains('csrf') &&
+          !name.contains('xsrf') &&
+          !name.contains('consent') &&
+          !name.contains('cookie') &&
+          !name.contains('locale') &&
+          !name.contains('theme') &&
+          !name.contains('language');
+    });
+    final bool loginForm =
+        html.contains('type="password"') || html.contains("type='password'");
+    final bool logoutMarker =
+        html.contains('logout') || html.contains('log out');
+    if (realCookie &&
+        !loginForm &&
+        (logoutMarker || (signedMarker && !guestPrompt))) {
+      return true;
+    }
+    if ((bareHost == 'pawchive.pw' || bareHost == 'itaku.ee') && guestPrompt) {
+      return false;
+    }
+  }
+  // §768: PawPalz false negative (Okami 2026-12-20
+  // 00:33 CST: Create Story + composer with avatar +
+  // Global feed visible, check opaque behind the
+  // Passkeys/cookie banners). It was in the capture
+  // branch, but its signed-in markers are its own and
+  // its cookie name can fall outside the generic
+  // candidate gate. Proof: real cookie plus
+  // create-story/composer/logout marker, no password
+  // form; guests get Log in / Sign up, §728 intact.
+  if (pageHost.endsWith('pawpalz.us') ||
+      bareHost == 'pawpalz.us' ||
+      pageHost.endsWith('pawpalzsocial.com') ||
+      bareHost == 'pawpalzsocial.com') {
+    final bool guestPrompt =
+        html.contains('log in') ||
+        html.contains('sign up') ||
+        html.contains('iniciar sesión') ||
+        html.contains('registrarse');
+    final bool signedMarker =
+        html.contains('create story') ||
+        html.contains('logout') ||
+        html.contains('log out') ||
+        html.contains('/settings') ||
+        html.contains('/notifications') ||
+        html.contains('/messages');
+    final bool realCookie = cookies.entries.any((entry) {
+      final String name = entry.key.toLowerCase();
+      return entry.value.isNotEmpty &&
+          !name.startsWith('cf_') &&
+          !name.startsWith('__cf') &&
+          !name.startsWith('_ga') &&
+          !name.startsWith('_gid') &&
+          !name.contains('csrf') &&
+          !name.contains('xsrf') &&
+          !name.contains('consent') &&
+          !name.contains('cookie') &&
+          !name.contains('locale') &&
+          !name.contains('theme') &&
+          !name.contains('language');
+    });
+    final bool loginForm =
+        html.contains('type="password"') || html.contains("type='password'");
+    if (realCookie && !loginForm && signedMarker && !guestPrompt) {
+      return true;
+    }
+    if ((bareHost == 'pawpalz.us' || bareHost == 'pawpalzsocial.com') &&
+        guestPrompt) {
+      return false;
+    }
+  }
+  // §771: Twitch website-session false negative
+  // (Okami 2026-12-20 00:37 CST: second sign-in
+  // option, signed-in page visible, check opaque;
+  // OAuth option works and stays untouched). Proof
+  // is Twitch's account cookie family (auth-token +
+  // login) on a twitch.tv page off the login form;
+  // guests carry unique_id/server_session_id only,
+  // so §728 stays intact.
+  if (pageHost.endsWith('twitch.tv') || bareHost == 'twitch.tv') {
+    bool has(String name) => (cookies[name] ?? '').isNotEmpty;
+    final bool account = has('auth-token') && has('login');
+    final bool loginForm =
+        html.contains('type="password"') ||
+        html.contains("type='password'") ||
+        (Uri.tryParse(pageUrl ?? '')?.path.contains('login') ?? false);
+    if (account && pageHost.endsWith('twitch.tv') && !loginForm) {
+      return true;
+    }
+    if (bareHost == 'twitch.tv' && !account && loginForm) return false;
   }
   final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
   final bool loginPage =

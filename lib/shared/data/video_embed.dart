@@ -293,12 +293,33 @@ String? episodePlayerIsolationJs(String url) {
     document.body.style.padding = '0';
     document.body.style.background = '#000';
     document.body.style.overflow = 'hidden';
+    // §790 (Okami 2026-12-20 01:24 CST: fullscreen not
+    // centered after rotating): the box is a centering
+    // flex stage and the player is contained + auto-
+    // margined, so a portrait-sized player can never
+    // stick to the top-left with black only on the
+    // right/bottom in landscape.
     box.style.cssText =
       'position:fixed;inset:0;width:100vw;height:100vh;' +
-      'max-width:none;max-height:none;background:#000;z-index:99999';
+      'max-width:none;max-height:none;background:#000;z-index:99999;' +
+      'display:flex;align-items:center;justify-content:center';
     player.style.cssText =
-      'width:100%;height:100%;max-width:none;max-height:none;border:0';
+      'width:100%;height:100%;max-width:100%;max-height:100%;' +
+      'margin:auto;border:0;object-fit:contain';
     window.scrollTo(0,0);
+    // §784: nudge playback once isolated — a muted
+    // autoplay attempt plus the player's own play
+    // button, never an ad/popup click.
+    if (window.__fluffyNudged) return true;
+    window.__fluffyNudged = true;
+    try {
+      box.querySelectorAll('video').forEach(function(v){
+        v.play().catch(function(){});
+      });
+      var btn = box.querySelector(
+        'button[aria-label*="play" i], [class*="play-button"], [class*="playButton"]');
+      if (btn) btn.click();
+    } catch (e) {}
     return true;
   }
   var tries = 0;
@@ -307,6 +328,17 @@ String? episodePlayerIsolationJs(String url) {
     killAds();
     if ((isolate() && tries > 10) || tries > 120) clearInterval(timer);
   }, 500);
+  // §790: rotation/resize/fullscreen re-isolates so the
+  // stage recenters at the new viewport instead of
+  // keeping the portrait geometry.
+  var resizeTimer = null;
+  function recenter(){
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function(){ isolate(); }, 120);
+  }
+  window.addEventListener('resize', recenter);
+  window.addEventListener('orientationchange', recenter);
+  document.addEventListener('fullscreenchange', recenter);
   isolate();
 })();
 """;

@@ -2573,7 +2573,10 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
       // cookies for the cross-site auth handler
       // (Google/Supabase/Firebase), or the callback
       // never completes and the check never lights.
-      ..setUserAgent(AppInfo.instance.userAgent)
+      // §783: capture under the same browser agent the
+      // browse fetch sends, so a cf_clearance issued
+      // here stays valid there (it is UA-bound).
+      ..setUserAgent(adultSiteUserAgent)
       ..setNavigationDelegate(
         NavigationDelegate(
           // §703: same host guard as Gallery captures —
@@ -3267,6 +3270,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
             ),
       ];
     }
+    // §778: a Mis Listas / Status list folder filters
+    // the local saved entries, guest included.
+    if ((widget.path ?? '').startsWith('fluffy-status://')) {
+      return _statusEntries();
+    }
     if (_mode == StreamingBrowseMode.bookmarks ||
         _mode == StreamingBrowseMode.watchLater) {
       return _personalEntries(
@@ -3299,9 +3307,10 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         ),
       );
     }
+    // §781: Playlists merges local + account lists
+    // (see _playlistEntries), never account-only.
     if ((_mode == StreamingBrowseMode.favourites ||
-            _mode == StreamingBrowseMode.status ||
-            _mode == StreamingBrowseMode.playlists) &&
+            _mode == StreamingBrowseMode.status) &&
         _source.isSignedIn &&
         streamingDefinedSectionUrl(_source, _mode) != null &&
         _source.kind != StreamingSourceKind.anipm) {
@@ -3482,6 +3491,12 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     if (!_usesSeriesFolders || _mode == StreamingBrowseMode.profile) {
       return raw;
     }
+    // §782: an opened Hanime category lists its real
+    // videos, never grouped into a «Season 1» folder.
+    if (_source.kind == StreamingSourceKind.hanime &&
+        streamingIsCategoryFolderUrl(widget.path ?? '')) {
+      return raw;
+    }
     final bool searching = _searchQuery.trim().isNotEmpty;
     if (widget.folderLevel == StreamingFolderLevel.series || searching) {
       if (_source.kind == StreamingSourceKind.anivexa && !searching) {
@@ -3615,6 +3630,149 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     ];
   }
 
+  /// §778 (Okami 2026-12-20 00:56 CST: HentaiLa guest
+  /// «No hay nada en playlists»): the highlighted
+  /// section is Status / Mis Listas — HentaiLa has no
+  /// Playlist — and it was a bare empty state because
+  /// no menu ever offered setting a status. Status now
+  /// always shows its local lists (Todo / Viendo / Por
+  /// Ver / Completado / Pausado / Descartado on
+  /// HentaiLa) with counts, plus everything saved;
+  /// opening a list filters it. Saved entries rebuild
+  /// from the status rows too, so a status kept only
+  /// there still shows.
+  Future<List<StreamingEntry>> _statusEntries() async {
+    final List<PlaylistItem> items = await PlaylistRepository(
+      database: context.read<AppStorage>().sqlite,
+    ).allItems();
+    final Settings settings = context.read<Settings>();
+    final String host = Uri.tryParse(_source.baseUrl)?.host ?? '';
+    final Map<String, (StreamingEntry, StreamingWatchStatus)> saved = {};
+    StreamingWatchStatus? statusOf(String tag) {
+      for (final StreamingWatchStatus status in StreamingWatchStatus.values) {
+        if (status.tag == tag) return status;
+      }
+      return null;
+    }
+
+    for (final PlaylistItem item in items) {
+      if (!item.isStreaming ||
+          (host.isNotEmpty && item.sourceHost != host) ||
+          !playlistItemMatches(item, _searchQuery)) {
+        continue;
+      }
+      final StreamingWatchStatus? status = item.tags
+          .map(statusOf)
+          .whereType<StreamingWatchStatus>()
+          .firstOrNull;
+      if (status == null) continue;
+      saved[item.url] = (
+        StreamingEntry(
+          title: item.title,
+          url: item.url,
+          mediaKind: item.mediaKind,
+          thumbnailUrl: item.thumbnailUrl,
+          nsfw: item.nsfw,
+          author: _source.name,
+          category: status.label,
+        ),
+        status,
+      );
+    }
+    for (final String row in settings.seriesWatchStatuses.value) {
+      final List<String> parts = row.split('|');
+      if (parts.length < 3 || (host.isNotEmpty && parts[1] != host)) {
+        continue;
+      }
+      final StreamingWatchStatus? status = StreamingWatchStatus.values
+          .where((value) => value.name == parts[0])
+          .firstOrNull;
+      final String url = parts.sublist(2).join('|');
+      if (status == null || url.isEmpty || saved.containsKey(url)) continue;
+      final String key = streamingGroupPathParams(url)['key'] ?? '';
+      final Uri? uri = Uri.tryParse(url);
+      final String slug =
+          uri?.pathSegments
+              .where((segment) => segment.isNotEmpty)
+              .lastOrNull
+              ?.replaceAll('-', ' ')
+              .trim() ??
+          '';
+      final String title = key.isNotEmpty
+          ? key
+          : slug.isEmpty
+          ? _source.name
+          : slug;
+      if (_searchQuery.trim().isNotEmpty &&
+          !title.toLowerCase().contains(_searchQuery.trim().toLowerCase())) {
+        continue;
+      }
+      saved[url] = (
+        StreamingEntry(
+          title: title,
+          url: url,
+          nsfw: _source.nsfw,
+          author: _source.name,
+          category: status.label,
+        ),
+        status,
+      );
+    }
+    final Map<StreamingWatchStatus, int> counts = {};
+    for (final (_, StreamingWatchStatus status) in saved.values) {
+      counts[status] = (counts[status] ?? 0) + 1;
+    }
+    final String path = widget.path ?? '';
+    if (path.startsWith('fluffy-status://')) {
+      final String wanted = path.substring('fluffy-status://'.length);
+      return [
+        for (final (StreamingEntry entry, StreamingWatchStatus status)
+            in saved.values)
+          if (wanted == 'all' || status.name == wanted) entry,
+      ];
+    }
+    return [
+      ...streamingStatusFolders(_source, counts: counts),
+      for (final (StreamingEntry entry, _) in saved.values) entry,
+    ];
+  }
+
+  /// §781 (Okami 2026-12-20 01:01 CST): playlists can
+  /// be created new locally on every anime/hentai
+  /// source and sync with the account where the source
+  /// has them. Signed in on a source with a defined
+  /// account route (Hentai Haven lists, YouTube
+  /// library), account lists merge beside the local
+  /// folders; an account failure keeps the local lists
+  /// visible instead of erroring the whole section.
+  /// AniPM folders have no verified read route yet, so
+  /// its playlists stay local — never faked as synced.
+  Future<List<StreamingEntry>> _playlistEntries(
+    List<StreamingEntry> personal,
+  ) async {
+    final Settings settings = context.read<Settings>();
+    final List<StreamingEntry> local = streamingLocalPlaylistFolders(
+      settings.streamingLocalPlaylists.value,
+      _source,
+    );
+    List<StreamingEntry> account = const [];
+    if (_source.isSignedIn &&
+        streamingDefinedSectionUrl(_source, StreamingBrowseMode.playlists) !=
+            null &&
+        _source.kind != StreamingSourceKind.anipm) {
+      try {
+        account = await browseStreamingDefinedSection(
+          _source,
+          StreamingBrowseMode.playlists,
+          nsfwAllowed: !nsfwHiddenSwitch.value,
+        );
+      } on Object {
+        account = const [];
+      }
+    }
+    return [...streamingMergePlaylistFolders(local, account), ...personal];
+  }
+
   Future<List<StreamingEntry>> _universalSectionEntries() async {
     final List<PlaylistItem> items = await PlaylistRepository(
       database: context.read<AppStorage>().sqlite,
@@ -3659,21 +3817,18 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
             },
           ),
     ];
+    if (_mode == StreamingBrowseMode.status) {
+      return _statusEntries();
+    }
+    if (_mode == StreamingBrowseMode.playlists) {
+      return _playlistEntries(personal);
+    }
     return switch (_mode) {
       // §748: Playlist shows local folders (guest too)
       // plus personal copies; create via app-bar +.
-      StreamingBrowseMode.playlists => [
-        ...streamingLocalPlaylistFolders(
-          settings.streamingLocalPlaylists.value,
-          _source,
-        ),
-        ...personal,
-      ],
+      // §781: handled by _playlistEntries above.
+      StreamingBrowseMode.playlists => personal,
       StreamingBrowseMode.subscriptions => personal,
-      StreamingBrowseMode.status => [
-        for (final StreamingEntry entry in personal)
-          if (entry.category.isNotEmpty) entry,
-      ],
       // Favourites: liked personal copies plus liked
       // series from the current home listing.
       _ => () async {
@@ -3793,7 +3948,10 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     StreamingEntry entry,
     StreamingWatchStatus status,
   ) async {
-    if (entry.isGroupFolder) return;
+    // §778: a series group folder files by its group
+    // path (reopening regroups its episodes); season /
+    // category / list folders never take a status.
+    if (!streamingEntryCanSetStatus(entry, _source.kind)) return;
     final Settings settings = context.read<Settings>();
     final String host = Uri.tryParse(_source.baseUrl)?.host ?? '';
     settings.seriesWatchStatuses.value = streamingStatusRowsWith(
@@ -3968,11 +4126,16 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
             source: _source,
             path: entry.url,
             title: entry.title,
+            initialMode: entry.url.startsWith('fluffy-status://')
+                ? StreamingBrowseMode.status
+                : StreamingBrowseMode.newStreams,
             // §705: series folder → seasons, season
             // folder → episode cards.
             // §748: a category folder opens its series
             // listing, not a series' seasons.
-            folderLevel: streamingIsCategoryFolderUrl(entry.url)
+            folderLevel:
+                entry.url.startsWith('fluffy-status://') ||
+                    streamingIsCategoryFolderUrl(entry.url)
                 ? StreamingFolderLevel.series
                 : streamingNextFolderLevel(
                     _source.kind,
@@ -4116,10 +4279,20 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     );
   }
 
-  Future<void> _save(StreamingEntry entry, {required bool watchLater}) async {
+  Future<void> _save(
+    StreamingEntry entry, {
+    required bool watchLater,
+    bool bookmark = false,
+  }) async {
     // §705: a season/internal group folder is navigation
     // only; its in-app group path is never saved.
-    if (entry.isGroupFolder) return;
+    // §779: a series group folder does save as a local
+    // Bookmark (reopening regroups its episodes);
+    // season/category/list folders still never do.
+    if (entry.isGroupFolder &&
+        !streamingEntryCanSetStatus(entry, _source.kind)) {
+      return;
+    }
     if (entry.secretUrl) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -4150,6 +4323,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
           : entry,
       source: _source,
       watchLater: watchLater,
+      extraTags: [if (bookmark) 'bookmark'],
     );
     if (item == null) return;
     await PlaylistRepository(
@@ -4161,6 +4335,8 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         content: Text(
           watchLater
               ? context.tr('Added to Watch Later')
+              : bookmark
+              ? context.tr('Added to Bookmarks')
               : context.tr('Sent to personal folder'),
         ),
       ),
@@ -4170,7 +4346,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   /// §748: create a local playlist folder (guest
   /// included); AniPM folders sync on sign-in where
   /// defined, never faked meanwhile.
-  Future<void> _createLocalPlaylist() async {
+  Future<String?> _createLocalPlaylist() async {
     final TextEditingController controller = TextEditingController();
     final String? name = await showDialog<String>(
       context: context,
@@ -4193,7 +4369,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         ],
       ),
     );
-    if (name == null || name.isEmpty || !mounted) return;
+    if (name == null || name.isEmpty || !mounted) return null;
     final Settings settings = context.read<Settings>();
     final String host = Uri.tryParse(_source.baseUrl)?.host ?? '';
     final String row = '$host|${name.replaceAll('|', ' ')}';
@@ -4204,6 +4380,23 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       ];
     }
     setState(() => _future = _load());
+    // §781: creating on the account needs a verified
+    // write route (HAR) on Hentai Haven/AniPM; until
+    // then the new list is local and says so, while
+    // account lists themselves sync in beside it.
+    if (_source.isSignedIn && streamingPlaylistsSyncWithAccount(_source.kind)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.tr(
+              'Playlist created locally; account playlists '
+              'sync in beside it',
+            ),
+          ),
+        ),
+      );
+    }
+    return name.replaceAll('|', ' ');
   }
 
   /// §748: add an entry (from Status/Watchlist or any
@@ -4219,7 +4412,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       if (!mounted) return;
       return _addToLocalPlaylist(entry);
     }
-    final String? chosen = await showDialog<String>(
+    String? chosen = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
         title: Text(context.tr('Add to playlist')),
@@ -4229,12 +4422,32 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
               onPressed: () => Navigator.of(context).pop(folder.title),
               child: Text(folder.title),
             ),
+          // §781: create a new playlist right here,
+          // even when some already exist.
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('\u0000new'),
+            child: Text(context.tr('New playlist…')),
+          ),
         ],
       ),
     );
     if (chosen == null || !mounted) return;
+    if (chosen == '\u0000new') {
+      chosen = await _createLocalPlaylist();
+      if (chosen == null || !mounted) return;
+    }
+    // §781: a series folder files by its group path,
+    // like Status; navigation folders never do.
     final PlaylistItem? item = streamingPersonalItem(
-      entry,
+      entry.isGroupFolder
+          ? StreamingEntry(
+              title: entry.title,
+              url: entry.url,
+              thumbnailUrl: entry.thumbnailUrl,
+              nsfw: entry.nsfw,
+              author: entry.author,
+            )
+          : entry,
       source: _source,
       watchLater: false,
     );
@@ -4302,6 +4515,12 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                 ? 'Liked on Hentai Haven'
                 : streamingCanLikeAtOrigin(_source)
                 ? 'Liked on YouTube'
+                // §775: signed-in Picarto must not be
+                // told to sign in; its heart stays local
+                // (channel follow is the sync action).
+                : _source.kind == StreamingSourceKind.picarto &&
+                      _source.isSignedIn
+                ? 'Liked locally; on Picarto, Follow syncs the channel to your account'
                 : 'Liked locally; sign in where the source supports likes to sync',
           ),
         ),
@@ -4331,9 +4550,10 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     }
     // Local Subscribe: keep the creator channel in the
     // personal Streaming copies, origin preserved.
+    // §779: a series folder subscribes locally too.
     final PlaylistItem? item = streamingPersonalItem(
       StreamingEntry(
-        title: entry.title.split(' — ').first,
+        title: entry.isFolder ? entry.title : entry.title.split(' — ').first,
         url: _source.kind == StreamingSourceKind.youtube
             ? _source.baseUrl
             : entry.url,
@@ -4341,6 +4561,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         nsfw: entry.nsfw,
       ),
       source: _source,
+      extraTags: const ['subscription'],
     );
     if (item != null) {
       await PlaylistRepository(
@@ -4765,6 +4986,12 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                 ),
                                 tooltip: context.tr('Options'),
                                 onSelected: (action) => switch (action) {
+                                  'bookmark' => _save(
+                                    entry,
+                                    watchLater: false,
+                                    bookmark: true,
+                                  ),
+                                  'subscribe' => _followOrSubscribe(entry),
                                   'playlist' => _save(entry, watchLater: false),
                                   'addToPlaylist' => _addToLocalPlaylist(entry),
                                   'watchLater' => _save(
@@ -4797,6 +5024,35 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                     value: 'open',
                                     child: Text(context.tr('Open')),
                                   ),
+                                  if (streamingEntryCanSetStatus(
+                                    entry,
+                                    _source.kind,
+                                  )) ...[
+                                    PopupMenuItem(
+                                      value: 'bookmark',
+                                      child: Text(
+                                        context.tr('Add to Bookmarks'),
+                                      ),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'subscribe',
+                                      child: Text(
+                                        context.tr('Subscribe locally'),
+                                      ),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'addToPlaylist',
+                                      child: Text(
+                                        context.tr('Add to playlist'),
+                                      ),
+                                    ),
+                                    for (final StreamingWatchStatus status
+                                        in streamingStatusesFor(_source.kind))
+                                      PopupMenuItem(
+                                        value: 'status:${status.name}',
+                                        child: Text(context.tr(status.label)),
+                                      ),
+                                  ],
                                   if (!entry.isGroupFolder) ...[
                                     PopupMenuItem(
                                       value: 'playlist',
@@ -5120,10 +5376,17 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                                   .thumbnailUrl,
                                                             ],
                                                     ),
+                                                  'bookmark' => _save(
+                                                    entry,
+                                                    watchLater: false,
+                                                    bookmark: true,
+                                                  ),
                                                   'playlist' => _save(
                                                     entry,
                                                     watchLater: false,
                                                   ),
+                                                  'addToPlaylist' =>
+                                                    _addToLocalPlaylist(entry),
                                                   'sendVideos' =>
                                                     _saveToSection(
                                                       entry,
@@ -5140,6 +5403,23 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                   'channel' => _openChannel(
                                                     entry,
                                                   ),
+                                                  _
+                                                      when action.startsWith(
+                                                        'status:',
+                                                      ) =>
+                                                    _setStatus(
+                                                      entry,
+                                                      StreamingWatchStatus
+                                                          .values
+                                                          .firstWhere(
+                                                            (status) =>
+                                                                status.name ==
+                                                                action
+                                                                    .substring(
+                                                                      7,
+                                                                    ),
+                                                          ),
+                                                    ),
                                                   'follow' =>
                                                     _followOrSubscribe(entry),
                                                   'sendPodcast' =>
@@ -5157,10 +5437,28 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                   ),
                                                   if (!entry.isLive)
                                                     PopupMenuItem(
+                                                      value: 'bookmark',
+                                                      child: Text(
+                                                        context.tr(
+                                                          'Add to Bookmarks',
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  if (!entry.isLive)
+                                                    PopupMenuItem(
                                                       value: 'playlist',
                                                       child: Text(
                                                         context.tr(
                                                           'Send to personal folder',
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  if (!entry.isLive)
+                                                    PopupMenuItem(
+                                                      value: 'addToPlaylist',
+                                                      child: Text(
+                                                        context.tr(
+                                                          'Add to playlist',
                                                         ),
                                                       ),
                                                     ),
@@ -5208,6 +5506,24 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                         ),
                                                       ),
                                                     ),
+                                                  if (streamingEntryCanSetStatus(
+                                                    entry,
+                                                    _source.kind,
+                                                  ))
+                                                    for (final StreamingWatchStatus
+                                                        status
+                                                        in streamingStatusesFor(
+                                                          _source.kind,
+                                                        ))
+                                                      PopupMenuItem(
+                                                        value:
+                                                            'status:${status.name}',
+                                                        child: Text(
+                                                          context.tr(
+                                                            status.label,
+                                                          ),
+                                                        ),
+                                                      ),
                                                   if (!entry.isFolder)
                                                     PopupMenuItem(
                                                       value: 'follow',

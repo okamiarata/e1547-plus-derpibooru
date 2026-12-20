@@ -20,6 +20,7 @@ class MangaFollowingPage extends StatefulWidget {
 
 class _MangaFollowingPageState extends State<MangaFollowingPage> {
   Future<List<Post>>? _posts;
+  bool? _signedIn;
 
   @override
   void didChangeDependencies() {
@@ -55,7 +56,15 @@ class _MangaFollowingPageState extends State<MangaFollowingPage> {
       return updates.take(60).toList();
     }
     if (!isMangaDexHost(client.identity.host)) return const [];
-    final String? bearer = mangaDexBearerToken(client.identity.headers);
+    // §789: a confirmed session whose access JWT aged
+    // out is still the account, not guest — resolve
+    // (renewing from the refresh token if needed)
+    // before deciding.
+    final String? bearer = await mangaDexResolveBearerToken(
+      client.dio,
+      client.identity.headers,
+    );
+    _signedIn = bearer != null;
     if (bearer == null) {
       return mangaDexLocalFollowingFeed(
         client.dio,
@@ -105,7 +114,10 @@ class _MangaFollowingPageState extends State<MangaFollowingPage> {
     final bool mangaDex = isMangaDexHost(client.identity.host);
     final bool toonkotsu = isToonkotsuHost(client.identity.host);
     final bool guest =
-        mangaDex && mangaDexBearerToken(client.identity.headers) == null;
+        mangaDex &&
+        !(_signedIn ??
+            (mangaDexBearerToken(client.identity.headers) != null ||
+                mangaDexRefreshToken(client.identity.headers) != null));
     return RouterDrawerEntry<MangaFollowingPage>(
       child: AdaptiveScaffold(
         appBar: DefaultAppBar(

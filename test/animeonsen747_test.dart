@@ -58,6 +58,8 @@ void main() {
         'Categories',
         'Search',
         'Random',
+        // §781: local Playlist joins AnimeOnsen.
+        'Playlist',
         'Status',
         'Profile',
       ]);
