@@ -175,7 +175,13 @@ class MediaViewerPage extends StatelessWidget {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text(title),
+          // §725: normal UI title size, one line.
+          title: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           actions: [
             if (sourceUrl != null && sourceUrl!.isNotEmpty)
               IconButton(

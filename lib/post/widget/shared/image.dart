@@ -318,7 +318,13 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     _timeoutTimer?.cancel();
     _loaded = false;
     _timedOut = false;
-    _timeoutTimer = Timer(const Duration(seconds: 15), () {
+    // §759: an E-Hentai sprite thumb shares one sheet with
+    // the whole pool window; the grid arms a timeout per
+    // tile, and 15s was not enough for the sheet on a slow
+    // CDN — most tiles warned while reader modes (full
+    // page resolve) loaded. Give the shared sheet longer.
+    final bool sprite = mediaSpriteCrop(_url) != null;
+    _timeoutTimer = Timer(Duration(seconds: sprite ? 60 : 15), () {
       if (!mounted || _loaded) return;
       setState(() => _timedOut = true);
       _scheduleRetry();
@@ -363,27 +369,32 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       _retryTimer = null;
       if (!mounted || _url != url) return;
       // Drop the failed entry from both caches so the retry
-      // really goes back to the network.
+      // really goes back to the network. §759: never evict
+      // a shared E-Hentai sprite sheet — one grid tile
+      // timing out evicted it for every other tile in the
+      // pool window, cascading the warning icons.
       final BaseCacheManager cacheManager = context.read<BaseCacheManager>();
-      PaintingBinding.instance.imageCache.evict(
-        CachedNetworkImageProvider(
-          resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
-          cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
-          headers: _headers(url),
-          cacheManager: cacheManager,
-        ),
-      );
-      unawaited(
-        Future<void>(() async {
-          try {
-            await cacheManager.removeFile(
-              mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
-            );
-          } on Object {
-            // A cache that cannot evict still gets the retry.
-          }
-        }),
-      );
+      if (mediaSpriteCrop(url) == null)
+        PaintingBinding.instance.imageCache.evict(
+          CachedNetworkImageProvider(
+            resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
+            cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
+            headers: _headers(url),
+            cacheManager: cacheManager,
+          ),
+        );
+      if (mediaSpriteCrop(url) == null)
+        unawaited(
+          Future<void>(() async {
+            try {
+              await cacheManager.removeFile(
+                mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
+              );
+            } on Object {
+              // A cache that cannot evict still gets the retry.
+            }
+          }),
+        );
       _stream?.removeListener(_listener);
       _stream = null;
       _held = null;
@@ -411,27 +422,30 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       _retryTimer = null;
       if (!mounted || _url == fallback) return;
       // Drop the failed entry from both caches so the fallback
-      // load is not served the same failure.
+      // load is not served the same failure (§759: never a
+      // shared sprite sheet).
       final BaseCacheManager cacheManager = context.read<BaseCacheManager>();
-      PaintingBinding.instance.imageCache.evict(
-        CachedNetworkImageProvider(
-          resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
-          cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
-          headers: _headers(url),
-          cacheManager: cacheManager,
-        ),
-      );
-      unawaited(
-        Future<void>(() async {
-          try {
-            await cacheManager.removeFile(
-              mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
-            );
-          } on Object {
-            // A cache that cannot evict still gets the fallback.
-          }
-        }),
-      );
+      if (mediaSpriteCrop(url) == null)
+        PaintingBinding.instance.imageCache.evict(
+          CachedNetworkImageProvider(
+            resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
+            cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
+            headers: _headers(url),
+            cacheManager: cacheManager,
+          ),
+        );
+      if (mediaSpriteCrop(url) == null)
+        unawaited(
+          Future<void>(() async {
+            try {
+              await cacheManager.removeFile(
+                mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
+              );
+            } on Object {
+              // A cache that cannot evict still gets the fallback.
+            }
+          }),
+        );
       _stream?.removeListener(_listener);
       _stream = null;
       _held = null;
@@ -557,9 +571,16 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       return;
     }
     _requestInkbunnySid(url);
+    // §759: hold the sprite sheet exactly as
+    // MediaSpriteCropImage paints it (unresized, same
+    // provider/cache key). A ResizeImage hold decoded the
+    // huge sheet a second time per grid tile and competed
+    // with the crop paint; reader modes resolve the full
+    // page instead, which is why only grid broke.
+    final bool sprite = mediaSpriteCrop(url) != null;
     final ImageProvider image = ResizeImage.resizeIfNeeded(
-      _wide ? null : widget.cacheSize,
-      _wide ? widget.cacheSize : null,
+      sprite || _wide ? null : widget.cacheSize,
+      sprite || !_wide ? null : widget.cacheSize,
       CachedNetworkImageProvider(
         resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
         cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),

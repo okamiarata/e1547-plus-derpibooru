@@ -2,15 +2,16 @@
 ///
 /// Official JSON API, read-only. Guest logs in as `guest`
 /// and widens only that throwaway session's rating mask.
-/// Sign-in (§256) is optional: username + the user's own
-/// API key (enabled in Inkbunny account settings, used in
-/// the password field of `api_login.php` — never the
-/// account password, which the app never asks for). A
-/// signed-in session's rating mask is never widened: the
+/// Sign-in (§758, wiki.inkbunny.net/wiki/API) is optional:
+/// there is NO API key and referral codes are invites, not
+/// credentials. It is username + account password with
+/// "Enable API Access" on in Account Settings; the password
+/// is sent once to `api_login.php` and never stored — only
+/// the returned `sid` (+ user id) is kept, and when it
+/// expires (error 1/2, after days) the user signs in again.
+/// A signed-in session's rating mask is never widened: the
 /// account's own settings decide, plus the local NSFW
-/// switch and hard prohibited-content rule. The API `sid`
-/// lives only in memory (media `private_files` URLs resolve
-/// with it at load time, never persisted).
+/// switch and hard prohibited-content rule.
 ///
 /// §335 (HAR 2026-12-14): Follow/unfollow and fav/unfav are
 /// website actions (`watchuser_process.php`,
@@ -27,10 +28,36 @@ import 'package:e1547/shared/data/media_headers.dart';
 
 const String inkbunnyBaseUrl = 'https://inkbunny.net';
 
-/// Identity-headers key holding the user's own Inkbunny
-/// API key. Never sent as a literal header: only
-/// `api_login.php` on inkbunny.net receives it.
+/// §758 identity-headers keys holding the API session id
+/// (and numeric user id) returned by `api_login.php`.
+/// Never sent as literal headers: the sid rides only as
+/// the `sid` parameter on inkbunny.net API calls.
+const String inkbunnySidHeader = 'x-fluffyhoof-inkbunny-sid';
+const String inkbunnyUserIdHeader = 'x-fluffyhoof-inkbunny-user-id';
+
+/// Legacy (§256/§343) invented "API key" storage. §758
+/// removes it on save/guest; it is never read as a
+/// credential again (at most migrated once as the
+/// password it was actually sent as, then deleted).
 const String inkbunnyApiKeyHeader = 'x-fluffyhoof-inkbunny-api-key';
+
+/// Stored API sid for [headers], or null when guest.
+String? inkbunnySidFromHeaders(Map<String, String>? headers) {
+  final String? sid = headers?[inkbunnySidHeader]?.trim();
+  return sid == null || sid.isEmpty ? null : sid;
+}
+
+/// Stored numeric user id for [headers], when known.
+int? inkbunnyUserIdFromHeaders(Map<String, String>? headers) =>
+    int.tryParse(headers?[inkbunnyUserIdHeader] ?? '');
+
+/// Honest re-login notice (§758): sid expired and no
+/// password is stored to mint a new one silently.
+const String inkbunnySessionExpiredHelp =
+    'Your Inkbunny API session expired. Sign in again in '
+    'Edit account with your username and password, and '
+    'make sure "Enable API Access" is on in your Inkbunny '
+    'Account Settings.';
 
 const String inkbunnyUnavailableHelp =
     'Inkbunny did not answer. Check your connection and try again.';
@@ -233,7 +260,7 @@ class InkbunnySearchQuery {
 
   /// §335 Post Updates: `unread_submissions=yes` on the
   /// signed API session (new submissions from watched
-  /// artists). Needs username + API key sign-in.
+  /// artists). Needs username + password sign-in (§758).
   final bool unread;
 
   /// Quoted phrase search (`string_join_type=exact`, §335 HAR).
@@ -399,23 +426,46 @@ InkbunnySearchQuery inkbunnySearchQuery(String tags) {
   );
 }
 
-/// One API session: guest by default, or the user's own
-/// username + API key (§256). The `sid` lives only in
-/// memory; an expired sid (error 2) re-logs in once.
+/// One API session (§758): guest by default, a stored
+/// `sid` from a previous password login, or a transient
+/// [password] used once to mint a fresh sid (never stored
+/// by this class beyond the login call). An expired sid
+/// (error 1/2) re-logs in only when a password is at hand;
+/// with a stored sid alone it asks for sign-in again.
 class InkbunnySession {
-  InkbunnySession(this.dio, {this.username, this.apiKey});
+  InkbunnySession(
+    this.dio, {
+    this.username,
+    String? sid,
+    this.password,
+    int? userId,
+  }) : _sid = (sid ?? '').trim().isEmpty ? null : sid!.trim(),
+       userId = userId;
 
   final Dio dio;
   final String? username;
-  final String? apiKey;
 
+  /// Transient account password for `api_login.php` only.
+  final String? password;
+
+  bool get _hasUsername => (username ?? '').trim().isNotEmpty;
   bool get signedIn =>
-      (username ?? '').trim().isNotEmpty && (apiKey ?? '').trim().isNotEmpty;
+      _hasUsername && (_sid != null || (password ?? '').isNotEmpty);
   String? _sid;
   Future<String>? _loginInFlight;
 
+  /// Current sid after login, for the caller to persist
+  /// (the password itself is never persisted, §758).
+  String? get sid => _sid;
+
+  /// Rating mask reported by `api_login.php`, when present.
+  String? ratingsMask;
+
   /// §503: force one fresh login for media sid refresh.
+  /// A stored sid with no password cannot mint a new one,
+  /// so it is handed back as-is.
   Future<String?> refreshMediaSid() async {
+    if (signedIn && (password ?? '').isEmpty) return _sid;
     _sid = null;
     return _login();
   }
@@ -430,34 +480,70 @@ class InkbunnySession {
     return userId;
   }
 
+  /// Logs in with the transient password and returns the
+  /// sid/user id to store (§758 sign-in save path).
+  Future<({String sid, int? userId, String? ratingsMask})> loginWithPassword({
+    CancelToken? cancelToken,
+  }) async {
+    _sid = null;
+    final String sid = await _login(cancelToken: cancelToken);
+    return (sid: sid, userId: userId, ratingsMask: ratingsMask);
+  }
+
+  /// Best-effort `api_logout.php` for a stored sid (§758).
+  Future<void> logout({CancelToken? cancelToken}) async {
+    final String? sid = _sid;
+    _sid = null;
+    if (sid == null) return;
+    try {
+      await _request(
+        'api_logout.php',
+        query: const {'output_mode': 'json'},
+        sid: sid,
+        cancelToken: cancelToken,
+      );
+    } on InkbunnyException {
+      // Already expired / unreachable: local clear stands.
+    }
+  }
+
   Future<String> _login({CancelToken? cancelToken}) {
     final String? sid = _sid;
-    if (sid != null) return Future.value(sid);
+    if (sid != null) {
+      registerInkbunnyMediaSid(
+        sid,
+        signedIn: signedIn,
+        refresher: refreshMediaSid,
+      );
+      return Future.value(sid);
+    }
     return _loginInFlight ??= _doLogin(
       cancelToken: cancelToken,
     ).whenComplete(() => _loginInFlight = null);
   }
 
   Future<String> _doLogin({CancelToken? cancelToken}) async {
+    final bool withPassword = _hasUsername && (password ?? '').isNotEmpty;
     final Map<String, dynamic> data;
     try {
       data = await _request(
         'api_login.php',
         data: {
-          'username': signedIn ? username!.trim() : 'guest',
-          'password': signedIn ? apiKey!.trim() : '',
+          'username': withPassword ? username!.trim() : 'guest',
+          'password': withPassword ? password! : '',
           'output_mode': 'json',
         },
         post: true,
         cancelToken: cancelToken,
       );
     } on InkbunnyException catch (e) {
-      if (signedIn && e.errorCode == 0) {
+      if (withPassword && (e.errorCode == 0 || e.errorCode == 1)) {
         throw const InkbunnyException(
           'Inkbunny refused that sign-in: check the username '
-          'and API key, and enable API Access in your '
-          'Inkbunny account settings first. Never enter your '
-          'account password here.',
+          'and password, and make sure "Enable API Access" '
+          'is on in your Inkbunny Account Settings. There '
+          'is no API key; referral codes are invites, not '
+          'credentials.',
           errorCode: 0,
         );
       }
@@ -466,25 +552,27 @@ class InkbunnySession {
     final Object? sid = data['sid'];
     if (sid is! String || sid.isEmpty) {
       throw const InkbunnyException(
-        'Inkbunny guest login did not return a session. '
+        'Inkbunny login did not return a session. '
         'Try again later.',
       );
     }
     _sid = sid;
     final Object? rawId = data['user_id'];
     userId = rawId is num ? rawId.round() : int.tryParse('$rawId');
+    ratingsMask = data['ratingsmask']?.toString();
     // §503: signed-in sid wins over guest; the refresher
     // lets a failed private image force one fresh login.
     registerInkbunnyMediaSid(
       sid,
-      signedIn: signedIn,
+      signedIn: withPassword,
       refresher: refreshMediaSid,
     );
-    if (signedIn) return sid;
+    if (withPassword) return sid;
     // Widen only this throwaway guest session so NSFW-on can
     // see what the site allows guests to see; the app filters
     // locally for NSFW-off. Session-only: no account exists
-    // here and nothing is saved to one.
+    // here and nothing is saved to one. (`api_userrating`
+    // is guest-only per the API wiki, §758.)
     try {
       await _request(
         'api_userrating.php',
@@ -519,8 +607,17 @@ class InkbunnySession {
         cancelToken: cancelToken,
       );
     } on InkbunnyException catch (e) {
-      if (e.errorCode != 2) rethrow;
-      // Expired guest sid: one fresh guest login, one retry.
+      if (e.errorCode != 1 && e.errorCode != 2) rethrow;
+      if (signedIn && (password ?? '').isEmpty) {
+        // §758: stored sid expired and no password is kept,
+        // so ask for sign-in again instead of silently
+        // dropping to guest (which would lose favourites /
+        // Post Updates without saying so).
+        _sid = null;
+        throw const InkbunnyException(inkbunnySessionExpiredHelp, errorCode: 2);
+      }
+      // Expired sid with a password (or guest): one fresh
+      // login, one retry.
       _sid = null;
       sid = await _login(cancelToken: cancelToken);
       return _request(

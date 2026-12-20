@@ -105,9 +105,11 @@ void main() {
       ),
       'https://jelly.example.com',
     );
+    // §755: bare Jellyfin host:port is the LAN server
+    // over http; forcing https broke sign-in.
     expect(
       normalizeOwnServerUrl(StreamingSourceKind.jellyfin, '192.168.1.10:8096'),
-      'https://192.168.1.10:8096',
+      'http://192.168.1.10:8096',
     );
     expect(
       normalizeOwnServerUrl(
@@ -248,7 +250,7 @@ void main() {
     expect(widget, contains('https://cloud.example.com'));
     expect(widget, contains('Nextcloud server URL'));
     expect(widget, contains('validateOwnServerSignIn'));
-    expect(widget, contains('showEditStreamingSourceDialog'));
+    expect(widget, contains('showEditStreamingSourcePage'));
     expect(widget, contains("'Edit account'"));
     // Own-server credential field even for web-added
     // accounts; app password accepted in the app only.
@@ -276,7 +278,7 @@ void main() {
         },
       },
     ], source);
-    expect(entries.single.thumbnailUrl, 'https://picarto.tv/thumb-large.jpg');
+    expect(entries.single.thumbnailUrl, 'https://picarto.tv/thumb-web.jpg');
     expect(entries.single.avatarUrl, 'https://picarto.tv/avatar.jpg');
     expect(entries.single.author, 'KDhynamo');
     expect(entries.single.isLive, isTrue);

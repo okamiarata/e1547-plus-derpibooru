@@ -817,8 +817,9 @@ Future<void> showSplitViewPicker(
 /// the normal drawer; the split-view secondary panel
 /// keeps its drawer too (its app bar owns that menu).
 Widget? routerDrawerFor(BuildContext context) {
+  final DrawerModeScope? scope = DrawerModeScope.maybeOf(context);
   final bool secondary =
-      DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false;
+      (scope?.isSecondaryPanel ?? false) && !(scope?.hasInlineMenu ?? false);
   if (drawerCollapsedSwitch.value && !secondary) return null;
   return const RouterDrawer();
 }
@@ -834,8 +835,9 @@ class RouterDrawer extends StatelessWidget {
     // the one inline menu instead and close the overlay.
     // §393: the secondary split panel owns its overlay
     // drawer even while the primary menu is collapsed.
+    final DrawerModeScope? scope = DrawerModeScope.maybeOf(context);
     final bool secondaryPanel =
-        DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false;
+        (scope?.isSecondaryPanel ?? false) && !(scope?.hasInlineMenu ?? false);
     if (drawerCollapsedSwitch.value && !secondaryPanel) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         drawerExpandedSwitch.value = true;
@@ -2177,7 +2179,8 @@ bool _isDrawerSection(BuildContext context, ModalRoute<dynamic> route) {
 void _selectDrawerForRoute<T extends Widget>(BuildContext context) {
   // §393: the shared drawer selection belongs to the
   // primary panel; secondary routes must not steal it.
-  if (DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false) {
+  final DrawerModeScope? scope = DrawerModeScope.maybeOf(context);
+  if ((scope?.isSecondaryPanel ?? false) && !(scope?.hasInlineMenu ?? false)) {
     return;
   }
   final ModalRoute<dynamic>? route = ModalRoute.of(context);

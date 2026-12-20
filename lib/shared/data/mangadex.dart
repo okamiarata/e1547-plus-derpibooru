@@ -176,26 +176,108 @@ class MangaDexRateLimiter {
   MangaDexRateLimiter({this.minGap = const Duration(milliseconds: 260)});
 
   final Duration minGap;
-  Future<void> _tail = Future<void>.value();
   DateTime _lastStart = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _running = false;
+  final List<Future<void> Function()> _priorityQueue = [];
+  final List<Future<void> Function()> _queue = [];
 
-  Future<T> run<T>(Future<T> Function() task) {
+  /// §734: user-opened reads (genre/search/account)
+  /// jump ahead of background category-cover loads —
+  /// opening genre:Action queued behind dozens of
+  /// cover requests and sat on skeletons. Priority
+  /// tasks still respect the same minimum gap.
+  Future<T> run<T>(Future<T> Function() task, {bool priority = false}) {
     final Completer<T> completer = Completer<T>();
-    _tail = _tail.then((_) async {
+    Future<void> job() async {
       final Duration wait = minGap - DateTime.now().difference(_lastStart);
       if (wait > Duration.zero) await Future<void>.delayed(wait);
       _lastStart = DateTime.now();
       try {
         completer.complete(await task());
-      } on Object catch (e, s) {
-        completer.completeError(e, s);
+      } on Object catch (e, st) {
+        completer.completeError(e, st);
       }
-    });
+    }
+
+    (priority ? _priorityQueue : _queue).add(job);
+    unawaited(_pump());
     return completer.future;
+  }
+
+  Future<void> _pump() async {
+    if (_running) return;
+    _running = true;
+    while (_priorityQueue.isNotEmpty || _queue.isNotEmpty) {
+      final Future<void> Function() job = _priorityQueue.isNotEmpty
+          ? _priorityQueue.removeAt(0)
+          : _queue.removeAt(0);
+      await job();
+    }
+    _running = false;
   }
 }
 
 final MangaDexRateLimiter mangaDexRateLimiter = MangaDexRateLimiter();
+
+/// §733: MangaDex web access tokens live ~15 minutes;
+/// the confirmed website session also carries the
+/// refresh token, and account reads must renew with
+/// it instead of dying as "session expired" right
+/// after confirming. [mangaDexBearerToken] registers
+/// the pair it read from the identity headers;
+/// [mangaDexApi] refreshes once on 401 and retries,
+/// and [mangaDexOnTokensRefreshed] persists the
+/// rotated pair back to that identity.
+final Map<String, String> _mangaDexRefreshByBearer = {};
+final Map<String, String> _mangaDexBearerByRefresh = {};
+
+void mangaDexRegisterSession(String? bearer, String? refresh) {
+  if (bearer == null || bearer.isEmpty || refresh == null || refresh.isEmpty) {
+    return;
+  }
+  _mangaDexRefreshByBearer[bearer] = refresh;
+  _mangaDexBearerByRefresh[refresh] = bearer;
+}
+
+void Function(String oldRefresh, Map<String, String> entries)?
+mangaDexOnTokensRefreshed;
+
+Future<String?> _mangaDexRefreshSession(
+  Dio dio,
+  String refresh, {
+  CancelToken? cancelToken,
+}) async {
+  final Response<Object?> response = await dio.request<Object?>(
+    '$mangaDexApiBase/auth/refresh',
+    data: {'refresh_token': refresh},
+    options: Options(
+      method: 'POST',
+      headers: {'Accept': 'application/json'},
+      validateStatus: (_) => true,
+      responseType: ResponseType.json,
+    ),
+    cancelToken: cancelToken,
+  );
+  final Object? data = response.data;
+  if (response.statusCode == null ||
+      response.statusCode! < 200 ||
+      response.statusCode! >= 300 ||
+      data is! Map) {
+    return null;
+  }
+  final Object? token = data['token'];
+  if (token is! Map) return null;
+  final String session = '${token['session'] ?? ''}'.trim();
+  final String rotated = '${token['refresh'] ?? ''}'.trim();
+  if (session.isEmpty) return null;
+  final String newRefresh = rotated.isEmpty ? refresh : rotated;
+  mangaDexRegisterSession(session, newRefresh);
+  mangaDexOnTokensRefreshed?.call(refresh, {
+    'auth._token.local': session,
+    'auth._refresh_token.local': newRefresh,
+  });
+  return session;
+}
 
 /// One public MangaDex API GET. No auth headers ever ride
 /// along: guest reads need none, and identity headers for
@@ -210,9 +292,18 @@ Future<Object?> mangaDexApi(
   String? bearerToken,
   String method = 'GET',
   Object? data,
+  bool priority = false,
 }) {
-  return (limiter ?? mangaDexRateLimiter).run(() async {
-    final Response<Object?> response = await dio.request<Object?>(
+  return (limiter ?? mangaDexRateLimiter).run(priority: priority, () async {
+    String? effectiveBearer = bearerToken?.trim();
+    final String? knownRefresh = effectiveBearer == null
+        ? null
+        : _mangaDexRefreshByBearer[effectiveBearer];
+    if (knownRefresh != null) {
+      effectiveBearer =
+          _mangaDexBearerByRefresh[knownRefresh] ?? effectiveBearer;
+    }
+    Future<Response<Object?>> send(String? bearer) => dio.request<Object?>(
       '$mangaDexApiBase$path',
       queryParameters: query.isEmpty ? null : query,
       data: data,
@@ -224,14 +315,55 @@ Future<Object?> mangaDexApi(
             'Cookie': cookie.trim(),
           // §703: MangaDex account reads are Bearer-token
           // API calls (the web login token), not cookies.
-          if (bearerToken != null && bearerToken.trim().isNotEmpty)
-            'Authorization': 'Bearer ${bearerToken.trim()}',
+          if (bearer != null && bearer.isNotEmpty)
+            'Authorization': 'Bearer $bearer',
         },
         validateStatus: (_) => true,
         responseType: ResponseType.json,
+        // §735: a hung MangaDex answer must surface as
+        // an honest error with Retry, never skeletons
+        // forever in the reader.
+        sendTimeout: const Duration(seconds: 20),
+        receiveTimeout: const Duration(seconds: 20),
       ),
       cancelToken: cancelToken,
     );
+    Response<Object?> response;
+    try {
+      response = await send(effectiveBearer);
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) rethrow;
+      throw const MangaDexException(
+        'MangaDex did not answer in time. Check the '
+        'connection and try again.',
+      );
+    }
+    if ((response.statusCode == 401 || response.statusCode == 403) &&
+        knownRefresh != null &&
+        path != '/auth/refresh') {
+      String? renewed;
+      try {
+        renewed = await _mangaDexRefreshSession(
+          dio,
+          knownRefresh,
+          cancelToken: cancelToken,
+        );
+      } on DioException catch (e) {
+        if (CancelToken.isCancel(e)) rethrow;
+        renewed = null;
+      }
+      if (renewed != null) {
+        try {
+          response = await send(renewed);
+        } on DioException catch (e) {
+          if (CancelToken.isCancel(e)) rethrow;
+          throw const MangaDexException(
+            'MangaDex did not answer in time. Check the '
+            'connection and try again.',
+          );
+        }
+      }
+    }
     final int status = response.statusCode ?? 0;
     if (status >= 200 && status < 300) return response.data;
     if (status == 429) {

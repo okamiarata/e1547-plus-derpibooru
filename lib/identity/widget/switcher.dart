@@ -1272,7 +1272,7 @@ class IdentitySessionWarning extends StatelessWidget {
         ),
         TextButton(
           onPressed: () => openIdentitySignIn(context, identity),
-          child: Text(context.tr('Sign in')),
+          child: Text(context.tr(identitySessionActionLabel(identity))),
         ),
       ],
     );

@@ -676,13 +676,14 @@ class AccountClient with Disposable {
       return;
     }
     if (isInkbunnyHost(identity.host)) {
-      // Inkbunny: one newest page proves guest or own-key
+      // Inkbunny: one newest page proves guest or stored sid (§758)
       // login (§256) + search answer.
       await inkbunnySearchPage(
         InkbunnySession(
           dio,
           username: identity.username,
-          apiKey: identity.headers?[inkbunnyApiKeyHeader],
+          sid: inkbunnySidFromHeaders(identity.headers),
+          userId: inkbunnyUserIdFromHeaders(identity.headers),
         ),
         inkbunnySearchQuery(''),
         page: 1,

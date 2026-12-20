@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:async/async.dart';
 import 'package:drift/drift.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:flutter/foundation.dart';
 
 /// §627: one source state per panel/tab — the panel's
@@ -11,7 +12,30 @@ import 'package:flutter/foundation.dart';
 
 class IdentityClient extends IdentityRepository with ChangeNotifier {
   IdentityClient({required GeneratedDatabase database, this.onCreate})
-    : super(database);
+    : super(database) {
+    // §733: persist MangaDex tokens renewed by the API
+    // refresh back onto the identity that carried the
+    // old refresh token, so the confirmed session
+    // survives restarts instead of expiring in place.
+    mangaDexOnTokensRefreshed = (oldRefresh, entries) async {
+      for (final Identity identity in await all()) {
+        if (!isMangaDexHost(identity.host)) continue;
+        final Map<String, String> stored =
+            customHostWebStorageSessionFromHeaders(identity.headers);
+        if (!stored.values.contains(oldRefresh)) continue;
+        final String? encoded = encodeCustomHostWebStorageSession({
+          ...stored,
+          ...entries,
+        });
+        if (encoded == null) return;
+        await persistIdentityHeaderKeys(
+          identity.id,
+          values: {customHostWebStorageSessionHeader: encoded},
+        );
+        return;
+      }
+    };
+  }
 
   StreamSubscription<Identity?>? _subscription;
 

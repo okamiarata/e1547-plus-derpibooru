@@ -244,6 +244,7 @@ class PostClient {
   /// Danbooru route answered 404/403.
   bool get _isTumblr => isTumblrHost(identity.host);
   bool get _isNewgrounds => isNewgroundsHost(identity.host);
+  bool get _isPawpalz => isPawpalzHost(identity.host);
 
   /// §661 MangaDex: General preset, public guest API.
   bool get _isMangaDex => isMangaDexHost(identity.host);
@@ -438,7 +439,8 @@ class PostClient {
   late final InkbunnySession _inkbunny = InkbunnySession(
     dio,
     username: identity.username,
-    apiKey: identity.headers?[inkbunnyApiKeyHeader],
+    sid: inkbunnySidFromHeaders(identity.headers),
+    userId: inkbunnyUserIdFromHeaders(identity.headers),
   );
   final Map<int, Post> _inkbunnyPosts = {};
   final Map<String, Set<int>> _inkbunnySeenIds = {};
@@ -2404,6 +2406,9 @@ class PostClient {
     if (_isNewgrounds) {
       return _searchNewgrounds(page: page, cancelToken: cancelToken);
     }
+    if (_isPawpalz) {
+      return _searchPawpalz(page: page, query: query, cancelToken: cancelToken);
+    }
     if (_isFList) {
       return _searchFList(
         page: page,
@@ -3608,7 +3613,7 @@ class PostClient {
       if (username == null || username.isEmpty) {
         throw UnsupportedError(
           'Inkbunny favourites need sign-in. Sign in with '
-          'your username and API key in Edit account, or '
+          'your username and password in Edit account, or '
           'open fav:<username> for any user.',
         );
       }
@@ -6811,37 +6816,32 @@ class PostClient {
           );
         }
         if (pageNumber > 1) return const [];
-        final Map<String, dynamic> manga = await mangaDexManga(
-          dio,
-          ref.mangaId!,
-          cancelToken: cancelToken,
-        );
-        final List<Post> chapters = await mangaDexChapters(
-          dio,
-          manga: manga,
-          language: translated.language ?? ref.language ?? mangaDexPreferred,
-          preferredLanguage: mangaDexPreferred,
-          cancelToken: cancelToken,
-        );
         // §703: pool:<chapterPool> reads the chapter's
         // pages; pool:<mangaPool> lists every chapter of
         // every volume (the folder page groups them).
+        // §735: the chapter pool resolves its pages as
+        // one bundle, never by loading every chapter of
+        // the manga and then each page on its own.
         if (ref.kind == 'chapterPool' && ref.chapterId != null) {
-          Post? chapter;
-          for (final Post candidate in chapters) {
-            if (candidate.id == mangaDexChapterPostId(ref.chapterId!)) {
-              chapter = candidate;
-              break;
-            }
-          }
-          posts = chapter == null
-              ? const []
-              : await byIds(
-                  ids: [chapter.id, ...chapter.relationships.children],
-                  cancelToken: cancelToken,
-                );
+          posts = await mangaDexChapterPages(
+            dio,
+            ref.chapterId!,
+            preferredLanguage: mangaDexPreferred,
+            cancelToken: cancelToken,
+          );
         } else {
-          posts = chapters;
+          final Map<String, dynamic> manga = await mangaDexManga(
+            dio,
+            ref.mangaId!,
+            cancelToken: cancelToken,
+          );
+          posts = await mangaDexChapters(
+            dio,
+            manga: manga,
+            language: translated.language ?? ref.language ?? mangaDexPreferred,
+            preferredLanguage: mangaDexPreferred,
+            cancelToken: cancelToken,
+          );
         }
       } else {
         posts = await mangaDexSearchPage(
@@ -6887,24 +6887,48 @@ class PostClient {
     CancelToken? cancelToken,
     bool rsc = false,
   }) async {
+    Future<Response> attempt(Map<String, String> headers) => dio.get(
+      '$toonkotsuBaseUrl$path',
+      queryParameters: queryParameters,
+      options: Options(
+        headers: {
+          ...headers,
+          // §715 Latest server component payload.
+          if (rsc) 'Accept': 'text/x-component',
+          if (rsc) 'RSC': '1',
+        },
+        responseType: rsc ? ResponseType.plain : null,
+      ),
+      cancelToken: cancelToken,
+    );
     try {
-      return await dio.get(
-        '$toonkotsuBaseUrl$path',
-        queryParameters: queryParameters,
-        options: Options(
-          headers: {
-            ..._toonkotsuHeaders,
-            // §715 Latest server component payload.
-            if (rsc) 'Accept': 'text/x-component',
-            if (rsc) 'RSC': '1',
-          },
-          responseType: rsc ? ResponseType.plain : null,
-        ),
-        cancelToken: cancelToken,
-      );
+      return await attempt(_toonkotsuHeaders);
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
-      throw UnsupportedError(toonkotsuErrorMessage(error.response?.statusCode));
+      final int? status = error.response?.statusCode;
+      // §737 guest bot check (Okami 2026-12-19 20:34
+      // CST): one honest retry before failing. A stale
+      // stored cookie can trip the check, so retry
+      // without it; a bare guest retry carries the
+      // site Referer the HAR browser requests had.
+      // With a saved session (§736) the cookie rides
+      // first and only drops on refusal.
+      if (status == 401 || status == 403) {
+        final Map<String, String> headers = Map.of(_toonkotsuHeaders);
+        if (headers.remove(HttpHeaders.cookieHeader) == null) {
+          headers['Referer'] = '$toonkotsuBaseUrl/';
+          if (!rsc) headers['Accept'] = '*/*';
+        }
+        try {
+          return await attempt(headers);
+        } on DioException catch (retryError) {
+          if (CancelToken.isCancel(retryError)) rethrow;
+          throw UnsupportedError(
+            toonkotsuErrorMessage(retryError.response?.statusCode),
+          );
+        }
+      }
+      throw UnsupportedError(toonkotsuErrorMessage(status));
     }
   }
 
@@ -7129,10 +7153,11 @@ class PostClient {
     }
     if (posts.isEmpty) {
       throw UnsupportedError(
-        'No history came back from $url. Sign in with a '
-        'website session first; if it still answers '
-        'empty, a sanitized HAR of History will pin the '
-        'account route.',
+        'No history came back from $url. The session is '
+        'recognized, but this History route answered '
+        'without entries; a sanitized HAR of History '
+        '(no Cookie/Authorization/CSRF/tokens) will pin '
+        'the account route. No history is faked.',
       );
     }
     return posts;
@@ -7352,14 +7377,44 @@ class PostClient {
       // Hot (order:rank/score, no text) stays the
       // popular browse; plain Home is Latest.
       final bool hot = parsed.orderScore;
-      final Response response = hot
-          ? await _toonkotsuGet(
-              '/api/browse',
-              queryParameters: {'sort': 'follows'},
-              cancelToken: cancelToken,
-            )
-          : await _toonkotsuGet('/latest', cancelToken: cancelToken, rsc: true);
+      Response response;
+      bool latestFellBack = false;
+      if (hot) {
+        response = await _toonkotsuGet(
+          '/api/browse',
+          queryParameters: {'sort': 'follows'},
+          cancelToken: cancelToken,
+        );
+      } else {
+        try {
+          response = await _toonkotsuGet(
+            '/latest',
+            cancelToken: cancelToken,
+            rsc: true,
+          );
+        } on UnsupportedError {
+          // §737: Latest RSC is the guest surface the
+          // bot check refused; the §702 guest browse
+          // route is the fallback before giving up.
+          latestFellBack = true;
+          response = await _toonkotsuGet(
+            '/api/browse',
+            queryParameters: {'sort': 'follows'},
+            cancelToken: cancelToken,
+          );
+        }
+      }
       final List<Post> posts = hot
+          ? [
+              for (final Map<String, dynamic> row in toonkotsuSearchRows(
+                response.data,
+              ))
+                if (toonkotsuPostFromSeries(row) case final Post post)
+                  if (_toonkotsuVisible(post) &&
+                      toonkotsuPostMatches(parsed, post))
+                    post,
+            ]
+          : latestFellBack
           ? [
               for (final Map<String, dynamic> row in toonkotsuSearchRows(
                 response.data,
@@ -7465,6 +7520,13 @@ class PostClient {
   /// reader children (first page resolved, the rest on
   /// demand), single page.
   Future<Post> _getToonkotsu(int id, {CancelToken? cancelToken}) async {
+    // §735: a page already resolved this run serves
+    // from the registry; re-running series+chapter per
+    // page left the reader on skeletons like MangaDex.
+    final Post? knownPage = toonkotsuKnownPost(id);
+    if (knownPage != null && toonkotsuRefForId(id)?.kind == 'page') {
+      return knownPage;
+    }
     final ToonkotsuRef? ref = toonkotsuRefForId(id);
     if (ref == null) {
       final Post? known = toonkotsuKnownPost(id);
@@ -7553,7 +7615,7 @@ class PostClient {
         pageNumber: pageNumber,
         cancelToken: cancelToken,
       );
-      return chapterPost.copyWith(
+      final Post pagePost = chapterPost.copyWith(
         id: toonkotsuPagePostId(chapterId, pageNumber),
         file: file,
         sample: file,
@@ -7567,6 +7629,8 @@ class PostClient {
           children: const [],
         ),
       );
+      registerToonkotsuKnownPost(pagePost);
+      return pagePost;
     }
     final String firstFile = await _toonkotsuPageFile(
       pages.first,
@@ -8204,10 +8268,42 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) async {
+    final String tags = query?['tags'] ?? '';
+    // §763: with a saved session, Home (no user:
+    // search) is the dashboard feed, never the own
+    // blog RSS. user:<blog> still reads that blog.
+    final bool wantsBlog = RegExp(r'(?:^|\s)(?:user|artist):').hasMatch(tags);
+    if (!wantsBlog && hasCustomHostSession(identity.headers)) {
+      if ((page ?? 1) > 1) return const [];
+      try {
+        final Response dash = await dio.get(
+          'https://www.tumblr.com/dashboard',
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {'Accept': 'text/html,application/xhtml+xml'},
+          ),
+          cancelToken: cancelToken,
+        );
+        final List<Post> posts = tumblrPostsFromDashboardHtml(
+          dash.data.toString(),
+        );
+        if (posts.isNotEmpty) return posts;
+      } on DioException {
+        // Honest error below, never own-blog fallback.
+      }
+      throw UnsupportedError(
+        'Tumblr session is saved, but the dashboard '
+        'served no readable cards. Reconnect the '
+        'website session, or send a sanitized HAR of '
+        'the dashboard (no Cookie/Authorization/CSRF/'
+        'tokens) to wire it exactly. Search user:<blog> '
+        'still reads a blog by RSS.',
+      );
+    }
     final String? blog = tumblrBlogName(
       username: identity.username,
       host: identity.host,
-      tags: query?['tags'] ?? '',
+      tags: tags,
     );
     if (blog == null) {
       throw UnsupportedError(
@@ -8231,6 +8327,62 @@ class PostClient {
 
   /// §660 Newgrounds guest: public latest-submissions RSS;
   /// the feed has no page 2, so it ends honestly.
+  /// §762 (Okami 2026-12-19): PawPalz signed in with
+  /// the saved website session showed Failed to load
+  /// posts — the preset had no Gallery route, so the
+  /// generic client asked pawpalz.us for a booru API.
+  /// PawPalz has no API key (§721): read the signed-in
+  /// feed page with the saved session and parse its
+  /// cards; no session = honest sign-in prompt.
+  Future<List<Post>> _searchPawpalz({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    if ((page ?? 1) > 1) return const [];
+    if (!hasCustomHostSession(identity.headers)) {
+      throw UnsupportedError(
+        'PawPalz needs sign-in: its feed only answers '
+        'signed-in accounts. Sign in on PawPalz itself '
+        'and tap the check to save the session.',
+      );
+    }
+    final String tags = (query?['tags'] ?? '').trim();
+    final List<String> urls = [
+      if (tags.isNotEmpty)
+        'https://www.pawpalz.us/search?q=${Uri.encodeQueryComponent(tags)}',
+      'https://www.pawpalz.us/feed',
+      'https://www.pawpalz.us/',
+    ];
+    Object? lastError;
+    for (final String url in urls) {
+      try {
+        final Response response = await dio.get(
+          url,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {'Accept': 'text/html,application/xhtml+xml'},
+          ),
+          cancelToken: cancelToken,
+        );
+        final List<Post> posts = pawpalzPostsFromHtml(response.data.toString());
+        if (posts.isNotEmpty) return posts;
+      } on DioException catch (e) {
+        lastError = e;
+      }
+    }
+    final int? status = lastError is DioException
+        ? lastError.response?.statusCode
+        : null;
+    throw UnsupportedError(
+      'PawPalz session is saved, but its feed served no '
+      'readable cards${status == null ? '' : ' (HTTP $status)'}. '
+      'Reconnect the website session, or send a '
+      'sanitized HAR of the feed (no Cookie/'
+      'Authorization/CSRF/tokens) to wire it exactly.',
+    );
+  }
+
   Future<List<Post>> _searchNewgrounds({
     int? page,
     CancelToken? cancelToken,
@@ -9925,7 +10077,7 @@ class PostClient {
       throw InkbunnyException(
         '$action needs the Inkbunny website session: sign in '
         'on Inkbunny in Edit account and save with the '
-        'checkmark. The API key alone cannot write.',
+        'checkmark. The API session alone cannot write.',
       );
     }
   }

@@ -246,9 +246,9 @@ const List<SourcePreset> sourcePresets = [
   // server-side for guests, and there is no sign-in. See
   // ANTHRO_ART.md.
   SourcePreset(name: 'anthro.art', host: 'https://anthro.art'),
-  // Inkbunny official API (§209 guest, §256 own API key):
-  // search/detail/artist/pool reads, local NSFW filtering,
-  // no account password, cookies, favorites or votes.
+  // Inkbunny official API (§209 guest, §758 username +
+  // password with Enable API Access, only the sid stored):
+  // search/detail/artist/pool reads, local NSFW filtering.
   SourcePreset(name: 'Inkbunny', host: 'https://inkbunny.net'),
   // Rule34 as Kurosearch (§210): tag-based browsing of
   // rule34.xxx; official API needs the user's own

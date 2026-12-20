@@ -99,6 +99,8 @@ Dio createDefaultDio(
     headers.remove(key);
   }
   headers.remove(inkbunnyApiKeyHeader);
+  headers.remove(inkbunnySidHeader);
+  headers.remove(inkbunnyUserIdHeader);
   // §330/§335: Weasyl/Inkbunny website session cookies are
   // kept, scoped to their hosts by interceptors below.
   if (isRule34Host(identity.host)) {

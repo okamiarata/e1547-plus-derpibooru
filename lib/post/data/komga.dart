@@ -155,10 +155,17 @@ Post? komgaPostFromBook(
   final Map<String, dynamic> progress = _map(book['readProgress']);
   final bool completed = progress['completed'] == true;
   final int progressPage = _int(progress['page']);
-  final String title =
-      _string(meta['title']) ?? _string(book['name']) ?? 'Untitled';
   final String seriesTitle =
       _string(book['seriesTitle']) ?? _string(seriesMeta['title']) ?? '';
+  // §738: some books carry a hash filename as metadata
+  // title (Okami 2026-12-19: "23c89dc5…" card); the real
+  // title is the series/books title then, never the hash.
+  String title = _string(meta['title']) ?? _string(book['name']) ?? 'Untitled';
+  if (RegExp(r'^[0-9a-fA-F]{16,}$').hasMatch(title)) {
+    title =
+        _string(booksMeta['title']) ??
+        (seriesTitle.isNotEmpty ? seriesTitle : title);
+  }
   final String summary =
       _string(meta['summary']) ??
       _string(booksMeta['summary']) ??
@@ -168,6 +175,10 @@ Post? komgaPostFromBook(
   registerKomgaRef(
     syntheticId,
     KomgaRef(base: base, kind: 'book', id: id, name: title),
+  );
+  registerKomgaRef(
+    komgaBookPoolId(base, id),
+    KomgaRef(base: base, kind: 'bookPool', id: id, bookId: id, name: title),
   );
   if (seriesId.isNotEmpty) {
     registerKomgaRef(
@@ -245,7 +256,10 @@ Post? komgaPostFromBook(
       if (summary.isNotEmpty) summary,
     ].join('\n\n'),
     sources: [komgaBookUrl(base, id)],
-    pools: [if (seriesId.isNotEmpty) komgaSeriesPoolId(base, seriesId)],
+    pools: [
+      komgaBookPoolId(base, id),
+      if (seriesId.isNotEmpty) komgaSeriesPoolId(base, seriesId),
+    ],
     relationships: Relationships(
       parentId: null,
       hasChildren: children.isNotEmpty,
@@ -279,8 +293,12 @@ Post komgaPostFromPage(
   return Post(
     id: syntheticId,
     file: komgaPageUrl(base, bookId, number),
-    sample: komgaPageThumbnailUrl(base, bookId, number),
-    preview: komgaPageThumbnailUrl(base, bookId, number),
+    // §738: Komga has no per-page thumbnail endpoint;
+    // /pages/<n>/thumbnail 404ed every child thumb.
+    // The page image itself is the preview (API key
+    // rides via registerMediaApiKeyHeaders).
+    sample: komgaPageUrl(base, bookId, number),
+    preview: komgaPageUrl(base, bookId, number),
     width: _int(page['width']) > 0 ? _int(page['width']) : 600,
     height: _int(page['height']) > 0 ? _int(page['height']) : 900,
     ext: 'jpg',
@@ -604,14 +622,25 @@ Future<KomgaPage> komgaSearchPage(
         id = known.id;
       }
     }
-    rows = await komgaPoolBooks(
-      dio,
-      base: base,
-      apiKey: apiKey,
-      kind: kind,
-      id: id,
-      cancelToken: cancelToken,
-    );
+    if (kind == 'bookPool') {
+      final Object? data = await komgaApi(
+        dio,
+        base: base,
+        apiKey: apiKey,
+        path: '/books/${Uri.encodeComponent(id)}',
+        cancelToken: cancelToken,
+      );
+      rows = [_map(data)];
+    } else {
+      rows = await komgaPoolBooks(
+        dio,
+        base: base,
+        apiKey: apiKey,
+        kind: kind,
+        id: id,
+        cancelToken: cancelToken,
+      );
+    }
   } else if (query.onDeck) {
     final Object? data = await komgaApi(
       dio,

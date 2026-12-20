@@ -311,19 +311,10 @@ class _VideoBarState extends State<VideoBar> {
                 ),
               ),
               if (live)
+                // §726: same accent LiveBadge as cards/bar.
                 SizedBox(
                   width: timeWidth,
-                  child: Text(
-                    context.tr('LIVE'),
-                    style: timeStyle.copyWith(
-                      color: Theme.of(context).colorScheme.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                    textScaler: TextScaler.noScaling,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    softWrap: false,
-                  ),
+                  child: const Center(child: LiveBadge()),
                 )
               else
                 time(duration),

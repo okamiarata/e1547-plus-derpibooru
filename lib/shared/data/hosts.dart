@@ -404,6 +404,9 @@ bool captureHostNavigationAllowed(String targetHost, Uri uri) {
     'booth.pm': ['pixiv.net'],
     'yerf.org': ['vcl.yerf.org'],
     'vcl.yerf.org': ['yerf.org'],
+    // §753: YouTube sign-in starts on Google and
+    // continues to m.youtube.com.
+    'accounts.google.com': ['youtube.com'],
   };
   for (final String alias in aliasFamilies[target] ?? const <String>[]) {
     if (host == alias || host.endsWith('.$alias')) return true;
@@ -426,9 +429,15 @@ bool captureHostNavigationAllowed(String targetHost, Uri uri) {
     'patreon.com',
     'challenges.cloudflare.com',
     'firebaseapp.com',
+    // §745: Supabase Auth (HentaiLa Google sign-in
+    // round-trips through <project>.supabase.co).
+    'supabase.co',
     'auth0.com',
     'okta.com',
     'keycloak.org',
   ];
+  if (host.endsWith('.google.com') && uri.path.contains('/oauth')) {
+    return true;
+  }
   return authHosts.any((auth) => host == auth || host.endsWith('.$auth'));
 }

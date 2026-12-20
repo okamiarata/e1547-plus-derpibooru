@@ -453,6 +453,16 @@ class Settings extends NotifiedSettings {
         initialValue: const [],
       );
 
+  /// §748: local Streaming playlist folders
+  /// (`host|name`), guest-usable; AniPM Folders sync
+  /// to the account on sign-in where defined, never
+  /// faked meanwhile.
+  late final ValueNotifier<List<String>> streamingLocalPlaylists =
+      createSetting<List<String>>(
+        key: 'streamingLocalPlaylists',
+        initialValue: const [],
+      );
+
   /// §714: guest MangaDex Library rows
   /// (`statusName|mangaId`). Usable signed out; on
   /// sign-in they upload to the account and clear.

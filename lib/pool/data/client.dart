@@ -765,7 +765,8 @@ class PoolClient {
     final InkbunnySession session = InkbunnySession(
       dio,
       username: identity.username,
-      apiKey: identity.headers?[inkbunnyApiKeyHeader],
+      sid: inkbunnySidFromHeaders(identity.headers),
+      userId: inkbunnyUserIdFromHeaders(identity.headers),
     );
     final InkbunnySearchQuery query = inkbunnySearchQuery('pool:$id');
     final List<int> postIds = [];
@@ -889,13 +890,47 @@ class PoolClient {
     if (ref == null ||
         (ref.kind != 'series' &&
             ref.kind != 'collection' &&
-            ref.kind != 'readlist')) {
+            ref.kind != 'readlist' &&
+            ref.kind != 'bookPool')) {
       throw UnsupportedError(
         'That Komga series is not loaded yet. Open it from '
         'a Gallery search on your Komga source first.',
       );
     }
     try {
+      // §738: a book pool holds the book's pages (root +
+      // children), resolved by the real book id — never
+      // by title/hash, which 404ed opening hash-titled
+      // books.
+      if (ref.kind == 'bookPool') {
+        final Object? data = await komgaApi(
+          dio,
+          base: _komgaBase,
+          apiKey: komgaApiKey(identity.headers),
+          path: '/books/${Uri.encodeComponent(ref.id)}',
+          cancelToken: cancelToken,
+        );
+        final Post? root = data is Map
+            ? komgaPostFromBook(_komgaBase, data.cast<String, dynamic>())
+            : null;
+        if (root == null) {
+          throw UnsupportedError(
+            'That Komga book is unavailable on your server.',
+          );
+        }
+        final List<int> pageIds = [root.id, ...root.relationships.children];
+        final DateTime now = DateTime.now();
+        return Pool(
+          id: id,
+          name: ref.name ?? root.description.split('\n').first,
+          createdAt: root.createdAt,
+          updatedAt: root.updatedAt ?? now,
+          description: root.description,
+          postIds: pageIds,
+          postCount: pageIds.length,
+          active: true,
+        );
+      }
       final List<Map<String, dynamic>> books = await komgaPoolBooks(
         dio,
         base: _komgaBase,
@@ -1039,32 +1074,27 @@ class PoolClient {
       // grid/read-down/sideways read pages, not chapter
       // covers. The manga pool above it is the folder.
       if (ref.kind == 'chapterPool' && ref.chapterId != null) {
-        final List<Post> chapters = await mangaDexChapters(
+        // §734/§735: opening one chapter must not load
+        // every chapter of the manga first, and its
+        // pages resolve as one cached bundle registered
+        // as known posts — resolving each page post on
+        // its own re-ran chapter+manga+at-home per page
+        // and the reader never left the skeletons.
+        final List<Post> pages = await mangaDexChapterPages(
           dio,
-          manga: manga,
-          language: language,
+          ref.chapterId!,
           preferredLanguage: mangaDexPreferred,
           cancelToken: cancelToken,
         );
-        Post? chapter;
-        for (final Post candidate in chapters) {
-          if (candidate.id == mangaDexChapterPostId(ref.chapterId!)) {
-            chapter = candidate;
-            break;
-          }
-        }
-        if (chapter == null ||
-            postIsProhibited(
-              host: identity.host,
-              post: chapter,
-              headers: identity.headers,
-            )) {
+        final Post chapter = pages.first;
+        if (postIsProhibited(
+          host: identity.host,
+          post: chapter,
+          headers: identity.headers,
+        )) {
           throw UnsupportedError(prohibitedContentMessage);
         }
-        final List<int> pageIds = [
-          chapter.id,
-          ...chapter.relationships.children,
-        ];
+        final List<int> pageIds = [for (final Post page in pages) page.id];
         final DateTime now = DateTime.now();
         return Pool(
           id: id,

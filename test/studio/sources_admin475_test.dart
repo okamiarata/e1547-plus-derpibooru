@@ -73,7 +73,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
-    expect(find.text('Edit multimedia account'), findsOneWidget);
+    expect(find.text('Edit account'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'My Radio'),
       'Renamed Radio',

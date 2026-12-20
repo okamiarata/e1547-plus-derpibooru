@@ -203,166 +203,74 @@ class IdentityPage extends StatelessWidget {
     // Local copy: widget fields are not promoted by flow analysis,
     // so the null check below would not apply to `identity` itself.
     final Identity? editedIdentity = identity;
-    return KeyboardDismisser(
-      child: Scaffold(
-        appBar: const DefaultAppBar(
-          leading: PageCloseButton(),
-          elevation: 0,
-          showIdentitySwitcher: false,
+    // §732: Gallery/Manga and Streaming/Multimedia
+    // share this exact account-page shell/process.
+    return AccountPageShell(
+      title: signInOnly
+          ? 'Sign in'
+          : identity == null
+          ? 'Add account'
+          : 'Edit account',
+      children: [
+        AccountForm(
+          identity: identity,
+          initialHost: identity == null ? (initialHost ?? defaultHost) : null,
+          onSubmitted: (created) => _onSubmitted(context, created),
+          activateOnCreate: activateOnCreate,
+          signInOnly: signInOnly,
+          initialKomga: initialKomga,
         ),
-        body: LimitedWidthLayout.builder(
-          maxWidth: 520,
-          builder: (context) => Center(
-            child: ListView(
-              padding: LimitedWidthLayout.of(
-                context,
-              ).padding.add(defaultActionListPadding),
-              shrinkWrap: true,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 8,
-                  ),
-                  child: Text(
-                    signInOnly
-                        ? 'Sign in'
-                        : identity == null
-                        ? 'Add account'
-                        : 'Edit account',
-                    style: Theme.of(context).textTheme.titleLarge,
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: AccountForm(
-                    identity: identity,
-                    initialHost: identity == null
-                        ? (initialHost ?? defaultHost)
-                        : null,
-                    onSubmitted: (created) => _onSubmitted(context, created),
-                    activateOnCreate: activateOnCreate,
-                    signInOnly: signInOnly,
-                    initialKomga: initialKomga,
-                  ),
-                ),
-                if (editedIdentity != null &&
-                    isPhilomenaHost(editedIdentity.host) &&
-                    editedIdentity.username != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: PhilomenaWebSessionSection(identity: editedIdentity),
-                  ),
-                if (editedIdentity != null &&
-                    isFurAffinityHost(editedIdentity.host) &&
-                    editedIdentity.username != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: FurAffinityWebSessionSection(
-                      identity: editedIdentity,
-                    ),
-                  ),
-                if (editedIdentity != null &&
-                    (isPixivHost(editedIdentity.host) ||
-                        isBoothHost(editedIdentity.host) ||
-                        isFanboxHost(editedIdentity.host)))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: PixivWebSessionSection(identity: editedIdentity),
-                  ),
-                if (editedIdentity != null && isRedditHost(editedIdentity.host))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: RedditWebSessionSection(identity: editedIdentity),
-                  ),
-                if (editedIdentity != null &&
-                    sourceWebsiteSessionOnly(editedIdentity.host) &&
-                    !isFurAffinityHost(editedIdentity.host) &&
-                    !isPixivHost(editedIdentity.host) &&
-                    !isBoothHost(editedIdentity.host) &&
-                    !isFanboxHost(editedIdentity.host) &&
-                    !isRedditHost(editedIdentity.host))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: CustomHostWebSessionSection(
-                      identity: editedIdentity,
-                    ),
-                  ),
-                if (editedIdentity != null && isRule34Host(editedIdentity.host))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: Rule34WebSessionSection(identity: editedIdentity),
-                  ),
-                if (editedIdentity != null && isWeasylHost(editedIdentity.host))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: WeasylWebSessionSection(identity: editedIdentity),
-                  ),
-                if (editedIdentity != null &&
-                    isInkbunnyHost(editedIdentity.host))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: InkbunnyWebSessionSection(identity: editedIdentity),
-                  ),
-                if (editedIdentity != null && isItchHost(editedIdentity.host))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: ItchWebSessionSection(identity: editedIdentity),
-                  ),
-                // §699: Danbooru family (e621/e926/blep)
-                // sign-in in the app is username + API key,
-                // never the password, so Edit account also
-                // offers the embedded website session.
-                if (editedIdentity != null &&
-                    isDanbooruUploadHost(editedIdentity.host))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: CustomHostWebSessionSection(
-                      identity: editedIdentity,
-                    ),
-                  ),
-                if (editedIdentity != null && isItakuHost(editedIdentity.host))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: ItakuWebSessionSection(identity: editedIdentity),
-                  ),
-                if (editedIdentity != null &&
-                    isWildDreamHost(editedIdentity.host))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: WildDreamWebSessionSection(identity: editedIdentity),
-                  ),
-                if (editedIdentity != null &&
-                    isBlueskyHost(editedIdentity.host))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: BlueskySessionSection(identity: editedIdentity),
-                  ),
-                if (editedIdentity != null &&
-                    isDeviantArtHost(editedIdentity.host))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: DeviantArtSessionSection(identity: editedIdentity),
-                  ),
-                if (editedIdentity != null &&
-                    (jsonGallerySpecForHost(editedIdentity.host)?.authOAuth ??
-                        false))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: JsonGalleryOAuthSection(identity: editedIdentity),
-                  ),
-                if (editedIdentity != null &&
-                    isSoFurryHost(editedIdentity.host))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: SoFurrySessionSection(identity: editedIdentity),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
+        if (editedIdentity != null &&
+            isPhilomenaHost(editedIdentity.host) &&
+            editedIdentity.username != null)
+          PhilomenaWebSessionSection(identity: editedIdentity),
+        if (editedIdentity != null &&
+            isFurAffinityHost(editedIdentity.host) &&
+            editedIdentity.username != null)
+          FurAffinityWebSessionSection(identity: editedIdentity),
+        if (editedIdentity != null &&
+            (isPixivHost(editedIdentity.host) ||
+                isBoothHost(editedIdentity.host) ||
+                isFanboxHost(editedIdentity.host)))
+          PixivWebSessionSection(identity: editedIdentity),
+        if (editedIdentity != null && isRedditHost(editedIdentity.host))
+          RedditWebSessionSection(identity: editedIdentity),
+        if (editedIdentity != null &&
+            sourceWebsiteSessionOnly(editedIdentity.host) &&
+            !isFurAffinityHost(editedIdentity.host) &&
+            !isPixivHost(editedIdentity.host) &&
+            !isBoothHost(editedIdentity.host) &&
+            !isFanboxHost(editedIdentity.host) &&
+            !isRedditHost(editedIdentity.host))
+          CustomHostWebSessionSection(identity: editedIdentity),
+        if (editedIdentity != null && isRule34Host(editedIdentity.host))
+          Rule34WebSessionSection(identity: editedIdentity),
+        if (editedIdentity != null && isWeasylHost(editedIdentity.host))
+          WeasylWebSessionSection(identity: editedIdentity),
+        if (editedIdentity != null && isInkbunnyHost(editedIdentity.host))
+          InkbunnyWebSessionSection(identity: editedIdentity),
+        if (editedIdentity != null && isItchHost(editedIdentity.host))
+          ItchWebSessionSection(identity: editedIdentity),
+        // §699: Danbooru family (e621/e926/blep)
+        // sign-in in the app is username + API key,
+        // never the password, so Edit account also
+        // offers the embedded website session.
+        if (editedIdentity != null && isDanbooruUploadHost(editedIdentity.host))
+          CustomHostWebSessionSection(identity: editedIdentity),
+        if (editedIdentity != null && isItakuHost(editedIdentity.host))
+          ItakuWebSessionSection(identity: editedIdentity),
+        if (editedIdentity != null && isWildDreamHost(editedIdentity.host))
+          WildDreamWebSessionSection(identity: editedIdentity),
+        if (editedIdentity != null && isBlueskyHost(editedIdentity.host))
+          BlueskySessionSection(identity: editedIdentity),
+        if (editedIdentity != null && isDeviantArtHost(editedIdentity.host))
+          DeviantArtSessionSection(identity: editedIdentity),
+        if (editedIdentity != null &&
+            (jsonGallerySpecForHost(editedIdentity.host)?.authOAuth ?? false))
+          JsonGalleryOAuthSection(identity: editedIdentity),
+        if (editedIdentity != null && isSoFurryHost(editedIdentity.host))
+          SoFurrySessionSection(identity: editedIdentity),
+      ],
     );
   }
 }

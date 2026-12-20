@@ -49,6 +49,9 @@ class App extends StatelessWidget {
               settings.customFeedCategories,
               settings.customCreatorCategories,
               settings.pinnedMultimediaSources,
+              // §723: Streaming menu order follows the
+              // active source's exact defined menu.
+              settings.activeStreamingSource,
             ]),
             builder: (context, _) {
               final List<RouterDrawerDestination> destinations =
@@ -61,6 +64,7 @@ class App extends StatelessWidget {
                     ),
                     pinnedMultimediaSources:
                         settings.pinnedMultimediaSources.value,
+                    activeStreamingSource: settings.activeStreamingSource.value,
                   );
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (context.mounted) {

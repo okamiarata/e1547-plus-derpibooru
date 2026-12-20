@@ -127,7 +127,9 @@ bool isEpisodePageUrl(String url) {
     // no AnimeAV1 preset remains.
     return segments.length >= 2 && segments[0] == 'ver';
   }
-  if (hostIs('anikototv.bz')) {
+  if (hostIs('anikoto.cz') ||
+      hostIs('anikototv.bz') ||
+      hostIs('anikoto.site')) {
     // §691: /watch/<slug>/ep-<n> (and the anime page)
     // keeps its subtitle/dub choice in its own player.
     return segments.length >= 2 && segments[0] == 'watch';

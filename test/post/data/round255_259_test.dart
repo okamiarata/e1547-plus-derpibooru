@@ -220,7 +220,9 @@ void main() {
       expect(resolveMediaUrl(bare), bare);
       registerInkbunnyMediaSid('SID123');
       expect(resolveMediaUrl(bare), '$bare?sid=SID123');
-      expect(resolveMediaUrl('$bare?sid=OTHER'), '$bare?sid=OTHER');
+      // §704/§758: a stale sid in the URL is replaced by the
+      // current session sid, never kept.
+      expect(resolveMediaUrl('$bare?sid=OTHER'), '$bare?sid=SID123');
       expect(
         resolveMediaUrl('https://example.com/private_files/x.jpg'),
         'https://example.com/private_files/x.jpg',
@@ -228,11 +230,11 @@ void main() {
       registerInkbunnyMediaSid(null);
     });
 
-    test('session signed-in only with username + key', () {
+    test('session signed-in only with username + sid (§758)', () {
       expect(InkbunnySession(Dio()).signedIn, isFalse);
       expect(InkbunnySession(Dio(), username: 'fox').signedIn, isFalse);
       expect(
-        InkbunnySession(Dio(), username: 'fox', apiKey: 'k').signedIn,
+        InkbunnySession(Dio(), username: 'fox', sid: 'k').signedIn,
         isTrue,
       );
     });

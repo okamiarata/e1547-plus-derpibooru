@@ -212,8 +212,12 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
             final bool collapsedMenu =
                 collapsed &&
                 widget.drawer is RouterDrawer &&
-                // §393: secondary split panel keeps its drawer.
-                !(DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false);
+                // §393: secondary split panel keeps its drawer;
+                // §740: a workspace tab has the inline menu.
+                !((DrawerModeScope.maybeOf(context)?.isSecondaryPanel ??
+                        false) &&
+                    !(DrawerModeScope.maybeOf(context)?.hasInlineMenu ??
+                        false));
             if (collapsedMenu) {
               effectiveDrawer = null;
             }

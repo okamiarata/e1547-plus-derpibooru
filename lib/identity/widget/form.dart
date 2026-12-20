@@ -55,8 +55,7 @@ class _AccountFormState extends State<AccountForm> {
             yerfVclApiKey(widget.identity?.headers) != null ||
             (widget.identity?.headers?[weasylApiKeyHeader]?.isNotEmpty ??
                 false) ||
-            (widget.identity?.headers?[inkbunnyApiKeyHeader]?.isNotEmpty ??
-                false) ||
+            inkbunnySidFromHeaders(widget.identity?.headers) != null ||
             (widget.identity?.headers?[jsonGalleryApiKeyHeader]?.isNotEmpty ??
                 false) ||
             (widget.identity?.headers?[jsonGalleryPatHeader]?.isNotEmpty ??
@@ -838,11 +837,11 @@ class _AccountFormState extends State<AccountForm> {
                                       'after adding; your user_id '
                                       'is saved from there.'
                                 : isInkbunnyHost(hostController.text)
-                                ? 'Your Inkbunny username. The API '
-                                      'key below is your own (enable '
-                                      'API Access in Inkbunny account '
-                                      'settings); never your account '
-                                      'password.'
+                                ? 'Your Inkbunny username. Below '
+                                      'is your account password '
+                                      '(enable API Access in Inkbunny '
+                                      'Account Settings first); only '
+                                      'the session id is stored.'
                                 : isWeasylHost(hostController.text)
                                 ? 'Your Weasyl username. The API '
                                       'key below is your own from '
@@ -1808,7 +1807,7 @@ class _InkbunnyAddInfoCard extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Text(
           context.tr(
-            'Browse, keyword search, artists and pools through the official API as guest, or sign in with your username and your own API key (enable API Access in Inkbunny account settings — never your account password) for Post Updates and your favourites. Follow/Follows/favorites also use a website session you save manually in Edit account. NSFW filtering is local.',
+            'Browse, keyword search, artists and pools through the official API as guest, or sign in with your username and password (enable API Access in Inkbunny Account Settings first; there is no API key and referral codes are invites — only the session id is stored, never your password) for Post Updates and your favourites. Follow/Follows/favorites also use a website session you save manually in Edit account. NSFW filtering is local.',
           ),
           style: Theme.of(context).textTheme.bodySmall,
         ),

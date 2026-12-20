@@ -39,7 +39,10 @@ AppBarLeadingConfiguration getLeadingConfiguration({
     // only the back/close button.
     bool hasDrawer =
         (!drawerCollapsedSwitch.value ||
-            (DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false)) &&
+            ((DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false) &&
+                // §740: a workspace tab carries the rail, whose
+                // hamburger is the only one.
+                !(DrawerModeScope.maybeOf(context)?.hasInlineMenu ?? false))) &&
         (Scaffold.maybeOf(context)?.hasDrawer ?? false);
     ModalRoute? parentRoute = ModalRoute.of(context);
     bool isFirst = parentRoute?.isFirst ?? false;

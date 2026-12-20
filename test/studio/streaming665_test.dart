@@ -21,7 +21,8 @@ void main() {
 
   test('§665 guest where public, own-server where server', () {
     expect(streamingGuestAllowed(source(StreamingSourceKind.picarto)), isTrue);
-    expect(streamingGuestAllowed(source(StreamingSourceKind.twitch)), isTrue);
+    // §741 supersedes: Twitch forces sign-in, no guest.
+    expect(streamingGuestAllowed(source(StreamingSourceKind.twitch)), isFalse);
     expect(streamingGuestAllowed(source(StreamingSourceKind.kick)), isTrue);
     expect(streamingGuestAllowed(source(StreamingSourceKind.youtube)), isTrue);
     expect(

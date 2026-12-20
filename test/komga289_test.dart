@@ -152,7 +152,11 @@ void main() {
     final Post post = page.posts.first;
     expect(post.uploaderName, 'Okami Arata');
     expect(post.rating, Rating.e);
-    expect(post.pools, [komgaSeriesPoolId(base, 'series-1')]);
+    // §738: book pool (pages) first, series pool second.
+    expect(post.pools, [
+      komgaBookPoolId(base, 'book-1'),
+      komgaSeriesPoolId(base, 'series-1'),
+    ]);
     expect(post.relationships.children, hasLength(2));
     expect(post.file, contains('/books/book-1/pages/1'));
     expect(post.preview, contains('/books/book-1/thumbnail'));

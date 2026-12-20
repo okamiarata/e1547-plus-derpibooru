@@ -90,7 +90,7 @@ bool postFavoriteSessionReady(Client client) {
     return hasWeasylSession(headers) || headers?['authorization'] != null;
   }
   if (isInkbunnyHost(host)) {
-    return headers?[inkbunnyApiKeyHeader]?.isNotEmpty ?? false;
+    return inkbunnySidFromHeaders(headers) != null;
   }
   // §687 local Kurosearch favourites need only the pair.
   if (isRule34Host(host)) return true;

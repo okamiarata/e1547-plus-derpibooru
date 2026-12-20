@@ -131,7 +131,6 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         headers[komgaSourceHeader] = 'komga';
         headers[komgaApiKeyHeader] = key;
       } else if (isAnthroArtHost(host) ||
-          isInkbunnyHost(host) ||
           isFursuitDbHost(host) ||
           isFurPicHost(host)) {
         // Guest-only sources: no username, no API key, and no
@@ -268,26 +267,54 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         );
         headers = _blueskyHeaders;
       } else if (isInkbunnyHost(host)) {
-        // Own API key (§256), optional: guest keeps public
-        // reads; empty/omitted field keeps the stored key,
-        // Guest (username null) clears it (logout).
-        // §343: saving the account must not erase the §335
-        // website session cookie; only explicit Guest
-        // sign-out clears it.
+        // §758 (wiki.inkbunny.net/wiki/API): no API key and
+        // referral codes are invites. Sign-in is username +
+        // account password with "Enable API Access" on; the
+        // password goes once to api_login.php and is never
+        // stored — only the returned sid (+ user id) is.
+        // Empty/omitted field keeps the stored sid; Guest
+        // (username null) logs out and clears it. §343:
+        // saving must not erase the §335 website session
+        // cookie; only explicit Guest sign-out clears it.
         headers.remove(HttpHeaders.authorizationHeader);
         if (username == null) {
+          final String? oldSid = inkbunnySidFromHeaders(headers);
+          if (oldSid != null) {
+            await InkbunnySession(
+              Dio(
+                BaseOptions(
+                  connectTimeout: const Duration(seconds: 15),
+                  sendTimeout: const Duration(seconds: 15),
+                  receiveTimeout: const Duration(seconds: 15),
+                ),
+              ),
+              sid: oldSid,
+            ).logout();
+          }
           headers.remove(HttpHeaders.cookieHeader);
           headers.remove(inkbunnyApiKeyHeader);
+          headers.remove(inkbunnySidHeader);
+          headers.remove(inkbunnyUserIdHeader);
         } else {
           username = username.trim().replaceFirst('@', '');
-          if (apikey != null &&
-              apikey.trim().isNotEmpty &&
-              apikey != OmittedPasswordTextInputFormatter.passwordOmitted) {
-            // §343: Inkbunny itself validates the key at
-            // save (api_login.php); a refused key is an
-            // honest error, never silently stored.
+          final bool typedPassword =
+              apikey != null &&
+              apikey.isNotEmpty &&
+              apikey != OmittedPasswordTextInputFormatter.passwordOmitted;
+          // Legacy §256 value was sent as the password field,
+          // so migrate it once as that password, then delete
+          // it; a referral code simply fails honestly.
+          final String? legacy = headers[inkbunnyApiKeyHeader]?.trim();
+          final String? password = typedPassword
+              ? apikey
+              : (inkbunnySidFromHeaders(headers) == null &&
+                        legacy != null &&
+                        legacy.isNotEmpty
+                    ? legacy
+                    : null);
+          if (password != null) {
             try {
-              await InkbunnySession(
+              final login = await InkbunnySession(
                 Dio(
                   BaseOptions(
                     connectTimeout: const Duration(seconds: 30),
@@ -296,13 +323,34 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
                   ),
                 ),
                 username: username,
-                apiKey: apikey.trim(),
-              ).ownUserId();
+                password: password,
+              ).loginWithPassword();
+              headers[inkbunnySidHeader] = login.sid;
+              if (login.userId != null) {
+                headers[inkbunnyUserIdHeader] = '${login.userId}';
+              } else {
+                headers.remove(inkbunnyUserIdHeader);
+              }
             } on InkbunnyException catch (e) {
               throw StateError(e.message);
             }
-            headers[inkbunnyApiKeyHeader] = apikey.trim();
+          } else if (inkbunnySidFromHeaders(headers) == null) {
+            throw StateError(
+              'Enter your Inkbunny password to sign in, and '
+              'make sure "Enable API Access" is on in your '
+              'Inkbunny Account Settings. There is no API '
+              'key; only the session id is stored.',
+            );
+          } else if ((stored?.username ?? identity?.username) != null &&
+              (stored?.username ?? identity?.username)!.toLowerCase() !=
+                  username.toLowerCase()) {
+            throw StateError(
+              'That stored Inkbunny session belongs to '
+              '${stored?.username ?? identity?.username}. Enter '
+              'the password for $username to sign in as them.',
+            );
           }
+          headers.remove(inkbunnyApiKeyHeader);
         }
       } else if (isItchHost(host)) {
         // §477 own API key, optional: guest keeps public

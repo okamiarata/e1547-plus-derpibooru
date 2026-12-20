@@ -401,7 +401,8 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         isHanimeHost(widget.identity.host) ||
         isSheezyHost(widget.identity.host) ||
         isTumblrHost(widget.identity.host) ||
-        isMangaDexHost(widget.identity.host)) {
+        isMangaDexHost(widget.identity.host) ||
+        isToonkotsuHost(widget.identity.host)) {
       return customHostCaptureSessionReady(
         cookies: _cookies,
         pageHtml: html,
@@ -551,7 +552,8 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       isHanimeHost(widget.identity.host) ||
       isSheezyHost(widget.identity.host) ||
       isTumblrHost(widget.identity.host) ||
-      isMangaDexHost(widget.identity.host);
+      isMangaDexHost(widget.identity.host) ||
+      isToonkotsuHost(widget.identity.host);
 
   Future<({String pageHtml, Map<String, String> webStorage})?>
   _readCaptureProbe(Webview webview) async {

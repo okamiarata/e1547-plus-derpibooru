@@ -138,6 +138,12 @@ int komgaBookPostId(String base, String bookId) =>
 int komgaPagePostId(String base, String bookId, int page) =>
     _fnv1a31('komga/$base/book/$bookId/page/$page');
 
+/// §738: a book's own pool holds its pages (root +
+/// children), like a MangaDex chapter pool; the series
+/// pool holds its books.
+int komgaBookPoolId(String base, String bookId) =>
+    _fnv1a31('komga/$base/book-pool/$bookId');
+
 int komgaSeriesPoolId(String base, String seriesId) =>
     _fnv1a31('komga/$base/series/$seriesId');
 
@@ -165,7 +171,8 @@ class KomgaRef {
 
   final String base;
 
-  /// `book`, `page`, `series`, `collection`, `readlist`,
+  /// `book`, `bookPool`, `page`, `series`, `collection`,
+  /// `readlist`,
   /// `author`.
   final String kind;
 

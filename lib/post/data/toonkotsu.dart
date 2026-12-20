@@ -49,10 +49,14 @@ class ToonkotsuException implements Exception {
 /// Honest message for a failed ToonKotsu read.
 String toonkotsuErrorMessage(int? status) {
   if (status == 403 || status == 401) {
+    // §737: guest can hit the bot check for real
+    // (Okami 2026-12-19 20:34 CST); never promise guest
+    // browsing that then fails — push to the website
+    // session, which the reads then carry (§736).
     return 'ToonKotsu refused the request (bot check). '
-        'Sign in on toonkotsu.com inside the app (Edit '
-        'account) and try again, or browse as guest '
-        'later.';
+        'Guest browsing is being challenged right now: '
+        'sign in on toonkotsu.com inside the app (Edit '
+        'account) and try again.';
   }
   if (status == 429 || status == 503) {
     return 'ToonKotsu is rate-limiting or busy right '

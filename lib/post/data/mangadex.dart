@@ -683,16 +683,38 @@ List<String> _contentRatings(String? rating) => switch (rating) {
   _ => const ['safe', 'suggestive', 'erotica', 'pornographic'],
 };
 
+/// §734: the tag taxonomy is static for the session;
+/// genre search used to refetch the whole list (twice
+/// with exclusions) before the first card could load.
+Future<Object?>? _mangaDexTagDataCache;
+
+Future<Object?> _mangaDexTagData(
+  Dio dio, {
+  CancelToken? cancelToken,
+  bool priority = false,
+}) {
+  return _mangaDexTagDataCache ??=
+      mangaDexApi(
+        dio,
+        path: '/manga/tag',
+        cancelToken: cancelToken,
+        priority: priority,
+      ).onError((Object e, StackTrace st) {
+        _mangaDexTagDataCache = null;
+        Error.throwWithStackTrace(e, st);
+      });
+}
+
 Future<List<String>> _tagIds(
   Dio dio,
   List<String> names, {
   CancelToken? cancelToken,
 }) async {
   if (names.isEmpty) return const [];
-  final Object? data = await mangaDexApi(
+  final Object? data = await _mangaDexTagData(
     dio,
-    path: '/manga/tag',
     cancelToken: cancelToken,
+    priority: true,
   );
   final Map<String, String> byName = {};
   for (final Map<String, dynamic> tag in _maps(_map(data)['data'])) {
@@ -799,6 +821,7 @@ Future<List<Post>> mangaDexSearchPage(
       path: '/manga',
       query: queryParams,
       cancelToken: cancelToken,
+      priority: true,
     );
     return [
       for (final Map<String, dynamic> manga in _maps(_map(data)['data']))
@@ -840,6 +863,7 @@ Future<Map<String, dynamic>> mangaDexManga(
   final Object? data = await mangaDexApi(
     dio,
     path: '/manga/${Uri.encodeComponent(mangaId)}',
+    priority: true,
     query: const {'includes[]': _includes},
     cancelToken: cancelToken,
   );
@@ -868,6 +892,7 @@ Future<List<Post>> mangaDexChapters(
     final Object? data = await mangaDexApi(
       dio,
       path: '/manga/${Uri.encodeComponent(mangaId)}/feed',
+      priority: true,
       query: {
         'limit': 500,
         'offset': offset,
@@ -919,6 +944,7 @@ Future<_AtHome?> _mangaDexAtHome(
   final Object? data = await mangaDexApi(
     dio,
     path: '/at-home/server/${Uri.encodeComponent(chapterId)}',
+    priority: true,
     cancelToken: cancelToken,
   );
   final Map<String, dynamic> root = _map(data);
@@ -1009,6 +1035,7 @@ mangaDexChapter(Dio dio, String chapterId, {CancelToken? cancelToken}) async {
   final Object? data = await mangaDexApi(
     dio,
     path: '/chapter/${Uri.encodeComponent(chapterId)}',
+    priority: true,
     query: const {
       'includes[]': ['scanlation_group', 'manga'],
     },
@@ -1031,6 +1058,96 @@ mangaDexChapter(Dio dio, String chapterId, {CancelToken? cancelToken}) async {
   // authors; read the manga itself for the full post.
   manga = await mangaDexManga(dio, mangaId, cancelToken: cancelToken);
   return (chapter: chapter, manga: manga);
+}
+
+/// §735: chapter + manga + at-home page URLs as one
+/// bundle, cached under the at-home base URL's short
+/// life and de-duplicated in flight. The chapter pool
+/// lists one post per page and byIds resolves them one
+/// by one; without this each page re-ran chapter,
+/// manga and at-home requests through the shared rate
+/// limiter (behind the §718 category covers), so a
+/// 30-page chapter needed ~90 paced requests and the
+/// reader never left the skeletons. Registering every
+/// page post also lets byIds serve the whole pool from
+/// the known registry after a single bundle read.
+final Map<String, ({List<Post> pages, DateTime expires})>
+_mangaDexChapterBundles = {};
+final Map<String, Future<List<Post>>> _mangaDexChapterInFlight = {};
+
+/// Chapter post (page 1) followed by one post per
+/// remaining page, with fresh at-home URLs. External
+/// chapters return just the chapter post (its
+/// description carries the external link); a chapter
+/// whose at-home answer has no pages is an honest
+/// error, never an empty reader.
+Future<List<Post>> mangaDexChapterPages(
+  Dio dio,
+  String chapterId, {
+  required String preferredLanguage,
+  CancelToken? cancelToken,
+}) {
+  final String key = '$chapterId/$preferredLanguage';
+  final ({List<Post> pages, DateTime expires})? cached =
+      _mangaDexChapterBundles[key];
+  if (cached != null && cached.expires.isAfter(DateTime.now())) {
+    return Future<List<Post>>.value(cached.pages);
+  }
+  return _mangaDexChapterInFlight.putIfAbsent(key, () async {
+    try {
+      final (:chapter, :manga) = await mangaDexChapter(
+        dio,
+        chapterId,
+        cancelToken: cancelToken,
+      );
+      final List<String> urls = await mangaDexChapterPageUrls(
+        dio,
+        chapterId,
+        cancelToken: cancelToken,
+      );
+      final Post chapterPost = mangaDexPostFromChapter(
+        chapter,
+        manga: manga,
+        preferredLanguage: preferredLanguage,
+        pageUrls: urls,
+      )!;
+      if (urls.isEmpty) {
+        final Object? external = _map(chapter['attributes'])['externalUrl'];
+        if (external == null) {
+          throw const MangaDexException(
+            'MangaDex returned no pages for that chapter. '
+            'Try again in a moment.',
+          );
+        }
+        registerMangaDexKnownPost(chapterPost);
+        return [chapterPost];
+      }
+      final List<Post> pages = [
+        chapterPost,
+        for (int page = 2; page <= urls.length; page++)
+          mangaDexPostFromPage(
+            chapter: chapter,
+            manga: manga,
+            preferredLanguage: preferredLanguage,
+            page: page,
+            url: urls[page - 1],
+          ),
+      ];
+      for (final Post post in pages) {
+        registerMangaDexKnownPost(post);
+      }
+      if (_mangaDexChapterBundles.length > 64) {
+        _mangaDexChapterBundles.clear();
+      }
+      _mangaDexChapterBundles[key] = (
+        pages: pages,
+        expires: DateTime.now().add(const Duration(minutes: 10)),
+      );
+      return pages;
+    } finally {
+      _mangaDexChapterInFlight.remove(key);
+    }
+  });
 }
 
 /// Detail for a synthetic MangaDex post id (manga,
@@ -1062,38 +1179,29 @@ Future<Post> mangaDexSubmission(
       )!;
     case 'chapter':
     case 'page':
-      final (:chapter, :manga) = await mangaDexChapter(
+      // §735: one shared bundle per chapter (see
+      // [mangaDexChapterPages]); resolving every page
+      // post on its own re-ran chapter+manga+at-home
+      // per page through the rate limiter and the
+      // reader sat on skeletons (regression vs the
+      // §705-§708 reader Okami had working).
+      final List<Post> pages = await mangaDexChapterPages(
         dio,
         ref.chapterId ?? ref.id,
-        cancelToken: cancelToken,
-      );
-      final List<String> urls = await mangaDexChapterPageUrls(
-        dio,
-        ref.chapterId ?? ref.id,
+        preferredLanguage: preferredLanguage,
         cancelToken: cancelToken,
       );
       if (ref.kind == 'page') {
         final int page = ref.page ?? 1;
-        if (page < 1 || page > urls.length) {
+        if (page < 2 || page > pages.length) {
           throw const MangaDexException(
             'That chapter page is no longer available on '
             'MangaDex.',
           );
         }
-        return mangaDexPostFromPage(
-          chapter: chapter,
-          manga: manga,
-          preferredLanguage: preferredLanguage,
-          page: page,
-          url: urls[page - 1],
-        );
+        return pages[page - 1];
       }
-      return mangaDexPostFromChapter(
-        chapter,
-        manga: manga,
-        preferredLanguage: preferredLanguage,
-        pageUrls: urls,
-      )!;
+      return pages.first;
     default:
       throw const MangaDexException(
         'That MangaDex item cannot be opened as a post.',
@@ -1116,12 +1224,44 @@ String? mangaDexBearerToken(Map<String, String>? headers) {
     'accessToken',
   ]) {
     final String? value = entries[key];
-    if (value != null && value.trim().isNotEmpty) return value.trim();
+    if (value != null && value.trim().isNotEmpty) {
+      final String bearer = value.trim();
+      mangaDexRegisterSession(bearer, mangaDexRefreshToken(headers));
+      return bearer;
+    }
   }
   for (final MapEntry<String, String> entry in entries.entries) {
     final String key = entry.key.toLowerCase();
     if (key.contains('token') &&
         !key.contains('refresh') &&
+        entry.value.trim().isNotEmpty) {
+      final String bearer = entry.value.trim();
+      mangaDexRegisterSession(bearer, mangaDexRefreshToken(headers));
+      return bearer;
+    }
+  }
+  return null;
+}
+
+/// §733: the refresh token saved with the confirmed
+/// website session, used to renew the ~15-minute
+/// access token instead of expiring Updates/Status/
+/// Follows right after confirming.
+String? mangaDexRefreshToken(Map<String, String>? headers) {
+  final Map<String, String> entries = customHostWebStorageSessionFromHeaders(
+    headers,
+  );
+  for (final String key in const [
+    'auth._refresh_token.local',
+    'auth._refresh_token',
+    'refresh_token',
+    'refreshToken',
+  ]) {
+    final String? value = entries[key];
+    if (value != null && value.trim().isNotEmpty) return value.trim();
+  }
+  for (final MapEntry<String, String> entry in entries.entries) {
+    if (entry.key.toLowerCase().contains('refresh') &&
         entry.value.trim().isNotEmpty) {
       return entry.value.trim();
     }
@@ -1723,11 +1863,7 @@ Future<List<MangaDexCategory>> mangaDexCategories(
   Dio dio, {
   CancelToken? cancelToken,
 }) async {
-  final Object? data = await mangaDexApi(
-    dio,
-    path: '/manga/tag',
-    cancelToken: cancelToken,
-  );
+  final Object? data = await _mangaDexTagData(dio, cancelToken: cancelToken);
   final List<MangaDexCategory> categories = parseMangaDexCategories(data);
   if (categories.isEmpty) {
     throw const MangaDexException(
@@ -1760,7 +1896,7 @@ Future<List<Post>> mangaDexCategoryRecentPosts(
   Dio dio, {
   required MangaDexCategory category,
   required String preferredLanguage,
-  int limit = 30,
+  int limit = 5,
   CancelToken? cancelToken,
 }) async {
   final Object? data = await mangaDexApi(

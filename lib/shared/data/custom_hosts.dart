@@ -1107,7 +1107,7 @@ bool _isCandidateSessionCookie(String name) {
     return false;
   }
   return RegExp(
-    r'(session|auth|token|remember|login|logged|jwt|access|refresh|sid|user|ipb_member_id|ipb_pass_hash|igneous)',
+    r'(session|auth|token|remember|login|logged|jwt|access|refresh|sid|user|ipb_member_id|ipb_pass_hash|igneous|sessdata|dedeuserid|bili_jct)',
   ).hasMatch(lower);
 }
 
@@ -1312,7 +1312,34 @@ Map<String, String> customHostWebStorageSessionEntries(
     if (!_isCandidateWebStorageKey(entry.key)) continue;
     _collectWebStorageToken(out, entry.key, entry.value, 0);
   }
+  // §736: ToonKotsu keeps its account in localStorage
+  // `tk:account` ({user, name, ...}, null when signed
+  // out; HAR toonkotsu-home + /api/account/sync answer
+  // user+name). The user id alone may not look like a
+  // token, so a well-formed account object is kept as
+  // the stored session proof; guest null/garbage drops.
+  final String? account = storage['tk:account'];
+  if (account != null && toonkotsuAccountFromStorage(account) != null) {
+    out['tk:account'] = account.trim();
+  }
   return out;
+}
+
+/// §736: the ToonKotsu account object from Web Storage
+/// `tk:account`, or null for guest (the site stores
+/// null signed out) / malformed values.
+({String user, String name})? toonkotsuAccountFromStorage(String? raw) {
+  if (raw == null) return null;
+  try {
+    final Object? decoded = jsonDecode(raw.trim());
+    if (decoded is! Map) return null;
+    final String user = '${decoded['user'] ?? ''}'.trim();
+    final String name = '${decoded['name'] ?? ''}'.trim();
+    if (user.isEmpty || user == 'null') return null;
+    return (user: user, name: name);
+  } on Object {
+    return null;
+  }
 }
 
 /// Encodes validated Web Storage session [entries] for the
@@ -1442,6 +1469,17 @@ bool hasCustomHostSession(Map<String, String>? headers) {
   if (customHostWebStorageSessionFromHeaders(headers).isNotEmpty) {
     return true;
   }
+  // §761: the web-storage header only reaches storage
+  // through the manual checkmark save, so any saved
+  // entry counts even if its key name falls outside
+  // the session-key filter (PawPalz).
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == customHostWebStorageSessionHeader &&
+        entry.value.trim().isNotEmpty &&
+        entry.value.trim() != '{}') {
+      return true;
+    }
+  }
   String? cookie;
   for (final MapEntry<String, String> entry in headers.entries) {
     if (entry.key.toLowerCase() == 'cookie') cookie = entry.value;
@@ -1452,7 +1490,28 @@ bool hasCustomHostSession(Map<String, String>? headers) {
     if (split <= 0) continue;
     final String name = pair.substring(0, split).trim();
     final String value = pair.substring(split + 1).trim();
-    if (value.isNotEmpty && _isCandidateSessionCookie(name)) return true;
+    // §761 (Okami 2026-12-19): a saved session must
+    // count as Signed in everywhere. Cookies only reach
+    // storage through the manual checkmark after the
+    // capture proof lit it, so any non-transport cookie
+    // counts (F-List precedent) — re-checking candidate
+    // names here marked Newgrounds/Picarto/MangaDex
+    // Sign in right after confirming, because their
+    // real cookie names fall outside the pattern.
+    final String lower = name.toLowerCase();
+    if (value.isNotEmpty &&
+        !lower.startsWith('cf_') &&
+        !lower.startsWith('__cf') &&
+        !lower.startsWith('_ga') &&
+        !lower.startsWith('_gid') &&
+        !lower.contains('csrf') &&
+        !lower.contains('xsrf') &&
+        !lower.contains('consent') &&
+        !lower.contains('locale') &&
+        !lower.contains('theme') &&
+        !lower.contains('language')) {
+      return true;
+    }
   }
   return false;
 }
@@ -1483,6 +1542,147 @@ bool customHostCaptureSessionReady({
       html.contains('checking your browser') ||
       html.contains('verify you are human')) {
     return false;
+  }
+  // §728: Anikoto's proof is its user-panel endpoint
+  // (anikotoSessionAuthenticated), never this generic
+  // marker scan — its guest DOM carries member/logout
+  // hrefs and a guest session cookie, which lit the
+  // checkmark while Sign in still showed (Okami
+  // 2026-12-19 20:07 CST).
+  if (host != null &&
+      const {
+        'anikoto.cz',
+        'anikototv.bz',
+        'anikoto.site',
+        // §728: Kick too (guest lit the check,
+        // 2026-12-19 20:10 CST); its proof is
+        // kickSessionAuthenticated's session route.
+        'kick.com',
+      }.contains(bareCustomHostName(host))) {
+    return false;
+  }
+  // §736: ToonKotsu false negative (Okami 2026-12-19
+  // 20:34 CST: signed in, Continue reading + Your
+  // library + username visible, check stayed opaque).
+  // It was missing from the §701/§703 capture lists, and
+  // its proof is its own: `tk:account` in Web Storage
+  // plus the `tk-session` cookie / signed-in profile
+  // button (HAR: data-profile-button in/out, aria-label
+  // "<name>: your profile and account" vs "Sign in or
+  // create an account"). Guest keeps tk:account null
+  // and the sign-in label, so §728 stays intact.
+  if (host != null && bareCustomHostName(host) == 'toonkotsu.com') {
+    if (html.contains('sign in or create an account')) return false;
+    final bool account =
+        toonkotsuAccountFromStorage(webStorage['tk:account']) != null;
+    final bool cookie = (cookies['tk-session'] ?? '').isNotEmpty;
+    final bool profileIn =
+        html.contains('data-profile-button="in"') ||
+        html.contains('your profile and account') ||
+        (html.contains('continue reading') && html.contains('your library'));
+    return (account && (cookie || profileIn)) || (cookie && profileIn);
+  }
+  // §753: YouTube false negative (Okami 2026-12-19
+  // 23:19 CST: Home with avatar in «Tú», session
+  // started, check stayed opaque). Proof is Google's
+  // signed-in cookie family (SAPISID/__Secure-*PAPISID
+  // + LOGIN_INFO) on a YouTube page off the login
+  // form; guests only carry VISITOR_INFO/YSC/PREF, so
+  // §728 stays intact.
+  final String pageHost = Uri.tryParse(pageUrl ?? '')?.host.toLowerCase() ?? '';
+  final String bareHost = host == null ? '' : bareCustomHostName(host);
+  if (pageHost.endsWith('youtube.com') ||
+      bareHost == 'youtube.com' ||
+      bareHost == 'accounts.google.com') {
+    bool has(String name) => (cookies[name] ?? '').isNotEmpty;
+    final bool sapisid =
+        has('SAPISID') ||
+        has('__Secure-1PAPISID') ||
+        has('__Secure-3PAPISID') ||
+        has('APISID');
+    final bool loginInfo = has('LOGIN_INFO') || has('SID') || has('HSID');
+    final bool onYouTube = pageHost.endsWith('youtube.com');
+    final bool loginForm =
+        html.contains('type="password"') ||
+        html.contains("type='password'") ||
+        pageHost == 'accounts.google.com';
+    if (sapisid && loginInfo && onYouTube && !loginForm) return true;
+    if (bareHost == 'accounts.google.com' && !onYouTube) return false;
+  }
+  // §757: Bilibili false negative (Okami 2026-12-19
+  // 23:35 CST: avatar visible on the signed-in home,
+  // check stayed opaque). Its account cookies
+  // (SESSDATA + DedeUserID, bili_jct alongside) fell
+  // outside the generic candidate pattern and the
+  // Chinese page carries no English logout/account
+  // marker the generic proof recognises. Proof is
+  // that cookie family on a bilibili.com page off
+  // the passport login; guests only carry
+  // buvid3/b_nut/_uuid, so §728 stays intact.
+  if (pageHost.endsWith('bilibili.com') || bareHost == 'bilibili.com') {
+    bool has(String name) => (cookies[name] ?? '').isNotEmpty;
+    final bool account =
+        has('SESSDATA') && (has('DedeUserID') || has('bili_jct'));
+    final bool onBilibili = pageHost.endsWith('bilibili.com');
+    final bool loginForm =
+        pageHost == 'passport.bilibili.com' ||
+        html.contains('type="password"') ||
+        html.contains("type='password'");
+    if (account && onBilibili && !loginForm) return true;
+    if (bareHost == 'bilibili.com' && !onBilibili) return false;
+  }
+  // §760: Picarto false negative (Okami 2026-12-19
+  // 23:50 CST: signed-in home, avatar + notifications
+  // visible behind the cookie banner, check stayed
+  // opaque). Its session cookie name falls outside the
+  // generic candidate pattern, so the generic proof
+  // never got past the candidate gate even though the
+  // page carries signed-only hrefs. Proof: a real
+  // (non-transport) cookie plus a signed-only marker
+  // (settings/connections, notifications, own profile)
+  // and no visible guest prompt; guests get the
+  // Log in / Sign up prompt and none of those hrefs,
+  // so §728 stays intact.
+  if (pageHost.endsWith('picarto.tv') || bareHost == 'picarto.tv') {
+    final bool guestPrompt =
+        html.contains('log in') ||
+        html.contains('sign up') ||
+        html.contains('iniciar sesión') ||
+        html.contains('registrarse');
+    final bool strongMarker =
+        html.contains('settings/connections') ||
+        html.contains('/notifications');
+    final bool signedMarker =
+        strongMarker ||
+        html.contains('/settings') ||
+        html.contains('notifications') ||
+        html.contains('/profile');
+    final bool realCookie = cookies.entries.any((entry) {
+      final String name = entry.key.toLowerCase();
+      return entry.value.isNotEmpty &&
+          !name.startsWith('cf_') &&
+          !name.startsWith('__cf') &&
+          !name.startsWith('_ga') &&
+          !name.startsWith('_gid') &&
+          !name.contains('csrf') &&
+          !name.contains('xsrf') &&
+          !name.contains('consent') &&
+          !name.contains('cookie') &&
+          !name.contains('locale') &&
+          !name.contains('theme') &&
+          !name.contains('language');
+    });
+    final bool loginForm =
+        html.contains('type="password"') || html.contains("type='password'");
+    // A strong signed-only href wins even if a footer
+    // still carries Log in text; weaker markers need
+    // no visible guest prompt.
+    if (realCookie &&
+        !loginForm &&
+        (strongMarker || (signedMarker && !guestPrompt))) {
+      return true;
+    }
+    if (bareHost == 'picarto.tv' && guestPrompt) return false;
   }
   final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
   final bool loginPage =
@@ -1539,10 +1739,33 @@ bool customHostCaptureSessionReady({
       return true;
     }
   }
-  final bool logoutMarker =
+  // §728: a visible guest prompt vetoes href-only
+  // markers. Sites that render both states in the DOM
+  // (hidden member menu + visible Sign in button) lit
+  // the check for guests through /account-style hrefs
+  // plus a guest candidate cookie. A real signed-in
+  // page shows Log out / Sign out as text and no
+  // Sign in / Log in prompt; F-List's proven special
+  // case above and FurAffinity/Tailspace's own proofs
+  // are untouched.
+  final bool guestPrompt =
+      html.contains('sign in') ||
+      html.contains('log in') ||
+      html.contains('sign up') ||
+      html.contains('iniciar sesión') ||
+      html.contains('iniciar sesion') ||
+      html.contains('regístrate') ||
+      html.contains('registrate') ||
+      html.contains('crear cuenta');
+  final bool logoutText =
       html.contains('log out') ||
-      html.contains('logout') ||
       html.contains('sign out') ||
+      html.contains('cerrar sesión') ||
+      html.contains('cerrar sesion');
+  if (guestPrompt && !logoutText) return false;
+  final bool logoutMarker =
+      logoutText ||
+      html.contains('logout') ||
       html.contains('/logout') ||
       html.contains('/sign-out');
   final bool accountMarker =
@@ -1558,6 +1781,8 @@ bool customHostCaptureSessionReady({
       html.contains('my orders') ||
       html.contains('my queue') ||
       html.contains('my profile') ||
+      html.contains('/cuenta') ||
+      html.contains('mis listas') ||
       html.contains('enter the chat') ||
       html.contains('tracked threads');
   if (logoutMarker || accountMarker) return true;

@@ -164,10 +164,10 @@ IdentityStatus identityStatus(Identity identity) {
         : IdentityStatus.warning;
   }
   if (isInkbunnyHost(identity.host)) {
-    // Guest is complete; a username without its API key is
-    // a warning (guest browsing still works).
+    // Guest is complete; a username without a stored API
+    // sid (§758) is a warning (guest browsing still works).
     if (identity.username == null) return IdentityStatus.ok;
-    return (identity.headers?[inkbunnyApiKeyHeader]?.isNotEmpty ?? false)
+    return inkbunnySidFromHeaders(identity.headers) != null
         ? IdentityStatus.ok
         : IdentityStatus.warning;
   }
@@ -195,6 +195,29 @@ IdentityStatus identityStatus(Identity identity) {
     return itchApiKey(identity.headers) != null
         ? IdentityStatus.ok
         : IdentityStatus.warning;
+  }
+  if (sourceWebsiteSessionOnly(identity.host)) {
+    // §733: MangaDex/ToonKotsu and sisters sign in by
+    // the embedded website session only — the saved
+    // session (web-storage token / session cookie in
+    // headers, the same proof Edit account's session
+    // section reads) IS the sign-in. Without this
+    // branch they fell to the generic Authorization
+    // check and the source list marked Sign in while
+    // Edit already offered Reconnect. Guest is
+    // complete except login-required sources.
+    // §761: a saved session counts even when the
+    // identity carries no username (PawPalz capture
+    // saves the session without one).
+    if (hasCustomHostSession(identity.headers)) {
+      return IdentityStatus.ok;
+    }
+    if (identity.username == null) {
+      return identityLoginRequired(identity)
+          ? IdentityStatus.warning
+          : IdentityStatus.ok;
+    }
+    return IdentityStatus.warning;
   }
   if (isPawchiveHost(identity.host)) {
     // §689: guest reads are complete; the optional
@@ -302,6 +325,7 @@ bool identityLoginRequired(Identity identity) =>
     isRule34Host(identity.host) ||
     isFListHost(identity.host) ||
     isSheezyHost(identity.host) ||
+    isPawpalzHost(identity.host) ||
     isKomgaIdentity(identity.headers);
 
 IdentitySessionIssue identitySessionIssue(Identity identity) {
@@ -318,6 +342,10 @@ IdentitySessionIssue identitySessionIssue(Identity identity) {
     return IdentitySessionIssue.none;
   }
   final String? username = identity.username?.trim();
+  if ((username == null || username.isEmpty) &&
+      hasCustomHostSession(identity.headers)) {
+    return IdentitySessionIssue.none;
+  }
   if (username == null || username.isEmpty) {
     // Guest is intentional everywhere except login-only
     // sources, where Anonymous cannot read at all.
@@ -356,4 +384,18 @@ String identitySessionIssueMessage(Identity identity) {
       return 'No saved session for this account. '
           'Sign in to reconnect.';
   }
+}
+
+/// §733: the warning button matches Edit account's
+/// session section: Reconnect when something is
+/// already saved (incomplete or a stored session to
+/// renew), Sign in only when there is nothing.
+String identitySessionActionLabel(Identity identity) {
+  if (identitySessionIssue(identity) == IdentitySessionIssue.incomplete ||
+      hasCustomHostSession(identity.headers) ||
+      (identity.headers?[HttpHeaders.authorizationHeader]?.isNotEmpty ??
+          false)) {
+    return 'Reconnect';
+  }
+  return 'Sign in';
 }

@@ -197,7 +197,10 @@ class VideoPlayer extends Player {
       _setFailed(true);
       _update();
       if (!_loadErrors.isClosed) {
-        _loadErrors.add('Live stream keeps disconnecting: $media');
+        _loadErrors.add(
+          'Live stream keeps disconnecting: '
+          '${mediaUrlWithoutUserInfo(media)}',
+        );
       }
       return;
     }
@@ -247,6 +250,7 @@ class VideoPlayer extends Player {
   bool get rendered => _rendered;
   bool _hasParams = false;
   bool _softwareDecodeRetry = false;
+  int _watchdogExtensions = 0;
   Timer? _frameWatchdog;
   bool _hasDuration = false;
   bool _failed = false;
@@ -309,6 +313,18 @@ class VideoPlayer extends Player {
         _update();
         return;
       }
+      // §754: a Nextcloud/WebDAV mp4 can spend well over
+      // 6s buffering its first frames over DAV range
+      // requests (Okami 2026-12-19: demuxer open, params
+      // known, watchdog failed it as "no frame or
+      // sound"). While mpv is actively buffering, wait
+      // instead of failing/reloading from zero.
+      if (state.buffering && _watchdogExtensions < 5) {
+        _watchdogExtensions++;
+        _frameWatchdog = null;
+        _armFrameWatchdog();
+        return;
+      }
       if (!_softwareDecodeRetry) {
         _softwareDecodeRetry = true;
         final String media = _media!;
@@ -337,6 +353,7 @@ class VideoPlayer extends Player {
     if (live) markLive();
     _setStreamTitle(null);
     _setFailed(false);
+    _watchdogExtensions = 0;
     _rendered = false;
     _hasParams = false;
     _hasDuration = false;
@@ -354,13 +371,22 @@ class VideoPlayer extends Player {
         _setFailed(true);
         _update();
         if (!_loadErrors.isClosed) {
-          _loadErrors.add('Timed out loading $media');
+          _loadErrors.add(
+            'Timed out loading ${mediaUrlWithoutUserInfo(media)}',
+          );
         }
       });
     }
     try {
       if (platform case NativePlayer native) {
         await native.setProperty('stream-buffer-size', '32MiB');
+        // §754: the software-decode retry must actually
+        // switch decode on Android too — before, only
+        // Linux got hwdec=no and the retry reloaded the
+        // same failing hardware path.
+        if (_softwareDecodeRetry) {
+          await native.setProperty('hwdec', 'no');
+        }
         if (Platform.isLinux) {
           // §631: blep video on Linux was black with no
           // sound while progress ran — hardware decode /
@@ -425,6 +451,7 @@ class VideoPlayer extends Player {
     _loadWatchdog?.cancel();
     _frameWatchdog?.cancel();
     _softwareDecodeRetry = false;
+    _watchdogExtensions = 0;
     _reconnectTimer?.cancel();
     _wantPlaying = false;
     _live = false;
@@ -523,7 +550,7 @@ class VideoService extends ChangeNotifier {
     // §404 headers/resolution live in load(); a failed open
     // surfaces through loadErrors, never an unhandled future.
     unawaited(player.load(key, live: live));
-    _logger.debug('Loaded {video}', {'video': key});
+    _logger.debug('Loaded {video}', {'video': mediaUrlWithoutUserInfo(key)});
     return player;
   }
 
@@ -563,7 +590,7 @@ class VideoService extends ChangeNotifier {
     if (player == null) return;
     _idle.add(player);
     player.unload();
-    _logger.debug('Unloaded {video}', {'video': key});
+    _logger.debug('Unloaded {video}', {'video': mediaUrlWithoutUserInfo(key)});
   }
 }
 
@@ -749,6 +776,35 @@ class EmbeddedPagePlayer extends StatefulWidget {
 class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   WebViewController? _controller;
 
+  /// §748 (Okami 2026-12-19 22:57 CST: AniPM episode
+  /// black forever): if no visible player mounts
+  /// shortly after the page finishes, say so with
+  /// Retry instead of an eternal black box.
+  bool _playerStalled = false;
+  Timer? _stallTimer;
+
+  void _armStallProbe() {
+    _stallTimer?.cancel();
+    if (!isEpisodePageUrl(widget.url)) return;
+    _stallTimer = Timer(const Duration(seconds: 12), () async {
+      final WebViewController? controller = _controller;
+      if (controller == null || !mounted) return;
+      try {
+        final Object result = await controller.runJavaScriptReturningResult(
+          'Array.prototype.some.call('
+          'document.querySelectorAll("video, iframe"),'
+          'function(el){var r=el.getBoundingClientRect();'
+          'return r.width>200&&r.height>100;})',
+        );
+        if (mounted && '$result' != 'true') {
+          setState(() => _playerStalled = true);
+        }
+      } on Object {
+        if (mounted) setState(() => _playerStalled = true);
+      }
+    });
+  }
+
   /// §698: bar play/pause/mute for this WebView. The
   /// embed page itself is loaded (player.twitch.tv,
   /// YouTube embed, episode page), so its <video>
@@ -803,6 +859,10 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     if (philomenaDesktopWebView) return;
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      // §748: same real browser agent the session
+      // capture uses; the default WebView agent left
+      // AniPM's player black.
+      ..setUserAgent(AppInfo.instance.userAgent)
       ..setBackgroundColor(Colors.black)
       ..setNavigationDelegate(
         NavigationDelegate(
@@ -819,6 +879,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
               : NavigationDecision.prevent,
           onPageFinished: (_) {
             _applySessionState();
+            _armStallProbe();
             // §700: episode page shows only its player,
             // not the whole site around it.
             final String? isolate = episodePlayerIsolationJs(widget.url);
@@ -847,12 +908,14 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       _register();
     }
     if (oldWidget.url != widget.url) {
+      _playerStalled = false;
       _controller?.loadRequest(Uri.parse(embeddedPlayerUrlFor(widget.url)));
     }
   }
 
   @override
   void dispose() {
+    _stallTimer?.cancel();
     final EmbedPlayerControl? underneath = EmbedPlayerControls.unregister(
       scope: widget.controlScope,
       url: widget.url,
@@ -881,11 +944,48 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             ),
           )
         : WebViewWidget(controller: controller);
-    if (widget.fill) return surface;
+    final Widget boxed = _playerStalled
+        ? Stack(
+            fit: StackFit.expand,
+            children: [
+              surface,
+              ColoredBox(
+                color: Colors.black87,
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.videocam_off_outlined,
+                        color: Colors.white54,
+                        size: 40,
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'The player did not start.',
+                        style: TextStyle(color: Colors.white70),
+                      ),
+                      const SizedBox(height: 8),
+                      FilledButton.icon(
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Retry'),
+                        onPressed: () {
+                          setState(() => _playerStalled = false);
+                          _controller?.reload();
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          )
+        : surface;
+    if (widget.fill) return boxed;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        AspectRatio(aspectRatio: 16 / 9, child: surface),
+        AspectRatio(aspectRatio: 16 / 9, child: boxed),
         const SizedBox(height: 8),
         TextButton.icon(
           icon: const Icon(Icons.open_in_new),

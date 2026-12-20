@@ -1,4 +1,37 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'package:flutter/material.dart';
+
+/// §726 (Okami 2026-12-19 20:05–20:06 CST): one LIVE
+/// badge everywhere — Streaming cards, viewer and the
+/// playback bar — in the app accent tone (the theme's
+/// primary, whatever accent Okami picked), never the
+/// grey chip on cards nor the red box on the bar.
+class LiveBadge extends StatelessWidget {
+  const LiveBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: scheme.primary,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Text(
+          context.tr('LIVE'),
+          maxLines: 1,
+          softWrap: false,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: scheme.onPrimary,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// Bubble kind badge shared by Gallery/Creator/Fiction/Feeds
 /// tiles (Okami, 2026-12-09; bubble form §570–§571, same

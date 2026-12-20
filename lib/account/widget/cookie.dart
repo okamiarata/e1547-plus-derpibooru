@@ -454,7 +454,10 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       isHanimeHost(_targetHost) ||
       isSheezyHost(_targetHost) ||
       isTumblrHost(_targetHost) ||
-      isMangaDexHost(_targetHost);
+      isMangaDexHost(_targetHost) ||
+      // §736: ToonKotsu was missing here and in the
+      // readiness branch, so its check never lit.
+      isToonkotsuHost(_targetHost);
 
   /// Visible-text + Web Storage probe for SPA website
   /// sessions (see [customHostCaptureProbeScript]). Only runs
@@ -814,7 +817,8 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             isHanimeHost(host) ||
             isSheezyHost(host) ||
             isTumblrHost(host) ||
-            isMangaDexHost(host)) {
+            isMangaDexHost(host) ||
+            isToonkotsuHost(host)) {
           if (!_ehentaiExRedirected &&
               ehentaiCaptureNeedsExhentaiDetour(
                 cookies: byName,

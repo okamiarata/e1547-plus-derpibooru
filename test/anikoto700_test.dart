@@ -101,7 +101,7 @@ void main() {
       dio: Dio()..httpClientAdapter = adapter,
     );
     expect(entries, hasLength(2));
-    expect(entries.first.url, 'https://anikototv.bz/watch/beastars-zyxna/ep-1');
+    expect(entries.first.url, 'https://anikoto.cz/watch/beastars-zyxna/ep-1');
     expect(entries.first.title, 'Episode 1 — The Moon and the Beast');
     expect(entries.first.category, 'SUB / DUB');
     expect(entries.last.category, 'SUB');
@@ -233,7 +233,7 @@ void main() {
         'avatar': 'https://images.picarto.tv/ptvimages/a.jpg',
       },
     ], picarto);
-    expect(entries.single.thumbnailUrl, contains('/thumbnail/chan_720.jpg?t='));
+    expect(entries.single.thumbnailUrl, contains('/thumbnail/chan_720.jpg?t=')); // only web_large in fixture
     final feed = parsePicartoFeed([
       {
         'name': 'chan',

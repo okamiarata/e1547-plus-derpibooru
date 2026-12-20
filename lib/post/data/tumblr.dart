@@ -110,3 +110,71 @@ List<Post> tumblrPostsFromRss(String xml, {required String blog}) {
   }
   return posts;
 }
+
+/// §763 (Okami 2026-12-19): signed-in Home is the
+/// Tumblr dashboard feed, not the user's own blog.
+/// Parse dashboard cards: media images with their post
+/// link nearby; avatar/logo assets skipped. Exact
+/// pagination needs a sanitized HAR of the dashboard.
+List<Post> tumblrPostsFromDashboardHtml(String html) {
+  final List<Post> posts = [];
+  final Set<String> seen = {};
+  final String unescaped = html.replaceAll(r'\/', '/').replaceAll('&amp;', '&');
+  for (final RegExpMatch match in RegExp(
+    r'https?://(?:\d+\.)?media\.tumblr\.com/[^\s"<>\\]+?\.(?:jpg|jpeg|png|gif|webp)(?:\?[^\s"<>\\]*)?',
+    caseSensitive: false,
+  ).allMatches(unescaped)) {
+    final String image = match.group(0) ?? '';
+    final String lower = image.toLowerCase();
+    if (lower.contains('avatar') || lower.contains('logo')) continue;
+    if (!seen.add(image)) continue;
+    final int from = (match.start - 2000).clamp(0, unescaped.length);
+    final int to = (match.end + 2000).clamp(0, unescaped.length);
+    final String segment = unescaped.substring(from, to);
+    final String? link = RegExp(
+      r'https?://[A-Za-z0-9_-]+\.tumblr\.com/post/\d+[^\s"<>\\]*',
+    ).firstMatch(segment)?.group(0);
+    final String? blog = link == null
+        ? null
+        : Uri.tryParse(link)?.host.split('.').first;
+    posts.add(
+      Post(
+        id: (link ?? image).hashCode.abs() % 900000000 + 100000000,
+        file: image,
+        sample: image,
+        preview: image,
+        width: 1000,
+        height: 1000,
+        ext: 'jpg',
+        size: 0,
+        variants: null,
+        tags: {
+          'general': const [],
+          'artist': [if (blog != null && blog != 'www') blog],
+        },
+        uploaderId: 0,
+        uploaderName: blog == null || blog == 'www' ? 'Tumblr' : blog,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        updatedAt: null,
+        score: 0,
+        vote: null,
+        isDeleted: false,
+        rating: Rating.q,
+        favCount: 0,
+        isFavorited: false,
+        commentCount: 0,
+        description: '',
+        sources: [link ?? image],
+        pools: null,
+        relationships: const Relationships(
+          parentId: null,
+          hasChildren: false,
+          hasActiveChildren: null,
+          children: [],
+        ),
+      ),
+    );
+    if (posts.length >= 60) break;
+  }
+  return posts;
+}

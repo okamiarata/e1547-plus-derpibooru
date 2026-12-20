@@ -8,6 +8,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
+import 'package:e1547/shared/data/file_listing.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:file_picker/file_picker.dart';
@@ -1010,6 +1011,12 @@ void registerGalleryMediaPlayback(
 /// what Multimedia knows about the item.
 Post playlistItemPost(PlaylistItem item, {String? nowPlaying}) {
   final String playable = item.playableUrl;
+  // §754: items saved before the clean-Artist fix carry
+  // the raw DAV route as artist; show the folder inside
+  // the user's files instead, never remote.php/…
+  final String artist = item.artist.contains('remote.php/')
+      ? cleanFileParentDisplay(item.artist)
+      : item.artist.trim();
   final String path = Uri.tryParse(playable)?.path ?? playable;
   final int dot = path.lastIndexOf('.');
   String ext = dot > 0 ? path.substring(dot + 1).toLowerCase() : '';
@@ -1032,7 +1039,7 @@ Post playlistItemPost(PlaylistItem item, {String? nowPlaying}) {
     size: 0,
     variants: null,
     tags: {
-      if (item.artist.trim().isNotEmpty) 'artist': [item.artist.trim()],
+      if (artist.isNotEmpty) 'artist': [artist],
       'general': [
         ...item.tags,
         if (item.isRadio) 'radio',
@@ -1047,8 +1054,8 @@ Post playlistItemPost(PlaylistItem item, {String? nowPlaying}) {
       ],
     },
     uploaderId: 0,
-    uploaderName: item.artist.trim().isNotEmpty
-        ? item.artist.trim()
+    uploaderName: artist.isNotEmpty
+        ? artist
         : item.sourceHost.isNotEmpty
         ? item.sourceHost
         : null,
@@ -1067,7 +1074,7 @@ Post playlistItemPost(PlaylistItem item, {String? nowPlaying}) {
       if (nowPlaying != null && nowPlaying.isNotEmpty)
         'Now playing: $nowPlaying',
       item.title,
-      if (item.artist.isNotEmpty) item.artist,
+      if (artist.isNotEmpty) artist,
       if (item.sourceHost.isNotEmpty) item.sourceHost,
     ].join('\n'),
     sources: [
@@ -1788,8 +1795,12 @@ class _MarqueeTitleState extends State<_MarqueeTitle>
 
   @override
   Widget build(BuildContext context) {
+    // §725 (Okami 2026-12-19 20:04 CST): normal UI
+    // title size, like Gallery/viewer titles — the
+    // titleLarge marquee covered the video and the bar.
     final TextStyle style =
-        Theme.of(context).textTheme.titleLarge ?? const TextStyle(fontSize: 22);
+        Theme.of(context).textTheme.titleMedium ??
+        const TextStyle(fontSize: 16);
     return LayoutBuilder(
       builder: (context, constraints) {
         final TextPainter painter = TextPainter(
@@ -2470,15 +2481,64 @@ class PlaylistPlaybackBar extends StatelessWidget {
             // renders above the content as before.
             return ValueListenableBuilder<int>(
               valueListenable: modalMenuCount,
-              builder: (context, modalMenus, _) => IgnorePointer(
-                ignoring: modalMenus > 0,
-                child: _buildBarContent(context),
+              // §731 (Okami 2026-12-19 20:10 CST: "no me
+              // deja cerrar la barra"): any PopupRoute —
+              // the Kick sign-in dialog included — put
+              // the whole bar in IgnorePointer, so its X
+              // painted but never took the tap. The bar
+              // body still yields taps to the modal, but
+              // the close X rides above that layer and
+              // always works.
+              builder: (context, modalMenus, _) => Stack(
+                children: [
+                  IgnorePointer(
+                    ignoring: modalMenus > 0,
+                    child: _buildBarContent(context),
+                  ),
+                  if (modalMenus > 0)
+                    Positioned(
+                      right: 4,
+                      top: 0,
+                      child: IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 40,
+                          minHeight: 40,
+                        ),
+                        iconSize: 24,
+                        icon: const Icon(Icons.close),
+                        tooltip: context.tr('Close bar'),
+                        onPressed: () => _closeBar(context),
+                      ),
+                    ),
+                ],
               ),
             );
           },
         );
       },
     );
+  }
+
+  /// §731: the X closes for real — native player and
+  /// embed WebView both stop (no double audio left
+  /// sounding under the next page), the session clears
+  /// and a dismissed embed is not resurrected by
+  /// adoption while navigating.
+  void _closeBar(BuildContext context) {
+    final PlaylistPlayback session = playback ?? PlaylistPlayback.of(context);
+    if (!session.isEmbed && session.playerKey != null) {
+      try {
+        context
+            .read<VideoService>()
+            .getVideo(session.playerKey!, live: session.item?.isLive ?? false)
+            .pause();
+      } on Object {
+        // Error bar path: clearing is still the close.
+      }
+    }
+    session.clear(userStopped: true, pauseEmbed: true);
   }
 
   Widget _buildBarContent(BuildContext context) {
@@ -2663,9 +2723,10 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                         CrossAxisAlignment.start,
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      // §585: big title, marquee
-                                      // when it does not fit —
-                                      // never cut with ellipsis.
+                                      // §585: marquee when it does
+                                      // not fit — never cut with
+                                      // ellipsis. §725: at normal
+                                      // UI title size.
                                       _MarqueeTitle(
                                         cleanMediaSessionTitle(
                                           session.nowPlaying ?? item.title,
@@ -2758,21 +2819,11 @@ class PlaylistPlaybackBar extends StatelessWidget {
                               ),
                               iconSize: 24,
                               icon: const Icon(Icons.close),
-                              tooltip: context.tr(embed ? 'Close bar' : 'Stop'),
-                              onPressed: () {
-                                // §711: X on an embed dismisses
-                                // only the bar — the episode
-                                // keeps playing in its detail/
-                                // fullscreen surface with its
-                                // own controls, no black reserve
-                                // left underneath. Native media
-                                // still stops, as before.
-                                if (!embed) player?.pause();
-                                session.clear(
-                                  userStopped: true,
-                                  pauseEmbed: !embed,
-                                );
-                              },
+                              tooltip: context.tr('Close bar'),
+                              // §731 supersedes §711's
+                              // dismiss-only embed X: closing
+                              // stops playback/embed/audio.
+                              onPressed: () => _closeBar(context),
                             ),
                             const SizedBox(width: 4),
                           ],
@@ -3003,31 +3054,10 @@ class PlaylistPlaybackBar extends StatelessWidget {
                               ),
                               child: Row(
                                 children: [
+                                  // §726: same accent LiveBadge
+                                  // as the cards, not red.
                                   if (playbackEmbedIsLive(item, key))
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.error,
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Text(
-                                        'LIVE',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelSmall
-                                            ?.copyWith(
-                                              color: Theme.of(
-                                                context,
-                                              ).colorScheme.onError,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                      ),
-                                    )
+                                    const LiveBadge()
                                   else
                                     const Icon(
                                       Icons.ondemand_video_outlined,
@@ -5774,7 +5804,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
             // section it only lists that section's sources;
             // Home lists every compatible source.
             MultimediaSourcesButton(
-              personal: true,
+              // §724: Personal is Multimedia-only;
+              // Streaming marks belong to the mode's
+              // sources, not a Personal folder.
+              personal: !widget.streamingMode,
               category: switch (_section) {
                 PlaylistSection.audio => MultimediaSourceCategory.music,
                 PlaylistSection.video => MultimediaSourceCategory.video,
@@ -6528,7 +6561,10 @@ class _LyricsSubtitlesPageState extends State<LyricsSubtitlesPage> {
         children: [
           Text(
             widget.item.title,
-            style: Theme.of(context).textTheme.titleLarge,
+            // §725: normal UI title size, max two lines.
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleMedium,
           ),
           if (widget.item.artist.isNotEmpty) Text(widget.item.artist),
           const SizedBox(height: 16),

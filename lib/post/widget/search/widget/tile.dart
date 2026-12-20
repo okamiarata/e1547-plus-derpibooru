@@ -237,11 +237,24 @@ class PostImageTile extends StatelessWidget {
                               // postTileImageSize); stacking
                               // the sample under every video
                               // tile stuttered the scroll.
-                              size: size ?? postTileImageSize(post),
+                              // §759: an E-Hentai pool page in
+                              // grid is a sprite-crop thumb;
+                              // paint the preview tier alone.
+                              // Sample+low-res stacked the same
+                              // shared sheet twice per tile and
+                              // most tiles timed out in error
+                              // while reader modes loaded.
+                              size:
+                                  size ??
+                                  (mediaSpriteCrop(post.preview) != null
+                                      ? PostImageSize.preview
+                                      : postTileImageSize(post)),
                               fit: fit ?? BoxFit.cover,
                               showProgress: showProgress ?? false,
                               withLowRes:
-                                  withLowRes ?? post.type == PostType.image,
+                                  withLowRes ??
+                                  (post.type == PostType.image &&
+                                      mediaSpriteCrop(post.preview) == null),
                               cacheSize: context.watch<ImageCacheSize?>()?.size,
                             ),
                     ),

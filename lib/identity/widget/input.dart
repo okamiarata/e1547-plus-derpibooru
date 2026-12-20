@@ -203,12 +203,11 @@ class ApikeyFormField extends StatefulWidget {
   /// server (Account → API keys) — only non-empty checked.
   final bool komga;
 
-  /// Inkbunny (§343): the user's own API key (API Access
-  /// in account settings). Its real format is not e621's
-  /// 24/32 alphanumeric shape — that generic check blocked
-  /// saving a correct key (Okami screenshot 2026-12-14).
-  /// Only non-empty is checked here; Inkbunny itself
-  /// validates the key at save/use (api_login.php).
+  /// Inkbunny (§758): the account password. There is no
+  /// API key (referral codes are invites); sign-in needs
+  /// "Enable API Access" in Account Settings, the password
+  /// goes once to api_login.php and only the sid is
+  /// stored. Only non-empty is checked here.
   final bool inkbunny;
 
   /// Weasyl (§343): own API key from
@@ -256,6 +255,8 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
                   ? 'App password'
                   : widget.soFurry
                   ? 'Personal Access Token'
+                  : widget.inkbunny
+                  ? 'Password'
                   : 'API key'),
           helperText:
               widget.customHelper ??
@@ -269,9 +270,11 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
                   ? 'Create one in Komga → Account → API keys. '
                         'Never use your account password here.'
                   : widget.inkbunny
-                  ? 'Enable API Access in your Inkbunny account '
-                        'settings and paste that API key. Never '
-                        'use your account password here.'
+                  ? 'Your Inkbunny account password. Enable API '
+                        'Access in Account Settings first; there '
+                        'is no API key. The password is sent '
+                        'once to sign in and never stored — '
+                        'only the session id is kept.'
                   : widget.weasyl
                   ? 'Create one at weasyl.com/control/apikeys. '
                         'Never use your account password here.'
@@ -303,7 +306,8 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
         ),
         obscureText: obscurePassword,
         inputFormatters: [
-          FilteringTextInputFormatter.deny(' '),
+          // §758: an Inkbunny password may contain spaces.
+          if (!widget.inkbunny) FilteringTextInputFormatter.deny(' '),
           if (widget.canOmit) OmittedPasswordTextInputFormatter(),
         ],
         autofillHints: const [AutofillHints.password],
@@ -321,6 +325,9 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
             if (widget.soFurry) {
               return 'You must provide a Personal Access Token.';
             }
+            if (widget.inkbunny) {
+              return 'You must provide your Inkbunny password.';
+            }
             return 'You must provide an API key.\n'
                 'e.g. $apiKeyExample';
           }
@@ -330,9 +337,13 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
             return null;
           }
 
+          if (widget.inkbunny) {
+            // §758: any non-empty password; Inkbunny itself
+            // validates it at api_login.php.
+            return null;
+          }
           if (widget.soFurry ||
               widget.komga ||
-              widget.inkbunny ||
               widget.weasyl ||
               widget.customLabel != null) {
             if (value.trim().length < 4) {

@@ -37,7 +37,7 @@ void main() {
     final StreamingPreset anikoto = streamingPresets.firstWhere(
       (p) => p.kind == StreamingSourceKind.anikoto,
     );
-    expect(anikoto.faviconUrl, 'https://anikototv.bz/home');
+    expect(anikoto.faviconUrl, 'https://anikoto.cz/latest-updated');
   });
 
   test('§690 saved AnimeFenix account still loads, no crash', () {

@@ -165,6 +165,36 @@ class FileListingEntry {
   }
 }
 
+/// §754: clean display name for a file's parent folder.
+/// A Nextcloud parent path is the raw DAV route
+/// (`remote.php/dav/files/admin/Videos`) and showed as
+/// the Artist in the detail (Okami 2026-12-19); only the
+/// folder inside the user's files is a name worth
+/// showing. Empty when the file sits at the DAV root, so
+/// callers fall back to the source name.
+String cleanFileParentDisplay(String parentPath) {
+  List<String> segments = [
+    for (final String s in parentPath.split('/'))
+      if (s.trim().isNotEmpty) s.trim(),
+  ];
+  int dav = segments.indexOf('remote.php');
+  if (dav >= 0) segments = segments.sublist(dav + 1);
+  if (segments.length >= 3 && segments[0] == 'dav' && segments[1] == 'files') {
+    segments = segments.sublist(3);
+  } else if (segments.isNotEmpty && segments[0] == 'webdav') {
+    segments = segments.sublist(1);
+  }
+  return segments
+      .map((s) {
+        try {
+          return Uri.decodeComponent(s);
+        } on Object {
+          return s;
+        }
+      })
+      .join(' / ');
+}
+
 class FileListingException implements Exception {
   const FileListingException(this.message, {this.status});
 

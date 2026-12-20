@@ -373,7 +373,7 @@ class UserClient {
     if (!hasInkbunnySession(identity.headers)) {
       throw const InkbunnyException(
         'Inkbunny Follow needs the website session: sign in '
-        'on Inkbunny in Edit account (the API key alone '
+        'on Inkbunny in Edit account (the API session alone '
         'cannot follow).',
       );
     }
@@ -1810,7 +1810,8 @@ class UserClient {
           InkbunnySession(
             dio,
             username: identity.username,
-            apiKey: identity.headers?[inkbunnyApiKeyHeader],
+            sid: inkbunnySidFromHeaders(identity.headers),
+            userId: inkbunnyUserIdFromHeaders(identity.headers),
           ),
           inkbunnySearchQuery('user:$username'),
           page: 1,

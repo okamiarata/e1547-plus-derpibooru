@@ -2117,7 +2117,7 @@ CookieCapturePage inkbunnyWebSessionCapturePage(
     targetIdentity: identity,
     instructions: Text(
       context.tr(
-        'Sign in on Inkbunny itself. When the check button lights up, tap it to save the session for Follow, Follows and favorites. Guest/API-key browsing keeps working without it; nothing saves itself.',
+        'Sign in on Inkbunny itself. When the check button lights up, tap it to save the session for Follow, Follows and favorites. Guest/password sign-in browsing keeps working without it; nothing saves itself.',
       ),
       style: Theme.of(context).textTheme.bodySmall,
     ),

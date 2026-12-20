@@ -174,6 +174,8 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
         child: DrawerModeScope(
           mode: spec.mode,
           isSecondaryPanel: true,
+          // §740: full-screen tab = inline menu like primary.
+          hasInlineMenu: true,
           identityId: spec.identityId,
           onIdentityChanged: (identityId) {
             final List<WorkspaceTabSpec> specs = [
@@ -208,40 +210,49 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
               value: _observerFor(id),
               child: HeroControllerScope(
                 controller: _heroFor(id),
-                child: Navigator(
-                  key: _keyFor(id),
-                  initialRoute: spec.route,
-                  // §684: a tab opening on its saved section
-                  // keeps Home beneath it, so back returns
-                  // instead of trapping on a single route.
-                  onGenerateInitialRoutes: (_, route) => initialRoutesWithHome(
-                    route,
-                    controller.routes,
-                    unknownBuilder: (_) => Scaffold(
-                      appBar: AppBar(title: Text(spec.mode.label)),
-                      body: const Center(child: Text('Unknown section')),
-                    ),
-                  ),
-                  observers: [
-                    _observerFor(id),
-                    RouteLoggerObserver(),
-                    ModalMenuObserver(),
-                  ],
-                  onGenerateRoute: (routeSettings) {
-                    final WidgetBuilder? builder =
-                        controller.routes[routeSettings.name];
-                    if (builder == null) return null;
-                    return MaterialPageRoute<dynamic>(
-                      settings: routeSettings,
-                      builder: builder,
-                    );
-                  },
-                  onUnknownRoute: (routeSettings) => MaterialPageRoute<dynamic>(
-                    settings: routeSettings,
-                    builder: (_) => Scaffold(
-                      appBar: AppBar(title: Text(spec.mode.label)),
-                      body: const Center(child: Text('Unknown section')),
-                    ),
+                // §740: the tab carries the one menu (rail
+                // when collapsed, drawer when expanded),
+                // exactly like the primary tab; without this
+                // desktop extra tabs showed only a hamburger.
+                child: RouterDrawerMenuLayout(
+                  navigatorKey: _keyFor(id),
+                  child: Navigator(
+                    key: _keyFor(id),
+                    initialRoute: spec.route,
+                    // §684: a tab opening on its saved section
+                    // keeps Home beneath it, so back returns
+                    // instead of trapping on a single route.
+                    onGenerateInitialRoutes: (_, route) =>
+                        initialRoutesWithHome(
+                          route,
+                          controller.routes,
+                          unknownBuilder: (_) => Scaffold(
+                            appBar: AppBar(title: Text(spec.mode.label)),
+                            body: const Center(child: Text('Unknown section')),
+                          ),
+                        ),
+                    observers: [
+                      _observerFor(id),
+                      RouteLoggerObserver(),
+                      ModalMenuObserver(),
+                    ],
+                    onGenerateRoute: (routeSettings) {
+                      final WidgetBuilder? builder =
+                          controller.routes[routeSettings.name];
+                      if (builder == null) return null;
+                      return MaterialPageRoute<dynamic>(
+                        settings: routeSettings,
+                        builder: builder,
+                      );
+                    },
+                    onUnknownRoute: (routeSettings) =>
+                        MaterialPageRoute<dynamic>(
+                          settings: routeSettings,
+                          builder: (_) => Scaffold(
+                            appBar: AppBar(title: Text(spec.mode.label)),
+                            body: const Center(child: Text('Unknown section')),
+                          ),
+                        ),
                   ),
                 ),
               ),
@@ -319,9 +330,14 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
               Text(label, style: theme.textTheme.labelLarge),
               if (spec != null) ...[
                 const SizedBox(width: 4),
+                // §739: usable tap target, not just the glyph.
                 InkWell(
                   onTap: () => _closeTab(settings, tabIndex - 1),
-                  child: const Icon(Icons.close, size: 16),
+                  child: const SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: Icon(Icons.close, size: 16),
+                  ),
                 ),
               ],
             ],
@@ -372,6 +388,20 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
 
   @override
   Widget build(BuildContext context) {
+    // §739: this layout sits in MaterialApp.builder, above
+    // the Navigator, so the tab bar has no Overlay ancestor.
+    // The "+" tooltip and the chips' LongPressDraggable both
+    // require one and threw "No Overlay widget found",
+    // painting the §404 error surface (huge yellow "!") in
+    // place of the button. Give the whole layout its own
+    // Overlay; the entry builder keeps rebuilding from the
+    // listenables inside, and tooltip/drag feedback float
+    // above the bar. The content Navigator keeps its own
+    // Overlay for routes/menus, untouched.
+    return Overlay(initialEntries: [OverlayEntry(builder: _buildLayout)]);
+  }
+
+  Widget _buildLayout(BuildContext context) {
     final Settings settings = context.watch<Settings>();
     return ListenableBuilder(
       listenable: Listenable.merge([
@@ -436,8 +466,16 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
                                       icon: specs[i].mode.icon,
                                       spec: specs[i],
                                     ),
+                                  // §739: fixed normal size and tap
+                                  // target whatever the tab count.
                                   IconButton(
                                     tooltip: 'New tab',
+                                    iconSize: 24,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 40,
+                                      minHeight: 40,
+                                    ),
                                     icon: const Icon(Icons.add),
                                     onPressed: () => _newTab(settings),
                                   ),

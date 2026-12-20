@@ -87,37 +87,26 @@ bool _streamingHasActiveSource(BuildContext context) =>
 /// §710: one §708 section in the side menu, visible
 /// only in Streaming mode while the active source's
 /// own menu carries it (Haven R34 only on Haven).
+/// §723: the section's family must be the active
+/// source's family too — ignoring it showed the
+/// live/series/video copies of Home, Categories,
+/// Search, Following and Profile all at once
+/// (Okami 2026-12-19 20:01 CST, Twitch captures).
 bool _visibleStreamingSection(
   BuildContext context,
   StreamingMenuFamily family,
   StreamingMenuItem item,
 ) {
   if (!_visibleInStreaming(context)) return false;
-  final StreamingSourceKind? kind = _activeStreamingKind(context);
-  if (kind == null) return false;
-  // §721: per-kind menus; TikTok Video/Live share the
-  // kind, so either of its menus may show the section.
-  final List<StreamingSource> reps = kind == StreamingSourceKind.tiktok
-      ? const [
-          StreamingSource(
-            name: 'tiktok',
-            kind: StreamingSourceKind.tiktok,
-            baseUrl: '',
-            categoryOverride: MultimediaSourceCategory.video,
-          ),
-          StreamingSource(
-            name: 'tiktok',
-            kind: StreamingSourceKind.tiktok,
-            baseUrl: '',
-            categoryOverride: MultimediaSourceCategory.streaming,
-          ),
-        ]
-      : [StreamingSource(name: kind.name, kind: kind, baseUrl: '')];
-  return reps.any(
-    (rep) => streamingMenuFor(rep).any(
-      (candidate) =>
-          candidate.label == item.label && candidate.mode == item.mode,
-    ),
+  final active = streamingActiveSourceParse(
+    context.watch<Settings>().activeStreamingSource.value,
+  );
+  return streamingDrawerSectionVisible(
+    activeKind: active.kind,
+    activeCategory: active.category,
+    activeVariant: active.variant,
+    family: family,
+    item: item,
   );
 }
 
@@ -236,9 +225,14 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
           ),
         ),
       ),
-      // §707: Streaming Home is its own mode home, not
-      // a Multimedia section.
-      DrawerMode.streaming => const MultimediaHomePage(streamingMode: true),
+      // §724: Streaming is a full mode like
+      // Gallery/Manga, with no Personal source —
+      // entering it opens the Home of the last
+      // selected Streaming source (honest empty state
+      // with Add/Manage when none is added).
+      DrawerMode.streaming => const StreamingSectionPage(
+        mode: StreamingBrowseMode.newStreams,
+      ),
     },
     unique: true,
     group: _drawerDiscoveryGroup,
@@ -438,10 +432,11 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
         title: context.tr('Music'),
         initialSection: PlaylistSection.audio,
       ),
-      DrawerMode.streaming => const PlaylistPage(
-        title: 'Streaming',
-        initialSection: PlaylistSection.streaming,
-        streamingMode: true,
+      // §724: no Personal folder in Streaming; Search
+      // is the last selected source's own search.
+      DrawerMode.streaming => const StreamingSectionPage(
+        mode: StreamingBrowseMode.newStreams,
+        searchOpen: true,
       ),
     },
     group: _drawerDiscoveryGroup,
@@ -1454,15 +1449,14 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/multimedia/streaming',
     name: 'Streaming',
     icon: const Icon(Icons.live_tv),
-    builder: (context) => const PlaylistPage(
-      title: 'Streaming',
-      initialSection: PlaylistSection.streaming,
-      streamingMode: true,
-    ),
+    // §724: no Personal Streaming section in the menu;
+    // the mode Home is the last selected source. The
+    // path stays for legacy/pinned routing only.
+    builder: (context) =>
+        const StreamingSectionPage(mode: StreamingBrowseMode.newStreams),
     unique: true,
     group: _drawerStreamingGroup,
-    visible: (context) =>
-        _visibleInStreaming(context) && !_streamingHasActiveSource(context),
+    visible: (_) => false,
   ),
   // §707: Streaming marks are Streaming-only, like
   // Gallery sections belong to Gallery mode.
@@ -1897,6 +1891,7 @@ List<RouterDrawerDestination> rootDestinationsWithCustomCategories({
   required List<CustomCategoryDefinition> feedCategories,
   required List<CustomCategoryDefinition> creatorCategories,
   List<String> pinnedMultimediaSources = const [],
+  String activeStreamingSource = '',
 }) {
   final List<RouterDrawerDestination> destinations = [];
   for (final RouterDrawerDestination destination in rootDestintations) {
@@ -1969,6 +1964,50 @@ List<RouterDrawerDestination> rootDestinationsWithCustomCategories({
           ),
         );
       }
+    }
+  }
+  // §723: Streaming sections sit in the active
+  // source's exact defined order, not the family
+  // union's (AnimeOnsen Random after Search; Kick
+  // Events before Profile). Only the streaming-family
+  // destinations move, into their own existing slots;
+  // every other destination keeps its place.
+  final active = streamingActiveSourceParse(activeStreamingSource);
+  if (active.kind != null) {
+    final List<String> order = streamingDrawerOrderFor(
+      active.kind!,
+      active.category,
+      variant: active.variant,
+    );
+    bool isStreamingSection(RouterDrawerDestination destination) {
+      final String? path = destination.path;
+      return path != null &&
+          StreamingMenuFamily.values.any(
+            (family) => path.startsWith('/streaming/${family.name}/'),
+          );
+    }
+
+    final List<int> slots = [
+      for (int i = 0; i < destinations.length; i++)
+        if (isStreamingSection(destinations[i])) i,
+    ];
+    final List<RouterDrawerDestination> sections = [
+      for (final int slot in slots) destinations[slot],
+    ];
+    int rank(RouterDrawerDestination destination) {
+      final int index = order.indexOf(destination.path);
+      return index < 0 ? order.length : index;
+    }
+
+    final List<(int, RouterDrawerDestination)> indexed = [
+      for (int i = 0; i < sections.length; i++) (i, sections[i]),
+    ];
+    indexed.sort((a, b) {
+      final int byRank = rank(a.$2).compareTo(rank(b.$2));
+      return byRank != 0 ? byRank : a.$1.compareTo(b.$1);
+    });
+    for (int i = 0; i < slots.length; i++) {
+      destinations[slots[i]] = indexed[i].$2;
     }
   }
   return destinations;

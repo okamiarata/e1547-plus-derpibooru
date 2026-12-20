@@ -194,6 +194,7 @@ class DrawerModeScope extends InheritedWidget {
     required this.mode,
     required this.onModeChanged,
     this.isSecondaryPanel = false,
+    this.hasInlineMenu = false,
     this.identityId = 0,
     this.onIdentityChanged,
     required super.child,
@@ -206,6 +207,12 @@ class DrawerModeScope extends InheritedWidget {
   /// the primary menu is collapsed to its rail (§373's one
   /// menu belongs to the primary panel).
   final bool isSecondaryPanel;
+
+  /// §740: a workspace tab is a full-screen panel like the
+  /// primary tab, so it carries the one inline menu (rail
+  /// when collapsed) instead of the split panel's overlay
+  /// drawer. Only meaningful with [isSecondaryPanel].
+  final bool hasInlineMenu;
 
   /// §605/§609: this panel/tab's own source (identity id;
   /// 0 = the primary source) and how a source switch
@@ -223,6 +230,7 @@ class DrawerModeScope extends InheritedWidget {
   bool updateShouldNotify(DrawerModeScope oldWidget) =>
       mode != oldWidget.mode ||
       isSecondaryPanel != oldWidget.isSecondaryPanel ||
+      hasInlineMenu != oldWidget.hasInlineMenu ||
       identityId != oldWidget.identityId;
 }
 
