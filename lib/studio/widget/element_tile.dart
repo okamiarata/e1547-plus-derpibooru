@@ -28,6 +28,7 @@ class ElementTile extends StatelessWidget {
     this.sectionIconWidget,
     this.liked = false,
     this.onLike,
+    this.onBookmark,
     this.playable = false,
     this.playing = false,
     this.onTap,
@@ -52,6 +53,12 @@ class ElementTile extends StatelessWidget {
   final Widget? sectionIconWidget;
   final bool liked;
   final VoidCallback? onLike;
+
+  /// §800: bookmark bubble in the same top-left corner,
+  /// for elements with no account-synced like (anime
+  /// series): bookmarks are the local save, never a
+  /// local-only heart.
+  final VoidCallback? onBookmark;
   final bool playable;
   final bool playing;
   final VoidCallback? onTap;
@@ -101,7 +108,8 @@ class ElementTile extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             cover,
-            if (!clean && (onLike != null || topLeftAction != null))
+            if (!clean &&
+                (onLike != null || onBookmark != null || topLeftAction != null))
               Positioned(
                 top: 4,
                 left: 4,
@@ -109,7 +117,30 @@ class ElementTile extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (topLeftAction != null) topLeftAction!,
-                    if (topLeftAction != null && onLike != null)
+                    if (topLeftAction != null &&
+                        (onLike != null || onBookmark != null))
+                      const SizedBox(width: 6),
+                    if (onBookmark != null)
+                      Material(
+                        color: Colors.black45,
+                        shape: const CircleBorder(),
+                        child: IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 36,
+                            height: 36,
+                          ),
+                          icon: const Icon(
+                            Icons.bookmark_border,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                          tooltip: 'Add to Bookmarks',
+                          onPressed: onBookmark,
+                        ),
+                      ),
+                    if (onBookmark != null && onLike != null)
                       const SizedBox(width: 6),
                     if (onLike != null)
                       Material(

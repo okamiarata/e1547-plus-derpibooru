@@ -119,6 +119,8 @@ class UserClient {
 
   bool get _isFList => isFListHost(identity.host);
 
+  bool get _isNewgrounds => isNewgroundsHost(identity.host);
+
   /// §321: whether this source has a verified real Follow
   /// (watch/follow on the source itself, distinct from the
   /// local Subscribe). Pixiv (website session), Bluesky (AT
@@ -1380,6 +1382,12 @@ class UserClient {
         'Use the username instead.',
       );
     }
+    if (_isNewgrounds) {
+      throw UnsupportedError(
+        'Newgrounds users cannot be looked up by numeric id. '
+        'Use the username instead.',
+      );
+    }
     if (_isInkbunny) {
       throw UnsupportedError(
         'Inkbunny users cannot be looked up by numeric id '
@@ -1586,6 +1594,55 @@ class UserClient {
     required String name,
     CancelToken? cancelToken,
   }) async {
+    if (_isNewgrounds) {
+      // §816 (HAR newgrounds-my-profile): profile is
+      // <user>.newgrounds.com/ with og:image avatar;
+      // the generic /users.json route only failed
+      // («Failed to load user», Okami 2026-12-20).
+      // Posts load via artist:<name> afterwards.
+      final String username = name
+          .trim()
+          .replaceFirst('@', '')
+          .replaceAll('.newgrounds.com', '')
+          .toLowerCase();
+      if (!RegExp(r'^[a-z0-9][a-z0-9_-]*$').hasMatch(username)) {
+        throw UnsupportedError(
+          'Could not load user $name on Newgrounds: '
+          'not a username.',
+        );
+      }
+      try {
+        final Response<dynamic> response = await dio.get<dynamic>(
+          'https://$username.newgrounds.com/',
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: const {'Accept': 'text/html'},
+          ),
+          cancelToken: cancelToken,
+        );
+        final String html = '${response.data ?? ''}';
+        final String? avatar = RegExp(
+          r'property="og:image"[^>]*content="([^"]+)"',
+        ).firstMatch(html)?.group(1);
+        return User(
+          id: 0,
+          name: username,
+          avatarId: null,
+          avatarUrl: avatar != null && avatar.contains('uimg.ngfiles.com')
+              ? avatar
+              : null,
+          about: null,
+          stats: null,
+        );
+      } on DioException catch (e) {
+        throw UnsupportedError(
+          'Could not load user $username on Newgrounds'
+          '${e.response?.statusCode == null ? '' : ' (HTTP ${e.response!.statusCode})'}'
+          ': the account does not exist, or reconnect the '
+          'website session in Edit account.',
+        );
+      }
+    }
     if (_isMangaDex) {
       // §720: author by name/UUID; their manga load via
       // artist:<name> (authors[] + artists[] union).

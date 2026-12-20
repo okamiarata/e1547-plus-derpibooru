@@ -72,11 +72,23 @@ bool _isHanimeImage(String url) {
       host.endsWith('.image.top');
 }
 
-/// Image cards from a browse/images page: `<img>` tags
-/// (src/data-src/srcset) with their alt/title and the
-/// nearest channel link, plus JSON-embedded image URLs
-/// when the page carries them. Logos/icons/avatars are
-/// dropped; duplicates collapse by image URL.
+/// §814 (Okami 2026-12-20 14:30 CST, HAR
+/// hanime-gallery): each card links the FULL image
+/// (`<a href=".../x.webp">`) around a `_200` thumbnail
+/// (`<img src=".../x_200.webp" width height
+/// alt="Community image by <author>">`, channel in a
+/// `title="Channel: #<channel>"` span). The old parser
+/// kept only the thumbnail as file/sample/preview at a
+/// fake 1000x1000, so the detail opened the thumbnail.
+/// Now file/sample are the full image, preview the
+/// thumbnail, dimensions/author/channel are the card's
+/// own, and the id stays keyed to the thumbnail URL so
+/// existing bookmarks keep pointing at the same post.
+String _hanimeFullImage(String url) => url.replaceFirstMapped(
+  RegExp(r'_200(\.(?:jpg|jpeg|png|webp|gif))$'),
+  (Match m) => m.group(1)!,
+);
+
 List<Post> hanimePostsFromImagesPage(
   String html, {
   String tags = '',
@@ -87,32 +99,53 @@ List<Post> hanimePostsFromImagesPage(
       if (word.isNotEmpty && !word.contains(':')) word.toLowerCase(),
   ];
   final Map<String, Post> byImage = {};
-  void add(String image, String title, String link) {
-    final String url = _unescape(image);
-    if (!_isHanimeImage(url) || byImage.containsKey(url)) return;
-    final String lower = url.toLowerCase();
+  void add(
+    String thumb,
+    String title,
+    String link, {
+    int? width,
+    int? height,
+    String channel = '',
+  }) {
+    final String preview = _unescape(thumb);
+    if (!_isHanimeImage(preview)) return;
+    final String lower = preview.toLowerCase();
     if (lower.contains('logo') ||
         lower.contains('icon') ||
         lower.contains('avatar') ||
         lower.contains('favicon')) {
       return;
     }
-    final String ext = lower.split('.').last.split('?').first;
-    byImage[url] = Post(
-      id: url.hashCode.abs() % 900000000 + 100000000,
-      file: url,
-      sample: url,
-      preview: url,
-      width: 1000,
-      height: 1000,
+    // The card anchor is the full image; without one the
+    // `_200` thumbnail suffix is the only difference
+    // (verified in the HAR card markup).
+    final String full = _isHanimeImage(_unescape(link))
+        ? _unescape(link)
+        : _hanimeFullImage(preview);
+    if (byImage.containsKey(full)) return;
+    final String ext = full.toLowerCase().split('.').last.split('?').first;
+    final String author =
+        RegExp(r'by\s+(\S+)\s*$').firstMatch(title)?.group(1) ?? 'hanime';
+    byImage[full] = Post(
+      id: preview.hashCode.abs() % 900000000 + 100000000,
+      file: full,
+      sample: full,
+      preview: preview,
+      width: width ?? 1000,
+      height: height ?? 1000,
       ext: ext,
       size: 0,
       variants: null,
       tags: {
-        'general': ['hanime', ...channels],
+        'general': [
+          'hanime',
+          if (channel.isNotEmpty && channel != 'hanime') channel,
+          for (final String c in channels)
+            if (c != channel) c,
+        ],
       },
       uploaderId: 0,
-      uploaderName: 'hanime',
+      uploaderName: author,
       createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
       updatedAt: null,
       score: 0,
@@ -123,7 +156,7 @@ List<Post> hanimePostsFromImagesPage(
       isFavorited: false,
       commentCount: 0,
       description: title,
-      sources: [if (link.isNotEmpty) link],
+      sources: [if (link.isNotEmpty && !_isHanimeImage(_unescape(link))) link],
       pools: null,
       relationships: const Relationships(
         parentId: null,
@@ -149,21 +182,40 @@ List<Post> hanimePostsFromImagesPage(
     if (src.isEmpty) src = attr('data-src');
     if (src.isEmpty) {
       final String srcset = attr('srcset');
-      if (srcset.isNotEmpty)
+      if (srcset.isNotEmpty) {
         src = srcset.split(',').last.trim().split(' ').first;
+      }
     }
     final String title = attr('alt').isNotEmpty ? attr('alt') : attr('title');
-    // Nearest preceding channel/image link in the card.
+    // Nearest preceding link in the card: the full image
+    // itself on the real page, a channel/image page in
+    // older markup.
     final int start = img.start > 600 ? img.start - 600 : 0;
     final String before = html.substring(start, img.start);
     final Iterable<RegExpMatch> links = RegExp(
-      r'href="((?:https://hanime\.tv)?/[^"]*)"',
+      r'href="([^"]+)"',
     ).allMatches(before);
     String link = links.isEmpty ? '' : (links.last.group(1) ?? '');
     if (link.startsWith('/')) link = 'https://hanime.tv$link';
-    add(src, _unescape(title), link);
+    // Channel span right after the thumbnail.
+    final int end = img.end + 600 < html.length ? img.end + 600 : html.length;
+    final String channel =
+        RegExp(
+          r'title="Channel: #([^"]+)"',
+        ).firstMatch(html.substring(img.end, end))?.group(1)?.toLowerCase() ??
+        '';
+    add(
+      src,
+      _unescape(title),
+      link,
+      width: int.tryParse(attr('width')),
+      height: int.tryParse(attr('height')),
+      channel: channel,
+    );
   }
-  // JSON-embedded image URLs (embedded page state).
+  // JSON-embedded image URLs (embedded page state): the
+  // full/thumbnail pair of a card already added collapses
+  // onto the same full URL instead of duplicating.
   for (final RegExpMatch match in RegExp(
     r'https:\\?/\\?/[^"\\ ]+\.(?:jpg|jpeg|png|webp|gif)(?:\?[^"\\ ]*)?',
     caseSensitive: false,

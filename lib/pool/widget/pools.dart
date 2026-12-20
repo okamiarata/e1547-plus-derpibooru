@@ -265,6 +265,21 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         : isAnthroArtHost(client.host)
         ? 'anthro.art has no pools in the app. Comic pages are '
               'ordinary posts in the gallery.'
+        // §816: Newgrounds/Hanime/Tumblr/PawPalz have no
+        // pools; the generic pool query only failed
+        // («Failed to load pools», Okami 2026-12-20).
+        : isNewgroundsHost(client.host)
+        ? 'Newgrounds has no pools in the app. Your local '
+              'pools are in My Pools.'
+        : isHanimeHost(client.host)
+        ? 'Hanime has no pools in the app. Your local pools '
+              'are in My Pools.'
+        : isTumblrHost(client.host)
+        ? 'Tumblr has no pools in the app. Your local pools '
+              'are in My Pools.'
+        : isPawpalzHost(client.host)
+        ? 'PawPalz has no pools in the app. Your local pools '
+              'are in My Pools.'
         : null;
     if (noPoolsMessage != null) {
       return AdaptiveScaffold(

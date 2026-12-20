@@ -87,6 +87,19 @@ String canonicalExternalVideoUrl(String url) {
         : watch.replace(fragment: uri.fragment).toString();
   }
 
+  // §791: the official Bilibili player page is an embed;
+  // opening externally goes to the watch page.
+  if (host == 'player.bilibili.com') {
+    final String? bvid = uri.queryParameters['bvid'];
+    if (bvid != null && bvid.isNotEmpty) {
+      return 'https://www.bilibili.com/video/$bvid';
+    }
+    final String? aid = uri.queryParameters['aid'];
+    if (aid != null && aid.isNotEmpty) {
+      return 'https://www.bilibili.com/video/av$aid';
+    }
+  }
+
   return trimmed;
 }
 
@@ -303,9 +316,26 @@ String? episodePlayerIsolationJs(String url) {
       'position:fixed;inset:0;width:100vw;height:100vh;' +
       'max-width:none;max-height:none;background:#000;z-index:99999;' +
       'display:flex;align-items:center;justify-content:center';
+    // §798 (Okami 2026-12-20 09:54 CST: landscape
+    // crops the video): stretching the player box to
+    // 100%x100% made its inner video cover/crop.
+    // Contain the whole 16:9 stage instead: largest
+    // 16:9 that fits the viewport, centered, and every
+    // nested video/iframe contained, never cropped.
     player.style.cssText =
-      'width:100%;height:100%;max-width:100%;max-height:100%;' +
-      'margin:auto;border:0;object-fit:contain';
+      'width:min(100vw,177.78vh);height:min(100vh,56.25vw);' +
+      'aspect-ratio:16/9;max-width:100vw;max-height:100vh;' +
+      'margin:auto;border:0;object-fit:contain !important;' +
+      'background:#000';
+    box.querySelectorAll('video, iframe').forEach(function(el){
+      el.style.maxWidth = '100%';
+      el.style.maxHeight = '100%';
+      el.style.objectFit = 'contain';
+      if (el.tagName === 'VIDEO') {
+        el.style.width = '100%';
+        el.style.height = '100%';
+      }
+    });
     window.scrollTo(0,0);
     // §784: nudge playback once isolated — a muted
     // autoplay attempt plus the player's own play
@@ -409,6 +439,23 @@ String embeddedPlayerUrlFor(String url) {
     return 'https://picarto.tv/streampopout/'
         '${Uri.encodeComponent(segments.first)}/public';
   }
+  // §791 (Okami 2026-12-20 09:46 CST: Bilibili videos
+  // do not play): a watch page is HTML, never media for
+  // mpv. Load the official player embed for BV/av ids,
+  // keeping the part (?p=) the card opened.
+  if (host == 'bilibili.com' || host.endsWith('.bilibili.com')) {
+    if (host == 'player.bilibili.com') return trimmed;
+    final RegExpMatch? bv = RegExp(r'(BV[0-9A-Za-z]+)').firstMatch(trimmed);
+    final RegExpMatch? av = RegExp(r'/video/av(\d+)').firstMatch(uri.path);
+    if (bv != null || av != null) {
+      final String page = uri.queryParameters['p'] ?? '1';
+      final String id = bv != null
+          ? 'bvid=${bv.group(1)}'
+          : 'aid=${av!.group(1)}';
+      return 'https://player.bilibili.com/player.html?$id'
+          '&page=$page&high_quality=1&danmaku=0&autoplay=1';
+    }
+  }
   if ((host == 'vimeo.com' || host == 'www.vimeo.com') &&
       segments.isNotEmpty &&
       int.tryParse(segments.first) != null) {
@@ -491,6 +538,15 @@ bool isEmbedPlayerUrl(String url) {
     'www.vimeo.com',
     'player.vimeo.com',
   }.contains(host)) {
+    return true;
+  }
+  // §791: Bilibili watch/player pages are embed HTML;
+  // without this they fell to the native player and
+  // sat at 00:00/00:00 in error (Okami 2026-12-20).
+  if (host == 'player.bilibili.com') return true;
+  if ((host == 'bilibili.com' || host.endsWith('.bilibili.com')) &&
+      segments.isNotEmpty &&
+      segments.first == 'video') {
     return true;
   }
   return uri.path.contains('/embed');

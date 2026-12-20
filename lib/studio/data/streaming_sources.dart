@@ -9,9 +9,15 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/post/data/post.dart' show Rating;
 import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/shared/data/file_listing.dart';
+import 'package:e1547/shared/data/custom_hosts.dart'
+    show
+        customHostBearerToken,
+        customHostWebStorageSessionHeader,
+        encodeCustomHostWebStorageSession;
 import 'package:e1547/shared/data/hosts.dart' show isIwiftpHost;
 import 'package:e1547/shared/data/komga.dart';
 import 'package:e1547/shared/data/sha256.dart';
+import 'package:e1547/shared/data/website_document.dart';
 import 'package:e1547/studio/data/feed_client.dart';
 import 'package:e1547/studio/data/picarto_feed.dart'
     show picartoLiveThumbnailUrl;
@@ -1687,7 +1693,12 @@ String streamingResolvedUrl(String raw) {
   if (host.contains('bilibili.com')) {
     final RegExpMatch? match = RegExp(r'(BV[0-9A-Za-z]+)').firstMatch(raw);
     if (match != null) {
-      return 'https://player.bilibili.com/player.html?bvid=${match.group(1)}';
+      // §791: keep the part and ask the official
+      // player to autoplay without danmaku overlay.
+      final String page = uri.queryParameters['p'] ?? '1';
+      return 'https://player.bilibili.com/player.html'
+          '?bvid=${match.group(1)}&page=$page'
+          '&high_quality=1&danmaku=0&autoplay=1';
     }
   }
   if (host.contains('vimeo.com')) {
@@ -2428,16 +2439,83 @@ Future<bool> hentaiHavenSessionAuthenticated(
     );
     final Object? data = status.data;
     final Object? inner = data is Map ? data['data'] : null;
+    if (inner is Map && inner['isAuthenticated'] == true) return true;
+  } on Object {
+    // WebView proof below.
+  }
+  // §808: cms over Dio is Cloudflare-walled (403 even
+  // signed in); ask from inside the hidden WebView,
+  // whose live cookies are the capture itself.
+  final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+  if (fetcher == null) return false;
+  try {
+    final String text = await fetcher(
+      pageUrl: 'https://hentaihaven.xxx/',
+      url: 'https://cms.hentaihaven.xxx/api/v1/user-status',
+    );
+    final Object? data = _jsonBody(text);
+    final Object? inner = data is Map ? data['data'] : null;
     return inner is Map && inner['isAuthenticated'] == true;
   } on Object {
     return false;
   }
 }
 
+/// §804 (Okami 2026-12-20: «En las categorias no sigue
+/// cargando, aunque si hay paginacion»): the catalogue
+/// query behind a HentaiLa listing page — Home/Hot
+/// order, an opened genre folder, or the current
+/// search — so scrolling can ask page=2,3,... of the
+/// SAME listing (HAR catalogo?genre=...&page=3).
+/// Null where there is no paginated catalogue (the
+/// genre list itself, Random, Status...).
+Map<String, String>? hentaiLaCatalogueQueryFor({
+  required StreamingBrowseMode mode,
+  String? path,
+  String searchQuery = '',
+}) {
+  final String q = searchQuery.trim();
+  if (q.isNotEmpty) {
+    return q.startsWith('genre:')
+        ? {'genre': q.substring(6)}
+        : q.startsWith('letter:')
+        ? {'letter': q.substring(7).toUpperCase()}
+        : {'search': q};
+  }
+  if (path != null && path.contains('catalogo')) {
+    final Map<String, String> params = Map.of(
+      Uri.tryParse(path)?.queryParameters ?? const {},
+    )..remove('page');
+    return params;
+  }
+  return switch (mode) {
+    StreamingBrowseMode.newStreams => {'order': 'latest_added'},
+    StreamingBrowseMode.popular => {'order': 'score'},
+    _ => null,
+  };
+}
+
+/// §804: one catalogue page; an empty page is the end
+/// of the listing, not an error.
+Future<List<StreamingEntry>> browseHentaiLaCataloguePage(
+  StreamingSource source, {
+  required Map<String, String> query,
+  required int page,
+  Dio? dio,
+}) {
+  return _browseHentaiLa(
+    source,
+    dio: dio,
+    query: {...query, if (page > 1) 'page': '$page'},
+    allowEmpty: page > 1,
+  );
+}
+
 Future<List<StreamingEntry>> _browseHentaiLa(
   StreamingSource source, {
   Dio? dio,
   Map<String, String> query = const {},
+  bool allowEmpty = false,
 }) async {
   final Uri? base = Uri.tryParse(source.baseUrl.trim());
   final Map<String, String> params = {
@@ -2466,7 +2544,7 @@ Future<List<StreamingEntry>> _browseHentaiLa(
     response.data ?? '',
     source,
   );
-  if (entries.isEmpty) {
+  if (entries.isEmpty && !allowEmpty) {
     throw StateError(
       'HentaiLa answered without catalogue results. '
       'Sign in with a website session or check the URL '
@@ -2536,9 +2614,9 @@ List<StreamingEntry> bilibiliEntriesFromApi(Object? data) {
           .replaceAll(RegExp(r'<[^>]+>'), '')
           .trim();
       if (bvid.startsWith('BV') && title.isNotEmpty && seen.add(bvid)) {
-        String pic = '${node['pic'] ?? ''}';
+        String pic = '${node['pic'] ?? node['cover'] ?? ''}';
         if (pic.startsWith('//')) pic = 'https:$pic';
-        final Object? owner = node['owner'];
+        final Object? owner = node['owner'] ?? node['upper'];
         final String author = owner is Map
             ? '${owner['name'] ?? ''}'
             : '${node['author'] ?? ''}';
@@ -2564,15 +2642,11 @@ List<StreamingEntry> bilibiliEntriesFromApi(Object? data) {
   return entries;
 }
 
-Future<List<StreamingEntry>> _browseBilibiliApi(
-  StreamingSource source, {
-  required bool popular,
+Future<List<StreamingEntry>> _bilibiliApiEntries(
+  StreamingSource source,
+  String url, {
   Dio? dio,
 }) async {
-  final String url = popular
-      ? 'https://api.bilibili.com/x/web-interface/popular?ps=20&pn=1'
-      : 'https://api.bilibili.com/x/web-interface/index/top/feed/rcmd'
-            '?ps=20&fresh_type=3';
   final Response<Object?> response = await (dio ?? streamingDio()).get<Object?>(
     url,
     options: Options(
@@ -2583,6 +2657,318 @@ Future<List<StreamingEntry>> _browseBilibiliApi(
     ),
   );
   return bilibiliEntriesFromApi(response.data);
+}
+
+Future<List<StreamingEntry>> _browseBilibiliApi(
+  StreamingSource source, {
+  required bool popular,
+  Dio? dio,
+}) => _bilibiliApiEntries(
+  source,
+  popular
+      ? 'https://api.bilibili.com/x/web-interface/popular?ps=20&pn=1'
+      : 'https://api.bilibili.com/x/web-interface/index/top/feed/rcmd'
+            '?ps=20&fresh_type=3',
+  dio: dio,
+);
+
+/// §793 (Okami 2026-12-20 09:48 CST): Bilibili Search
+/// scraped the search SPA and answered «without search
+/// cards» signed in. The site's own search JSON API
+/// carries the same bvid/title/pic/author rows §770
+/// parses for Home.
+Future<List<StreamingEntry>> searchBilibili(
+  StreamingSource source,
+  String query, {
+  Dio? dio,
+}) => _bilibiliApiEntries(
+  source,
+  'https://api.bilibili.com/x/web-interface/search/type'
+  '?search_type=video&keyword=${Uri.encodeQueryComponent(query)}&page=1',
+  dio: dio,
+);
+
+/// §792: defined category slug -> Bilibili region id
+/// for the dynamic/region JSON API. Slugs without a
+/// verified region id fall back to the search API for
+/// that slug — real videos either way, never the one
+/// generic «Bilibili» card the SPA scrape produced.
+const Map<String, int> bilibiliCategoryRegionIds = {
+  'douga': 1,
+  'music': 3,
+  'ent': 5,
+  'knowledge': 36,
+  'kichiku': 119,
+  'dance': 129,
+  'fashion': 155,
+  'cinephile': 181,
+  'tech': 188,
+  'food': 211,
+  'animal': 217,
+  'car': 223,
+  'sports': 234,
+};
+
+Future<List<StreamingEntry>> browseBilibiliCategory(
+  StreamingSource source,
+  String slug, {
+  Dio? dio,
+}) async {
+  final int? rid = bilibiliCategoryRegionIds[slug];
+  if (rid != null) {
+    final List<StreamingEntry> entries = await _bilibiliApiEntries(
+      source,
+      'https://api.bilibili.com/x/web-interface/dynamic/region'
+      '?ps=20&rid=$rid',
+      dio: dio,
+    );
+    if (entries.isNotEmpty) return entries;
+  }
+  return searchBilibili(source, slug, dio: dio);
+}
+
+/// §794 (Okami 2026-12-20 09:48 CST): Bilibili
+/// Following scraped t.bilibili.com SPA and answered
+/// «without cards» signed in. The account dynamic
+/// feed JSON carries the followed creators' videos
+/// (archive bvid/title/cover rows §770 parses).
+Future<List<StreamingEntry>> browseBilibiliFollowing(
+  StreamingSource source, {
+  Dio? dio,
+}) => _bilibiliApiEntries(
+  source,
+  'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all'
+  '?type=video&page=1',
+  dio: dio,
+);
+
+/// §795/§796: Bilibili account uid from the saved
+/// website session (DedeUserID cookie) or a numeric
+/// username. Never logged.
+String bilibiliAccountUid(StreamingSource source) {
+  final RegExpMatch? match = RegExp(
+    r'DedeUserID=(\d+)',
+  ).firstMatch(source.secret);
+  if (match != null) return match.group(1)!;
+  final String user = source.username.trim();
+  return RegExp(r'^\d+$').hasMatch(user) ? user : '';
+}
+
+Future<Object?> _bilibiliApiJson(
+  StreamingSource source,
+  String url, {
+  Dio? dio,
+}) async {
+  final Response<Object?> response = await (dio ?? streamingDio()).get<Object?>(
+    url,
+    options: Options(
+      headers: {
+        ...adultSiteHeaders(source, referer: 'https://www.bilibili.com/'),
+        'Accept': 'application/json',
+      },
+    ),
+  );
+  return response.data;
+}
+
+/// §796: account favourite folders = Playlists
+/// (space/<uid>/favlist, §721), via the fav folder
+/// JSON API; opening one lists its resources (§795).
+Future<List<StreamingEntry>> browseBilibiliPlaylists(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final String uid = bilibiliAccountUid(source);
+  if (uid.isEmpty) return const [];
+  final Object? data = await _bilibiliApiJson(
+    source,
+    'https://api.bilibili.com/x/v3/fav/folder/created/list-all'
+    '?up_mid=$uid',
+    dio: dio,
+  );
+  final List<StreamingEntry> folders = [];
+  void walk(Object? node) {
+    if (node is Map) {
+      final String id = '${node['id'] ?? ''}';
+      final String title = '${node['title'] ?? ''}'.trim();
+      if (id.isNotEmpty &&
+          title.isNotEmpty &&
+          node.containsKey('media_count')) {
+        folders.add(
+          StreamingEntry(
+            title: title,
+            url: 'https://space.bilibili.com/$uid/favlist?fid=$id',
+            isFolder: true,
+            author: 'Bilibili',
+            category: '${node['media_count']} videos',
+          ),
+        );
+      }
+      node.values.forEach(walk);
+    } else if (node is List) {
+      node.forEach(walk);
+    }
+  }
+
+  walk(data);
+  return folders;
+}
+
+Future<List<StreamingEntry>> browseBilibiliFavFolder(
+  StreamingSource source,
+  String mediaId, {
+  Dio? dio,
+}) => _bilibiliApiEntries(
+  source,
+  'https://api.bilibili.com/x/v3/fav/resource/list'
+  '?media_id=$mediaId&pn=1&ps=20&platform=web',
+  dio: dio,
+);
+
+/// §795: Favourites = the account's first favourite
+/// folder resources, not the empty local section.
+Future<List<StreamingEntry>> browseBilibiliFavourites(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final List<StreamingEntry> folders = await browseBilibiliPlaylists(
+    source,
+    dio: dio,
+  );
+  if (folders.isEmpty) return const [];
+  final String fid = Uri.parse(folders.first.url).queryParameters['fid'] ?? '';
+  if (fid.isEmpty) return const [];
+  return browseBilibiliFavFolder(source, fid, dio: dio);
+}
+
+/// §796: Profile = the account's own uploads, not
+/// one generic «Bilibili» card.
+Future<List<StreamingEntry>> browseBilibiliProfile(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final String uid = bilibiliAccountUid(source);
+  if (uid.isEmpty) return const [];
+  return _bilibiliApiEntries(
+    source,
+    'https://api.bilibili.com/x/space/arc/search'
+    '?mid=$uid&pn=1&ps=20&order=pubdate',
+    dio: dio,
+  );
+}
+
+/// §808: a Cloudflare interstitial, not the page —
+/// markers present and no real listing anchors. A
+/// solved page may still carry the challenge script
+/// (§106), so anchors win.
+bool adultHtmlIsChallenge(String html) {
+  final String lower = html.toLowerCase();
+  final bool marker =
+      lower.contains('just a moment') ||
+      lower.contains('_cf_chl') ||
+      lower.contains('cf-challenge') ||
+      lower.contains('challenge-platform');
+  if (!marker) return false;
+  return !lower.contains('/watch/') &&
+      !lower.contains('/videos/hentai/') &&
+      !lower.contains('/media/');
+}
+
+/// §808 (Okami 2026-12-20 14:07 CST: «Hentai Haven
+/// aun falla», Home 403 even as guest): Cloudflare
+/// walls plain HTTP from the phone (Dio TLS) no
+/// matter the agent or saved clearance — §743/§783
+/// retries all answered 403. Last try is the hidden
+/// WebView document reader, a real browser with the
+/// live session (the FurAffinity pattern); it is
+/// mounted in Streaming mode too (philomena_webview).
+Future<String?> _adultHtmlViaWebView(String url) async {
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  final Uri? uri = Uri.tryParse(url);
+  if (reader == null || uri == null || uri.host.isEmpty) return null;
+  try {
+    final String html = await reader(host: 'https://${uri.host}/', url: url);
+    if (html.trim().isNotEmpty && !adultHtmlIsChallenge(html)) {
+      return html;
+    }
+  } on Object {
+    // Honest bot-check error below.
+  }
+  return null;
+}
+
+/// §808: JSON twin of the WebView fallback — the
+/// site's own XHR from inside the hidden browser
+/// (credentials included), for the HAR API endpoints
+/// Cloudflare also 403s over Dio (Hentai Haven
+/// /api/random, /api/rule34, cms lists/favourites).
+/// Returns the decoded body, or null when neither
+/// transport answered JSON.
+Future<Object?> adultSiteJsonGet(
+  StreamingSource source,
+  String url, {
+  Dio? dio,
+  Map<String, Object?> queryParameters = const {},
+  Map<String, String>? headers,
+}) async {
+  Object? data;
+  int status = 0;
+  try {
+    final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
+      url,
+      queryParameters: queryParameters.isEmpty ? null : queryParameters,
+      options: Options(
+        validateStatus: (_) => true,
+        headers: headers ?? adultSiteHeaders(source),
+      ),
+    );
+    status = r.statusCode ?? 0;
+    data = _jsonBody(r.data);
+  } on DioException catch (e) {
+    status = e.response?.statusCode ?? 0;
+    data = _jsonBody(e.response?.data);
+  }
+  if (status < 400 && data != null) return data;
+  final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+  final Uri? uri = Uri.tryParse(url);
+  if (fetcher == null || uri == null) return data;
+  try {
+    final String full = uri
+        .replace(
+          queryParameters: queryParameters.isEmpty
+              ? uri.queryParameters
+              : {
+                  ...uri.queryParameters,
+                  for (final e in queryParameters.entries) e.key: '${e.value}',
+                },
+        )
+        .toString();
+    final String text = await fetcher(
+      pageUrl: 'https://hentaihaven.xxx/',
+      url: full,
+    );
+    return _jsonBody(text) ?? data;
+  } on Object {
+    return data;
+  }
+}
+
+/// §808: capture cookies merged across origins —
+/// the FIRST origin (the sign-in host itself) wins
+/// duplicate names. The old last-wins merge let the
+/// cms subdomain's cf_clearance/__cf_bm overwrite
+/// the main host's, so browse replayed a clearance
+/// minted for another host and Cloudflare 403'd.
+Map<String, String> mergeStreamingCaptureCookies(
+  List<Map<String, String>> perOrigin,
+) {
+  final Map<String, String> merged = {};
+  for (final Map<String, String> origin in perOrigin) {
+    for (final MapEntry<String, String> e in origin.entries) {
+      if (e.value.isNotEmpty) merged.putIfAbsent(e.key, () => e.value);
+    }
+  }
+  return merged;
 }
 
 Future<String> fetchAdultSiteHtml(
@@ -2603,43 +2989,47 @@ Future<String> fetchAdultSiteHtml(
           ),
         ),
       );
+  int status = 403;
   try {
-    return (await get(true)).data ?? '';
+    final String html = (await get(true)).data ?? '';
+    if (!adultHtmlIsChallenge(html)) return html;
   } on DioException catch (error) {
-    final int? status = error.response?.statusCode;
+    status = error.response?.statusCode ?? status;
     if (status != 401 && status != 403) rethrow;
-    // §783 (Okami 2026-12-20 01:06 CST: Hentai Haven
-    // Home still 403 signed in and guest): the saved
-    // cf_clearance was issued to the capture WebView's
-    // user agent (AppInfo), so replaying it under the
-    // Chrome agent above is exactly what Cloudflare
-    // rejects. Retry the saved session under the
-    // capture agent before ever dropping to guest —
-    // the session is used as captured, never blamed.
+    // §783: retry the saved session under the capture
+    // agent before ever dropping to guest — a
+    // cf_clearance is UA-bound.
     if (source.secret.contains('cf_clearance=') &&
         captureUserAgent().isNotEmpty) {
       try {
-        return (await get(true, userAgent: AppInfo.instance.userAgent)).data ??
-            '';
+        final String html =
+            (await get(true, userAgent: AppInfo.instance.userAgent)).data ?? '';
+        if (!adultHtmlIsChallenge(html)) return html;
       } on DioException {
-        // guest retry / honest message below
+        // guest retry / WebView below
       }
     }
     if (source.secret.contains('=')) {
       try {
-        return (await get(false)).data ?? '';
+        final String html = (await get(false)).data ?? '';
+        if (!adultHtmlIsChallenge(html)) return html;
       } on DioException {
-        // fall through to the honest message below
+        // WebView fallback below
       }
     }
-    throw StateError(
-      '${source.name} answered $status (bot check) even '
-      'as guest; your saved sign-in was not blamed or '
-      'cleared. Open Sign in / Reconnect in Edit '
-      'account so the site sees a real browser session, '
-      'then try again.',
-    );
   }
+  // §808: plain HTTP is walled; read through the
+  // hidden WebView (real browser, live session).
+  final String? viaWebView = await _adultHtmlViaWebView(url);
+  if (viaWebView != null) return viaWebView;
+  throw StateError(
+    '${source.name} answered $status (bot check) even '
+    'as guest; your saved sign-in was not blamed or '
+    'cleared. Open Sign in / Reconnect in Edit '
+    'account so the site sees a real browser session, '
+    'then try again. If it persists, a sanitized HAR '
+    'of Home is needed.',
+  );
 }
 
 /// §743 hard block for adult category/tag names: the
@@ -2845,11 +3235,11 @@ Future<List<StreamingEntry>> fetchHentaiHavenCategories(
   }
 
   try {
-    final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
+    final Object? data = await adultSiteJsonGet(
+      source,
       'https://hentaihaven.xxx/api/random/?locale=en',
-      options: Options(headers: adultSiteHeaders(source)),
+      dio: dio,
     );
-    final Object? data = _jsonBody(r.data);
     final Object? genres = data is Map ? data['genres'] : null;
     if (genres is List) {
       final List<StreamingEntry> out = folders([
@@ -2903,17 +3293,17 @@ Future<List<StreamingEntry>> fetchHentaiHavenRule34Terms(
     'artists' => 'artist',
     _ => 'tag',
   };
-  final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
+  final Object? data = await adultSiteJsonGet(
+    source,
     'https://hentaihaven.xxx/api/rule34/',
+    dio: dio,
     queryParameters: {
       'resource': resource,
       'page': 1,
       'per_page': resource == 'tags' ? 80 : 60,
       'locale': 'en',
     },
-    options: Options(headers: adultSiteHeaders(source)),
   );
-  final Object? data = _jsonBody(r.data);
   final Object? rows = data is Map ? data['data'] : null;
   final List<StreamingEntry> out = [];
   if (rows is List) {
@@ -2958,20 +3348,18 @@ Future<List<StreamingEntry>> fetchHentaiHavenPlaylists(
     );
   }
   final String secret = source.secret.trim();
-  final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
+  final Object? data = await adultSiteJsonGet(
+    source,
     'https://cms.hentaihaven.xxx/api/v1/channel/'
     '${Uri.encodeComponent(user)}/lists-page',
+    dio: dio,
     queryParameters: {'after': 0},
-    options: Options(
-      validateStatus: (_) => true,
-      headers: {
-        'User-Agent': adultSiteUserAgent,
-        'Referer': 'https://hentaihaven.xxx/library/lists/',
-        if (secret.contains('=')) 'Cookie': secret,
-      },
-    ),
+    headers: {
+      'User-Agent': adultSiteUserAgent,
+      'Referer': 'https://hentaihaven.xxx/library/lists/',
+      if (secret.contains('=')) 'Cookie': secret,
+    },
   );
-  final Object? data = _jsonBody(r.data);
   final Object? inner = data is Map ? data['data'] : null;
   final Object? items = inner is Map ? inner['items'] : null;
   final List<StreamingEntry> out = [];
@@ -3383,19 +3771,17 @@ Future<List<StreamingEntry>> _fetchHentaiHavenList(
     );
   }
   final String secret = source.secret.trim();
-  final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
+  final Object? data = await adultSiteJsonGet(
+    source,
     'https://cms.hentaihaven.xxx/api/v1/channel/'
     '${Uri.encodeComponent(user)}/list/${Uri.encodeComponent(slug)}',
-    options: Options(
-      validateStatus: (_) => true,
-      headers: {
-        'User-Agent': adultSiteUserAgent,
-        'Referer': 'https://hentaihaven.xxx/library/lists/',
-        if (secret.contains('=')) 'Cookie': secret,
-      },
-    ),
+    dio: dio,
+    headers: {
+      'User-Agent': adultSiteUserAgent,
+      'Referer': 'https://hentaihaven.xxx/library/lists/',
+      if (secret.contains('=')) 'Cookie': secret,
+    },
   );
-  final Object? data = _jsonBody(r.data);
   final Object? inner = data is Map ? data['data'] : null;
   final Object? episodes = inner is Map ? inner['episodes'] : null;
   final List<StreamingEntry> out = parseHentaiHavenFavourites({
@@ -3653,8 +4039,22 @@ Future<List<StreamingEntry>> searchStreamingSource(
       // returned kick-logo.svg assets — the search SPA
       // scraped for links. Use the HAR search API.
       return _searchKick(source, q, dio: dio);
-    case StreamingSourceKind.tiktok:
     case StreamingSourceKind.bilibili:
+      // §793: search JSON API, never the SPA scrape.
+      final List<StreamingEntry> found = await searchBilibili(
+        source,
+        q,
+        dio: dio,
+      );
+      if (found.isEmpty) {
+        throw StateError(
+          'Bilibili answered without search cards for '
+          '«$q». Try again or reconnect the website '
+          'session in Edit account.',
+        );
+      }
+      return found;
+    case StreamingSourceKind.tiktok:
     case StreamingSourceKind.hentaiHaven:
       // §721 defined search routes/filters.
       final String? url = streamingDefinedSearchUrl(source, q);
@@ -5564,6 +5964,13 @@ String? streamingDefinedSectionUrl(
       'https://www.bilibili.com/v/popular/all',
     (StreamingSourceKind.bilibili, StreamingBrowseMode.follows) =>
       'https://t.bilibili.com/',
+    // §795/§796 account sections via JSON API below.
+    (StreamingSourceKind.bilibili, StreamingBrowseMode.favourites) =>
+      'https://space.bilibili.com/',
+    (StreamingSourceKind.bilibili, StreamingBrowseMode.playlists) =>
+      'https://space.bilibili.com/',
+    (StreamingSourceKind.bilibili, StreamingBrowseMode.profile) =>
+      'https://space.bilibili.com/',
     (StreamingSourceKind.picarto, StreamingBrowseMode.newStreams) =>
       'https://picarto.tv/explore/stream',
     (StreamingSourceKind.picarto, StreamingBrowseMode.categories) =>
@@ -5943,6 +6350,260 @@ List<StreamingEntry> streamingDefinedCategories(
 /// (YouTube/TikTok/Bilibili/Kick/Twitch/Picarto/Haven
 /// listings). Only real links of that source, hard
 /// block applied; no invented entries.
+/// §807 (Okami 2026-12-20 14:03 CST): TikTok Video
+/// Home signed in answered «without cards» — the
+/// /foryou page is an SPA shell with no /@user/video
+/// anchors at all (verified live: zero hrefs); the
+/// videos live in the embedded rehydration JSON
+/// (__DEFAULT_SCOPE__/webapp.foryou.video/itemList,
+/// each item id + desc + author.uniqueId +
+/// video.cover). Parse that state — and the older
+/// SIGI_STATE ItemModule shape — for every TikTok
+/// section sharing this scrape (Home/Friends, Hot,
+/// Search, Following, Favourites, Profile), never
+/// inventing entries the page did not carry.
+List<StreamingEntry> parseTikTokEmbeddedCards(
+  String html,
+  StreamingSource source,
+) {
+  final Map<String, StreamingEntry> byUrl = {};
+  void consider(Map<dynamic, dynamic> item) {
+    final Object? authorRaw = item['author'];
+    final Map<dynamic, dynamic> author = authorRaw is Map
+        ? authorRaw
+        : const {};
+    final String uniqueId = _pick(author, const ['uniqueId']).trim();
+    if (uniqueId.isEmpty) return;
+    final Object? videoRaw = item['video'];
+    final Map<dynamic, dynamic> video = videoRaw is Map ? videoRaw : const {};
+    final String id = _pick(item, const ['id']).trim();
+    final bool live =
+        item.containsKey('liveRoomInfo') ||
+        item.containsKey('liveRoom') ||
+        _pick(item, const ['itemType']).toLowerCase() == 'live';
+    if (!live && !RegExp(r'^\d+$').hasMatch(id)) return;
+    final String url = live
+        ? 'https://www.tiktok.com/@$uniqueId/live'
+        : 'https://www.tiktok.com/@$uniqueId/video/$id';
+    if (byUrl.containsKey(url)) return;
+    String title = _pick(item, const ['desc', 'title']).trim();
+    if (title.isEmpty) title = '@$uniqueId';
+    if (prohibitedSignals(
+      host: 'tiktok.com',
+      tags: [title],
+      description: title,
+      rating: source.nsfw ? Rating.e : Rating.s,
+    )) {
+      return;
+    }
+    String poster = _pick(video, const [
+      'cover',
+      'originCover',
+      'dynamicCover',
+      'reflowCover',
+    ]);
+    if (!poster.startsWith('http')) {
+      poster = _pick(item, const ['cover', 'thumbnailUrl']);
+    }
+    if (!poster.startsWith('http')) poster = '';
+    byUrl[url] = StreamingEntry(
+      title: title,
+      url: url,
+      author: uniqueId,
+      thumbnailUrl: poster,
+      nsfw: source.nsfw,
+      isLive: live,
+    );
+  }
+
+  void walk(Object? node, int depth) {
+    if (depth > 12 || byUrl.length >= 60) return;
+    if (node is Map) {
+      if (node['author'] is Map &&
+          (node['video'] is Map || node.containsKey('liveRoomInfo'))) {
+        consider(node);
+      }
+      for (final Object? value in node.values) {
+        walk(value, depth + 1);
+      }
+    } else if (node is List) {
+      for (final Object? value in node) {
+        walk(value, depth + 1);
+      }
+    }
+  }
+
+  for (final String marker in const [
+    '__UNIVERSAL_DATA_FOR_REHYDRATION__',
+    'SIGI_STATE',
+  ]) {
+    final RegExpMatch? match = RegExp(
+      'id="$marker"[^>]*>(.*?)</script>',
+      dotAll: true,
+    ).firstMatch(html);
+    final String raw = match?.group(1)?.trim() ?? '';
+    if (raw.isEmpty) continue;
+    walk(_jsonBody(raw), 0);
+  }
+  return byUrl.values.toList();
+}
+
+/// §809 (Okami 2026-12-20 14:08 CST: YouTube Home
+/// Signed in «without cards»): m.youtube.com is an
+/// SPA shell — verified live, zero /watch hrefs in
+/// the HTML; the videos ride the embedded
+/// ytInitialData (hex-escaped JSON string on mobile,
+/// plain object on desktop), like TikTok §807.
+/// Walk its renderers: videoId + title runs, author
+/// from the byline, thumbnail from the renderer or
+/// the canonical i.ytimg cover. Ads never become
+/// cards; the hard block applies.
+List<StreamingEntry> parseYouTubeEmbeddedCards(
+  String html,
+  StreamingSource source,
+) {
+  Object? data;
+  final int marker = html.indexOf('ytInitialData');
+  if (marker >= 0) {
+    final int eq = html.indexOf('=', marker);
+    if (eq > marker) {
+      int i = eq + 1;
+      while (i < html.length && ' \t\n\r'.contains(html[i])) {
+        i++;
+      }
+      if (i < html.length && html[i] == "'") {
+        // Hex-escaped JSON string: decode \xNN to
+        // bytes, everything else as UTF-8, so titles
+        // keep their accents.
+        final List<int> bytes = [];
+        i++;
+        while (i < html.length && html[i] != "'") {
+          if (html[i] == '\\' && i + 1 < html.length) {
+            if (html[i + 1] == 'x' && i + 3 < html.length) {
+              final int? byte = int.tryParse(
+                html.substring(i + 2, i + 4),
+                radix: 16,
+              );
+              if (byte != null) {
+                bytes.add(byte);
+                i += 4;
+                continue;
+              }
+            }
+            bytes.addAll(utf8.encode(html[i + 1]));
+            i += 2;
+            continue;
+          }
+          bytes.addAll(utf8.encode(html[i]));
+          i++;
+        }
+        data = _jsonBody(utf8.decode(bytes, allowMalformed: true));
+      } else if (i < html.length && html[i] == '{') {
+        int depth = 0;
+        bool inString = false;
+        int j = i;
+        for (; j < html.length; j++) {
+          final String c = html[j];
+          if (inString) {
+            if (c == '\\') {
+              j++;
+            } else if (c == '"') {
+              inString = false;
+            }
+          } else if (c == '"') {
+            inString = true;
+          } else if (c == '{') {
+            depth++;
+          } else if (c == '}' && --depth == 0) {
+            j++;
+            break;
+          }
+        }
+        data = _jsonBody(html.substring(i, j));
+      }
+    }
+  }
+  if (data == null) return const [];
+
+  String textOf(Object? node) {
+    if (node is Map) {
+      final String simple = '${node['simpleText'] ?? ''}'.trim();
+      if (simple.isNotEmpty) return simple;
+      final Object? runs = node['runs'];
+      if (runs is List) {
+        return runs
+            .map((r) => r is Map ? '${r['text'] ?? ''}' : '')
+            .join()
+            .trim();
+      }
+    }
+    return '';
+  }
+
+  final Map<String, StreamingEntry> byUrl = {};
+  void consider(Map<dynamic, dynamic> node) {
+    final String videoId = '${node['videoId'] ?? ''}'.trim();
+    final String title = textOf(node['title']);
+    if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId) || title.isEmpty) {
+      return;
+    }
+    final String url = 'https://www.youtube.com/watch?v=$videoId';
+    if (byUrl.containsKey(url)) return;
+    if (prohibitedSignals(
+      host: 'youtube.com',
+      tags: [title],
+      description: title,
+      rating: source.nsfw ? Rating.e : Rating.s,
+    )) {
+      return;
+    }
+    String author = textOf(node['ownerText']);
+    if (author.isEmpty) author = textOf(node['longBylineText']);
+    if (author.isEmpty) author = textOf(node['shortBylineText']);
+    String thumb = '';
+    final Object? thumbnail = node['thumbnail'];
+    final Object? thumbs = thumbnail is Map ? thumbnail['thumbnails'] : null;
+    if (thumbs is List && thumbs.isNotEmpty && thumbs.last is Map) {
+      thumb = '${(thumbs.last as Map)['url'] ?? ''}';
+    }
+    if (!thumb.startsWith('http')) {
+      thumb = 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
+    }
+    byUrl[url] = StreamingEntry(
+      title: title,
+      url: url,
+      author: author.isEmpty ? 'YouTube' : author,
+      thumbnailUrl: thumb,
+      nsfw: source.nsfw,
+      isLive:
+          '${node['badges']}'.contains('LIVE') ||
+          node.containsKey('liveBroadcastDetails'),
+    );
+  }
+
+  void walk(Object? node, String parentKey, int depth) {
+    if (depth > 16 || byUrl.length >= 60) return;
+    if (node is Map) {
+      final String key = parentKey.toLowerCase();
+      if (node.containsKey('videoId') &&
+          !key.contains('promoted') &&
+          !key.contains('ad')) {
+        consider(node);
+      }
+      for (final MapEntry<dynamic, dynamic> e in node.entries) {
+        walk(e.value, '${e.key}', depth + 1);
+      }
+    } else if (node is List) {
+      for (final Object? value in node) {
+        walk(value, parentKey, depth + 1);
+      }
+    }
+  }
+
+  walk(data, '', 0);
+  return byUrl.values.toList();
+}
+
 List<StreamingEntry> parseStreamingDefinedCards(
   String html,
   StreamingSource source,
@@ -6092,6 +6753,31 @@ List<StreamingEntry> parseStreamingDefinedCards(
     );
     if (byUrl.length >= 60) break;
   }
+  // §807: TikTok sections are SPA shells; the real
+  // cards are the embedded-state videos, hrefs only
+  // add what the state did not carry.
+  // §809: YouTube sections are SPA shells too; the
+  // embedded ytInitialData videos come first.
+  if (source.kind == StreamingSourceKind.youtube) {
+    final Map<String, StreamingEntry> merged = {
+      for (final StreamingEntry e in parseYouTubeEmbeddedCards(html, source))
+        e.url: e,
+    };
+    for (final StreamingEntry e in byUrl.values) {
+      merged.putIfAbsent(e.url, () => e);
+    }
+    return merged.values.take(60).toList();
+  }
+  if (source.kind == StreamingSourceKind.tiktok) {
+    final Map<String, StreamingEntry> merged = {
+      for (final StreamingEntry e in parseTikTokEmbeddedCards(html, source))
+        e.url: e,
+    };
+    for (final StreamingEntry e in byUrl.values) {
+      merged.putIfAbsent(e.url, () => e);
+    }
+    return merged.values.take(60).toList();
+  }
   return byUrl.values.toList();
 }
 
@@ -6168,12 +6854,11 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
   // web.kick.com/api/v1/events/browse), never assets.
   if (source.kind == StreamingSourceKind.kick &&
       mode == StreamingBrowseMode.events) {
-    final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
+    final Response<Object?> r = await kickPublicGet(
+      source,
       'https://web.kick.com/api/v1/events/browse',
-      options: Options(
-        headers: kickApiHeaders(source, 'https://kick.com/events'),
-        validateStatus: (_) => true,
-      ),
+      referer: 'https://kick.com/events',
+      dio: dio,
     );
     final Object? body = _jsonBody(r.data);
     final Object? inner = body is Map ? body['data'] : null;
@@ -6232,13 +6917,12 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
   // SPA assets.
   if (source.kind == StreamingSourceKind.kick &&
       mode == StreamingBrowseMode.clips) {
-    final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
+    final Response<Object?> r = await kickPublicGet(
+      source,
       'https://web.kick.com/api/v1/clips',
+      referer: 'https://kick.com/browse/clips',
       queryParameters: {'limit': 24},
-      options: Options(
-        headers: kickApiHeaders(source, 'https://kick.com/browse/clips'),
-        validateStatus: (_) => true,
-      ),
+      dio: dio,
     );
     final List<StreamingEntry> clips = parseKickClips(r.data, source);
     if (clips.isEmpty) {
@@ -6350,6 +7034,27 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
         'TikTok Live answered without its category '
         'tree. Sign in with a website session or try '
         'again.',
+      );
+    }
+    // §792: an opened Bilibili category folder lists
+    // its videos (region/search API), never the
+    // category list again or one generic card.
+    if (source.kind == StreamingSourceKind.bilibili &&
+        (urlOverride ?? '').contains('/c/')) {
+      final String slug = Uri.parse(
+        urlOverride!,
+      ).pathSegments.where((segment) => segment.isNotEmpty).last;
+      final List<StreamingEntry> entries = await browseBilibiliCategory(
+        source,
+        slug,
+        dio: dio,
+      );
+      if (entries.isNotEmpty) return entries;
+      throw StateError(
+        'Bilibili answered without cards for category '
+        '«$slug» even with your saved session. '
+        'Reconnect the website session in Edit account '
+        'or try again.',
       );
     }
     final List<StreamingEntry> defined = streamingDefinedCategories(
@@ -6546,6 +7251,71 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
   // shells with no /video/ anchors in the HTML. Read
   // the site's own JSON API with the saved session
   // instead of scraping the shell.
+  // §795/§796: Favourites/Playlists/Profile via the
+  // account JSON APIs; an opened fav folder lists
+  // its resources.
+  if (source.kind == StreamingSourceKind.bilibili && url.contains('favlist')) {
+    final String fid = Uri.parse(url).queryParameters['fid'] ?? '';
+    if (fid.isNotEmpty) {
+      return browseBilibiliFavFolder(source, fid, dio: dio);
+    }
+  }
+  if (source.kind == StreamingSourceKind.bilibili &&
+      mode == StreamingBrowseMode.favourites) {
+    return browseBilibiliFavourites(source, dio: dio);
+  }
+  if (source.kind == StreamingSourceKind.bilibili &&
+      mode == StreamingBrowseMode.playlists) {
+    return browseBilibiliPlaylists(source, dio: dio);
+  }
+  if (source.kind == StreamingSourceKind.bilibili &&
+      mode == StreamingBrowseMode.profile) {
+    final List<StreamingEntry> uploads = await browseBilibiliProfile(
+      source,
+      dio: dio,
+    );
+    if (uploads.isNotEmpty) return uploads;
+    throw StateError(
+      'Bilibili Profile answered without uploads even '
+      'with your saved session. Reconnect the website '
+      'session in Edit account or try again.',
+    );
+  }
+  // §794: Following via dynamic feed API (above).
+  if (source.kind == StreamingSourceKind.bilibili &&
+      mode == StreamingBrowseMode.follows) {
+    final List<StreamingEntry> entries = await browseBilibiliFollowing(
+      source,
+      dio: dio,
+    );
+    if (entries.isNotEmpty) return entries;
+    throw StateError(
+      'Bilibili Following answered without cards even '
+      'with your saved session. Reconnect the website '
+      'session in Edit account or try again.',
+    );
+  }
+  // §792 (Okami 2026-12-20 09:48 CST): opening a
+  // Bilibili category (kichiku, fashion) scraped the
+  // /c/<slug>/ SPA and showed one generic «Bilibili»
+  // card. Region/search JSON API instead.
+  if (source.kind == StreamingSourceKind.bilibili && url.contains('/c/')) {
+    final String slug = Uri.parse(
+      url,
+    ).pathSegments.where((segment) => segment.isNotEmpty).last;
+    final List<StreamingEntry> entries = await browseBilibiliCategory(
+      source,
+      slug,
+      dio: dio,
+    );
+    if (entries.isNotEmpty) return entries;
+    throw StateError(
+      'Bilibili answered without cards for category '
+      '«$slug» even with your saved session. '
+      'Reconnect the website session in Edit account '
+      'or try again.',
+    );
+  }
   if (source.kind == StreamingSourceKind.bilibili &&
       (mode == StreamingBrowseMode.newStreams ||
           mode == StreamingBrowseMode.popular)) {
@@ -6607,6 +7377,19 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
     entries = parseStreamingCategoryLinks(html, source);
   }
   if (entries.isEmpty) {
+    // §807: never blame a saved TikTok session for an
+    // empty SPA shell; reconnect/HAR is the honest ask.
+    if ((source.kind == StreamingSourceKind.tiktok ||
+            source.kind == StreamingSourceKind.youtube) &&
+        source.secret.contains('=')) {
+      throw StateError(
+        '${source.name} answered without cards for this '
+        'section even with your saved session; it was '
+        'not deleted. Reconnect the website session in '
+        'Edit account, or send a sanitized HAR of this '
+        'section if it persists.',
+      );
+    }
     throw StateError(
       '${source.name} answered without cards for this '
       'section. Sign in with a website session or check '
@@ -7338,6 +8121,21 @@ bool streamingCanFollowCreator(StreamingSource source) =>
 bool streamingCanLikeAtOrigin(StreamingSource source) =>
     streamingCanFollowCreator(source);
 
+/// §800 (Okami 2026-12-20: «no hay like en local, para
+/// eso eran los bookmarks, y los likes no se sincronizan
+/// aunque ya estoy en sign in»): a Streaming heart only
+/// exists where the like really writes to the account.
+/// Today that is Hentai Haven signed in (verified write
+/// route); every other source — Anikoto included, whose
+/// account sync is Status/Watch List + local Bookmarks,
+/// no Favourites — shows a Bookmarks button instead of
+/// a local-only heart. Never claim a sync that no write
+/// route backs (the old helper equated like with
+/// follow, so YouTube/Twitch/Kick hearts stayed local
+/// while the message claimed otherwise).
+bool streamingLikeSyncsWithAccount(StreamingSource source) =>
+    source.kind == StreamingSourceKind.hentaiHaven && source.isSignedIn;
+
 String twitchOAuthAuthorizeUrl({String state = ''}) =>
     Uri.https('id.twitch.tv', '/oauth2/authorize', {
       'client_id': twitchOAuthClientId,
@@ -7751,15 +8549,23 @@ List<StreamingEntry> picartoCategoryFolders(
   ];
 }
 
-/// §774: Picarto clip/video rows from a channel
-/// payload (videos[] with title/thumbnail/url).
+/// §774/§802: Picarto clip/video rows. The channel
+/// payload carries no videos[] (Okami 2026-12-20:
+/// «without clips from the live channels»); the
+/// official API's channel-videos route answers a bare
+/// list of {title, file, duration, views, adult} rows
+/// (Video model in the public API wrappers), sometimes
+/// wrapped in videos/data. A row opens its video page
+/// when it carries an id, else its file.
 List<StreamingEntry> picartoClipEntries(
   Object? data,
   StreamingSource source,
   String channel,
 ) {
   final Object? body = _jsonBody(data);
-  final Object? videos = body is Map ? body['videos'] : null;
+  final Object? videos = body is Map
+      ? (body['videos'] ?? body['data'] ?? body['results'])
+      : body;
   return [
     for (final Map<dynamic, dynamic> row in _mapRows(videos, const []))
       if (_pick(row, const ['title', 'name']).isNotEmpty)
@@ -7767,14 +8573,22 @@ List<StreamingEntry> picartoClipEntries(
           title: _pick(row, const ['title', 'name']),
           url: _pick(row, const ['url']).isNotEmpty
               ? _pick(row, const ['url'])
+              : _pick(row, const ['id', 'video_id']).isNotEmpty
+              ? 'https://picarto.tv/${Uri.encodeComponent(channel)}'
+                    '/videos/${Uri.encodeComponent(_pick(row, const ['id', 'video_id']))}'
+              : _pick(row, const ['file']).isNotEmpty
+              ? _pick(row, const ['file'])
               : 'https://picarto.tv/${Uri.encodeComponent(channel)}/profile/videos',
           thumbnailUrl: _pick(row, const [
             'thumbnail',
             'thumbnail_url',
             'preview',
             'image',
+            'video_recording_image_url',
           ]),
-          author: channel,
+          author: _pick(row, const ['channel', 'name_channel']).isNotEmpty
+              ? _pick(row, const ['channel', 'name_channel'])
+              : channel,
           category: 'Clip',
           nsfw: source.nsfw || _truthy(row['adult']),
         ),
@@ -7798,12 +8612,16 @@ Future<List<StreamingEntry>> fetchPicartoClips(
   final List<StreamingEntry> clips = [];
   for (final StreamingEntry channel in live.take(12)) {
     try {
+      // §802: channel/name has no videos; the official
+      // channel-videos route lists the recordings.
       final Response<Object?> response = await client.get<Object?>(
         'https://api.picarto.tv/api/v1/channel/name/'
-        '${Uri.encodeComponent(channel.author)}',
+        '${Uri.encodeComponent(channel.author)}/videos',
         options: options,
       );
-      clips.addAll(picartoClipEntries(response.data, source, channel.author));
+      if ((response.statusCode ?? 500) < 400) {
+        clips.addAll(picartoClipEntries(response.data, source, channel.author));
+      }
     } on Object {
       continue;
     }
@@ -7812,7 +8630,9 @@ Future<List<StreamingEntry>> fetchPicartoClips(
   if (clips.isEmpty) {
     throw StateError(
       'Picarto answered without clips from the live '
-      'channels right now. Try again in a moment.',
+      'channels right now. If explore/videos shows '
+      'clips on the site, a sanitized HAR of that page '
+      'wires the exact route; nothing is faked meanwhile.',
     );
   }
   return clips;
@@ -7980,6 +8800,85 @@ Future<List<StreamingEntry>> _searchTwitch(
     throw StateError(
       'Twitch answered without channels for "$term". '
       'Try another search.',
+    );
+  }
+  return entries;
+}
+
+/// §797 (Okami 2026-12-20 09:52 CST): searching
+/// inside Twitch Videos/Clips gave the normal
+/// channel search. Twitch allows tag/category search
+/// in Videos and Clips: resolve the term to a Helix
+/// category, then list that category's videos or
+/// clips only — never channels, never general Search.
+Future<List<StreamingEntry>> searchTwitchVideosClips(
+  StreamingSource source,
+  String query, {
+  required bool videos,
+  Dio? dio,
+}) async {
+  final String token = streamingTokenSecret(source);
+  if (token.isEmpty) {
+    throw StateError(
+      'Twitch Videos/Clips search needs the OAuth '
+      'sign-in; Twitch has no guest mode. Reconnect '
+      'Twitch in Edit account and try again.',
+    );
+  }
+  final String term = query
+      .trim()
+      .replaceFirst(RegExp(r'^tag:', caseSensitive: false), '')
+      .trim();
+  final Dio client = dio ?? streamingDio();
+  final Options options = Options(
+    headers: {
+      'Authorization': 'Bearer $token',
+      'Client-Id': twitchOAuthClientId,
+    },
+    validateStatus: (_) => true,
+  );
+  final Response<Object?> categories = await client.get<Object?>(
+    'https://api.twitch.tv/helix/search/categories',
+    queryParameters: {'query': term, 'first': 5},
+    options: options,
+  );
+  if ((categories.statusCode ?? 500) >= 400) {
+    throw StateError(
+      'Twitch tag search failed '
+      '(${categories.statusCode}). Try again.',
+    );
+  }
+  final List<Map<dynamic, dynamic>> rows = _mapRows(categories.data, const [
+    'data',
+  ]);
+  if (rows.isEmpty) {
+    throw StateError(
+      'Twitch has no tag/category «$term» for '
+      '${videos ? 'Videos' : 'Clips'}.',
+    );
+  }
+  final String gameId = _pick(rows.first, const ['id']);
+  final String gameName = _pick(rows.first, const ['name']);
+  final Response<Object?> response = await client.get<Object?>(
+    videos
+        ? 'https://api.twitch.tv/helix/videos'
+        : 'https://api.twitch.tv/helix/clips',
+    queryParameters: {'game_id': gameId, 'first': 20},
+    options: options,
+  );
+  if ((response.statusCode ?? 500) >= 400) {
+    throw StateError(
+      'Twitch ${videos ? 'Videos' : 'Clips'} tag '
+      'search failed (${response.statusCode}).',
+    );
+  }
+  final List<StreamingEntry> entries = videos
+      ? parseTwitchVideos(response.data, source, gameName)
+      : parseTwitchClips(response.data, source, gameName);
+  if (entries.isEmpty) {
+    throw StateError(
+      'Twitch answered without '
+      '${videos ? 'videos' : 'clips'} for «$term».',
     );
   }
   return entries;
@@ -8558,6 +9457,45 @@ Map<String, String> kickApiHeaders(StreamingSource source, String referer) => {
   'sec-fetch-site': 'same-origin',
 };
 
+/// §803 (Okami 2026-12-20: «Ya no carga kick», Home
+/// 403 signed in): Kick's bot check rejects the saved
+/// cookie form on public routes. A public route must
+/// not die blaming the sign-in: retry the same route
+/// guest (browser headers, no cookie/token) before
+/// giving up. Account-only routes (Following, My
+/// Categories) never use this — guest there would fake
+/// an empty account.
+Future<Response<Object?>> kickPublicGet(
+  StreamingSource source,
+  String url, {
+  required String referer,
+  Map<String, Object?>? queryParameters,
+  Dio? dio,
+}) async {
+  final Dio client = dio ?? streamingDio();
+  Response<Object?> response = await client.get<Object?>(
+    url,
+    queryParameters: queryParameters,
+    options: Options(
+      headers: kickApiHeaders(source, referer),
+      validateStatus: (_) => true,
+    ),
+  );
+  if ((response.statusCode == 401 || response.statusCode == 403) &&
+      source.secret.trim().isNotEmpty) {
+    final StreamingSource guest = source.copyWith(secret: '');
+    response = await client.get<Object?>(
+      url,
+      queryParameters: queryParameters,
+      options: Options(
+        headers: kickApiHeaders(guest, referer),
+        validateStatus: (_) => true,
+      ),
+    );
+  }
+  return response;
+}
+
 bool kickHasWebSession(StreamingSource source) =>
     source.kind == StreamingSourceKind.kick &&
     source.secret.trim().contains('=');
@@ -8698,16 +9636,40 @@ Future<List<StreamingEntry>> _browseKick(
   // §698: a web session reads the site's own livestreams
   // route (HAR); an OAuth token reads the public API.
   final bool web = kickHasWebSession(source);
-  final Response<Object?> response = await (dio ?? streamingDio()).get<Object?>(
+  // §803: validate + guest retry; a 403 bot check on the
+  // cookie form must not kill Home blaming the sign-in.
+  Response<Object?> response = await kickPublicGet(
+    source,
     web
         ? 'https://web.kick.com/api/v1/livestreams'
         : 'https://api.kick.com/public/v2/livestreams',
+    referer: 'https://kick.com/',
     queryParameters: web
         ? {'limit': 24, 'sort': 'viewer_count_desc'}
         : {'limit': 50},
-    options: Options(headers: kickApiHeaders(source, 'https://kick.com/')),
+    dio: dio,
   );
-  final List<StreamingEntry> live = parseKickLivestreams(response.data, source);
+  List<StreamingEntry> live = parseKickLivestreams(response.data, source);
+  if (live.isEmpty && web) {
+    // Last public fallback: the v2 livestreams listing.
+    response = await kickPublicGet(
+      source,
+      'https://kick.com/api/v2/livestreams',
+      referer: 'https://kick.com/browse',
+      queryParameters: {'limit': 24, 'sort': 'viewer_count_desc'},
+      dio: dio,
+    );
+    live = parseKickLivestreams(response.data, source);
+  }
+  if (live.isEmpty) {
+    throw StateError(
+      'Kick answered without live channels '
+      '(${response.statusCode}) even guest; your saved '
+      'session was not deleted. If kick.com loads in '
+      'the browser, a sanitized HAR of Home wires the '
+      'exact route.',
+    );
+  }
   // §752: a category folder opens that category's
   // lives, filtered by the category name it carries.
   final String? categoryName = Uri.tryParse(
@@ -8765,13 +9727,12 @@ Future<List<StreamingEntry>> fetchKickCategories(
   StreamingSource source, {
   Dio? dio,
 }) async {
-  final Response<Object?> response = await (dio ?? streamingDio()).get<Object?>(
+  final Response<Object?> response = await kickPublicGet(
+    source,
     'https://kick.com/api/v1/subcategories',
+    referer: 'https://kick.com/browse/categories',
     queryParameters: {'limit': 32, 'page': 1},
-    options: Options(
-      headers: kickApiHeaders(source, 'https://kick.com/browse/categories'),
-      validateStatus: (_) => true,
-    ),
+    dio: dio,
   );
   final List<StreamingEntry> categories = parseKickCategories(
     response.data,
@@ -8794,18 +9755,17 @@ Future<List<StreamingEntry>> _searchKick(
   String query, {
   Dio? dio,
 }) async {
-  final Response<Object?> response = await (dio ?? streamingDio()).get<Object?>(
+  final Response<Object?> response = await kickPublicGet(
+    source,
     'https://search.kick.com/api/v2/search',
+    referer: 'https://kick.com/search',
     queryParameters: {
       'query': query,
       'livestreams_limit': 24,
       'channels_limit': 24,
       'categories_limit': 12,
     },
-    options: Options(
-      headers: kickApiHeaders(source, 'https://kick.com/search'),
-      validateStatus: (_) => true,
-    ),
+    dio: dio,
   );
   final Object? body = _jsonBody(response.data);
   final Object? inner = body is Map ? body['data'] : null;
@@ -10084,19 +11044,62 @@ List<StreamingEntry> parseAnimeOnsenEpisodes(
 /// token must not block the public catalogue); if
 /// guest is refused too, say so honestly without
 /// blaming or clearing the sign-in.
+/// §805 (Okami 2026-12-20 11:12 CST): AnimeOnsen
+/// still answered 401 signed in and guest. Its API
+/// no longer accepts the public shape §700 recorded
+/// (verified live 2026-12-20: the index answers 401
+/// with no auth), and the site session is a Bearer
+/// token the SPA keeps in Web Storage — the capture
+/// probe read it as login proof but only cookies
+/// were saved, so browse never sent it. The capture
+/// now stores that token beside the cookies under a
+/// private pseudo-cookie name; headers below lift
+/// it into Authorization and never send it as a
+/// cookie. Reconnect once to capture it.
+const String animeOnsenBearerCookie = '__fluffy_bearer';
+
+String animeOnsenWebSessionSecret(
+  String cookieHeader,
+  Map<String, String> webStorage,
+) {
+  final String? encoded = encodeCustomHostWebStorageSession(webStorage);
+  final String? token = encoded == null
+      ? null
+      : customHostBearerToken({customHostWebStorageSessionHeader: encoded});
+  if (token == null || token.isEmpty) return cookieHeader;
+  return [
+    if (cookieHeader.trim().isNotEmpty) cookieHeader.trim(),
+    '$animeOnsenBearerCookie=$token',
+  ].join('; ');
+}
+
 Map<String, String> animeOnsenHeaders(
   StreamingSource source, {
   bool withSession = true,
   String? userAgent,
 }) {
   final String session = source.secret.trim();
+  String bearer = '';
+  final List<String> cookies = [];
+  for (final String part in session.split(';')) {
+    final String trimmed = part.trim();
+    if (trimmed.startsWith('$animeOnsenBearerCookie=')) {
+      bearer = trimmed.substring(animeOnsenBearerCookie.length + 1).trim();
+    } else if (trimmed.contains('=')) {
+      cookies.add(trimmed);
+    }
+  }
+  if (bearer.isEmpty && session.isNotEmpty && !session.contains('=')) {
+    bearer = session;
+  }
   return {
     'User-Agent': userAgent ?? adultSiteUserAgent,
     'Accept': 'application/json',
     'Accept-Language': 'en-US,en;q=0.9,es;q=0.8',
     'Origin': 'https://www.animeonsen.xyz',
     'Referer': 'https://www.animeonsen.xyz/',
-    if (withSession && session.contains('=')) 'Cookie': session,
+    if (withSession && cookies.isNotEmpty) 'Cookie': cookies.join('; '),
+    if (withSession && bearer.isNotEmpty) 'Authorization': 'Bearer $bearer',
   };
 }
 
@@ -10137,10 +11140,11 @@ Future<Response<Object?>> _animeOnsenRequest(
     }
     throw StateError(
       'AnimeOnsen answered $status even as guest; your '
-      'saved sign-in was not blamed or cleared. Open '
-      'Sign in / Reconnect in Edit account so the site '
-      'sees a real browser session, then try again. If '
-      'it persists, a sanitized HAR of Home is needed.',
+      'saved sign-in was not blamed or cleared. '
+      'Reconnect in Edit account once so the app can '
+      'capture the site token (§805), then try again. '
+      'If it persists, a sanitized HAR of Home is '
+      'needed.',
     );
   }
 }
@@ -10365,7 +11369,9 @@ List<StreamingEntry> parseAniPmCards(String html, StreamingSource source) {
         .trim();
     if (title.isEmpty) continue;
     if (isEpisode && !title.toLowerCase().contains('episode')) {
-      title = '$title — Episode ${segments[2].substring(8)}';
+      title = segments.length >= 3
+          ? '$title — Episode ${segments[2].substring(8)}'
+          : title;
     }
     // SUB/DUB badges the card itself shows; never assumed.
     final String upper = window.toUpperCase();
@@ -10531,9 +11537,12 @@ Future<List<StreamingEntry>> _browseAniPm(
       : RegExp(r'anipm\.pk/anime/([A-Za-z0-9-]+)').firstMatch(path);
   if (folder != null && !path!.contains('/episode-')) {
     final String routeId = folder.group(1)!;
-    final String? id = RegExp(
-      r'-(\d+)-[A-Za-z0-9]+$',
-    ).firstMatch(routeId)?.group(1);
+    // §806: routeId now ends -<seriesId> (huo-wang-
+    // 205907, verified live 2026-12-20); the older
+    // -<id>-<random> shape still parses.
+    final String? id =
+        RegExp(r'-(\d+)-[A-Za-z0-9]+$').firstMatch(routeId)?.group(1) ??
+        RegExp(r'-(\d+)$').firstMatch(routeId)?.group(1);
     if (id != null) {
       final List<StreamingEntry> episodes = parseAniPmEpisodes(
         await getJson('https://anipm.pk/api/anime/series/$id?routes=e4'),
@@ -10581,6 +11590,34 @@ Future<List<StreamingEntry>> _browseAniPm(
     return episodes;
   }
   if (path != null && path.contains('/latest')) {
+    // §806 (Okami 2026-12-20 11:12 CST: Episodes
+    // button loads nothing): /latest is an SPA shell
+    // with no episode anchors to scrape. Build the
+    // cards from the verified guest API instead:
+    // newest catalogue series, each one's latest
+    // episode (series routeId token plays embedded).
+    try {
+      final List<StreamingEntry> series = parseAniPmItems(
+        await getJson(
+          'https://anipm.pk/api/anime/catalog'
+          '?sort=newest&view=rail',
+        ),
+        source,
+      );
+      final List<List<StreamingEntry>> perSeries = await Future.wait([
+        for (final StreamingEntry entry in series.take(20))
+          _browseAniPm(source, dio: dio, path: entry.url)
+              .then((episodes) => episodes)
+              .catchError((Object _) => <StreamingEntry>[]),
+      ]);
+      final List<StreamingEntry> episodes = [
+        for (final List<StreamingEntry> list in perSeries)
+          if (list.isNotEmpty) list.last,
+      ];
+      if (episodes.isNotEmpty) return episodes;
+    } on Object {
+      // Fall through to the HTML scrape / honest error.
+    }
     final Response<String> response = await client.get<String>(
       'https://anipm.pk/latest',
       options: Options(
@@ -10958,32 +11995,33 @@ Future<List<StreamingEntry>> fetchHentaiHavenFavourites(
     else if (secret.isNotEmpty)
       'Authorization': 'Bearer $secret',
   };
-  final Dio client = dio ?? streamingDio();
   final List<StreamingEntry> entries = [];
   final String user = source.username.trim();
   if (user.isNotEmpty) {
-    final Response<Object?> r = await client.get<Object?>(
+    // §808: cms API over Dio is Cloudflare-walled too;
+    // adultSiteJsonGet falls back to the WebView XHR.
+    final Object? data = await adultSiteJsonGet(
+      source,
       'https://cms.hentaihaven.xxx/api/v1/channel/${Uri.encodeComponent(user)}/favorites',
-      options: Options(headers: headers, validateStatus: (_) => true),
+      dio: dio,
+      headers: headers,
     );
-    if ((r.statusCode ?? 500) < 400)
-      entries.addAll(parseHentaiHavenFavourites(r.data, source));
+    entries.addAll(parseHentaiHavenFavourites(data, source));
   }
-  final Response<Object?> liked = await client.get<Object?>(
+  final Object? liked = await adultSiteJsonGet(
+    source,
     'https://cms.hentaihaven.xxx/api/v1/user/liked-videos',
-    options: Options(headers: headers, validateStatus: (_) => true),
+    dio: dio,
+    headers: headers,
   );
-  if ((liked.statusCode ?? 500) >= 400 && entries.isEmpty) {
+  if (liked == null && entries.isEmpty) {
     throw StateError(
       'Hentai Haven favourites need its website session; reconnect and try again.',
     );
   }
   final Set<String> seen = {for (final e in entries) e.url};
   entries.addAll(
-    parseHentaiHavenFavourites(
-      liked.data,
-      source,
-    ).where((e) => seen.add(e.url)),
+    parseHentaiHavenFavourites(liked, source).where((e) => seen.add(e.url)),
   );
   return entries
       .where(

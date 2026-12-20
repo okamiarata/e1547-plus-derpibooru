@@ -37,13 +37,29 @@ AppBarLeadingConfiguration getLeadingConfiguration({
     // hamburger at its top, so the app bar must not duplicate
     // it. Root sections get no leading; pushed pages keep
     // only the back/close button.
+    final bool secondaryPanel =
+        (DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false) &&
+        // §740: a workspace tab carries the rail, whose
+        // hamburger is the only one.
+        !(DrawerModeScope.maybeOf(context)?.hasInlineMenu ?? false);
+    // §799 (Okami: «El menu de la app desaparecio»): in
+    // collapsed mode the rail hides while a fullscreen
+    // hold is active; if that hold outlives fullscreen,
+    // this normal page would have neither rail nor
+    // hamburger. The ☰ always appears: while the hold
+    // is active it comes back here and tapping it
+    // clears the stale hold and unrolls the one menu.
+    // A real fullscreen surface covers this page (or
+    // fades its own frame app bar out), so no duplicate
+    // hamburger ever shows beside the rail.
+    final bool menuHiddenByFullscreen =
+        drawerCollapsedSwitch.value &&
+        !secondaryPanel &&
+        fullscreenMenuHiddenCount.value > 0;
     bool hasDrawer =
-        (!drawerCollapsedSwitch.value ||
-            ((DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false) &&
-                // §740: a workspace tab carries the rail, whose
-                // hamburger is the only one.
-                !(DrawerModeScope.maybeOf(context)?.hasInlineMenu ?? false))) &&
-        (Scaffold.maybeOf(context)?.hasDrawer ?? false);
+        menuHiddenByFullscreen ||
+        ((!drawerCollapsedSwitch.value || secondaryPanel) &&
+            (Scaffold.maybeOf(context)?.hasDrawer ?? false));
     ModalRoute? parentRoute = ModalRoute.of(context);
     bool isFirst = parentRoute?.isFirst ?? false;
     bool canPop = parentRoute?.canPop ?? false;
@@ -56,7 +72,12 @@ AppBarLeadingConfiguration getLeadingConfiguration({
 
     Widget drawerButton() => IconButton(
       icon: const Icon(Icons.menu),
-      onPressed: Scaffold.of(context).openDrawer,
+      onPressed: menuHiddenByFullscreen
+          ? () {
+              resetFullscreenMenuHidden();
+              drawerExpandedSwitch.value = true;
+            }
+          : Scaffold.of(context).openDrawer,
       tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
     );
 
@@ -182,9 +203,15 @@ class DefaultAppBar extends StatelessWidget implements PreferredSizeWidget {
             .isGalleryVariant;
     // §371: rebuild when collapsed mode toggles so the app
     // bar hamburger appears/disappears with the rail.
-    return ValueListenableBuilder<bool>(
-      valueListenable: drawerCollapsedSwitch,
-      builder: (context, collapsed, _) => LayoutBuilder(
+    return ListenableBuilder(
+      // §799: also rebuild when a fullscreen menu hold
+      // starts/ends, so the safety hamburger appears and
+      // the rail's own hamburger takes over again.
+      listenable: Listenable.merge([
+        drawerCollapsedSwitch,
+        fullscreenMenuHiddenCount,
+      ]),
+      builder: (context, _) => LayoutBuilder(
         builder: (context, constraints) {
           AppBarLeadingConfiguration leadingConfig = getLeadingConfiguration(
             context: context,
@@ -390,9 +417,12 @@ class DefaultSliverAppBar extends StatelessWidget {
     }
 
     // §371: same collapsed-rail hamburger rule as DefaultAppBar.
-    return ValueListenableBuilder<bool>(
-      valueListenable: drawerCollapsedSwitch,
-      builder: (context, collapsed, _) => SliverPadding(
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        drawerCollapsedSwitch,
+        fullscreenMenuHiddenCount,
+      ]),
+      builder: (context, _) => SliverPadding(
         padding: EdgeInsets.zero,
         sliver: SliverLayoutBuilder(
           builder: (context, constraints) {

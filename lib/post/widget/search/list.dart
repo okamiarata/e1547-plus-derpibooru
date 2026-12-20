@@ -661,8 +661,11 @@ class PostGridSliver extends StatelessWidget {
               state: state,
               fetchNextPage: fetchNextPage,
               builderDelegate: buildBuilderDelegate(
-                (context, item, index) => AspectRatio(
-                  aspectRatio: item.gridAspectRatio,
+                // §813: tiles learn the real aspect from
+                // the decoded image; FA/SoFurry list
+                // dimensions cropped the picture.
+                (context, item, index) => PostMasonryAspect(
+                  post: item,
                   child: itemBuilder(context, item, index),
                 ),
               ),

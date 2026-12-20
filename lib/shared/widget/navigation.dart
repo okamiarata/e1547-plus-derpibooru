@@ -36,6 +36,40 @@ final ValueNotifier<bool> splitModeDragActive = ValueNotifier<bool>(false);
 /// fullscreen pages cannot unhide each other.
 final ValueNotifier<int> fullscreenMenuHiddenCount = ValueNotifier<int>(0);
 
+/// §799 (Okami 2026-12-20: «El menu de la app
+/// desaparecio» after Anikoto fullscreen): one owner's
+/// hold on the hidden menu. Owners used to write the
+/// counter absolutely (= 1 / = 0) while the detail frame
+/// counted, so the two clobbered each other and a hold
+/// could survive leaving fullscreen — rail hidden by
+/// the count, app-bar hamburger suppressed by collapsed
+/// mode, no menu at all. Every owner now holds/releases
+/// through this, and releasing twice is a no-op.
+class FullscreenMenuHide {
+  bool _held = false;
+
+  bool get held => _held;
+
+  void set(bool hide) {
+    if (hide == _held) return;
+    _held = hide;
+    fullscreenMenuHiddenCount.value += hide ? 1 : -1;
+    if (fullscreenMenuHiddenCount.value < 0) {
+      fullscreenMenuHiddenCount.value = 0;
+    }
+  }
+
+  void release() => set(false);
+}
+
+/// §799 safety net: a normal page whose menu is hidden
+/// only by a stale fullscreen hold gets its hamburger
+/// back (see getLeadingConfiguration); tapping it
+/// clears the stale hold and unrolls the one menu.
+void resetFullscreenMenuHidden() {
+  fullscreenMenuHiddenCount.value = 0;
+}
+
 /// §496 (Okami 2026-12-15): measured height of the
 /// app-shell playback bar while it is on screen (0 when
 /// nothing plays). The bar overlays the Navigator, so

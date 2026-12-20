@@ -63,7 +63,9 @@ List<Post> newgroundsPostsFromRss(String xml) {
         preview: image,
         width: 1000,
         height: 1000,
-        ext: image == null ? 'txt' : 'jpg',
+        ext: image == null
+            ? 'txt'
+            : (Uri.tryParse(image)?.path.split('.').last ?? 'jpg'),
         size: 0,
         variants: null,
         tags: {
@@ -173,28 +175,39 @@ List<Post> newgroundsPostsFromSocialHtml(String html) {
     }
 
     String? image;
+    int? imgWidth;
+    int? imgHeight;
+    void noteScale(String tag) {
+      final RegExpMatch? scale = RegExp(
+        r'data-smart-scale="(\d+),(\d+)"',
+      ).firstMatch(tag);
+      imgWidth = int.tryParse(scale?.group(1) ?? '');
+      imgHeight = int.tryParse(scale?.group(2) ?? '');
+    }
+
     for (final RegExpMatch img in RegExp(
-      r'<img\b[^>]*src="([^"]+)"',
+      r'<img\b[^>]*src="([^"]+)"[^>]*>',
       caseSensitive: false,
     ).allMatches(match.group(2) ?? '')) {
       final String src = img.group(1) ?? '';
       if (!usableImage(src)) continue;
       image = src.startsWith('//') ? 'https:$src' : src;
+      noteScale(img.group(0) ?? '');
       break;
     }
     if (image == null) {
       final int from = (match.start - 12000).clamp(0, html.length);
       final String before = html.substring(from, match.start);
       for (final RegExpMatch img in RegExp(
-        r'<img\b[^>]*src="([^"]+)"',
+        r'<img\b[^>]*src="([^"]+)"[^>]*>',
         caseSensitive: false,
       ).allMatches(before)) {
         final String src = img.group(1) ?? '';
         if (!usableImage(src)) continue;
         final String lower = src.toLowerCase();
-        if (lower.contains('ngfiles.com') ||
-            lower.contains('ungrounded.net')) {
+        if (lower.contains('ngfiles.com') || lower.contains('ungrounded.net')) {
           image = src.startsWith('//') ? 'https:$src' : src;
+          noteScale(img.group(0) ?? '');
         }
       }
     }
@@ -204,9 +217,10 @@ List<Post> newgroundsPostsFromSocialHtml(String html) {
     if (title.isEmpty) {
       title = newgroundsDecodeEntities(
         RegExp(
-          r'alt="([^"]+)"',
-          caseSensitive: false,
-        ).firstMatch(match.group(2) ?? '')?.group(1)?.trim() ?? '',
+              r'alt="([^"]+)"',
+              caseSensitive: false,
+            ).firstMatch(match.group(2) ?? '')?.group(1)?.trim() ??
+            '',
       );
     }
     if (title.isEmpty) {
@@ -240,9 +254,11 @@ List<Post> newgroundsPostsFromSocialHtml(String html) {
         file: image,
         sample: image,
         preview: image,
-        width: 1000,
-        height: 1000,
-        ext: image == null ? 'txt' : 'jpg',
+        width: imgWidth ?? 1000,
+        height: imgHeight ?? 1000,
+        ext: image == null
+            ? 'txt'
+            : (Uri.tryParse(image)?.path.split('.').last ?? 'jpg'),
         size: 0,
         variants: null,
         tags: {

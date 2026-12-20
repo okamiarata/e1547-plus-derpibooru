@@ -1059,3 +1059,117 @@ class ImageCacheSizeProvider extends SubProvider0<ImageCacheSize> {
   ImageCacheSizeProvider.none({super.child, super.builder})
     : super(create: (context) => const ImageCacheSize(null));
 }
+
+/// §813: aspect a masonry tile should take once its image
+/// decoded, or null to keep the list aspect. List partials
+/// from FurAffinity/SoFurry carry layout-box or placeholder
+/// dimensions (400x400), so tiles cropped the picture until
+/// the detail enriched real dimensions (Okami, 2026-12-20).
+double? learnedTileAspect(double listAspect, int width, int height) {
+  if (width <= 0 || height <= 0) return null;
+  final double real = (width / height).clamp(0.45, 2.2);
+  if ((real - listAspect).abs() / listAspect < 0.02) return null;
+  return real;
+}
+
+final Map<String, double> _learnedTileAspects = {};
+
+/// §813: masonry (tiles) wrapper that learns the real
+/// aspect from the decoded sample — the same provider and
+/// cache key the tile paints, so no extra download — and
+/// resizes the tile instead of cropping with cover. Sprite
+/// crops and non-image covers keep the list aspect.
+class PostMasonryAspect extends StatefulWidget {
+  const PostMasonryAspect({super.key, required this.post, required this.child});
+
+  final Post post;
+  final Widget child;
+
+  @override
+  State<PostMasonryAspect> createState() => _PostMasonryAspectState();
+}
+
+class _PostMasonryAspectState extends State<PostMasonryAspect> {
+  ImageStream? _stream;
+  late final ImageStreamListener _listener = ImageStreamListener(
+    (info, _) {
+      final String? url = _url;
+      if (url == null) return;
+      final double? learned = learnedTileAspect(
+        widget.post.gridAspectRatio,
+        info.image.width,
+        info.image.height,
+      );
+      if (learned == null) return;
+      _learnedTileAspects[url] = learned;
+      if (mounted) setState(() {});
+    },
+    onError: (_, _) {},
+  );
+
+  String? get _url {
+    final Post post = widget.post;
+    if (post.type == PostType.audio || post.ext == 'txt') return null;
+    final String? url = post.sample ?? post.preview;
+    if (url == null || url.isEmpty) return null;
+    if (mediaSpriteCrop(url) != null) return null;
+    if (postImageLocalFile(url) != null || postImageIsSafContent(url)) {
+      return null;
+    }
+    return url;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(PostMasonryAspect oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.sample != widget.post.sample ||
+        oldWidget.post.preview != widget.post.preview) {
+      _resolve();
+    }
+  }
+
+  void _resolve() {
+    final String? url = _url;
+    _stream?.removeListener(_listener);
+    _stream = null;
+    if (url == null || _learnedTileAspects.containsKey(url)) return;
+    String? referer;
+    for (final String source in widget.post.sources) {
+      if (isEhentaiFamilyHost(source)) {
+        referer = source;
+        break;
+      }
+    }
+    _stream =
+        CachedNetworkImageProvider(
+          resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
+          cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
+          headers: mediaHttpHeaders(url, referer: referer),
+          cacheManager: context.read<BaseCacheManager>(),
+        ).resolve(createLocalImageConfiguration(context))
+          ..addListener(_listener);
+  }
+
+  @override
+  void dispose() {
+    _stream?.removeListener(_listener);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String? url = _url;
+    return AspectRatio(
+      aspectRatio:
+          (url == null ? null : _learnedTileAspects[url]) ??
+          widget.post.gridAspectRatio,
+      child: widget.child,
+    );
+  }
+}

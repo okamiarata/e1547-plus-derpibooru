@@ -259,6 +259,12 @@ class PlaylistPlayback extends ChangeNotifier {
   /// null keeps the local Playlist favourite behavior.
   Future<void> Function(PlaylistItem item, bool liked)? onToggleLike;
 
+  /// §800: no local like — a Streaming item whose source
+  /// has no account-synced like hides the bar heart
+  /// (bookmarks are the local save). Personal/Gallery
+  /// items keep their favourite heart.
+  bool hideLike = false;
+
   bool get hasNext =>
       queueIndex >= 0 && (queueIndex + 1 < queue.length || queueLoader != null);
   bool get hasPrevious => queueIndex > 0;
@@ -393,7 +399,9 @@ class PlaylistPlayback extends ChangeNotifier {
     Future<List<PlaylistItem>> Function()? queueLoader,
     Future<void> Function(PlaylistItem item, bool liked)? onToggleLike,
     Future<PlaylistItem?> Function(PlaylistItem item)? queueResolver,
+    bool hideLike = false,
   }) {
+    this.hideLike = hideLike;
     // §698: replacing an embed with anything else pauses
     // its WebView first — no double audio under the new
     // item. Re-starting the same embed keeps it sounding.
@@ -446,6 +454,7 @@ class PlaylistPlayback extends ChangeNotifier {
     queueIndex = -1;
     queueLoader = null;
     onToggleLike = null;
+    hideLike = false;
     queueResolver = null;
     queueLoading = false;
     queueStepping = false;
@@ -716,6 +725,7 @@ bool playPlaylistQueueItem(
   Future<List<PlaylistItem>> Function()? queueLoader,
   Future<void> Function(PlaylistItem item, bool liked)? onToggleLike,
   Future<PlaylistItem?> Function(PlaylistItem item)? queueResolver,
+  bool hideLike = false,
 }) {
   final String key = item.playableUrl;
   if (!playlistItemDirectlyPlayable(item)) return false;
@@ -739,6 +749,7 @@ bool playPlaylistQueueItem(
     queueLoader: queueLoader,
     onToggleLike: onToggleLike,
     queueResolver: queueResolver,
+    hideLike: hideLike,
   );
   try {
     final VideoPlayer player = context.read<VideoService>().getVideo(
@@ -1193,6 +1204,9 @@ Future<void> openPlaylistItem(
   /// with the session like the Gallery queue callback.
   Future<void> Function(PlaylistItem item, bool liked)? onToggleLike,
 
+  /// §800: hide the bar heart (no local like).
+  bool hideLike = false,
+
   /// §698: artist/channel profile of the origin source,
   /// travelling to the synthetic detail's artist row/tag.
   VoidCallback? onOpenArtist,
@@ -1207,6 +1221,7 @@ Future<void> openPlaylistItem(
       queue: queue,
       queueIndex: queueIndex,
       onToggleLike: onToggleLike,
+      hideLike: hideLike,
     );
   } else if (startPlayback && isEmbedPlayerUrl(item.playableUrl)) {
     // §698: an embed live/episode starts the bar session
@@ -1223,6 +1238,7 @@ Future<void> openPlaylistItem(
         queue: queue,
         queueIndex: queueIndex,
         onToggleLike: onToggleLike,
+        hideLike: hideLike,
       );
     }
   }
@@ -1956,6 +1972,11 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
   late final int _generation = ++_playbackExpandedGeneration;
   double _dragDy = 0;
   bool? _flashPlaying;
+  // §799: this page's counted hold on the hidden menu.
+  // Absolute writes (= 1 / = 0) clobbered the detail
+  // frame's count and could leave the menu hidden on
+  // Home with no hamburger to bring it back.
+  final FullscreenMenuHide _menuHide = FullscreenMenuHide();
   Timer? _hideTimer;
   Timer? _flashTimer;
 
@@ -1975,11 +1996,14 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
     _hideTimer?.cancel();
     _flashTimer?.cancel();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      // §603/§799: leaving fullscreen always restores
+      // the interface (menu + bar) underneath — release
+      // this page's hold unconditionally, even when a
+      // newer fullscreen generation already took over
+      // (the generation guard only owns playbackExpanded).
+      _menuHide.release();
       if (_generation == _playbackExpandedGeneration) {
         playbackExpanded.value = false;
-        // §603: leaving fullscreen always restores the
-        // interface (menu + bar) underneath.
-        fullscreenMenuHiddenCount.value = 0;
       }
     });
     super.dispose();
@@ -1997,7 +2021,7 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
       if (!mounted) return;
       final VideoPlayer? player = _player();
       if (player?.state.playing ?? false) {
-        fullscreenMenuHiddenCount.value = 1;
+        _menuHide.set(true);
       }
     });
   }
@@ -2017,7 +2041,7 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
 
   void _minimize() {
     playbackExpanded.value = false;
-    fullscreenMenuHiddenCount.value = 0;
+    _menuHide.release();
     // §626: this page was pushed by expand; pop it
     // directly (maybePop can be vetoed by scopes in
     // the shell and leave fullscreen stuck).
@@ -2065,7 +2089,7 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
           } else {
             player.play();
           }
-          fullscreenMenuHiddenCount.value = 0;
+          _menuHide.release();
           setState(() => _flashPlaying = !playing);
           _flashTimer?.cancel();
           _flashTimer = Timer(const Duration(milliseconds: 700), () {
@@ -2370,6 +2394,11 @@ class _BarLikeButtonState extends State<_BarLikeButton> {
   @override
   Widget build(BuildContext context) {
     final PlaylistItem item = widget.item;
+    // §800: no local like for Streaming items without an
+    // account-synced like.
+    if ((widget.playback ?? PlaylistPlayback.instance).hideLike) {
+      return const SizedBox.shrink();
+    }
     final bool remote = item.sourcePostId != null && item.sourceHost.isNotEmpty;
     if (remote && !supportsPostFavorite(item.sourceHost)) {
       return const SizedBox.shrink();
@@ -2794,7 +2823,11 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                 onPressed: () {
                                   if (expanded) {
                                     playbackExpanded.value = false;
-                                    fullscreenMenuHiddenCount.value = 0;
+                                    // §799: the fullscreen page
+                                    // releases its own menu hold
+                                    // on dispose; no absolute reset
+                                    // here (it clobbered the detail
+                                    // frame's counted hold).
                                     final NavigatorState? navigator =
                                         navigatorKey?.currentState ??
                                         MenuNavigatorScope.maybeOf(context) ??

@@ -10,6 +10,12 @@
 /// ratings, GP/credits spending or archive downloads.
 library;
 
+/// §812: internal marker for one guest retry of a public
+/// E-Hentai listing. The Dio interceptor strips it (and the
+/// saved session Cookie) before the request leaves; it is
+/// never sent to the site.
+const String ehentaiGuestHeader = 'X-Fluffy-Ehentai-Guest';
+
 class EhentaiException implements Exception {
   const EhentaiException(this.message, {this.statusCode});
 

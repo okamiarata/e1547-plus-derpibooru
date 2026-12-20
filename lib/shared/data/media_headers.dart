@@ -266,6 +266,16 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // back blank bare in the app grid (Okami 2026-12-18
     // 23:57 CST: sin portadas). Referer + browser UA.
     fallback = 'https://hentaila.com/';
+  } else if (host == 'ngfiles.com' ||
+      host.endsWith('.ngfiles.com') ||
+      host == 'ungrounded.net' ||
+      host.endsWith('.ungrounded.net')) {
+    // §816 (Okami 2026-12-20 14:33 CST): every Newgrounds
+    // Home thumb was a warning tile. art/picon/img.ngfiles
+    // media is only hotlinked from newgrounds.com pages;
+    // bare grid-burst app requests fail like §526/§710.
+    // Referer + browser UA below.
+    fallback = 'https://www.newgrounds.com/';
   } else if (host == 'preview.redd.it' ||
       host == 'i.redd.it' ||
       host == 'external-preview.redd.it' ||
@@ -299,6 +309,7 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
         fallback == 'https://inkbunny.net/' ||
         fallback == 'https://itch.io/' ||
         fallback == 'https://hentaila.com/' ||
+        fallback == 'https://www.newgrounds.com/' ||
         fallback == 'https://www.fanbox.cc/' ||
         (fallback?.startsWith('https://e-hentai.org/') ?? false) ||
         (fallback?.startsWith('https://exhentai.org/') ?? false))

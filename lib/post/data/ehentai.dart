@@ -734,6 +734,7 @@ Future<String> ehentaiHtmlGet(
   String url, {
   Map<String, Object?>? queryParameters,
   CancelToken? cancelToken,
+  bool guest = false,
 }) async {
   final Response response;
   try {
@@ -742,7 +743,12 @@ Future<String> ehentaiHtmlGet(
       queryParameters: queryParameters,
       options: Options(
         responseType: ResponseType.plain,
-        headers: const {'Accept': 'text/html,application/xhtml+xml'},
+        headers: {
+          'Accept': 'text/html,application/xhtml+xml',
+          // §812: guest retry marker; the interceptor drops
+          // the saved session Cookie for this one request.
+          if (guest) ehentaiGuestHeader: '1',
+        },
         validateStatus: (status) => status != null && status < 600,
       ),
       cancelToken: cancelToken,
@@ -889,6 +895,7 @@ ehentaiListingPage(
   required int page,
   int? cursor,
   CancelToken? cancelToken,
+  bool guest = false,
 }) async {
   final String base = ehentaiBaseUrl(host);
   final String html = await ehentaiHtmlGet(
@@ -900,6 +907,7 @@ ehentaiListingPage(
       if (query.searchText.isNotEmpty) 'f_apply': 'Apply Filter',
     },
     cancelToken: cancelToken,
+    guest: guest,
   );
   final int? nextCursor = ehentaiNextCursor(html);
   final List<({int gid, String token})> refs = ehentaiListingRefs(html);
@@ -913,8 +921,16 @@ ehentaiListingPage(
     // "No hits" answer is a wall/session/site-change
     // page, never an honest empty home: error + Retry.
     // Favorites/Watched may legitimately be empty.
+    // §812: the front page itself is never legitimately
+    // empty either — a "No hits" answer there (Okami
+    // 2026-12-20, Home "No posts" Signed in while the
+    // guest listing carries galleries) is the saved
+    // session's front-page filters answering, so it
+    // errors and the caller retries guest instead of
+    // painting a false empty home.
     final bool legitEmpty =
-        ehentaiListingIsEmptyAnswer(html) ||
+        (ehentaiListingIsEmptyAnswer(html) &&
+            query.searchText.isNotEmpty) ||
         (query.path != '/' && query.searchText.isEmpty);
     if (!legitEmpty) {
       throw EhentaiException(

@@ -35,6 +35,20 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     !isPawchiveHost(host) &&
     // §694: ToonKotsu reads are read-only; no heart.
     !isToonkotsuHost(host) &&
+    // §814: Hanime community images have no like on the
+    // site (the card only links the full image, HAR
+    // hanime-gallery); the heart fell through to the
+    // Danbooru /favorites.json route and could only fail
+    // («Failed to add Post #… to favorites», Okami
+    // 2026-12-20 14:30 CST). No local like either (§800):
+    // Bookmarks is the way to keep one.
+    !isHanimeHost(host) &&
+    // §816/§817 sweep: Newgrounds/Tumblr/PawPalz hearts
+    // also fell through to /favorites.json with no
+    // verified like route; Bookmarks instead (§800).
+    !isNewgroundsHost(host) &&
+    !isTumblrHost(host) &&
+    !isPawpalzHost(host) &&
     !isRedditHost(host) &&
     !isAnthroArtHost(host) &&
     // §687 Kurosearch heart = local favourite, shown.
@@ -110,6 +124,21 @@ bool canShowTileFavorite(Client client) =>
       headers: client.identity.headers,
     ) &&
     postFavoriteSessionReady(client);
+
+/// §815 (Okami 2026-12-20 14:31 CST): hosts whose heart
+/// tap is blocked as read-only. Rule34/Kurosearch is NOT
+/// one: its heart is the local Kurosearch favourite
+/// (§687, wired in the client), but it sat in this guard
+/// and the message fell through to the anthro.art
+/// default — «anthro.art favorites need an account» on
+/// Kurosearch, and no like. Hanime (§814) never reaches
+/// here: supportsPostFavorite hides its heart entirely.
+bool favoriteTapBlockedReadOnly(String host) =>
+    isAnthroArtHost(host) ||
+    isFursuitDbHost(host) ||
+    (isReadOnlyCustomHostGalleryHost(host) &&
+        !jsonGalleryLikesEnabled(host) &&
+        !isEhentaiFamilyHost(host));
 
 class LikeDisplay extends StatelessWidget {
   const LikeDisplay({super.key, required this.post});
@@ -209,6 +238,11 @@ class LikeDisplay extends StatelessWidget {
         !isItchHost(host) &&
         !isSoFurryHost(host) &&
         !isFListHost(host) &&
+        // §814: Hanime images have no votes either.
+        !isHanimeHost(host) &&
+        !isNewgroundsHost(host) &&
+        !isTumblrHost(host) &&
+        !isPawpalzHost(host) &&
         !isPawchiveHost(host);
 
     return Column(
@@ -465,14 +499,7 @@ class FavoriteButton extends StatelessWidget {
                   // result — never a guest/read-only claim.
                   if (!isSoFurryHost(client.identity.host) &&
                       !isTailspaceHost(client.identity.host) &&
-                      (isAnthroArtHost(client.identity.host) ||
-                          isRule34Host(client.identity.host) ||
-                          isFursuitDbHost(client.identity.host) ||
-                          (isReadOnlyCustomHostGalleryHost(
-                                client.identity.host,
-                              ) &&
-                              !jsonGalleryLikesEnabled(client.identity.host) &&
-                              !isEhentaiFamilyHost(client.identity.host)))) {
+                      favoriteTapBlockedReadOnly(client.identity.host)) {
                     messenger.showSnackBar(
                       SnackBar(
                         duration: const Duration(seconds: 3),

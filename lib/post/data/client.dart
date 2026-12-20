@@ -691,6 +691,26 @@ class PostClient {
     }
   }
 
+  void _throwIfHanime(String action) {
+    if (_isHanime) {
+      throw UnsupportedError(
+        '$action is not supported on Hanime images: the '
+        'site has no like/vote for community images. Use '
+        'local bookmarks instead.',
+      );
+    }
+  }
+
+  void _throwIfNewgrounds(String action) {
+    if (_isNewgrounds) {
+      throw UnsupportedError(
+        '$action is not supported on Newgrounds in the '
+        'app: no verified like/vote route. Use local '
+        'bookmarks, or favourite it on Newgrounds.',
+      );
+    }
+  }
+
   void _throwIfPawchive(String action) {
     if (_isPawchive) {
       throw UnsupportedError(
@@ -2404,7 +2424,11 @@ class PostClient {
       return _searchTumblr(page: page, query: query, cancelToken: cancelToken);
     }
     if (_isNewgrounds) {
-      return _searchNewgrounds(page: page, query: query, cancelToken: cancelToken);
+      return _searchNewgrounds(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
     }
     if (_isPawpalz) {
       return _searchPawpalz(page: page, query: query, cancelToken: cancelToken);
@@ -3454,6 +3478,8 @@ class PostClient {
     _throwIfYerfVcl('Voting');
     _throwIfIwiftp('Voting');
     _throwIfPawchive('Voting');
+    _throwIfHanime('Voting');
+    _throwIfNewgrounds('Voting');
     _throwIfToonkotsu('Voting');
     // Bluesky has likes (the heart), not up/down votes.
     _throwIfBluesky('Voting');
@@ -3531,6 +3557,17 @@ class PostClient {
     // Twitter is guest-only and read-only: there is no account,
     // so there are no server-side favorites.
     _throwIfTwitter('Server-side favorites');
+    _throwIfHanime('Server-side favorites');
+    if (_isNewgrounds) {
+      // §816: Favorites fell through to /favorites.json
+      // («Failed to load posts»). Route to the signed-in
+      // favourites search below.
+      return _searchNewgrounds(
+        page: page,
+        query: {'tags': 'fav:me'},
+        cancelToken: cancelToken,
+      );
+    }
     if (_isFList) {
       // Favorites = bookmarked characters' images.
       return _searchFList(
@@ -4007,6 +4044,8 @@ class PostClient {
       return _mangaDexSetFollow(postId, follow: true);
     }
     _throwIfTwitter('Adding server-side favorites');
+    _throwIfHanime('Adding server-side favorites');
+    _throwIfNewgrounds('Adding server-side favorites');
     _throwIfYerf('Adding server-side favorites');
     _throwIfYerfVcl('Adding server-side favorites');
     _throwIfIwiftp('Adding server-side favorites');
@@ -4089,6 +4128,8 @@ class PostClient {
       return _mangaDexSetFollow(postId, follow: false);
     }
     _throwIfTwitter('Removing server-side favorites');
+    _throwIfHanime('Removing server-side favorites');
+    _throwIfNewgrounds('Removing server-side favorites');
     _throwIfYerf('Removing server-side favorites');
     _throwIfYerfVcl('Removing server-side favorites');
     _throwIfIwiftp('Removing server-side favorites');
@@ -6923,12 +6964,78 @@ class PostClient {
           return await attempt(headers);
         } on DioException catch (retryError) {
           if (CancelToken.isCancel(retryError)) rethrow;
+          // §811 (Okami 2026-12-20 14:11 CST: Home bot
+          // check guest again): plain HTTP is walled
+          // even after the §737 retry — read through
+          // the hidden WebView, a real browser with
+          // the live session (FurAffinity pattern).
+          // RSC pages via the document reader, JSON
+          // endpoints via the in-page XHR fetcher.
+          final Response? viaWebView = await _toonkotsuViaWebView(
+            path,
+            queryParameters: queryParameters,
+            rsc: rsc,
+          );
+          if (viaWebView != null) return viaWebView;
           throw UnsupportedError(
             toonkotsuErrorMessage(retryError.response?.statusCode),
           );
         }
       }
       throw UnsupportedError(toonkotsuErrorMessage(status));
+    }
+  }
+
+  /// §811: ToonKotsu read through the hidden WebView
+  /// when Cloudflare walls plain HTTP. Null when no
+  /// reader is mounted or the page is still the
+  /// challenge interstitial.
+  Future<Response?> _toonkotsuViaWebView(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    bool rsc = false,
+  }) async {
+    final Uri uri = Uri.parse('$toonkotsuBaseUrl$path').replace(
+      queryParameters: queryParameters?.map(
+        (key, value) => MapEntry(key, '$value'),
+      ),
+    );
+    try {
+      if (rsc) {
+        final WebsiteDocumentReader? reader = websiteDocumentReader;
+        if (reader == null) return null;
+        final String html = await reader(
+          host: '$toonkotsuBaseUrl/',
+          url: uri.toString(),
+        );
+        final String lower = html.toLowerCase();
+        if (html.trim().isEmpty ||
+            (lower.contains('just a moment') && !lower.contains('"first"'))) {
+          return null;
+        }
+        return Response(
+          requestOptions: RequestOptions(path: uri.toString()),
+          data: html
+              .replaceAll('&quot;', '"')
+              .replaceAll('&#34;', '"')
+              .replaceAll('&amp;', '&'),
+          statusCode: 200,
+        );
+      }
+      final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+      if (fetcher == null) return null;
+      final String text = await fetcher(
+        pageUrl: '$toonkotsuBaseUrl/',
+        url: uri.toString(),
+      );
+      final Object? data = jsonDecode(text);
+      return Response(
+        requestOptions: RequestOptions(path: uri.toString()),
+        data: data,
+        statusCode: 200,
+      );
+    } on Object {
+      return null;
     }
   }
 
@@ -8454,9 +8561,7 @@ class PostClient {
           r'https://www\.newgrounds\.com/social/feeds/[^"\s]*?/last/\d+',
         ).firstMatch(html)?.group(0);
         if (next == null) return const [];
-        html = await fetchHtml(
-          '$next?___ng_design=2015&isAjaxRequest=1',
-        );
+        html = await fetchHtml('$next?___ng_design=2015&isAjaxRequest=1');
       }
       return typed(newgroundsPostsFromSocialHtml(html));
     }
@@ -8508,6 +8613,23 @@ class PostClient {
           throw UnsupportedError(
             'Newgrounds favourites need your website '
             'session. Sign in and try again.',
+          );
+        }
+        // §816 (HAR newgrounds-my-favourite-art): the
+        // account's own favourites live at
+        // <user>.newgrounds.com/favorites/art; the
+        // favorite-artists feed is Following, not
+        // Favorites. No username saved: feed fallback.
+        final String? username = identity.username?.trim();
+        if (username != null && username.isNotEmpty) {
+          if (pageNumber > 1) return const [];
+          return typed(
+            newgroundsPostsFromSocialHtml(
+              await fetchHtml(
+                'https://${username.toLowerCase()}.newgrounds.com'
+                '/favorites/art',
+              ),
+            ),
           );
         }
         return feedChain(
@@ -10601,19 +10723,19 @@ class PostClient {
     }
     int? cursor = _ehentaiNextCursor[key];
     bool exhausted = pageNumber > 1 && cursor == null && seen.isNotEmpty;
-    final List<Post> collected = [];
+    bool rawHadGalleries = false;
     // Cursor walk (§259): keep pulling raw listing pages
     // until the Gallery page fills or the site cursor ends;
     // filtered/prohibited/blocked rows never shrink a page
     // into "No more posts" while more raw pages exist.
-    for (
-      int attempt = 0;
-      attempt < 10 && collected.length < perPage && !exhausted;
-      attempt++
-    ) {
-      final ({List<EhentaiGallery> galleries, bool rawEmpty, int? nextCursor})
-      result;
-      try {
+    Future<List<Post>> walk({required bool guest}) async {
+      final List<Post> collected = [];
+      for (
+        int attempt = 0;
+        attempt < 10 && collected.length < perPage && !exhausted;
+        attempt++
+      ) {
+        final ({List<EhentaiGallery> galleries, bool rawEmpty, int? nextCursor})
         result = await ehentaiListingPage(
           dio,
           identity.host,
@@ -10621,38 +10743,90 @@ class PostClient {
           page: attempt + 1,
           cursor: cursor,
           cancelToken: cancelToken,
+          guest: guest,
         );
-      } on EhentaiException catch (e) {
+        if (result.rawEmpty ||
+            result.nextCursor == null ||
+            result.nextCursor == cursor) {
+          exhausted = true;
+        }
+        cursor = result.nextCursor;
+        if (result.rawEmpty) break;
+        rawHadGalleries = true;
+        List<EhentaiGallery> galleries = result.galleries
+            .where((gallery) => _ehentaiVisible(gallery, translated))
+            .toList();
+        if (translated.order == 'score' || translated.order == 'rating') {
+          galleries.sort((a, b) => b.ratingValue.compareTo(a.ratingValue));
+        } else if (translated.order == 'date' || translated.order == 'newest') {
+          galleries.sort((a, b) => b.posted.compareTo(a.posted));
+        }
+        for (final EhentaiGallery gallery in galleries) {
+          _ehentaiGalleries[gallery.gid] = gallery;
+          if (translated.path == '/favorites.php') {
+            _ehentaiFavoriteGids.add(gallery.gid);
+          }
+          final Post post = gallery.toPost(
+            isFavorited: _ehentaiFavoriteGids.contains(gallery.gid),
+          );
+          _ehentaiPosts[post.id] = post;
+          if (seen.add(post.id)) collected.add(post);
+        }
+      }
+      return collected;
+    }
+
+    // §812: Home said "No posts" Signed in (Okami
+    // 2026-12-20) while the public guest listing carries
+    // galleries — the saved session's front-page filters
+    // can answer an empty listing. A public listing that
+    // fails or comes back empty with a session saved
+    // retries once as guest (session kept, never blamed
+    // or cleared); Favorites/Watched need the session and
+    // ExHentai has no guest, so neither retries.
+    final bool guestRetryable =
+        pageNumber <= 1 &&
+        !isExhentaiHost(identity.host) &&
+        translated.path != '/favorites.php' &&
+        translated.path != '/watched' &&
+        hasEhentaiSession(identity.headers, identity.host);
+    List<Post> collected;
+    try {
+      collected = await walk(guest: false);
+    } on EhentaiException catch (e) {
+      if (!guestRetryable) throw UnsupportedError(e.message);
+      seen.clear();
+      cursor = null;
+      exhausted = false;
+      rawHadGalleries = false;
+      try {
+        collected = await walk(guest: true);
+      } on EhentaiException {
         throw UnsupportedError(e.message);
       }
-      if (result.rawEmpty ||
-          result.nextCursor == null ||
-          result.nextCursor == cursor) {
-        exhausted = true;
-      }
-      cursor = result.nextCursor;
-      if (result.rawEmpty) break;
-      List<EhentaiGallery> galleries = result.galleries
-          .where((gallery) => _ehentaiVisible(gallery, translated))
-          .toList();
-      if (translated.order == 'score' || translated.order == 'rating') {
-        galleries.sort((a, b) => b.ratingValue.compareTo(a.ratingValue));
-      } else if (translated.order == 'date' || translated.order == 'newest') {
-        galleries.sort((a, b) => b.posted.compareTo(a.posted));
-      }
-      for (final EhentaiGallery gallery in galleries) {
-        _ehentaiGalleries[gallery.gid] = gallery;
-        if (translated.path == '/favorites.php') {
-          _ehentaiFavoriteGids.add(gallery.gid);
-        }
-        final Post post = gallery.toPost(
-          isFavorited: _ehentaiFavoriteGids.contains(gallery.gid),
-        );
-        _ehentaiPosts[post.id] = post;
-        if (seen.add(post.id)) collected.add(post);
+    }
+    if (collected.isEmpty && guestRetryable) {
+      seen.clear();
+      cursor = null;
+      exhausted = false;
+      rawHadGalleries = false;
+      try {
+        collected = await walk(guest: true);
+      } on EhentaiException {
+        // Keep the honest empty below.
       }
     }
     _ehentaiNextCursor[key] = exhausted ? null : cursor;
+    if (collected.isEmpty && rawHadGalleries && pageNumber <= 1) {
+      // Raw galleries existed but every one was filtered
+      // (hard rule / local filters): that is never a
+      // silent "No posts".
+      throw UnsupportedError(
+        '${ehentaiDisplayName(identity.host)} answered '
+        'galleries, but every one was filtered locally. '
+        'Check the NSFW switch and blacklist, then retry.',
+      );
+    }
     return collected.take(perPage).toList();
   }
 

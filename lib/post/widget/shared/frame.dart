@@ -126,17 +126,11 @@ class ScaffoldFrameSystemUI extends StatefulWidget {
 class _ScaffoldFrameSystemUIState extends State<ScaffoldFrameSystemUI>
     with DefaultRouteAware<ScaffoldFrameSystemUI> {
   late RouterDrawerController navigation;
-  bool _menuCounted = false;
+  // §799: counted hold, shared with the playback
+  // fullscreen page; never write the counter absolutely.
+  final FullscreenMenuHide _menuHide = FullscreenMenuHide();
 
-  void _syncMenuHidden(bool frameVisible) {
-    final bool want = !frameVisible;
-    if (want == _menuCounted) return;
-    _menuCounted = want;
-    fullscreenMenuHiddenCount.value += want ? 1 : -1;
-    if (fullscreenMenuHiddenCount.value < 0) {
-      fullscreenMenuHiddenCount.value = 0;
-    }
-  }
+  void _syncMenuHidden(bool frameVisible) => _menuHide.set(!frameVisible);
 
   Future<void> toggleFrame(bool shown) async {
     if (shown) {

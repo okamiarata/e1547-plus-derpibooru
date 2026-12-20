@@ -69,7 +69,17 @@ class PhilomenaWebViewHost extends StatelessWidget {
             sourceHost ||
             mode == DrawerMode.characters ||
             mode == DrawerMode.feeds ||
-            mode == DrawerMode.creator;
+            mode == DrawerMode.creator ||
+            // §808: Streaming adult sources (Hentai
+            // Haven) read through the hidden WebView
+            // when Cloudflare walls plain HTTP; without
+            // mounting here the fallback never existed
+            // in the mode that needs it.
+            mode == DrawerMode.streaming ||
+            // §811: Manga mode too (ToonKotsu Home bot
+            // check guest; its reads fall back to the
+            // hidden WebView like FurAffinity).
+            mode == DrawerMode.manga;
         return Stack(
           children: [
             child,

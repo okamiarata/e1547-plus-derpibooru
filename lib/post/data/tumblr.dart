@@ -116,9 +116,25 @@ List<Post> tumblrPostsFromRss(String xml, {required String blog}) {
 /// Parse dashboard cards: media images with their post
 /// link nearby; avatar/logo assets skipped. Exact
 /// pagination needs a sanitized HAR of the dashboard.
+/// §817 (Okami 2026-12-20 14:34 CST): dashboard cards
+/// duplicated — the same image appears at several sizes
+/// (srcset/JSON: `_s100x200`, `_s400x600`, `_s1280x1920`
+/// or `/s540x810/` path segment), each a distinct URL.
+/// Identity is the image without its size variant; the
+/// largest variant seen wins so cards are not blurry.
+String tumblrMediaKey(String url) => url
+    .replaceAll(RegExp(r'_s\d+x\d+(?=\.)'), '')
+    .replaceAll(RegExp(r'/s\d+x\d+/'), '/')
+    .split('?')
+    .first;
+
+int _tumblrMediaWidth(String url) =>
+    int.tryParse(RegExp(r'[_/]s(\d+)x\d+').firstMatch(url)?.group(1) ?? '') ??
+    100000;
+
 List<Post> tumblrPostsFromDashboardHtml(String html) {
   final List<Post> posts = [];
-  final Set<String> seen = {};
+  final Map<String, int> seenAt = {};
   final String unescaped = html.replaceAll(r'\/', '/').replaceAll('&amp;', '&');
   for (final RegExpMatch match in RegExp(
     r'https?://(?:\d+\.)?media\.tumblr\.com/[^\s"<>\\]+?\.(?:jpg|jpeg|png|gif|webp)(?:\?[^\s"<>\\]*)?',
@@ -127,7 +143,13 @@ List<Post> tumblrPostsFromDashboardHtml(String html) {
     final String image = match.group(0) ?? '';
     final String lower = image.toLowerCase();
     if (lower.contains('avatar') || lower.contains('logo')) continue;
-    if (!seen.add(image)) continue;
+    final String key = tumblrMediaKey(image);
+    final int? existing = seenAt[key];
+    if (existing != null &&
+        _tumblrMediaWidth(posts[existing].file ?? '') >=
+            _tumblrMediaWidth(image)) {
+      continue;
+    }
     final int from = (match.start - 2000).clamp(0, unescaped.length);
     final int to = (match.end + 2000).clamp(0, unescaped.length);
     final String segment = unescaped.substring(from, to);
@@ -137,43 +159,47 @@ List<Post> tumblrPostsFromDashboardHtml(String html) {
     final String? blog = link == null
         ? null
         : Uri.tryParse(link)?.host.split('.').first;
-    posts.add(
-      Post(
-        id: (link ?? image).hashCode.abs() % 900000000 + 100000000,
-        file: image,
-        sample: image,
-        preview: image,
-        width: 1000,
-        height: 1000,
-        ext: 'jpg',
-        size: 0,
-        variants: null,
-        tags: {
-          'general': const [],
-          'artist': [if (blog != null && blog != 'www') blog],
-        },
-        uploaderId: 0,
-        uploaderName: blog == null || blog == 'www' ? 'Tumblr' : blog,
-        createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-        updatedAt: null,
-        score: 0,
-        vote: null,
-        isDeleted: false,
-        rating: Rating.q,
-        favCount: 0,
-        isFavorited: false,
-        commentCount: 0,
-        description: '',
-        sources: [link ?? image],
-        pools: null,
-        relationships: const Relationships(
-          parentId: null,
-          hasChildren: false,
-          hasActiveChildren: null,
-          children: [],
-        ),
+    final Post post = Post(
+      id: key.hashCode.abs() % 900000000 + 100000000,
+      file: image,
+      sample: image,
+      preview: image,
+      width: 1000,
+      height: 1000,
+      ext: 'jpg',
+      size: 0,
+      variants: null,
+      tags: {
+        'general': const [],
+        'artist': [if (blog != null && blog != 'www') blog],
+      },
+      uploaderId: 0,
+      uploaderName: blog == null || blog == 'www' ? 'Tumblr' : blog,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      updatedAt: null,
+      score: 0,
+      vote: null,
+      isDeleted: false,
+      rating: Rating.q,
+      favCount: 0,
+      isFavorited: false,
+      commentCount: 0,
+      description: '',
+      sources: [link ?? image],
+      pools: null,
+      relationships: const Relationships(
+        parentId: null,
+        hasChildren: false,
+        hasActiveChildren: null,
+        children: [],
       ),
     );
+    if (existing != null) {
+      posts[existing] = post;
+    } else {
+      seenAt[key] = posts.length;
+      posts.add(post);
+    }
     if (posts.length >= 60) break;
   }
   return posts;

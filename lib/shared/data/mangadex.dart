@@ -259,7 +259,11 @@ Future<String?> _mangaDexRefreshSession(
 }) async {
   final Response<Object?> response = await dio.request<Object?>(
     '$mangaDexApiBase/auth/refresh',
-    data: {'refresh_token': refresh},
+    // §810 (Okami 2026-12-20 14:10 CST: Updates and
+    // Status «session expired»): the documented body
+    // is {"token": <refresh>}; sending refresh_token
+    // was rejected, so renewal never worked on device.
+    data: {'token': refresh},
     options: Options(
       method: 'POST',
       headers: {'Accept': 'application/json'},

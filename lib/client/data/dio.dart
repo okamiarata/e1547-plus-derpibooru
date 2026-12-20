@@ -326,6 +326,12 @@ Dio createDefaultDio(
           if (!customHostCookieAllowed(customHost, options.uri)) {
             options.headers.remove(HttpHeaders.cookieHeader);
           }
+          // §812: one guest retry of a public E-Hentai
+          // listing — the marker never leaves the app and
+          // the saved session Cookie stays home for it.
+          if (options.headers.remove(ehentaiGuestHeader) != null) {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
           handler.next(options);
         },
       ),
