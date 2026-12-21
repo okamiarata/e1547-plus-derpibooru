@@ -18,6 +18,7 @@ import 'package:e1547/shared/data/hosts.dart' show isIwiftpHost;
 import 'package:e1547/shared/data/komga.dart';
 import 'package:e1547/shared/data/md5.dart';
 import 'package:e1547/shared/data/sha256.dart';
+import 'package:e1547/shared/data/video_embed.dart' show twitchOfficialEmbedUrl;
 import 'package:e1547/shared/data/website_document.dart';
 import 'package:e1547/studio/data/feed_client.dart';
 import 'package:e1547/studio/data/picarto_feed.dart'
@@ -1275,6 +1276,19 @@ String? streamingSeriesUrlForEpisode(StreamingSourceKind kind, String url) {
           ? 'https://animeav1.com/media/'
                 '${seg[1].replaceAll(RegExp(r'-\d+$'), '')}'
           : null,
+    // §835 (Okami 2026-12-20 22:27 CST: opening a
+    // Hentai Haven series answered «without episodes
+    // for this series in that listing»): a /watch/<slug>/
+    // card IS the series page (episodes live under
+    // /watch/<slug>/episode-<n>/, HAR open-hentai), so
+    // the folder carries that page and resolves its
+    // episodes there — never by regrouping a listing
+    // refetched from the site home, whose cards/titles
+    // need not contain the series anymore.
+    StreamingSourceKind.hentaiHaven =>
+      seg.length >= 2 && seg[0] == 'watch'
+          ? 'https://hentaihaven.xxx/watch/${seg[1]}/'
+          : null,
     _ => null,
   };
 }
@@ -1402,10 +1416,28 @@ bool streamingIsCategoryFolderUrl(String url) {
   // a single «Season 1, 60 episodes» folder instead of
   // the category's videos. Hentai Haven R34 terms nest
   // the same way under /rule34/.
-  return seg.length >= 3 &&
+  if (seg.length >= 3 &&
       ((seg[0] == 'browse' && seg[1] == 'tags') ||
           (seg[0] == 'rule34' &&
-              const {'category', 'tag', 'artist'}.contains(seg[1])));
+              const {'category', 'tag', 'artist'}.contains(seg[1])))) {
+    return true;
+  }
+  // §835 (Okami 2026-12-20 22:28 CST: «Las categorias
+  // de hentai haven solo dan un resultado» — BBW opened
+  // as one «Season 1, 21 episodes» folder): Hentai
+  // Haven genre folders are /series/<genre>/, and its
+  // R34 term lists /rule34/categories|tags|top-artists/
+  // — category listings, never a series' seasons.
+  final String host = uri.host.toLowerCase();
+  if (host == 'hentaihaven.xxx' || host.endsWith('.hentaihaven.xxx')) {
+    if (seg.length >= 2 && seg[0] == 'series') return true;
+    if (seg.length >= 2 &&
+        seg[0] == 'rule34' &&
+        const {'categories', 'tags', 'top-artists'}.contains(seg[1])) {
+      return true;
+    }
+  }
+  return false;
 }
 
 String streamingGroupPath({
@@ -2602,6 +2634,29 @@ Map<String, String> adultSiteHeaders(
   };
 }
 
+/// §835 (Okami 2026-12-20 22:30-22:32 CST: R34
+/// sections, Playlists and Favourites «no cargan
+/// bien»): Hentai Haven account/R34 APIs asked like
+/// the section page's own XHR (HAR shape) — bare
+/// Cookie-only or document-shaped hits are walled.
+Map<String, String> hentaiHavenApiHeaders(
+  StreamingSource source, {
+  required String referer,
+}) {
+  final String session = source.secret.trim();
+  return {
+    'User-Agent': adultSiteUserAgent,
+    'Accept': 'application/json',
+    'Accept-Language': 'en-US,en;q=0.9,es;q=0.8',
+    'Origin': 'https://hentaihaven.xxx',
+    'Referer': referer,
+    'Sec-Fetch-Dest': 'empty',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'same-site',
+    if (session.contains('=')) 'Cookie': session,
+  };
+}
+
 /// §770: Bilibili API cards (rcmd/popular JSON):
 /// data.item[] / data.list[] rows with bvid, title,
 /// pic, owner.name / author. Hard block applies.
@@ -3505,6 +3560,234 @@ List<StreamingEntry> parseHentaiHavenCards(
   return byUrl.values.toList();
 }
 
+/// §835: episodes of one Hentai Haven series from its
+/// /watch/<slug>/ page — episode anchors
+/// /watch/<slug>/episode-<n>/ (HAR open-hentai),
+/// numeric order, series poster from og:image. Hard
+/// block applies to the series title/slug.
+List<StreamingEntry> parseHentaiHavenSeriesEpisodes(
+  String html,
+  StreamingSource source,
+  String seriesUrl,
+) {
+  final Uri? uri = Uri.tryParse(seriesUrl);
+  final List<String> seg =
+      uri?.pathSegments.where((s) => s.isNotEmpty).toList() ?? const [];
+  if (seg.length < 2 || seg[0] != 'watch') return const [];
+  final String slug = seg[1];
+  String meta(String property) =>
+      RegExp(
+        '<meta[^>]+(?:property|name)="$property"[^>]+content="([^"]+)"',
+        caseSensitive: false,
+      ).firstMatch(html)?.group(1)?.trim() ??
+      RegExp(
+        '<meta[^>]+content="([^"]+)"[^>]+(?:property|name)="$property"',
+        caseSensitive: false,
+      ).firstMatch(html)?.group(1)?.trim() ??
+      '';
+  final String seriesTitle = meta(
+    'og:title',
+  ).replaceAll('&amp;', '&').replaceAll('&#39;', "'").trim();
+  final String title = seriesTitle.isEmpty
+      ? '${slug.replaceAll('-', ' ')[0].toUpperCase()}'
+            '${slug.replaceAll('-', ' ').substring(1)}'
+      : seriesTitle;
+  if (adultCategoryBlocked(title) ||
+      adultCategoryBlocked(slug) ||
+      prohibitedSignals(
+        host: 'hentaihaven.xxx',
+        tags: [title, slug],
+        description: title,
+        rating: Rating.e,
+      )) {
+    return const [];
+  }
+  final String poster = meta('og:image');
+  final Map<int, StreamingEntry> byNumber = {};
+  for (final RegExpMatch match in RegExp(
+    'href="(?:https?://[^"/]+)?/watch/${RegExp.escape(slug)}/'
+    'episode-(\\d+)/?"',
+  ).allMatches(html)) {
+    final int n = int.parse(match.group(1)!);
+    byNumber.putIfAbsent(
+      n,
+      () => StreamingEntry(
+        title: '$title — Episode $n',
+        url: 'https://hentaihaven.xxx/watch/$slug/episode-$n/',
+        author: 'Hentai Haven',
+        thumbnailUrl: poster.startsWith('http') ? poster : '',
+        nsfw: true,
+      ),
+    );
+  }
+  final List<int> numbers = byNumber.keys.toList()..sort();
+  return [for (final int n in numbers) byNumber[n]!];
+}
+
+/// §835: a series folder resolves its episodes from
+/// its own page (like HentaiLa §745), never by
+/// regrouping a listing. A page without episode
+/// anchors plays as itself (the series page is an
+/// episode page for the embedded viewer).
+Future<List<StreamingEntry>> fetchHentaiHavenSeriesEpisodes(
+  StreamingSource source,
+  String seriesUrl, {
+  Dio? dio,
+}) async {
+  final String html = await fetchAdultSiteHtml(source, seriesUrl, dio: dio);
+  final List<StreamingEntry> episodes = parseHentaiHavenSeriesEpisodes(
+    html,
+    source,
+    seriesUrl,
+  );
+  if (episodes.isNotEmpty) return episodes;
+  final List<StreamingEntry> cards = parseHentaiHavenCards(
+    html,
+    source,
+    seriesUrl,
+  ).where((e) => !e.isFolder && e.url == seriesUrl).toList();
+  if (cards.isNotEmpty) return cards;
+  final String slug = Uri.parse(
+    seriesUrl,
+  ).pathSegments.where((s) => s.isNotEmpty).last;
+  return [
+    StreamingEntry(
+      title:
+          '${slug.replaceAll('-', ' ')[0].toUpperCase()}'
+          '${slug.replaceAll('-', ' ').substring(1)}',
+      url: seriesUrl,
+      author: 'Hentai Haven',
+      nsfw: true,
+    ),
+  ];
+}
+
+/// §835 (Okami 2026-12-20 22:26 CST: «Hentai haven ya
+/// carga home pero de corta, no me deja seguir
+/// scrolleando»): the listing URL behind a Hentai
+/// Haven page that paginates with the site's
+/// /page/<n>/ form (HARs: /browse/trending/page/2/,
+/// /series/uncensored/page/2/, /rule34/page/640/,
+/// /rule34/tag/furry/page/2/). Null where there is no
+/// paginated listing (genre list, Random, account
+/// sections, a series' seasons/episodes).
+String? hentaiHavenListingUrlFor({
+  required StreamingSource source,
+  required StreamingBrowseMode mode,
+  String? path,
+  String searchQuery = '',
+}) {
+  if (source.kind != StreamingSourceKind.hentaiHaven) return null;
+  final String q = searchQuery.trim();
+  if (q.isNotEmpty) return streamingDefinedSearchUrl(source, q);
+  final String p = (path ?? '').trim();
+  if (p.startsWith('http')) {
+    final Uri? uri = Uri.tryParse(p);
+    final List<String> seg =
+        uri?.pathSegments.where((s) => s.isNotEmpty).toList() ?? const [];
+    if (seg.isEmpty) return null;
+    // Genre / R34 term / trending listings paginate;
+    // a series page and account pages do not.
+    if (seg[0] == 'series' ||
+        seg[0] == 'browse' ||
+        seg[0] == 'rule34' ||
+        seg[0] == 'watch') {
+      return p;
+    }
+    return null;
+  }
+  return switch (mode) {
+    StreamingBrowseMode.newStreams ||
+    StreamingBrowseMode.popular ||
+    StreamingBrowseMode.r34 => streamingDefinedSectionUrl(source, mode),
+    _ => null,
+  };
+}
+
+/// §835: page <n> of a Hentai Haven listing, the
+/// site's /page/<n>/ form before any query
+/// (/watch/page/2/?sort=latest).
+String hentaiHavenListingPageUrl(String listingUrl, int page) {
+  if (page <= 1) return listingUrl;
+  final Uri uri = Uri.parse(listingUrl);
+  final String path = uri.path.endsWith('/') ? uri.path : '${uri.path}/';
+  // Already paginated: replace the page number.
+  final String paged = path.replaceFirst(RegExp(r'page/\d+/$'), 'page/$page/');
+  return uri
+      .replace(path: paged == path ? '${path}page/$page/' : paged)
+      .toString();
+}
+
+/// §835: one more listing page; empty means the
+/// listing ended (scrolling stops asking).
+Future<List<StreamingEntry>> browseHentaiHavenListingPage(
+  StreamingSource source, {
+  required String listingUrl,
+  required int page,
+  Dio? dio,
+}) async {
+  final String url = hentaiHavenListingPageUrl(listingUrl, page);
+  final String html = await fetchAdultSiteHtml(source, url, dio: dio);
+  return parseHentaiHavenCards(html, source, url);
+}
+
+/// §835 (Okami 2026-12-20 22:29 CST: «La busqueda no
+/// funciona» — searching «futa» showed the latest
+/// listing): does any card actually match the query?
+bool hentaiHavenSearchMatches(List<StreamingEntry> entries, String query) {
+  String norm(String s) =>
+      s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
+  final String q = norm(query);
+  if (q.isEmpty) return entries.isNotEmpty;
+  return entries.any(
+    (e) => norm(e.title).contains(q) || norm(e.url).contains(q),
+  );
+}
+
+/// §835: Hentai Haven search reads the defined
+/// /search/?q= route; its server HTML can carry only
+/// the latest-uploads rail (results load client-side),
+/// which parsed as unrelated cards. When nothing
+/// matches the query, re-read the rendered page in
+/// the hidden WebView and prefer its cards; if still
+/// nothing matches, fail honestly instead of showing
+/// the latest listing as results.
+Future<List<StreamingEntry>> searchHentaiHaven(
+  StreamingSource source,
+  String query, {
+  Dio? dio,
+}) async {
+  final String url = streamingDefinedSearchUrl(source, query)!;
+  final String html = await fetchAdultSiteHtml(source, url, dio: dio);
+  final List<StreamingEntry> found = parseHentaiHavenCards(html, source, url);
+  if (hentaiHavenSearchMatches(found, query)) return found;
+  final String? rendered = await _adultHtmlViaWebView(url);
+  if (rendered != null) {
+    final List<StreamingEntry> renderedCards = parseHentaiHavenCards(
+      rendered,
+      source,
+      url,
+    );
+    if (hentaiHavenSearchMatches(renderedCards, query)) {
+      return renderedCards;
+    }
+    // Rendered results for a tag/genre term need not
+    // carry the term in their titles; a different set
+    // than the latest rail is the real result list.
+    final Set<String> rail = found.map((e) => e.url).toSet();
+    if (renderedCards.isNotEmpty &&
+        renderedCards.any((e) => !rail.contains(e.url))) {
+      return renderedCards;
+    }
+  }
+  throw StateError(
+    'Hentai Haven answered search «$query» with its '
+    'latest listing, not results. Try again, or open '
+    'the genre in Categories; if it persists, a '
+    'sanitized HAR of the site search is needed.',
+  );
+}
+
 /// §743 Hentai Haven Categories: the full genre list
 /// from the site's own HAR endpoint /api/random/
 /// (genres: id/name/slug/count, 67 in the capture),
@@ -3600,6 +3883,13 @@ Future<List<StreamingEntry>> fetchHentaiHavenRule34Terms(
     source,
     'https://hentaihaven.xxx/api/rule34/',
     dio: dio,
+    // §835 (Okami 2026-12-20 22:30 CST: Tags stuck
+    // loading): ask like the section page itself
+    // (HAR search-tags), not a bare API hit.
+    headers: hentaiHavenApiHeaders(
+      source,
+      referer: 'https://hentaihaven.xxx/rule34/$resource/',
+    ),
     queryParameters: {
       'resource': resource,
       'page': 1,
@@ -3657,11 +3947,10 @@ Future<List<StreamingEntry>> fetchHentaiHavenPlaylists(
     '${Uri.encodeComponent(user)}/lists-page',
     dio: dio,
     queryParameters: {'after': 0},
-    headers: {
-      'User-Agent': adultSiteUserAgent,
-      'Referer': 'https://hentaihaven.xxx/library/lists/',
-      if (secret.contains('=')) 'Cookie': secret,
-    },
+    headers: hentaiHavenApiHeaders(
+      source,
+      referer: 'https://hentaihaven.xxx/library/lists/',
+    ),
   );
   final Object? inner = data is Map ? data['data'] : null;
   final Object? items = inner is Map ? inner['items'] : null;
@@ -4034,6 +4323,17 @@ Future<List<StreamingEntry>> _browseAdultEpisodes(
       return fetchHentaiHavenFavourites(source, dio: dio);
     }
   }
+  // §835 (Okami 2026-12-20 22:27 CST: selecting a
+  // series errored «answered without episodes for
+  // this series in that listing»): a Hentai Haven
+  // series page resolves its own episodes, never a
+  // regrouped listing. Episode subroutes play below.
+  if (source.kind == StreamingSourceKind.hentaiHaven &&
+      RegExp(
+        r'^/watch/[a-z0-9-]+$',
+      ).hasMatch(Uri.parse(home).path.replaceAll(RegExp(r'/+$'), ''))) {
+    return fetchHentaiHavenSeriesEpisodes(source, home, dio: dio);
+  }
   // A single episode/video URL plays as itself.
   if (home.contains('/ver/') ||
       home.contains('/videos/hentai/') ||
@@ -4079,11 +4379,10 @@ Future<List<StreamingEntry>> _fetchHentaiHavenList(
     'https://cms.hentaihaven.xxx/api/v1/channel/'
     '${Uri.encodeComponent(user)}/list/${Uri.encodeComponent(slug)}',
     dio: dio,
-    headers: {
-      'User-Agent': adultSiteUserAgent,
-      'Referer': 'https://hentaihaven.xxx/library/lists/',
-      if (secret.contains('=')) 'Cookie': secret,
-    },
+    headers: hentaiHavenApiHeaders(
+      source,
+      referer: 'https://hentaihaven.xxx/library/lists/',
+    ),
   );
   final Object? inner = data is Map ? data['data'] : null;
   final Object? episodes = inner is Map ? inner['episodes'] : null;
@@ -4357,16 +4656,19 @@ Future<List<StreamingEntry>> searchStreamingSource(
         );
       }
       return found;
-    case StreamingSourceKind.tiktok:
     case StreamingSourceKind.hentaiHaven:
+      // §835: never the latest rail as «results».
+      return searchHentaiHaven(source, q, dio: dio);
+    case StreamingSourceKind.tiktok:
       // §721 defined search routes/filters.
       final String? url = streamingDefinedSearchUrl(source, q);
       if (url == null) return browseStreamingSource(source, dio: dio);
       final String html = await fetchAdultSiteHtml(source, url, dio: dio);
-      final List<StreamingEntry> found =
-          source.kind == StreamingSourceKind.hentaiHaven
-          ? parseHentaiHavenCards(html, source, url)
-          : parseStreamingDefinedCards(html, source, url);
+      final List<StreamingEntry> found = parseStreamingDefinedCards(
+        html,
+        source,
+        url,
+      );
       if (found.isEmpty) {
         throw StateError(
           '${source.name} answered without search cards. '
@@ -7535,7 +7837,12 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
   }
   if (mode == StreamingBrowseMode.r34 &&
       source.kind == StreamingSourceKind.hentaiHaven) {
-    return const [
+    // §835: the three defined section folders first,
+    // then the root /rule34/ video listing itself
+    // (definition 2026-12-19: raíz + Categories/
+    // Tags/Artistas). A walled root still leaves the
+    // sections reachable.
+    const List<StreamingEntry> sections = [
       StreamingEntry(
         title: 'Categories',
         url: 'https://hentaihaven.xxx/rule34/categories/',
@@ -7558,6 +7865,21 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
         author: 'Hentai Haven',
       ),
     ];
+    try {
+      final String html = await fetchAdultSiteHtml(
+        source,
+        'https://hentaihaven.xxx/rule34/',
+        dio: dio,
+      );
+      final List<StreamingEntry> videos = parseHentaiHavenCards(
+        html,
+        source,
+        'https://hentaihaven.xxx/rule34/',
+      ).where((e) => e.url.contains('/rule34/video/')).toList();
+      return [...sections, ...videos];
+    } on Object {
+      return sections;
+    }
   }
   // HAR-only: room sync, TikTok profile tabs and the
   // Picarto Following filter have no verified route.
@@ -9553,38 +9875,24 @@ String? twitchChannelFromUrl(String url) {
 }
 
 /// §677: official Twitch embed player for one channel.
-/// The parent matches the embedded player's base host
-/// (net.e1547, see embedPlayerBaseUrl); no HLS is
-/// scraped and no mp4 is faked.
-String twitchEmbedUrl(String channel) =>
-    'https://player.twitch.tv/?channel='
-    '${Uri.encodeComponent(channel)}&parent=net.e1547&muted=false';
+/// §833: the shared helper owns the official forms —
+/// live/VOD on player.twitch.tv (VOD id with its `v`
+/// prefix), clips on clips.twitch.tv/embed; the old
+/// `player.twitch.tv/?clip=…` form is not a valid
+/// argument set and Twitch refused searched clips
+/// (Okami 2026-12-20 21:21 CST). No HLS is scraped
+/// and no mp4 is faked.
+String twitchEmbedUrl(String channel) => twitchOfficialEmbedUrl(
+  'https://www.twitch.tv/${Uri.encodeComponent(channel)}',
+)!;
 
 /// §698: official embed for a Twitch VOD/clip URL from
-/// a channel profile; null for a plain channel page.
+/// a channel profile or a Videos/Clips search; null for
+/// a plain channel page (that is the live embed).
 String? twitchVodClipEmbedUrl(String url) {
-  final Uri? uri = Uri.tryParse(url.trim());
-  if (uri == null) return null;
-  final List<String> segments = uri.pathSegments
-      .where((part) => part.isNotEmpty)
-      .toList();
-  if (uri.host.contains('twitch.tv') &&
-      segments.length > 1 &&
-      segments.first == 'videos') {
-    return 'https://player.twitch.tv/?video='
-        '${Uri.encodeComponent(segments[1])}&parent=net.e1547&muted=false';
-  }
-  if (uri.host == 'clips.twitch.tv' && segments.isNotEmpty) {
-    return 'https://player.twitch.tv/?clip='
-        '${Uri.encodeComponent(segments.first)}&parent=net.e1547&muted=false';
-  }
-  if (uri.host.contains('twitch.tv') &&
-      segments.length > 2 &&
-      segments[1] == 'clip') {
-    return 'https://player.twitch.tv/?clip='
-        '${Uri.encodeComponent(segments[2])}&parent=net.e1547&muted=false';
-  }
-  return null;
+  final String? embed = twitchOfficialEmbedUrl(url);
+  if (embed == null || embed.contains('channel=')) return null;
+  return embed;
 }
 
 Future<List<StreamingEntry>> _browseTwitch(
@@ -12471,13 +12779,10 @@ Future<List<StreamingEntry>> fetchHentaiHavenFavourites(
   StreamingSource source, {
   Dio? dio,
 }) async {
-  final String secret = source.secret.trim();
-  final Map<String, String> headers = {
-    if (secret.contains('='))
-      'Cookie': secret
-    else if (secret.isNotEmpty)
-      'Authorization': 'Bearer $secret',
-  };
+  final Map<String, String> headers = hentaiHavenApiHeaders(
+    source,
+    referer: 'https://hentaihaven.xxx/library/favorites/',
+  );
   final List<StreamingEntry> entries = [];
   final String user = source.username.trim();
   if (user.isNotEmpty) {

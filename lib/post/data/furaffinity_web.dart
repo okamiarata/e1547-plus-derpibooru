@@ -155,7 +155,15 @@ abstract final class FurAffinityWebExecutor {
             // under the script, never posted at all.
             if (html.indexOf('story_container') !== -1 ||
                 html.indexOf('browse_form') !== -1 ||
-                html.indexOf('site-search') !== -1) {
+                html.indexOf('site-search') !== -1 ||
+                // §837 ToonKotsu: a solved Latest/browse
+                // page carries its flight payload and
+                // cover host even while the challenge
+                // script tag lingers; without these the
+                // poll burned its full wait and the
+                // reload under the script killed it.
+                html.indexOf('img.toonkotsu.com') !== -1 ||
+                html.indexOf('/manga/') !== -1) {
               return false;
             }
             return html.indexOf('challenge-platform') !== -1 ||

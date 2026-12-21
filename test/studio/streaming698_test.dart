@@ -192,7 +192,7 @@ void main() {
     expect(videos.single.thumbnailUrl, 'https://img/640x360.jpg');
     expect(
       twitchVodClipEmbedUrl(videos.single.url),
-      contains('player.twitch.tv/?video=123'),
+      contains('player.twitch.tv/?video=v123'),
     );
     final List<StreamingEntry> clips = parseTwitchClips(
       {
@@ -209,7 +209,10 @@ void main() {
       'tumblurr',
     );
     expect(clips.single.category, 'Clip');
-    expect(twitchVodClipEmbedUrl(clips.single.url), contains('?clip=Sluggy'));
+    expect(
+      twitchVodClipEmbedUrl(clips.single.url),
+      contains('clips.twitch.tv/embed?clip=Sluggy'),
+    );
     expect(twitchVodClipEmbedUrl('https://www.twitch.tv/tumblurr'), isNull);
 
     const StreamingSource kick = StreamingSource(

@@ -3643,9 +3643,29 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         )
       : null;
 
+  // §835 (Okami 2026-12-20 22:26 CST: Hentai Haven
+  // Home «se corta, no me deja seguir scrolleando»):
+  // the same scroll pagination for Hentai Haven
+  // listings (Home/Hot, genre, R34 term, search),
+  // its /page/<n>/ form.
+  String? get _hentaiHavenListingUrl =>
+      _source.kind == StreamingSourceKind.hentaiHaven &&
+          widget.folderLevel == StreamingFolderLevel.series &&
+          widget.channel == null
+      ? hentaiHavenListingUrlFor(
+          source: _source,
+          mode: _mode,
+          path: widget.path,
+          searchQuery: _searchQuery,
+        )
+      : null;
+
   Future<void> _loadMoreCatalogue() async {
     final Map<String, String>? query = _catalogueQuery;
-    if (query == null || _catalogueLoadingMore || _catalogueExhausted) {
+    final String? listingUrl = _hentaiHavenListingUrl;
+    if ((query == null && listingUrl == null) ||
+        _catalogueLoadingMore ||
+        _catalogueExhausted) {
       return;
     }
     final Future<List<StreamingEntry>> forFuture = _future;
@@ -3658,27 +3678,40 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     _catalogueLoadingMore = true;
     try {
       final int next = _cataloguePage + 1;
-      final List<StreamingEntry> raw = await browseHentaiLaCataloguePage(
-        _source,
-        query: query,
-        page: next,
-      );
+      final List<StreamingEntry> raw = query != null
+          ? await browseHentaiLaCataloguePage(_source, query: query, page: next)
+          : await browseHentaiHavenListingPage(
+              _source,
+              listingUrl: listingUrl!,
+              page: next,
+            );
       if (!mounted || _catalogueExtrasFor != _future) return;
       final List<StreamingEntry> folders = await _folderLevelEntries(raw);
       if (!mounted || _catalogueExtrasFor != _future) return;
+      // §835: duplicates against the first page count
+      // too — a listing that answers page 1 forever
+      // must stop asking, not scroll endlessly.
+      List<StreamingEntry> initial = const [];
+      try {
+        initial = await forFuture;
+      } on Object {
+        initial = const [];
+      }
+      if (!mounted || _catalogueExtrasFor != _future) return;
       final Set<String> seen = {
+        for (final StreamingEntry e in initial) e.url,
         for (final StreamingEntry e in _catalogueExtras) e.url,
       };
+      final List<StreamingEntry> fresh = [
+        for (final StreamingEntry e in folders)
+          if (seen.add(e.url)) e,
+      ];
       setState(() {
         _cataloguePage = next;
-        _catalogueExtras = [
-          ..._catalogueExtras,
-          for (final StreamingEntry e in folders)
-            if (seen.add(e.url)) e,
-        ];
+        _catalogueExtras = [..._catalogueExtras, ...fresh];
         // A short/empty page ends the listing; a full
         // page of duplicates means it looped.
-        _catalogueExhausted = raw.isEmpty;
+        _catalogueExhausted = raw.isEmpty || fresh.isEmpty;
       });
     } on Object {
       // Keep what is loaded; scrolling again retries.
@@ -4406,7 +4439,16 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   /// listing (My Categories from local copies).
   Future<List<StreamingEntry>> _menuSectionEntries() async {
     if (_mode == StreamingBrowseMode.r34) {
-      return searchStreamingSource(_source, 'r34');
+      // §835 (Okami 2026-12-20 22:31 CST: «R34 no
+      // carga bien sus secciones»): R34 is its defined
+      // section (Categories/Tags/Top artists + root
+      // videos), never a text search for «r34» that
+      // answered the latest listing.
+      return browseStreamingDefinedSection(
+        _source,
+        StreamingBrowseMode.r34,
+        nsfwAllowed: true,
+      );
     }
     if (_mode == StreamingBrowseMode.myCategories) {
       final List<StreamingEntry> personal = await _universalSectionEntries();

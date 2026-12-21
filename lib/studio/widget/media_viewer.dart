@@ -10,7 +10,6 @@ import 'package:e1547/studio/widget/pdf_viewer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:open_filex/open_filex.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 
 /// Whether [url] points directly at a playable video file.
 bool isDirectVideoUrl(String url) {
@@ -275,7 +274,7 @@ class MediaViewerPage extends StatelessWidget {
       // §685: episode pages (Hanime/HentaiLa/Hentai
       // Haven/Anikoto) load embedded, page and player.
       if (isEpisodePageUrl(video)) {
-        return Center(child: EmbeddedPagePlayer(url: video));
+        return Center(child: _EmbedVideoPlayer(url: video));
       }
       final String? embed = _embedUrl(video);
       if (embed != null && !philomenaDesktopWebView) {
@@ -419,28 +418,14 @@ String? _embedUrl(String url) {
         .firstOrNull;
     if (id != null) return 'https://player.vimeo.com/video/$id';
   }
+  // §833: Twitch live/VOD/clip via the shared official
+  // forms (clips on clips.twitch.tv/embed with parent,
+  // VOD id with v prefix) — before the generic /embed
+  // pass-through, which kept a parent-less clips embed
+  // and the invalid player.twitch.tv/?clip= form.
+  final String? twitchEmbed = twitchOfficialEmbedUrl(url);
+  if (twitchEmbed != null) return twitchEmbed;
   if (uri.path.contains('/embed')) return url;
-  // §677: Twitch channel page → official embed player
-  // (parent matches the embedded base host).
-  if (uri.host == 'player.twitch.tv') return url;
-  if (uri.host.contains('twitch.tv')) {
-    final List<String> segments = uri.pathSegments
-        .where((part) => part.isNotEmpty)
-        .toList();
-    if (segments.isNotEmpty &&
-        !const {
-          'directory',
-          'videos',
-          'settings',
-          'login',
-          'signup',
-          'search',
-        }.contains(segments.first)) {
-      return 'https://player.twitch.tv/?channel='
-          '${Uri.encodeComponent(segments.first)}'
-          '&parent=net.e1547&muted=false';
-    }
-  }
   // §677: Kick channel page → official embed player.
   if (uri.host == 'player.kick.com') return url;
   if (uri.host.contains('kick.com')) {
@@ -545,63 +530,56 @@ class _DirectVideoPlayer extends StatelessWidget {
   }
 }
 
-class _EmbedVideoPlayer extends StatefulWidget {
-  const _EmbedVideoPlayer({required this.url});
-
-  final String url;
-
-  @override
-  State<_EmbedVideoPlayer> createState() => _EmbedVideoPlayerState();
-}
-
 /// §251/§297: HTML page hosting the embed in an iframe.
 /// Loading a YouTube embed URL directly answers Error 153
 /// (no referrer); §251's youtube.com base URL then answered
 /// Error 152-4 (page claiming to be youtube.com). The page
 /// loads under the app-id origin instead — see
 /// [embedPlayerBaseUrl].
-String embedPlayerHtml(String embedUrl) =>
-    '<!doctype html><html><head><meta name="viewport" '
-    'content="width=device-width, initial-scale=1">'
-    '<style>html,body{margin:0;padding:0;background:#000;'
-    'height:100%}iframe{border:0;width:100%;height:100%}'
-    '</style></head><body>'
-    '<iframe src="$embedUrl" allow="autoplay; encrypted-media; '
-    'picture-in-picture" allowfullscreen></iframe>'
-    '</body></html>';
+String embedPlayerHtml(String embedUrl) => embeddedIframePlayerHtml(embedUrl);
 
-class _EmbedVideoPlayerState extends State<_EmbedVideoPlayer> {
-  late final WebViewController _controller = WebViewController()
-    ..setJavaScriptMode(JavaScriptMode.unrestricted)
-    ..setBackgroundColor(Colors.transparent)
-    ..loadHtmlString(embedPlayerHtml(widget.url), baseUrl: embedPlayerBaseUrl);
+/// §834 (Okami 2026-12-20 22:22 CST: two fullscreen
+/// buttons, app's and player's, each a different
+/// result): this viewer uses the shared embedded player
+/// (player fullscreen locked out) plus the one app
+/// fullscreen button, opening the same centered
+/// contained stage as the detail/fullscreen surfaces.
+/// Registering the fullscreen surface pauses this one
+/// underneath (EmbedPlayerControls), so no double audio.
+class _EmbedVideoPlayer extends StatelessWidget {
+  const _EmbedVideoPlayer({required this.url});
+
+  final String url;
 
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      child: Stack(
         children: [
-          SizedBox(
-            width: double.infinity,
-            child: AspectRatio(
-              aspectRatio: 16 / 9,
-              child: WebViewWidget(controller: _controller),
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextButton.icon(
-            icon: const Icon(Icons.open_in_new),
-            // §683: the embed may be Twitch/Kick/Picarto,
-            // not only YouTube.
-            label: Text(
-              context.tr(
-                widget.url.contains('youtube')
-                    ? 'Open on YouTube'
-                    : 'Open externally',
+          EmbeddedPagePlayer(url: url),
+          Positioned(
+            right: 8,
+            // Above the «Open externally» row under the
+            // 16:9 stage.
+            bottom: 52,
+            child: Card(
+              elevation: 0,
+              color: Colors.black12,
+              child: InkWell(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(
+                      backgroundColor: Colors.black,
+                      body: EmbeddedPagePlayer(url: url, fill: true),
+                    ),
+                  ),
+                ),
+                child: const Padding(
+                  padding: EdgeInsets.all(4),
+                  child: Icon(Icons.fullscreen, size: 24, color: Colors.white),
+                ),
               ),
             ),
-            onPressed: () => launch(canonicalExternalVideoUrl(widget.url)),
           ),
         ],
       ),

@@ -26,6 +26,211 @@ String embedBaseUrlFor(String url, String fallback) {
   return youTubeHosts.contains(host) ? embedPlayerBaseUrl : fallback;
 }
 
+/// §833 (Okami 2026-12-20 21:21 CST: a clip found with
+/// Twitch search answered «especificad conjunto de
+/// argumentos válido»): the parent domain every Twitch
+/// embed declares. It must match the host of the page
+/// embedding the player ([embedPlayerBaseUrl]), so the
+/// player loads inside an iframe under that origin —
+/// never as a top-level page with a parent that is not
+/// its embedding page.
+const String twitchEmbedParent = 'net.e1547';
+
+/// §833: official Twitch embed URL for a live channel,
+/// VOD or clip page/embed, null for non-Twitch or
+/// non-playable Twitch pages. Live/VOD/collection use
+/// player.twitch.tv (a VOD id carries its `v` prefix
+/// there); clips use their own clips.twitch.tv/embed
+/// player — `player.twitch.tv/?clip=…` is not a valid
+/// argument set and Twitch refuses it. Legacy wrong
+/// forms already saved/bookmarked are normalized.
+String? twitchOfficialEmbedUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'twitch.tv' && !host.endsWith('.twitch.tv')) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  String clipEmbed(String slug) =>
+      'https://clips.twitch.tv/embed?clip='
+      '${Uri.encodeComponent(slug)}'
+      '&parent=$twitchEmbedParent&muted=false';
+  String playerEmbed(String param, String value) =>
+      'https://player.twitch.tv/?$param='
+      '${Uri.encodeComponent(value)}'
+      '&parent=$twitchEmbedParent&muted=false';
+  String videoEmbed(String id) {
+    final String bare = id.startsWith('v') ? id.substring(1) : id;
+    return playerEmbed('video', 'v$bare');
+  }
+
+  if (host == 'clips.twitch.tv') {
+    final String slug = segments.isNotEmpty && segments.first == 'embed'
+        ? (uri.queryParameters['clip'] ?? '')
+        : (segments.isEmpty ? '' : segments.first);
+    return slug.isEmpty ? null : clipEmbed(slug);
+  }
+  if (host == 'player.twitch.tv') {
+    final String clip = uri.queryParameters['clip'] ?? '';
+    if (clip.isNotEmpty) return clipEmbed(clip);
+    final String channel = uri.queryParameters['channel'] ?? '';
+    if (channel.isNotEmpty) return playerEmbed('channel', channel);
+    final String video = uri.queryParameters['video'] ?? '';
+    if (video.isNotEmpty) return videoEmbed(video);
+    final String collection = uri.queryParameters['collection'] ?? '';
+    if (collection.isNotEmpty) {
+      return playerEmbed('collection', collection);
+    }
+    return null;
+  }
+  if (segments.length >= 2 && segments.first == 'videos') {
+    return videoEmbed(segments[1]);
+  }
+  if (segments.length >= 3 && segments[1] == 'clip') {
+    return clipEmbed(segments[2]);
+  }
+  if (segments.length == 1 &&
+      !const {
+        'directory',
+        'videos',
+        'clips',
+        'embed',
+        'settings',
+        'login',
+        'signup',
+        'search',
+        'following',
+        'subscriptions',
+      }.contains(segments.first)) {
+    return playerEmbed('channel', segments.first);
+  }
+  return null;
+}
+
+/// §833: official embed endpoints (Twitch player/clips,
+/// YouTube/Vimeo/Bilibili/Kick players) are iframe
+/// players: loaded top-level they have no embedding
+/// page, so Twitch's `parent` cannot match and YouTube
+/// answers Error 153. Episode pages stay top-level —
+/// their own player, session and isolation live there.
+bool embeddedPlayerNeedsIframeWrapper(String url) {
+  if (isEpisodePageUrl(url)) return false;
+  final Uri? uri = Uri.tryParse(embeddedPlayerUrlFor(url));
+  if (uri == null || uri.host.isEmpty) return false;
+  final String host = uri.host.toLowerCase();
+  if (const {
+    'player.twitch.tv',
+    'clips.twitch.tv',
+    'player.kick.com',
+    'player.bilibili.com',
+    'player.vimeo.com',
+  }.contains(host)) {
+    return true;
+  }
+  return uri.path.contains('/embed');
+}
+
+/// §833: local page hosting an official embed in an
+/// iframe, loaded under [embedPlayerBaseUrl] so the
+/// embedding origin matches Twitch's `parent` (and
+/// YouTube gets a real referrer, §251/§297).
+/// §834 (Okami 2026-12-20 22:22 CST: «los videos tienen
+/// 2 botones para poner pantalla completa, el de la app
+/// y el de el reproductor y cada uno da un resultado
+/// diferente»): the iframe grants no fullscreen
+/// permission, so the player's own fullscreen button
+/// hides/disables itself and the app's fullscreen (the
+/// centered, contained stage with the playback bar) is
+/// the only one. The player's HTML fullscreen stuck
+/// the video to the top in portrait and to the left in
+/// landscape, outside the app chrome.
+String embeddedIframePlayerHtml(String embedUrl) {
+  final String src = embedUrl
+      .replaceAll('&', '&amp;')
+      .replaceAll('"', '&quot;')
+      .replaceAll('<', '&lt;');
+  return '<!doctype html><html><head><meta name="viewport" '
+      'content="width=device-width, initial-scale=1">'
+      '<style>html,body{margin:0;padding:0;background:#000;'
+      'height:100%}iframe{border:0;width:100%;height:100%}'
+      '</style></head><body>'
+      '<iframe src="$src" '
+      'allow="autoplay; encrypted-media; picture-in-picture"></iframe>'
+      '</body></html>';
+}
+
+/// §834: same one-fullscreen rule inside a top-level
+/// embedded page (episode page, Picarto popout): hide
+/// the player's own fullscreen control and neutralize
+/// the fullscreen APIs, so only the app's fullscreen
+/// button remains. A cross-origin player iframe cannot
+/// be styled from here, so its `allowfullscreen`
+/// permission is stripped instead — without it the
+/// player cannot enter HTML fullscreen and hides or
+/// disables its button. Re-applied on an interval
+/// while the site's player mounts late.
+const String embeddedPlayerFullscreenLockJs = r"""
+(function(){
+  if (window.__fluffyFullscreenLock) return;
+  window.__fluffyFullscreenLock = true;
+  var css =
+    'video::-webkit-media-controls-fullscreen-button' +
+    '{display:none !important}' +
+    '.vjs-fullscreen-control,.jw-icon-fullscreen,' +
+    '.mejs-fullscreen-button,.plyr__control[data-plyr="fullscreen"],' +
+    'button[class*="fullscreen" i],[role="button"][class*="fullscreen" i],' +
+    'a[class*="fullscreen" i],button[aria-label*="fullscreen" i],' +
+    'button[aria-label*="full screen" i],' +
+    'button[title*="fullscreen" i]{display:none !important}';
+  function apply(){
+    // §834: a player that still slipped into HTML
+    // fullscreen (before the lock landed) is brought
+    // straight back — leaving it with the phone back
+    // button left a black screen with no way back into
+    // the app (Okami capture 2026-12-20 22:25 CST).
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(function(){});
+    }
+    if (!document.getElementById('fluffy-fullscreen-lock')) {
+      var style = document.createElement('style');
+      style.id = 'fluffy-fullscreen-lock';
+      style.textContent = css;
+      (document.head || document.documentElement).appendChild(style);
+    }
+    document.querySelectorAll('iframe').forEach(function(frame){
+      frame.removeAttribute('allowfullscreen');
+      frame.removeAttribute('webkitallowfullscreen');
+      frame.removeAttribute('mozallowfullscreen');
+      var allow = frame.getAttribute('allow');
+      if (allow && allow.indexOf('fullscreen') >= 0) {
+        frame.setAttribute('allow',
+          allow.replace(/fullscreen[^;]*(;|$)/g, '').trim());
+      }
+    });
+  }
+  try {
+    var noop = function(){ return Promise.resolve(); };
+    Element.prototype.requestFullscreen = noop;
+    Element.prototype.webkitRequestFullscreen = noop;
+    Element.prototype.mozRequestFullScreen = noop;
+    Element.prototype.msRequestFullscreen = noop;
+    if (window.HTMLVideoElement) {
+      HTMLVideoElement.prototype.webkitEnterFullscreen = function(){};
+    }
+    Object.defineProperty(document, 'fullscreenEnabled',
+      {get: function(){ return false; }});
+  } catch (e) {}
+  apply();
+  var tries = 0;
+  var timer = setInterval(function(){
+    tries++;
+    apply();
+    if (tries > 60) clearInterval(timer);
+  }, 500);
+})();
+""";
+
 /// Canonical watch-page URL for an external video embed.
 ///
 /// Embed URLs (`youtube-nocookie.com/embed/<id>`,
@@ -85,6 +290,30 @@ String canonicalExternalVideoUrl(String url) {
     return uri.fragment.isEmpty
         ? watch.toString()
         : watch.replace(fragment: uri.fragment).toString();
+  }
+
+  // §833: a Twitch embed is not a page to open directly
+  // (its parent names the embedding app, not the
+  // browser); externally it opens the channel, VOD or
+  // clip page instead.
+  if (host == 'player.twitch.tv' || host == 'clips.twitch.tv') {
+    final String clip = host == 'clips.twitch.tv'
+        ? (segments.isNotEmpty && segments.first == 'embed'
+              ? (uri.queryParameters['clip'] ?? '')
+              : (segments.isEmpty ? '' : segments.first))
+        : (uri.queryParameters['clip'] ?? '');
+    if (clip.isNotEmpty) {
+      return 'https://clips.twitch.tv/${Uri.encodeComponent(clip)}';
+    }
+    final String channel = uri.queryParameters['channel'] ?? '';
+    if (channel.isNotEmpty) {
+      return 'https://www.twitch.tv/${Uri.encodeComponent(channel)}';
+    }
+    final String video = uri.queryParameters['video'] ?? '';
+    if (video.isNotEmpty) {
+      final String bare = video.startsWith('v') ? video.substring(1) : video;
+      return 'https://www.twitch.tv/videos/$bare';
+    }
   }
 
   // §791: the official Bilibili player page is an embed;
@@ -230,6 +459,10 @@ bool embeddedNavigationAllowed({
     'ok.ru',
     'picarto.tv',
     'yourupload.com',
+    // §836: AniPM's player is embed.settlar.io (HAR
+    // episode-and-controls); a main-frame hop to it
+    // must not be refused as a popup.
+    'settlar.io',
     'vidcache.net',
     'bilibili.com',
     'tiktok.com',
@@ -397,21 +630,12 @@ String embeddedPlayerUrlFor(String url) {
       (uri.queryParameters['v'] ?? '').isNotEmpty) {
     return 'https://www.youtube.com/embed/${uri.queryParameters['v']}';
   }
-  if ((host == 'twitch.tv' || host.endsWith('.twitch.tv')) &&
-      host != 'player.twitch.tv' &&
-      segments.isNotEmpty &&
-      !const {
-        'directory',
-        'videos',
-        'settings',
-        'login',
-        'signup',
-        'search',
-      }.contains(segments.first)) {
-    return 'https://player.twitch.tv/?channel='
-        '${Uri.encodeComponent(segments.first)}'
-        '&parent=net.e1547&muted=false';
-  }
+  // §833: live, VOD and clip each get their official
+  // embed form (clips on clips.twitch.tv/embed, VOD ids
+  // with the v prefix); a channel subpage that is not a
+  // clip/VOD is not a live embed.
+  final String? twitchEmbed = twitchOfficialEmbedUrl(trimmed);
+  if (twitchEmbed != null) return twitchEmbed;
   if ((host == 'kick.com' || host.endsWith('.kick.com')) &&
       host != 'player.kick.com' &&
       segments.isNotEmpty &&
@@ -499,16 +723,11 @@ bool isEmbedPlayerUrl(String url) {
       .where((segment) => segment.isNotEmpty)
       .toList();
   if (host == 'player.twitch.tv' || host == 'player.kick.com') return true;
+  // §833: clip/VOD pages and the clips player are embed
+  // HTML too, never native media.
+  if (host == 'clips.twitch.tv') return segments.isNotEmpty;
   if (host == 'twitch.tv' || host.endsWith('.twitch.tv')) {
-    return segments.isNotEmpty &&
-        !const {
-          'directory',
-          'videos',
-          'settings',
-          'login',
-          'signup',
-          'search',
-        }.contains(segments.first);
+    return twitchOfficialEmbedUrl(url) != null;
   }
   if (host == 'kick.com' || host.endsWith('.kick.com')) {
     return segments.isNotEmpty &&

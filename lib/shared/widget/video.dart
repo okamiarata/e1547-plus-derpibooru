@@ -847,10 +847,7 @@ class _LeasedVideoState extends State<LeasedVideo> {
 /// box that fits [available], so the fullscreen embed
 /// can be explicitly centered at the rotated size
 /// instead of keeping its portrait geometry.
-Size embeddedFullscreenBoxSize(
-  Size available, {
-  double aspectRatio = 16 / 9,
-}) {
+Size embeddedFullscreenBoxSize(Size available, {double aspectRatio = 16 / 9}) {
   if (!available.width.isFinite ||
       !available.height.isFinite ||
       available.isEmpty ||
@@ -919,9 +916,24 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   void _armStallProbe() {
     _stallTimer?.cancel();
     if (!isEpisodePageUrl(widget.url)) return;
-    _stallTimer = Timer(const Duration(seconds: 12), () async {
+    // §836 (Okami 2026-12-20 22:33-22:34 CST: AniPM
+    // episode black, then «The player did not start»):
+    // AniPM mounts its player only after playback
+    // bootstrap + settlar session, which on a slow
+    // connection outlives a single 12 s probe — the
+    // stall overlay then covered a player that was
+    // still coming. Probe repeatedly for 45 s; only a
+    // player that never mounts is stalled, and one
+    // that mounts late clears the overlay.
+    int probes = 0;
+    _stallTimer = Timer.periodic(const Duration(seconds: 3), (timer) async {
+      probes++;
       final WebViewController? controller = _controller;
-      if (controller == null || !mounted) return;
+      if (controller == null || !mounted) {
+        timer.cancel();
+        return;
+      }
+      bool mountedPlayer = false;
       try {
         final Object result = await controller.runJavaScriptReturningResult(
           'Array.prototype.some.call('
@@ -929,11 +941,20 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           'function(el){var r=el.getBoundingClientRect();'
           'return r.width>200&&r.height>100;})',
         );
-        if (mounted && '$result' != 'true') {
-          setState(() => _playerStalled = true);
-        }
+        mountedPlayer = '$result' == 'true';
       } on Object {
-        if (mounted) setState(() => _playerStalled = true);
+        mountedPlayer = false;
+      }
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (mountedPlayer) {
+        timer.cancel();
+        if (_playerStalled) setState(() => _playerStalled = false);
+      } else if (probes >= 15) {
+        timer.cancel();
+        setState(() => _playerStalled = true);
       }
     });
   }
@@ -963,6 +984,28 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       // onPageFinished apply below reasserts the state.
     }
   };
+
+  /// §833: official embed endpoints load inside an
+  /// iframe under the app origin, so Twitch's `parent`
+  /// matches its embedding page (a searched clip loaded
+  /// top-level answered «argumentos válido» error) and
+  /// YouTube keeps its referrer. Episode pages and
+  /// popout pages still load top-level, where their own
+  /// player/session/isolation live.
+  void _load(String url) {
+    final WebViewController? controller = _controller;
+    if (controller == null) return;
+    if (embeddedPlayerNeedsIframeWrapper(url)) {
+      unawaited(
+        controller.loadHtmlString(
+          embeddedIframePlayerHtml(embeddedPlayerUrlFor(url)),
+          baseUrl: embedPlayerBaseUrl,
+        ),
+      );
+    } else {
+      unawaited(controller.loadRequest(Uri.parse(embeddedPlayerUrlFor(url))));
+    }
+  }
 
   void _register() {
     if (_controller == null) return;
@@ -1020,6 +1063,16 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           onPageFinished: (_) {
             _applySessionState();
             _armStallProbe();
+            // §834: one fullscreen only — the app's.
+            // The player's own fullscreen button is
+            // hidden/neutralized in the page (official
+            // embeds already get no iframe fullscreen
+            // permission, §834 in video_embed.dart).
+            unawaited(
+              _controller
+                  ?.runJavaScript(embeddedPlayerFullscreenLockJs)
+                  .catchError((Object _) {}),
+            );
             // §700: episode page shows only its player,
             // not the whole site around it.
             final String? isolate = episodePlayerIsolationJs(widget.url);
@@ -1030,8 +1083,8 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             }
           },
         ),
-      )
-      ..loadRequest(Uri.parse(embeddedPlayerUrlFor(widget.url)));
+      );
+    _load(widget.url);
     _register();
   }
 
@@ -1049,7 +1102,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     }
     if (oldWidget.url != widget.url) {
       _playerStalled = false;
-      _controller?.loadRequest(Uri.parse(embeddedPlayerUrlFor(widget.url)));
+      _load(widget.url);
     }
   }
 
@@ -1089,10 +1142,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
               ),
             ),
           )
-        : WebViewWidget(
-            key: ValueKey<bool>(landscape),
-            controller: controller,
-          );
+        : WebViewWidget(key: ValueKey<bool>(landscape), controller: controller);
     final Widget boxed = _playerStalled
         ? Stack(
             fit: StackFit.expand,
@@ -1134,17 +1184,21 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       // §790: fullscreen embed is an explicitly centered
       // 16:9 stage at the current (rotated) size; black
       // bars, when the screen is wider than 16:9, split
-      // evenly on both sides. Portrait keeps filling.
+      // evenly on both sides.
+      // §834: portrait centers the same stage instead of
+      // filling the tall area — a tall iframe left the
+      // video stuck to the top with its controls at the
+      // bottom (the player-button result in Okami's
+      // captures), so both orientations now give the
+      // one app-fullscreen result: centered, contained,
+      // controls inside the stage.
       return LayoutBuilder(
         builder: (context, constraints) {
-          if (!landscape ||
-              !constraints.maxWidth.isFinite ||
+          if (!constraints.maxWidth.isFinite ||
               !constraints.maxHeight.isFinite) {
             return SizedBox.expand(child: boxed);
           }
-          final Size box = embeddedFullscreenBoxSize(
-            constraints.biggest,
-          );
+          final Size box = embeddedFullscreenBoxSize(constraints.biggest);
           return ColoredBox(
             color: Colors.black,
             child: Center(

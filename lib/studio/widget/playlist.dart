@@ -551,10 +551,17 @@ bool playlistItemDirectlyPlayable(PlaylistItem item) {
 /// are live by construction. A YouTube/Vimeo VOD embed
 /// is not labelled live.
 bool playbackEmbedIsLive(PlaylistItem item, String playerKey) {
-  if (item.tags.contains('live')) return true;
   final Uri? uri = Uri.tryParse(playerKey);
-  if (uri == null) return false;
+  if (uri == null) return item.tags.contains('live');
   final String host = uri.host.toLowerCase();
+  // §833: a Twitch clip/VOD embed is never live, even
+  // when a stale live tag rode in from its channel.
+  if (host == 'clips.twitch.tv') return false;
+  if (host == 'player.twitch.tv' &&
+      (uri.queryParameters['video'] ?? '').isNotEmpty) {
+    return false;
+  }
+  if (item.tags.contains('live')) return true;
   if (host == 'player.twitch.tv') {
     return (uri.queryParameters['channel'] ?? '').isNotEmpty;
   }

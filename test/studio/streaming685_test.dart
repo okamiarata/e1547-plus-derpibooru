@@ -76,7 +76,8 @@ void main() {
       'lib/shared/widget/video.dart',
     ).readAsStringSync();
     expect(shared, contains('class EmbeddedPagePlayer'));
-    expect(shared, contains('embeddedPlayerUrlFor(widget.url)'));
+    expect(shared, contains('_load(widget.url)')); // §833
+    expect(shared, contains('embeddedPlayerUrlFor(url)'));
   });
 
   test('§685 Hanime asks no API key', () {

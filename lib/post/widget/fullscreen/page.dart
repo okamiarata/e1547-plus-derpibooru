@@ -69,6 +69,21 @@ class PostFullscreen extends StatelessWidget {
                     ),
                   );
                 case PostType.video:
+                  // §834: an embed/episode player fills the
+                  // app fullscreen directly (centered
+                  // contained stage in both orientations,
+                  // §790/§798) — never the detail's 16:9
+                  // band with «Open externally» inside a
+                  // square hero box, which banded portrait
+                  // and cropped landscape (Okami captures
+                  // 2026-12-20 22:23 CST). This is the one
+                  // fullscreen; the player's own button is
+                  // locked out (§834).
+                  if (post.file != null && isEmbedPlayerUrl(post.file!)) {
+                    return SizedBox.expand(
+                      child: PostVideoWidget(post: post, fill: true),
+                    );
+                  }
                   VideoPlayer? player = post.getVideo(context);
                   return Center(
                     child: ContentHero(

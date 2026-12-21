@@ -6928,15 +6928,18 @@ class PostClient {
     CancelToken? cancelToken,
     bool rsc = false,
   }) async {
-    Future<Response> attempt(Map<String, String> headers) => dio.get(
+    Future<Response> attempt(
+      Map<String, String> headers, {
+      bool documentShape = false,
+    }) => dio.get(
       '$toonkotsuBaseUrl$path',
       queryParameters: queryParameters,
       options: Options(
         headers: {
           ...headers,
           // §715 Latest server component payload.
-          if (rsc) 'Accept': 'text/x-component',
-          if (rsc) 'RSC': '1',
+          if (rsc && !documentShape) 'Accept': 'text/x-component',
+          if (rsc && !documentShape) 'RSC': '1',
         },
         responseType: rsc ? ResponseType.plain : null,
       ),
@@ -6955,13 +6958,23 @@ class PostClient {
       // With a saved session (§736) the cookie rides
       // first and only drops on refusal.
       if (status == 401 || status == 403) {
-        final Map<String, String> headers = Map.of(_toonkotsuHeaders);
-        if (headers.remove(HttpHeaders.cookieHeader) == null) {
-          headers['Referer'] = '$toonkotsuBaseUrl/';
-          if (!rsc) headers['Accept'] = '*/*';
-        }
+        final Map<String, String> headers = Map.of(_toonkotsuHeaders)
+          ..remove(HttpHeaders.cookieHeader);
+        // §837 (Okami 2026-12-20 22:36 CST: «Toonkotsu
+        // aun no funciona», log /latest 403 twice): with
+        // a saved session the retry dropped the cookie
+        // but added no Referer and kept the RSC shape
+        // the bot check refuses. The retry is always
+        // the browser document shape — Referer plus
+        // text/html for RSC pages (the flight payload
+        // rides in the document, §823 unescapes it),
+        // */* for JSON endpoints.
+        headers['Referer'] = '$toonkotsuBaseUrl/';
+        headers['Accept'] = rsc
+            ? 'text/html,application/xhtml+xml,*/*;q=0.8'
+            : '*/*';
         try {
-          return await attempt(headers);
+          return await attempt(headers, documentShape: true);
         } on DioException catch (retryError) {
           if (CancelToken.isCancel(retryError)) rethrow;
           // §811 (Okami 2026-12-20 14:11 CST: Home bot
@@ -7000,49 +7013,60 @@ class PostClient {
         (key, value) => MapEntry(key, '$value'),
       ),
     );
-    try {
-      if (rsc) {
-        final WebsiteDocumentReader? reader = websiteDocumentReader;
-        if (reader == null) return null;
-        final String html = await reader(
-          host: '$toonkotsuBaseUrl/',
+    // §837: two passes. The read script starts on the
+    // Cloudflare challenge page and dies when the
+    // solved challenge reloads the page under it, so
+    // the first pass can return the interstitial (or
+    // time out); the second rides the now-live
+    // clearance in the hidden browser.
+    for (int pass = 0; pass < 2; pass++) {
+      try {
+        if (rsc) {
+          final WebsiteDocumentReader? reader = websiteDocumentReader;
+          if (reader == null) return null;
+          final String html = await reader(
+            host: '$toonkotsuBaseUrl/',
+            url: uri.toString(),
+          );
+          final String lower = html.toLowerCase();
+          if (html.trim().isEmpty ||
+              (lower.contains('just a moment') &&
+                  !lower.contains('"first"') &&
+                  !lower.contains(r'\"first\"'))) {
+            continue;
+          }
+          return Response(
+            requestOptions: RequestOptions(path: uri.toString()),
+            // §823: the flight payload inside the document
+            // script is JSON-escaped (\"first\":[...]);
+            // unescape it or the RSC parser finds no rows
+            // and Home paints empty tiles.
+            data: html
+                .replaceAll('&quot;', '"')
+                .replaceAll('&#34;', '"')
+                .replaceAll('&amp;', '&')
+                .replaceAll(r'\"', '"')
+                .replaceAll(r'\/', '/'),
+            statusCode: 200,
+          );
+        }
+        final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+        if (fetcher == null) return null;
+        final String text = await fetcher(
+          pageUrl: '$toonkotsuBaseUrl/',
           url: uri.toString(),
         );
-        final String lower = html.toLowerCase();
-        if (html.trim().isEmpty ||
-            (lower.contains('just a moment') && !lower.contains('"first"'))) {
-          return null;
-        }
+        final Object? data = jsonDecode(text);
         return Response(
           requestOptions: RequestOptions(path: uri.toString()),
-          // §823: the flight payload inside the document
-          // script is JSON-escaped (\"first\":[...]);
-          // unescape it or the RSC parser finds no rows
-          // and Home paints empty tiles.
-          data: html
-              .replaceAll('&quot;', '"')
-              .replaceAll('&#34;', '"')
-              .replaceAll('&amp;', '&')
-              .replaceAll(r'\"', '"')
-              .replaceAll(r'\/', '/'),
+          data: data,
           statusCode: 200,
         );
+      } on Object {
+        continue;
       }
-      final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
-      if (fetcher == null) return null;
-      final String text = await fetcher(
-        pageUrl: '$toonkotsuBaseUrl/',
-        url: uri.toString(),
-      );
-      final Object? data = jsonDecode(text);
-      return Response(
-        requestOptions: RequestOptions(path: uri.toString()),
-        data: data,
-        statusCode: 200,
-      );
-    } on Object {
-      return null;
     }
+    return null;
   }
 
   /// §716 Categories columns from the site taxonomy

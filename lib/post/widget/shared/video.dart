@@ -771,9 +771,20 @@ class VideoFitWidthBox extends StatelessWidget {
 }
 
 class PostVideoWidget extends StatelessWidget {
-  const PostVideoWidget({super.key, required this.post});
+  const PostVideoWidget({super.key, required this.post, this.fill = false});
 
   final Post post;
+
+  /// §834: true on the app fullscreen surface — an
+  /// embedded player fills it (centered contained
+  /// stage, no «Open externally» row under the video)
+  /// instead of the detail's 16:9 band. Okami's
+  /// captures 2026-12-20 22:23 CST: with the app button
+  /// the embed sat in a band with «Open externally»
+  /// below in portrait and cropped in landscape,
+  /// because fullscreen reused the detail surface
+  /// inside a square hero box.
+  final bool fill;
 
   @override
   Widget build(BuildContext context) {
@@ -803,6 +814,7 @@ class PostVideoWidget extends StatelessWidget {
       final PlaylistPlayback session = PlaylistPlayback.of(context);
       return EmbeddedPagePlayer(
         url: post.file!,
+        fill: fill,
         controlScope: session,
         embedShouldPlay: () =>
             session.playerKey != post.file || !session.embedPaused,
