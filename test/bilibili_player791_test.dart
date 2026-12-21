@@ -24,21 +24,21 @@ void main() {
     );
     expect(url, contains('player.bilibili.com/player.html'));
     expect(url, contains('bvid=BV1xx411c7mD'));
-    expect(url, contains('page=3'));
+    expect(url, contains('p=3'));
     expect(
       embeddedPlayerUrlFor('https://www.bilibili.com/video/av12345'),
       contains('aid=12345'),
     );
     expect(
       streamingResolvedUrl('https://www.bilibili.com/video/BV1xx411c7mD?p=2'),
-      contains('page=2'),
+      contains('p=2'),
     );
   });
 
   test('§791 external open goes back to the watch page', () {
     expect(
       canonicalExternalVideoUrl(
-        'https://player.bilibili.com/player.html?bvid=BV1xx411c7mD&page=1',
+        'https://player.bilibili.com/player.html?bvid=BV1xx411c7mD&p=1',
       ),
       'https://www.bilibili.com/video/BV1xx411c7mD',
     );

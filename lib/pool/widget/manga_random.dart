@@ -150,8 +150,9 @@ class _MangaRandomPageState extends State<MangaRandomPage> {
   }
 }
 
-/// §722: History where the source has its own
-/// (MangaDex my/history, ToonKotsu /history).
+/// §722/§858: History where the source has its own
+/// (MangaDex local chapter history resolved through
+/// the API, ToonKotsu /history).
 class MangaHistoryPage extends StatefulWidget {
   const MangaHistoryPage({super.key});
 
@@ -168,8 +169,15 @@ class _MangaHistoryPageState extends State<MangaHistoryPage> {
     _posts ??= context.read<Client>().posts.mangaHistory();
   }
 
+  void _retry() {
+    setState(() {
+      _posts = context.read<Client>().posts.mangaHistory();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final bool mangaDex = isMangaDexHost(context.watch<Client>().identity.host);
     return RouterDrawerEntry<MangaHistoryPage>(
       child: AdaptiveScaffold(
         appBar: DefaultAppBar(title: Text(context.tr('History'))),
@@ -184,45 +192,85 @@ class _MangaHistoryPageState extends State<MangaHistoryPage> {
               return Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Text(
-                    '${snapshot.error ?? context.tr('Nothing here yet.')}',
-                    textAlign: TextAlign.center,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${snapshot.error ?? context.tr('Nothing here yet.')}',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: _retry,
+                        child: Text(context.tr('Try again')),
+                      ),
+                    ],
                   ),
                 ),
               );
             }
             final List<Post> posts = snapshot.data!;
-            return GridView.builder(
-              padding: const EdgeInsets.all(8),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                crossAxisSpacing: 8,
-                mainAxisSpacing: 8,
-                childAspectRatio: 0.72,
-              ),
-              itemCount: posts.length,
-              itemBuilder: (context, index) {
-                final Post post = posts[index];
-                return InkWell(
-                  onTap: () => defaultPushPostDetail(context, post),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: MediaThumbImage(
-                          url: post.preview ?? post.sample ?? '',
-                          errorIcon: Icons.menu_book_outlined,
-                        ),
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (mangaDex)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Text(
+                      context.tr(
+                        'Chapters you read in FluffyHoofs, '
+                        'newest first. MangaDex keeps '
+                        'website history in that browser, '
+                        'so it does not sync from the '
+                        'account.',
                       ),
-                      Text(
-                        post.description.split('\n').first,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+                    ),
                   ),
-                );
-              },
+                Expanded(
+                  child: GridView.builder(
+                    padding: const EdgeInsets.all(8),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 8,
+                          childAspectRatio: 0.72,
+                        ),
+                    itemCount: posts.length,
+                    itemBuilder: (context, index) {
+                      final Post post = posts[index];
+                      // §858: chapter label + manga title,
+                      // so two chapters of one manga are
+                      // tellable apart in History.
+                      final List<String> lines = post.description
+                          .split('\n')
+                          .map((line) => line.trim())
+                          .where((line) => line.isNotEmpty)
+                          .take(2)
+                          .toList();
+                      return InkWell(
+                        onTap: () => defaultPushPostDetail(context, post),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: MediaThumbImage(
+                                url: post.preview ?? post.sample ?? '',
+                                errorIcon: Icons.menu_book_outlined,
+                              ),
+                            ),
+                            Text(
+                              lines.join(' · '),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
             );
           },
         ),

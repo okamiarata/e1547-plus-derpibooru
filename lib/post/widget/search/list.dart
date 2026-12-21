@@ -499,6 +499,11 @@ class _SliverPostListState extends State<SliverPostList> {
           isSoFurryHost(host) ||
           isFurAffinityHost(host) ||
           isBoothHost(host) ||
+          // §874: Newgrounds chips are its section
+          // listings server-side (Art/Movies/Games/
+          // audio); a movie/audio card's cover ext
+          // would be dropped by the local filter.
+          isNewgroundsHost(host) ||
           isItchHost(host);
       final GalleryContentType filter = serverFiltered
           ? GalleryContentType.all

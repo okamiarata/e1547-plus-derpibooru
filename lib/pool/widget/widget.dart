@@ -11,6 +11,7 @@ export 'manga_folders.dart';
 export 'manga_following.dart';
 export 'manga_random.dart';
 export 'manga_status.dart';
+export 'newgrounds.dart';
 export 'pixiv.dart';
 export 'pool.dart';
 export 'pool_posts_view.dart';

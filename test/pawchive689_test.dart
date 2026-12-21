@@ -32,7 +32,7 @@ void main() {
       );
     });
 
-    test('read-only: out of Submit, no heart', () {
+    test('out of Submit; heart wired since §870', () {
       const identity = Identity(
         id: 1,
         host: 'https://pawchive.pw',
@@ -40,7 +40,7 @@ void main() {
         headers: null,
       );
       expect(isUploadTargetListed(identity), isFalse);
-      expect(supportsPostFavorite('https://pawchive.pw'), isFalse);
+      expect(supportsPostFavorite('https://pawchive.pw'), isTrue);
     });
   });
 
@@ -66,10 +66,9 @@ void main() {
       expect(query.text, 'sketch');
     });
 
-    test('service filter and exclusions are local', () {
+    test('service filter and exclusions are native since §872', () {
       final query = pawchiveParseQuery('service:fanbox -sketch');
-      expect(query.serviceFilter, 'fanbox');
-      expect(query.exclusions, ['sketch']);
+      expect(query.text, 'service:fanbox -sketch');
     });
   });
 
@@ -134,18 +133,27 @@ void main() {
       expect(pawchiveCreatorName({}), isNull);
     });
 
-    test('local filter matches service and exclusions', () {
+    test('legacy local filter still matches when built by hand', () {
       final built = pawchivePostFromJson(json);
       expect(
-        pawchivePostMatches(pawchiveParseQuery('service:patreon'), built.post),
+        pawchivePostMatches(
+          const PawchiveQuery(serviceFilter: 'patreon'),
+          built.post,
+        ),
         isTrue,
       );
       expect(
-        pawchivePostMatches(pawchiveParseQuery('service:fanbox'), built.post),
+        pawchivePostMatches(
+          const PawchiveQuery(serviceFilter: 'fanbox'),
+          built.post,
+        ),
         isFalse,
       );
       expect(
-        pawchivePostMatches(pawchiveParseQuery('-christmas'), built.post),
+        pawchivePostMatches(
+          const PawchiveQuery(exclusions: ['christmas']),
+          built.post,
+        ),
         isFalse,
       );
     });

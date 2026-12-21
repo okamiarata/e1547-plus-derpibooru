@@ -2529,7 +2529,17 @@ class PlaylistPlaybackBar extends StatelessWidget {
                 children: [
                   IgnorePointer(
                     ignoring: modalMenus > 0,
-                    child: _buildBarContent(context),
+                    // §852 (Okami 2026-12-21 14:27 CST:
+                    // «en la barra de reproducción el
+                    // botón de cerrar sale asi» — an
+                    // asterisk): the §731 overlay X
+                    // painted over the bar's own X a few
+                    // pixels off, doubling the glyph.
+                    // With a modal menu up the bar hides
+                    // its X (same-size placeholder, no
+                    // layout jump) and the overlay X
+                    // above is the only one painted.
+                    child: _buildBarContent(context, hideClose: modalMenus > 0),
                   ),
                   if (modalMenus > 0)
                     Positioned(
@@ -2577,7 +2587,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
     session.clear(userStopped: true, pauseEmbed: true);
   }
 
-  Widget _buildBarContent(BuildContext context) {
+  Widget _buildBarContent(BuildContext context, {bool hideClose = false}) {
     final PlaylistPlayback session = playback ?? PlaylistPlayback.of(context);
     final ValueNotifier<double> height = heightNotifier ?? playbackBarHeight;
     return ListenableBuilder(
@@ -2631,11 +2641,15 @@ class PlaylistPlaybackBar extends StatelessWidget {
                   leading: const Icon(Icons.error_outline),
                   title: Text(item.title, maxLines: 1),
                   subtitle: Text(context.tr('This item could not play.')),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.close),
-                    tooltip: context.tr('Stop'),
-                    onPressed: session.clear,
-                  ),
+                  // §852: same single-X rule on the
+                  // error bar — the overlay X replaces it.
+                  trailing: hideClose
+                      ? const SizedBox(width: 40, height: 40)
+                      : IconButton(
+                          icon: const Icon(Icons.close),
+                          tooltip: context.tr('Stop'),
+                          onPressed: session.clear,
+                        ),
                 ),
               ),
             ),
@@ -2850,21 +2864,29 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                 },
                               ),
                             ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 40,
-                                minHeight: 40,
+                            // §852: placeholder while the
+                            // §731 overlay X is the one
+                            // painted (modal menu up) — two
+                            // offset X glyphs read as an
+                            // asterisk in Okami's capture.
+                            if (hideClose)
+                              const SizedBox(width: 40, height: 40)
+                            else
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 40,
+                                  minHeight: 40,
+                                ),
+                                iconSize: 24,
+                                icon: const Icon(Icons.close),
+                                tooltip: context.tr('Close bar'),
+                                // §731 supersedes §711's
+                                // dismiss-only embed X: closing
+                                // stops playback/embed/audio.
+                                onPressed: () => _closeBar(context),
                               ),
-                              iconSize: 24,
-                              icon: const Icon(Icons.close),
-                              tooltip: context.tr('Close bar'),
-                              // §731 supersedes §711's
-                              // dismiss-only embed X: closing
-                              // stops playback/embed/audio.
-                              onPressed: () => _closeBar(context),
-                            ),
                             const SizedBox(width: 4),
                           ],
                         ),

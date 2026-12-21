@@ -96,10 +96,16 @@ void main() {
   // the browser document shape (Referer + text/html,
   // no RSC headers), cookie dropped.
   test('§837 ToonKotsu retry is document-shaped with Referer', () async {
-    int calls = 0;
-    final _Fake fake = _Fake((_) {
-      calls++;
-      return calls == 1
+    int latestCalls = 0;
+    final _Fake fake = _Fake((options) {
+      // §846: /api/latest is Home's primary route and
+      // refuses here too; the RSC document is the
+      // fallback whose retry shape §837 pins.
+      if (options.path.contains('/api/latest')) {
+        return ResponseBody.fromString('blocked', 403);
+      }
+      latestCalls++;
+      return latestCalls == 1
           ? ResponseBody.fromString('blocked', 403)
           : ResponseBody.fromString(_latestHtml, 200);
     });
@@ -109,7 +115,9 @@ void main() {
       headers: const {'Cookie': 'session=stale'},
     ).page(page: 1, limit: 30);
     expect(posts, hasLength(1));
-    expect(fake.requests, hasLength(2));
+    // api/latest attempt + guest retry, then the RSC
+    // attempt + document retry.
+    expect(fake.requests, hasLength(4));
     final RequestOptions retry = fake.requests.last;
     expect(retry.headers['Referer'], 'https://toonkotsu.com/');
     expect(retry.headers['Accept'], contains('text/html'));

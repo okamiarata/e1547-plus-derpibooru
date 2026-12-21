@@ -68,15 +68,16 @@ void main() {
     final dio = Dio()..httpClientAdapter = adapter;
     String? seenPage;
     String? seenUrl;
-    websiteJsonFetcher = ({required pageUrl, required url}) async {
-      seenPage = pageUrl;
-      seenUrl = url;
-      return jsonEncode({
-        'data': [
-          {'slug': 'canal', 'username': 'canal', 'title': 'Vivo'},
-        ],
-      });
-    };
+    websiteJsonFetcher =
+        ({required pageUrl, required url, headers = const {}}) async {
+          seenPage = pageUrl;
+          seenUrl = url;
+          return jsonEncode({
+            'data': [
+              {'slug': 'canal', 'username': 'canal', 'title': 'Vivo'},
+            ],
+          });
+        };
     addTearDown(() => websiteJsonFetcher = null);
     final response = await kickPublicGet(
       source,

@@ -517,6 +517,12 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Configurable Journal blocks for this system. ':
       'Bloques de Journal configurables para este sistema. ',
   'Confirm session': 'Confirmar sesión',
+  // §853: bar inside the desktop sign-in window.
+  'Back to FluffyHoofs': 'Volver a FluffyHoofs',
+  'Session detected': 'Sesión detectada',
+  'Sign in here, then confirm': 'Inicia sesión aquí y confirma',
+  'The sign-in window carries its own Back to FluffyHoofs and Confirm bar at the bottom; you can also confirm here.':
+      'La ventana de inicio de sesión trae su propia barra abajo con Volver a FluffyHoofs y Confirmar; también puedes confirmar aquí.',
   'Connect an account': 'Conectar una cuenta',
   'Contact': 'Contacto',
   'Contact List': 'Contactos',
@@ -1076,6 +1082,10 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Manage categories': 'Gestionar categorías',
   'Manage feeds': 'Administrar feeds',
   'Manage follows': 'Gestionar seguidos',
+  'Multistream': 'Multistream',
+  'Gaming': 'Gaming',
+  'Adult': 'Contenido adulto',
+  'Following': 'Siguiendo',
   'Manage sources': 'Gestionar fuentes',
   'Manage wikis': 'Gestionar wikis',
   'Managed in Subscriptions only': 'Administrado solo en Suscripciones',
@@ -1407,6 +1417,7 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Open Projects': 'Abrir Proyectos',
   'Open Requests': 'Abrir Solicitudes',
   'Open again': 'Abrir de nuevo',
+  'Opening player…': 'Abriendo el reproductor…',
   'Open externally': 'Abrir externamente',
   'Open gallery': 'Abrir galería',
   'Open in Gallery': 'Abrir en Galería',
@@ -1984,6 +1995,8 @@ const Map<String, String> spanishUiStrings = <String, String>{
       'La app debe reiniciarse para aplicar los cambios.',
   'The article opened in a separate window':
       'El artículo se abrió en una ventana separada',
+  'The video is playing in a separate window':
+      'El video se está reproduciendo en una ventana separada',
   'The browser window was closed without ':
       'La ventana del navegador se cerró sin ',
   'The catalogue entry is deleted. Attached files keep ':

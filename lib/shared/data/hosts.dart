@@ -286,6 +286,40 @@ bool isPawchiveHost(String input) {
   return name == 'pawchive.pw' || name.endsWith('.pawchive.pw');
 }
 
+/// §870: a saved Pawchive website session — a real
+/// (non-transport) cookie in the identity headers, the
+/// same proof the §767 capture gate uses. Guest reads
+/// carry no cookie; consent/cf cookies alone never
+/// count as sign-in.
+bool hasPawchiveSession(Map<String, String>? headers) {
+  if (headers == null) return false;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() != 'cookie') continue;
+    for (final String part in entry.value.split(';')) {
+      final int eq = part.indexOf('=');
+      if (eq <= 0) continue;
+      final String name = part.substring(0, eq).trim().toLowerCase();
+      final String value = part.substring(eq + 1).trim();
+      if (value.isEmpty || value == 'guest') continue;
+      if (name.startsWith('cf_') ||
+          name.startsWith('__cf') ||
+          name.startsWith('_ga') ||
+          name.startsWith('_gid') ||
+          name.contains('csrf') ||
+          name.contains('xsrf') ||
+          name.contains('consent') ||
+          name.contains('cookie') ||
+          name.contains('locale') ||
+          name.contains('theme') ||
+          name.contains('language')) {
+        continue;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 /// §694 ToonKotsu host (manga reader, Gallery
 /// alternative to MangaDex: guest reads, optional
 /// website session, no API key).
@@ -415,11 +449,23 @@ bool captureHostNavigationAllowed(String targetHost, Uri uri) {
   // legitimately leaves the source host for.
   const List<String> authHosts = [
     'accounts.google.com',
+    // §845 (Okami 2026-12-21 12:15 CST, ToonKotsu
+    // Google sign-in on desktop stuck blank on
+    // «Redirigiendo»): Google's sign-in chain sets its
+    // cookies across domains (accounts.youtube.com
+    // SetSID, country accounts.google.* hosts) before
+    // returning to the source. Android's navigation
+    // delegate never sees server redirects, so mobile
+    // passed; WebKitGTK decides every redirect, so the
+    // guard ignored the SetSID hop and the redirect
+    // page sat blank forever.
+    'accounts.youtube.com',
     'appleid.apple.com',
     'facebook.com',
     'discord.com',
     'github.com',
     'login.microsoftonline.com',
+    'login.microsoft.com',
     'login.live.com',
     'api.twitter.com',
     'twitter.com',
@@ -436,7 +482,64 @@ bool captureHostNavigationAllowed(String targetHost, Uri uri) {
     'okta.com',
     'keycloak.org',
   ];
-  if (host.endsWith('.google.com') && uri.path.contains('/oauth')) {
+  if ((host == 'google.com' || host.endsWith('.google.com')) &&
+      (uri.path.contains('/oauth') || uri.path.contains('/accounts/'))) {
+    return true;
+  }
+  // §845: country Google account hosts
+  // (accounts.google.com.mx, accounts.google.co.jp…)
+  // are the same sign-in chain, never ad hosts.
+  if (RegExp(r'^accounts\.google\.[a-z]{2,3}(\.[a-z]{2})?$').hasMatch(host)) {
+    return true;
+  }
+  return authHosts.any((auth) => host == auth || host.endsWith('.$auth'));
+}
+
+/// §845: whether [uri] is an external identity-provider
+/// page a capture legitimately round-trips through
+/// (Google/Apple/Supabase/Firebase/…), as opposed to the
+/// source's own page. Desktop captures use it to mark
+/// the round-trip (the return proof) and to never probe
+/// the provider's page for session markers/storage.
+bool captureExternalAuthHost(String targetHost, Uri uri) {
+  final String host = uri.host.toLowerCase();
+  if (host.isEmpty) return false;
+  // The source's own page is never external, even when
+  // the source itself is an identity provider for other
+  // captures (Twitch, Facebook, Discord…).
+  String target = targetHost.trim().toLowerCase();
+  final Uri? parsed = Uri.tryParse(target);
+  if (parsed != null && parsed.host.isNotEmpty) target = parsed.host;
+  if (target.startsWith('www.')) target = target.substring(4);
+  final String bareHost = host.startsWith('www.') ? host.substring(4) : host;
+  if (bareHost == target || bareHost.endsWith('.$target')) return false;
+  if (host == 'accounts.google.com' ||
+      host == 'accounts.youtube.com' ||
+      RegExp(r'^accounts\.google\.[a-z]{2,3}(\.[a-z]{2})?$').hasMatch(host)) {
+    return true;
+  }
+  const List<String> authHosts = [
+    'appleid.apple.com',
+    'facebook.com',
+    'discord.com',
+    'github.com',
+    'login.microsoftonline.com',
+    'login.microsoft.com',
+    'login.live.com',
+    'api.twitter.com',
+    'twitter.com',
+    'x.com',
+    'steamcommunity.com',
+    'twitch.tv',
+    'patreon.com',
+    'firebaseapp.com',
+    'supabase.co',
+    'auth0.com',
+    'okta.com',
+    'keycloak.org',
+  ];
+  if ((host == 'google.com' || host.endsWith('.google.com')) &&
+      (uri.path.contains('/oauth') || uri.path.contains('/accounts/'))) {
     return true;
   }
   return authHosts.any((auth) => host == auth || host.endsWith('.$auth'));

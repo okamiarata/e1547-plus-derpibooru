@@ -1675,6 +1675,31 @@ bool customHostCaptureSessionReady({
         (account && (cookie || profileIn)) ||
         (cookie && profileIn);
     if (signed) return true;
+    // §845 (Okami 2026-12-21 12:17 CST, desktop):
+    // Google sign-in completed and returned to the
+    // site, but Confirm never lit — the SPA account
+    // sync/profile marker had not settled in the
+    // desktop window, so neither tk:account nor
+    // data-profile-button="in" was readable, while
+    // the callback had already minted the tk-*
+    // session cookie. Same proof as the generic
+    // external-auth return below (§745 HentaiLa):
+    // round-trip made, back on toonkotsu.com off a
+    // login form, session cookie present. Guest
+    // browsing never makes the round-trip, so §728
+    // stays intact.
+    if (returnedFromExternalAuth && cookie) {
+      final Uri? page = Uri.tryParse(pageUrl ?? '');
+      final String pageHost = page?.host.toLowerCase() ?? '';
+      final String path = page?.path.toLowerCase() ?? '';
+      if ((pageHost == 'toonkotsu.com' ||
+              pageHost.endsWith('.toonkotsu.com')) &&
+          !path.contains('login') &&
+          !path.contains('sign-in') &&
+          !html.contains('type="password"')) {
+        return true;
+      }
+    }
     // §787 (Okami 2026-12-20 01:14 CST: session
     // visible, check still opaque): the guest label
     // veto ran FIRST, so a signed-in page whose DOM

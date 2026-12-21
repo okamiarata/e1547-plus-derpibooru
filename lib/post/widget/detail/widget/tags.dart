@@ -162,6 +162,21 @@ class _TagDisplayState extends State<TagDisplay> {
                 ? entry.key == TagCategory.artist.name
                       ? 'artist:$tag'
                       : tag
+                : isPawchiveHost(host)
+                // §872: a Pawchive general tag opens the
+                // site tag page; the artist tag is the
+                // service:id creator token.
+                ? entry.key == TagCategory.artist.name
+                      ? 'creator:$tag'
+                      : tag == 'pawchive'
+                      ? ''
+                      : const {
+                          'patreon',
+                          'fanbox',
+                          'subscribestar',
+                        }.contains(tag)
+                      ? 'service:$tag'
+                      : 'tag:${tag.replaceAll(' ', '_')}'
                 : isCustomHost
                 ? customHostTagSearchTag(entry.key, tag)
                 : null,

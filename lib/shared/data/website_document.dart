@@ -23,7 +23,15 @@ WebsiteDocumentReader? websiteDocumentReader;
 /// rejected it while guest search/recommended loaded.
 /// Returns the raw response text; throws on failure.
 typedef WebsiteJsonFetcher =
-    Future<String> Function({required String pageUrl, required String url});
+    Future<String> Function({
+      required String pageUrl,
+      required String url,
+      // §840: extra request headers the site's own XHR
+      // carries (Kick's HAR sends x-app-platform: web on
+      // every API call; without it the WebView fallback
+      // was bot-checked exactly like plain HTTP).
+      Map<String, String> headers,
+    });
 
 WebsiteJsonFetcher? websiteJsonFetcher;
 

@@ -318,6 +318,22 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   bool _done = false;
   bool _browserClosed = false;
 
+  // §853: Back/Confirm bar inside the sign-in window
+  // itself; Confirm there is the same manual tap.
+  DesktopCaptureBar? _captureBar;
+
+  // §845: the capture left for an external identity
+  // provider (Google/Apple/…) at least once; landing
+  // back on the source with its session cookie is the
+  // return proof (see customHostCaptureSessionReady).
+  bool _sawExternalAuth = false;
+
+  // §845: one refresh at a time, like mobile
+  // (_refreshingReadiness) and Streaming desktop
+  // (_checking) — overlapping polls could overwrite a
+  // fresh signed-in snapshot with a stale auth-page one.
+  bool _refreshing = false;
+
   // §681: manual Rule34 pair typed in the app when
   // Kurosearch Account does not show it in the window.
   ({String userId, String apiKey})? _rule34ManualCredentials;
@@ -413,6 +429,11 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         expectedUsername: widget.expectedUsername,
         webStorage: _webStorage,
         host: widget.identity.host,
+        // §845: desktop never told the proof about the
+        // Google/Apple round-trip, so a returned session
+        // whose SPA markers had not settled (ToonKotsu)
+        // never lit Confirm. Mobile passes this (§745).
+        returnedFromExternalAuth: _sawExternalAuth,
       );
     }
     return widget.sessionCookieNames.any(
@@ -427,6 +448,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   }
 
   Future<void> _openBrowser() async {
+    final ThemeData theme = Theme.of(context);
     setState(() {
       _creating = true;
       _browserClosed = false;
@@ -448,7 +470,8 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       }
       final Webview webview = await WebviewWindow.create(
         configuration: CreateConfiguration(
-          title: 'Sign in on $_host',
+          title: 'FluffyHoofs — Sign in on $_host',
+          brightness: theme.brightness,
           windows: WindowsWebviewOptions(
             userDataFolder: await philomenaDesktopWebView2UserDataFolder(),
           ),
@@ -463,8 +486,28 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       await webview.setOnUrlRequestCallback((String url) {
         final Uri? uri = Uri.tryParse(url);
         if (uri == null) return false;
+        if (captureExternalAuthHost(widget.identity.host, uri)) {
+          _sawExternalAuth = true;
+        }
         return captureHostNavigationAllowed(widget.identity.host, uri);
       });
+      _captureBar = DesktopCaptureBar(
+        onConfirm: () {
+          if (_confirmReady && !_saving) {
+            unawaited(_save());
+          } else {
+            bringFluffyHoofsToFront();
+          }
+        },
+        confirmLabel: context.tr('Confirm session'),
+        backLabel: context.tr('Back to FluffyHoofs'),
+        waitingLabel: context.tr('Sign in here, then confirm'),
+        readyLabel: context.tr('Session detected'),
+        background: theme.colorScheme.surface,
+        foreground: theme.colorScheme.onSurface,
+        accent: theme.colorScheme.primary,
+      );
+      await _captureBar!.install(webview);
       await webview.launch(_signInUrl);
       _poll = Timer.periodic(const Duration(seconds: 2), (_) {
         unawaited(_refreshCookies());
@@ -490,8 +533,30 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   /// the session the helper will use.
   Future<void> _refreshCookies() async {
     final Webview? webview = _webview;
-    if (webview == null || _done) return;
+    if (webview == null || _done || _refreshing) return;
+    _refreshing = true;
     try {
+      String? pageUrl = _pageUrl;
+      try {
+        pageUrl = webview.navigationState.value.url ?? pageUrl;
+      } on Object catch (_) {
+        // Keep the last known URL.
+      }
+      // §845: on the provider's own page (Google
+      // «Redirigiendo», account chooser…) there is
+      // nothing to prove and probing it only overwrites
+      // the source snapshot with auth-page text/storage.
+      // Mark the round-trip and wait for the return.
+      final Uri? currentUri = Uri.tryParse(pageUrl ?? '');
+      if (currentUri != null &&
+          captureExternalAuthHost(widget.identity.host, currentUri)) {
+        _sawExternalAuth = true;
+        _pageUrl = pageUrl;
+        // §853: on the provider page Confirm stays
+        // opaque in the window bar too.
+        unawaited(_captureBar?.setReady(webview, false));
+        return;
+      }
       final List<WebviewCookie> all = await webview.getAllCookies();
       final Map<String, String> cookies = selectDesktopSessionCookies(
         all,
@@ -508,12 +573,6 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         }
       }
       pageHtml ??= await _readPageHtml(webview) ?? _pageHtml;
-      String? pageUrl = _pageUrl;
-      try {
-        pageUrl = webview.navigationState.value.url ?? pageUrl;
-      } on Object catch (_) {
-        // Keep the last known URL.
-      }
       if (!mounted) return;
       if (isRedditHost(widget.identity.host) &&
           !_redditOldRedirected &&
@@ -536,10 +595,15 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
           _userAgent = agent;
         });
       }
+      // §853: keep the window bar's Confirm in step;
+      // first ready also raises the app window once.
+      unawaited(_captureBar?.setReady(webview, _confirmReady));
     } on Object catch (_) {
       // The window closed between calls; its onClose handler deals
       // with that. Anything else is a transient read failure: the
       // next poll retries.
+    } finally {
+      _refreshing = false;
     }
   }
 
@@ -786,6 +850,13 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                     Text(
                       widget.instructions,
                       style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      context.tr(
+                        'The sign-in window carries its own Back to FluffyHoofs and Confirm bar at the bottom; you can also confirm here.',
+                      ),
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 16),
                     Row(

@@ -73,7 +73,9 @@ void main() {
         dio: _dio(fake),
       );
       expect(entries.single.title, 'Beastars');
-      final Map<String, dynamic> headers = fake.requests.single.headers;
+      // §868: Home is spotlight + index; both carry
+      // the same headers.
+      final Map<String, dynamic> headers = fake.requests.first.headers;
       expect(headers['User-Agent'], contains('Chrome/131'));
       expect(headers['Origin'], 'https://www.animeonsen.xyz');
       expect(headers['Referer'], 'https://www.animeonsen.xyz/');
@@ -92,7 +94,8 @@ void main() {
         dio: _dio(fake),
       );
       expect(entries.single.title, 'Beastars');
-      expect(fake.requests.length, 2);
+      // §868: index + spotlight, each retrying guest.
+      expect(fake.requests.length, 4);
     });
 
     test('401 guest too: honest error, sign-in not blamed', () async {

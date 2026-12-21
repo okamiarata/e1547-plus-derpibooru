@@ -8,6 +8,7 @@ export 'bubble.dart';
 export 'button.dart';
 export 'card.dart';
 export 'comic_view_mode.dart';
+export 'desktop_capture_bar.dart';
 export 'checkbox.dart';
 export 'content_marks.dart';
 export 'count_badge.dart';

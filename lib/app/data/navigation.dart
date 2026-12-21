@@ -335,6 +335,9 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
       if (isWildDreamHost(identity.host)) {
         return const _WildDreamFollowsPage();
       }
+      if (isPawchiveHost(identity.host)) {
+        return const PawchiveArtistsPage(favoritesOnly: true);
+      }
       if (jsonGallerySpecForHost(identity.host)?.hasFollows ?? false) {
         return const _JsonGalleryFollowsPage();
       }
@@ -458,6 +461,21 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     visible: (context) =>
         _visibleInViewer(context) &&
         isYerfHost(context.watch<IdentityClient>().identity.host),
+  ),
+  // §871 Pawchive Artists, like Yerf's: its own
+  // creators section + creator search + creator
+  // favourite. Visible only in viewer mode while the
+  // active identity is Pawchive.
+  NamedRouterDrawerDestination(
+    path: '/pawchive/artists',
+    name: 'Artists',
+    icon: const Icon(Icons.people),
+    builder: (context) => const PawchiveArtistsPage(),
+    unique: true,
+    group: _drawerDiscoveryGroup,
+    visible: (context) =>
+        _visibleInViewer(context) &&
+        isPawchiveHost(context.watch<IdentityClient>().identity.host),
   ),
   NamedRouterDrawerDestination(
     path: '/profile',
@@ -1784,6 +1802,7 @@ int _destinationRank(String? path) {
     '/r18-following' => 5,
     '/r18-rankings' => 6,
     '/yerf/artists' => 7,
+    '/pawchive/artists' => 7,
     '/search' => 8,
     '/profile' => 10,
     '/favorites' => 11,

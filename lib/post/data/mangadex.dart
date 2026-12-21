@@ -16,6 +16,7 @@ import 'package:dio/dio.dart';
 
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:notified_preferences/notified_preferences.dart';
 
 /// §672: chapters/manga already parsed this run, by
 /// synthetic id. Pool pages resolve their postIds through
@@ -1103,7 +1104,9 @@ Future<List<Post>> mangaDexChapterPages(
   final ({List<Post> pages, DateTime expires})? cached =
       _mangaDexChapterBundles[key];
   if (cached != null && cached.expires.isAfter(DateTime.now())) {
-    return Future<List<Post>>.value(cached.pages);
+    // §858: reopening a cached chapter is still reading
+    // it — History moves it back to the front.
+    return mangaDexRecordHistoryChapter(chapterId).then((_) => cached.pages);
   }
   return _mangaDexChapterInFlight.putIfAbsent(key, () async {
     try {
@@ -1132,6 +1135,7 @@ Future<List<Post>> mangaDexChapterPages(
           );
         }
         registerMangaDexKnownPost(chapterPost);
+        await mangaDexRecordHistoryChapter(chapterId);
         return [chapterPost];
       }
       final List<Post> pages = [
@@ -1155,6 +1159,7 @@ Future<List<Post>> mangaDexChapterPages(
         pages: pages,
         expires: DateTime.now().add(const Duration(minutes: 10)),
       );
+      await mangaDexRecordHistoryChapter(chapterId);
       return pages;
     } finally {
       _mangaDexChapterInFlight.remove(key);
@@ -1750,6 +1755,184 @@ Future<List<String>> mangaDexSyncLocalLibrary(
     }
   }
   return remaining;
+}
+
+/// §858 (HAR mangadex-history, Okami 2026-12-21
+/// 15:43 CST): MangaDex History is NOT an account
+/// feed. The website keeps chapter UUIDs in that
+/// browser and only then asks the API to resolve them
+/// (`GET /chapter?ids[]=…`, then `GET /manga?ids[]=…`
+/// for covers, then signed-in `GET /manga/read` for
+/// read marks). No request in the HAR carries the
+/// history itself, so the app mirrors the site: it
+/// records chapters read here, newest first, and
+/// resolves them with the same API shape. History
+/// from a desktop browser therefore does not sync —
+/// saying otherwise would be faking it.
+const String mangaDexHistoryPrefsKey = 'mangadex.historyChapterIds';
+const int mangaDexHistoryCap = 100;
+
+List<String> mangaDexHistoryChapterIdsWith(
+  List<String> rows, {
+  required String chapterId,
+}) {
+  final String id = chapterId.trim();
+  if (!mangaDexIsUuid(id)) return List.of(rows);
+  return [
+    id,
+    for (final String row in rows)
+      if (row.trim() != id && mangaDexIsUuid(row.trim())) row.trim(),
+  ].take(mangaDexHistoryCap).toList();
+}
+
+List<String> _mangaDexHistoryChapterIds = const [];
+bool _mangaDexHistoryLoaded = false;
+
+Future<List<String>> mangaDexHistoryChapterIds() async {
+  if (!_mangaDexHistoryLoaded) {
+    _mangaDexHistoryLoaded = true;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      _mangaDexHistoryChapterIds = [
+        for (final String row
+            in prefs.getStringList(mangaDexHistoryPrefsKey) ?? const <String>[])
+          if (mangaDexIsUuid(row.trim())) row.trim(),
+      ].take(mangaDexHistoryCap).toList();
+    } on Object {
+      // Local history is a convenience; never block reading.
+    }
+  }
+  return List.of(_mangaDexHistoryChapterIds);
+}
+
+Future<void> mangaDexRecordHistoryChapter(String chapterId) async {
+  if (!mangaDexIsUuid(chapterId.trim())) return;
+  final List<String> current = await mangaDexHistoryChapterIds();
+  _mangaDexHistoryChapterIds = mangaDexHistoryChapterIdsWith(
+    current,
+    chapterId: chapterId,
+  );
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      mangaDexHistoryPrefsKey,
+      _mangaDexHistoryChapterIds,
+    );
+  } on Object {
+    // In-memory history still applies this run.
+  }
+}
+
+/// Test seam: forget the in-memory copy so a mocked
+/// SharedPreferences value is read fresh.
+void mangaDexHistoryResetForTest() {
+  _mangaDexHistoryChapterIds = const [];
+  _mangaDexHistoryLoaded = false;
+}
+
+/// Resolve locally recorded chapter UUIDs exactly like
+/// the website History page in the HAR: chapters by
+/// ids, manga by ids for cover/author, and — only
+/// signed in — `/manga/read?grouped=true` to mark the
+/// chapters the account already has as read. Stored
+/// order (newest read first) wins over the API order.
+Future<List<Post>> mangaDexHistoryPosts(
+  Dio dio, {
+  required List<String> chapterIds,
+  required String preferredLanguage,
+  String? bearerToken,
+  CancelToken? cancelToken,
+}) async {
+  final List<String> ids = [
+    for (final String id in chapterIds)
+      if (mangaDexIsUuid(id.trim())) id.trim(),
+  ].take(mangaDexHistoryCap).toList();
+  if (ids.isEmpty) return const [];
+  final Object? chapterData = await mangaDexApi(
+    dio,
+    path: '/chapter',
+    bearerToken: bearerToken,
+    cancelToken: cancelToken,
+    query: {
+      'limit': ids.length,
+      'offset': 0,
+      'includes[]': const ['user', 'scanlation_group'],
+      'contentRating[]': _contentRatings(null),
+      'order[readableAt]': 'desc',
+      'ids[]': ids,
+    },
+  );
+  final Map<String, Map<String, dynamic>> chapterById = {
+    for (final Map<String, dynamic> chapter in _maps(_map(chapterData)['data']))
+      if (_string(chapter['id']) != null) _string(chapter['id'])!: chapter,
+  };
+  String? mangaIdOf(Map<String, dynamic> chapter) {
+    for (final Map<String, dynamic> rel in _relationships(chapter, 'manga')) {
+      final String? id = _string(rel['id']);
+      if (id != null) return id;
+    }
+    return null;
+  }
+
+  final List<String> mangaIds = [];
+  for (final String id in ids) {
+    final Map<String, dynamic>? chapter = chapterById[id];
+    final String? mangaId = chapter == null ? null : mangaIdOf(chapter);
+    if (mangaId != null && !mangaIds.contains(mangaId)) {
+      mangaIds.add(mangaId);
+    }
+  }
+  if (mangaIds.isEmpty) return const [];
+  final Map<String, Map<String, dynamic>> mangaById =
+      await _mangaDexMangaMapsByIds(
+        dio,
+        mangaIds,
+        bearerToken: bearerToken,
+        cancelToken: cancelToken,
+      );
+  // Signed-in read marks (HAR entry 7). A failed or
+  // expired-session read check never hides local
+  // history; it just leaves the marks off.
+  final Set<String> readChapterIds = {};
+  if (bearerToken != null && bearerToken.trim().isNotEmpty) {
+    try {
+      final Object? readData = await mangaDexApi(
+        dio,
+        path: '/manga/read',
+        bearerToken: bearerToken,
+        cancelToken: cancelToken,
+        query: {'ids[]': mangaIds, 'grouped': 'true'},
+      );
+      for (final Object? value in _map(_map(readData)['data']).values) {
+        readChapterIds.addAll(_strings(value));
+      }
+    } on Object {
+      // Marks are decoration; history itself is local.
+    }
+  }
+  final List<Post> posts = [];
+  for (final String id in ids) {
+    final Map<String, dynamic>? chapter = chapterById[id];
+    final String? mangaId = chapter == null ? null : mangaIdOf(chapter);
+    final Map<String, dynamic>? manga = mangaId == null
+        ? null
+        : mangaById[mangaId];
+    if (chapter == null || manga == null) continue;
+    Post? post = mangaDexPostFromChapter(
+      chapter,
+      manga: manga,
+      preferredLanguage: preferredLanguage,
+    );
+    if (post == null) continue;
+    if (readChapterIds.contains(id)) {
+      post = post.copyWith(
+        description: '${post.description}\n\nRead on MangaDex',
+      );
+    }
+    registerMangaDexKnownPost(post);
+    posts.add(post);
+  }
+  return posts;
 }
 
 /// §714 Following novedades: chapter rows + manga

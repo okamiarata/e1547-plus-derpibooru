@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/identity/identity.dart';
@@ -1227,25 +1228,110 @@ class PoolClient {
     Map<String, dynamic>? queryParameters,
     CancelToken? cancelToken,
     bool rsc = false,
+    String? rscMarker,
   }) async {
+    // §838: same refusal chain as the post client —
+    // a 403 or a 200 shell/challenge without the RSC
+    // payload retries document-shaped without the
+    // cookie, then reads through the hidden WebView
+    // (two passes, §837) before failing honestly.
+    bool usable(Response response) {
+      if (!rsc || rscMarker == null) return true;
+      final String body = '${response.data ?? ''}';
+      return toonkotsuRscPayloadPresent(body, rscMarker) ||
+          body.contains('/manga/');
+    }
+
+    Future<Response> attempt(
+      Map<String, String> headers, {
+      bool documentShape = false,
+    }) => dio.get(
+      '$toonkotsuBaseUrl$path',
+      queryParameters: queryParameters,
+      options: Options(
+        headers: {
+          ...headers,
+          if (rsc && !documentShape) 'Accept': 'text/x-component',
+          if (rsc && !documentShape) 'RSC': '1',
+        },
+        responseType: rsc ? ResponseType.plain : null,
+      ),
+      cancelToken: cancelToken,
+    );
+    int? refusalStatus;
     try {
-      return await dio.get(
-        '$toonkotsuBaseUrl$path',
-        queryParameters: queryParameters,
-        options: Options(
-          headers: {
-            ..._toonkotsuHeaders,
-            if (rsc) 'Accept': 'text/x-component',
-            if (rsc) 'RSC': '1',
-          },
-          responseType: rsc ? ResponseType.plain : null,
-        ),
-        cancelToken: cancelToken,
-      );
+      final Response first = await attempt(_toonkotsuHeaders);
+      if (usable(first)) return first;
+      refusalStatus = 403;
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
-      throw UnsupportedError(toonkotsuErrorMessage(error.response?.statusCode));
+      refusalStatus = error.response?.statusCode;
     }
+    if (refusalStatus != 401 && refusalStatus != 403) {
+      throw UnsupportedError(toonkotsuErrorMessage(refusalStatus));
+    }
+    final Map<String, String> headers = Map.of(_toonkotsuHeaders)
+      ..remove('cookie');
+    headers['Referer'] = '$toonkotsuBaseUrl/';
+    headers['Accept'] = rsc
+        ? 'text/html,application/xhtml+xml,*/*;q=0.8'
+        : '*/*';
+    int? retryStatus;
+    try {
+      final Response retry = await attempt(headers, documentShape: true);
+      if (usable(retry)) return retry;
+      retryStatus = 403;
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      retryStatus = error.response?.statusCode;
+    }
+    final Uri uri = Uri.parse('$toonkotsuBaseUrl$path').replace(
+      queryParameters: queryParameters?.map(
+        (key, value) => MapEntry(key, '$value'),
+      ),
+    );
+    for (int pass = 0; pass < 2; pass++) {
+      try {
+        if (rsc) {
+          final WebsiteDocumentReader? reader = websiteDocumentReader;
+          if (reader == null) break;
+          final String html = await reader(
+            host: '$toonkotsuBaseUrl/',
+            url: uri.toString(),
+          );
+          if (html.trim().isEmpty ||
+              (rscMarker != null &&
+                  !toonkotsuRscPayloadPresent(html, rscMarker) &&
+                  !html.contains('/manga/'))) {
+            continue;
+          }
+          return Response(
+            requestOptions: RequestOptions(path: uri.toString()),
+            data: html
+                .replaceAll('&quot;', '"')
+                .replaceAll('&#34;', '"')
+                .replaceAll('&amp;', '&')
+                .replaceAll(r'\"', '"')
+                .replaceAll(r'\/', '/'),
+            statusCode: 200,
+          );
+        }
+        final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+        if (fetcher == null) break;
+        final String text = await fetcher(
+          pageUrl: '$toonkotsuBaseUrl/',
+          url: uri.toString(),
+        );
+        return Response(
+          requestOptions: RequestOptions(path: uri.toString()),
+          data: jsonDecode(text),
+          statusCode: 200,
+        );
+      } on Object {
+        continue;
+      }
+    }
+    throw UnsupportedError(toonkotsuErrorMessage(retryStatus));
   }
 
   bool _toonkotsuVisible(Post post) =>
@@ -1296,6 +1382,7 @@ class PoolClient {
         '/manga/${Uri.encodeComponent(ref.code)}',
         cancelToken: cancelToken,
         rsc: true,
+        rscMarker: '"chapters":',
       );
       chapterRows = toonkotsuRscChapterRows('${page.data ?? ''}');
       manga ??= toonkotsuPostFromSeries({

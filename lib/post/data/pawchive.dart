@@ -10,11 +10,12 @@ import 'package:e1547/post/post.dart';
 /// and the creator profile. Verified live 2026-12-18:
 /// the home, posts page and a post page all load guest.
 /// Accounts exist (login/favorites on the site): sign-in
-/// is the optional manual website session, used only to
-/// read the account favorites; there is no API key to
-/// ask for. The archive is read-only in the app (import
-/// happens on the site), so it stays out of Submit and
-/// shows no like/vote buttons. Posts carry no rating:
+/// is the optional manual website session, used for the
+/// account favorites and the favourite writes (§870 post,
+/// §871 creator, HAR 2026-12-21); there is no API key to
+/// ask for. Import/upload stays on the site, so it stays
+/// out of Submit and shows no vote buttons. Posts carry
+/// no rating:
 /// the archive is adult by default, every post rates
 /// explicit and the source is NSFW-classified (hidden
 /// while NSFW is off), with the shared prohibited
@@ -49,6 +50,9 @@ class PawchiveRef {
   String get url => '$pawchiveBaseUrl/$service/user/$creatorId/post/$postId';
 
   String get creatorUrl => '$pawchiveBaseUrl/$service/user/$creatorId';
+
+  /// Stable favourite-state key (§877).
+  String get key => '$service/$creatorId/$postId';
 
   /// Stable positive app id for this post (the API ids
   /// are only unique per service+creator, so the app id
@@ -122,12 +126,36 @@ bool _isMedia(String name) {
       _audioExts.contains(ext);
 }
 
-/// Full file URL for an API attachment path
-/// (`/xx/yy/hash.ext`): the site serves it under
-/// `/data` with the original name in `f`.
-String pawchiveFileUrl(String path, String name) =>
-    '$pawchiveBaseUrl/data$path'
+/// Full file URL for an API attachment: the file lives
+/// on its own `server` host (`https://n1.pawchive.pw`
+/// …, HAR open-post + live probe §869: the same path on
+/// pawchive.pw itself answers 404) under `/data` with
+/// the original name in `f`. Without a server (older
+/// rows) the main host is the honest fallback.
+String pawchiveFileUrl(String path, String name, {String? server}) =>
+    '${(server == null || server.isEmpty) ? pawchiveBaseUrl : server}'
+    '/data$path'
     '${name.isEmpty ? '' : '?f=${Uri.encodeQueryComponent(name)}'}';
+
+/// Creator icon/banner (HAR open-post/open-creator:
+/// `/icons/{service}/{id}` and `/banners/{service}/{id}`
+/// on the main host).
+String pawchiveCreatorIconUrl(String service, String creatorId) =>
+    '$pawchiveBaseUrl/icons/$service/$creatorId';
+
+String pawchiveCreatorBannerUrl(String service, String creatorId) =>
+    '$pawchiveBaseUrl/banners/$service/$creatorId';
+
+/// §870/§871 favourite writes (HAR favourite-post /
+/// favourite-creator 2026-12-21): POST adds, DELETE
+/// removes, both answer 204 with the website session
+/// cookie; no body, no CSRF header in the capture.
+String pawchiveFavoritePostPath(PawchiveRef ref) =>
+    '/api/v1/favorites/post/${ref.service}'
+    '/${ref.creatorId}/${ref.postId}';
+
+String pawchiveFavoriteCreatorPath(String service, String creatorId) =>
+    '/api/v1/favorites/creator/$service/$creatorId';
 
 /// Thumbnail URL for an API attachment path.
 String pawchiveThumbUrl(String path) =>
@@ -149,9 +177,23 @@ String _stripHtml(String html) {
 }
 
 class _Attachment {
-  const _Attachment(this.name, this.path);
+  const _Attachment(
+    this.name,
+    this.path, {
+    this.server,
+    this.tempDownloadUrl,
+    this.previewOnly = false,
+  });
   final String name;
   final String path;
+  final String? server;
+
+  /// §869 deferred video (detail only): the API serves a
+  /// signed, expiring download URL instead of a path.
+  /// It rides as the file URL for this read only; it is
+  /// never persisted by the parser.
+  final String? tempDownloadUrl;
+  final bool previewOnly;
 }
 
 List<_Attachment> _attachments(Map<String, dynamic> json) {
@@ -161,8 +203,18 @@ List<_Attachment> _attachments(Map<String, dynamic> json) {
     if (raw is! Map) return;
     final String path = '${raw['path'] ?? ''}';
     final String name = '${raw['name'] ?? ''}';
-    if (path.isEmpty || !seen.add(path)) return;
-    out.add(_Attachment(name, path));
+    final String temp = '${raw['temp_download_url'] ?? ''}';
+    if (path.isEmpty && temp.isEmpty) return;
+    if (!seen.add(path.isEmpty ? temp : path)) return;
+    out.add(
+      _Attachment(
+        name,
+        path,
+        server: '${raw['server'] ?? ''}',
+        tempDownloadUrl: temp.isEmpty ? null : temp,
+        previewOnly: raw['preview_only'] == true,
+      ),
+    );
   }
 
   add(json['file']);
@@ -194,15 +246,16 @@ List<_Attachment> _attachments(Map<String, dynamic> json) {
     postId: '${json['id'] ?? ''}',
   );
   final String title = '${json['title'] ?? ''}'.trim();
-  final String content = _stripHtml('${json['content'] ?? ''}');
+  // List rows carry `substring` (plain excerpt), the
+  // detail carries full HTML `content` (§869 live).
+  final String content = _stripHtml(
+    '${json['content'] ?? json['substring'] ?? ''}',
+  );
   final String description = [
     if (title.isNotEmpty) title,
     if (content.isNotEmpty) content,
   ].join('\n\n');
-  final List<String> postTags = [
-    for (final Object? tag in (json['tags'] as List? ?? const []))
-      if (tag is Map) '${tag['name'] ?? ''}' else '$tag',
-  ].where((tag) => tag.trim().isNotEmpty).toList();
+  final List<String> postTags = pawchiveTagsFromJson(json['tags']);
   final String creatorTag = '${ref.service}:${ref.creatorId}';
   final Map<String, List<String>> tags = {
     'artist': [creatorTag],
@@ -216,9 +269,20 @@ List<_Attachment> _attachments(Map<String, dynamic> json) {
       DateTime.tryParse('${json['published'] ?? ''}') ??
       DateTime.tryParse('${json['added'] ?? ''}') ??
       DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-  final List<_Attachment> media = _attachments(
-    json,
-  ).where((a) => _isMedia(a.name.isEmpty ? a.path : a.name)).toList();
+  final List<_Attachment> all = _attachments(json);
+  final List<_Attachment> media = all
+      .where((a) => _isMedia(a.name.isEmpty ? a.path : a.name))
+      .toList();
+  // §869: a deferred video's preview image is the tile;
+  // the video itself (temp URL, detail only) rides as a
+  // child instead of replacing the preview.
+  final List<_Attachment> previews = media.where((a) => a.previewOnly).toList();
+  final _Attachment? preview = previews.isEmpty ? null : previews.first;
+  if (preview != null) {
+    media
+      ..remove(preview)
+      ..insert(0, preview);
+  }
 
   Post build(_Attachment? attachment, int index, List<int> children) {
     final String ext = attachment == null
@@ -226,9 +290,14 @@ List<_Attachment> _attachments(Map<String, dynamic> json) {
         : _extOf(attachment.name.isEmpty ? attachment.path : attachment.name);
     final String? file = attachment == null
         ? null
-        : pawchiveFileUrl(attachment.path, attachment.name);
-    final String? thumb = attachment == null
-        ? null
+        : attachment.tempDownloadUrl ??
+              pawchiveFileUrl(
+                attachment.path,
+                attachment.name,
+                server: attachment.server,
+              );
+    final String? thumb = attachment == null || attachment.path.isEmpty
+        ? (preview == null ? null : pawchiveThumbUrl(preview.path))
         : pawchiveThumbUrl(attachment.path);
     return Post(
       id: ref.appId(attachment: index),
@@ -305,39 +374,80 @@ String? pawchiveCreatorName(Object? data) {
   return null;
 }
 
-/// What an app tag query means on Pawchive: plain words
-/// are the API text search `q`; `creator:<service>:<id>`
-/// (also `artist:`/`user:` with that value, which is how
-/// the artist tag reads) opens that creator's posts;
-/// `service:<name>` filters the page locally;
-/// `-word` excludes locally; app metatags with no
-/// Pawchive equivalent (order:/rating:/score:/fav:)
-/// are dropped, never faked.
+/// What an app tag query means on Pawchive (§872, HAR
+/// home/search/tags 2026-12-21 + live API probes): the
+/// site search syntax rides verbatim in `q` — plain
+/// words, `"exact phrase"`, `-word`/`-"a phrase"`
+/// exclusions, `intitle:word`, `after:`/`before:` dates,
+/// `service:patreon|fanbox|subscribestar` and
+/// `has:image|video|audio|archive` all filter server
+/// side (verified live: `service:fanbox` returns only
+/// fanbox). `creator:<service>:<id>` (also `artist:`/
+/// `user:` with that value, how the artist tag reads)
+/// opens that creator's posts. `tag:<name>` is the
+/// site tag page (`/posts?tag=<name>&o=`, HAR tags):
+/// the API ignores a `tag` parameter (live probe: a
+/// nonexistent tag returned the home page), so tag
+/// search reads the web cards instead of faking it.
+/// `order:random` is the site random post (§873).
+/// App metatags with no Pawchive equivalent
+/// (rating:/score:/fav:/order:<other>) are dropped,
+/// never faked.
 class PawchiveQuery {
   const PawchiveQuery({
     this.text = '',
     this.service,
     this.creatorId,
+    this.tag,
+    this.random = false,
+    this.feed = false,
     this.serviceFilter,
     this.exclusions = const [],
   });
 
+  /// Native `q` text, syntax included.
   final String text;
   final String? service;
   final String? creatorId;
+
+  /// Site tag name for `/posts?tag=`, when asked.
+  final String? tag;
+  final bool random;
+
+  /// §877 Post Updates (`pawchive:feed`): newest posts
+  /// from favourite creators.
+  final bool feed;
+
+  /// Legacy local filters, kept for callers/tests that
+  /// still build them by hand; the parser now sends
+  /// service/exclusions to the server instead.
   final String? serviceFilter;
   final List<String> exclusions;
 
   bool get isCreator => service != null && creatorId != null;
 }
 
+const Set<String> _pawchiveNativePrefixes = {
+  'intitle:',
+  '-intitle:',
+  'after:',
+  'before:',
+  'service:',
+  'has:',
+};
+
 PawchiveQuery pawchiveParseQuery(String tags) {
   final List<String> words = [];
-  final List<String> exclusions = [];
   String? service;
   String? creatorId;
-  String? serviceFilter;
-  for (final String token in tags.trim().split(RegExp(r'\s+'))) {
+  String? tag;
+  bool random = false;
+  bool feed = false;
+  // Keep "quoted phrases" (and -"quoted") as one token.
+  for (final RegExpMatch match in RegExp(
+    r'-?"[^"]*"|\S+',
+  ).allMatches(tags.trim())) {
+    final String token = match.group(0)!;
     if (token.isEmpty) continue;
     final String lower = token.toLowerCase();
     final RegExpMatch? creator = RegExp(
@@ -348,12 +458,29 @@ PawchiveQuery pawchiveParseQuery(String tags) {
       creatorId = token.substring(token.lastIndexOf(':') + 1);
       continue;
     }
-    if (lower.startsWith('service:')) {
-      serviceFilter = lower.substring('service:'.length);
+    if (lower.startsWith('tag:') && token.length > 4) {
+      tag = token.substring(4).replaceAll('_', ' ');
+      continue;
+    }
+    if (lower == 'pawchive:feed') {
+      feed = true;
+      continue;
+    }
+    if (lower == 'order:random' || lower == 'sort:random') {
+      random = true;
+      continue;
+    }
+    if (_pawchiveNativePrefixes.any(lower.startsWith)) {
+      words.add(lower);
       continue;
     }
     if (token.startsWith('-') && token.length > 1) {
-      exclusions.add(token.substring(1).toLowerCase());
+      // Native exclusion; underscores are app tag joins.
+      words.add('-${token.substring(1).replaceAll('_', ' ')}');
+      continue;
+    }
+    if (token.startsWith('"')) {
+      words.add(token);
       continue;
     }
     if (lower.contains(':')) continue;
@@ -363,8 +490,9 @@ PawchiveQuery pawchiveParseQuery(String tags) {
     text: words.join(' '),
     service: service,
     creatorId: creatorId,
-    serviceFilter: serviceFilter,
-    exclusions: exclusions,
+    tag: tag,
+    random: random,
+    feed: feed,
   );
 }
 
@@ -397,3 +525,324 @@ void pawchiveRegisterRef(PawchiveRef ref, {int attachment = 0}) {
 
 ({PawchiveRef ref, int attachment})? pawchiveRefForAppId(int id) =>
     _pawchiveRefs[id];
+
+/// §869 post tags from the detail answer: a Postgres
+/// array string (`{"Dark Urge",Legoshi}`), a plain list
+/// of strings/maps, or null (list rows carry no tags).
+List<String> pawchiveTagsFromJson(Object? raw) {
+  if (raw is List) {
+    return [
+      for (final Object? tag in raw)
+        if (tag is Map) '${tag['name'] ?? ''}' else '$tag',
+    ].map((tag) => tag.trim()).where((tag) => tag.isNotEmpty).toList();
+  }
+  if (raw is String) {
+    String body = raw.trim();
+    if (body.startsWith('{') && body.endsWith('}')) {
+      body = body.substring(1, body.length - 1);
+    }
+    if (body.isEmpty) return const [];
+    final List<String> out = [];
+    for (final RegExpMatch match in RegExp(
+      r'"((?:[^"\\]|\\.)*)"|([^,]+)',
+    ).allMatches(body)) {
+      final String value = (match.group(1) ?? match.group(2) ?? '')
+          .replaceAll(r'\"', '"')
+          .replaceAll(r'\\', r'\')
+          .trim();
+      if (value.isNotEmpty && value != 'NULL') out.add(value);
+    }
+    return out;
+  }
+  return const [];
+}
+
+/// One creator from `/api/v1/creators` (§871, HAR
+/// search-creator/creators: the artists page loads the
+/// whole index and filters/sorts client side; fields
+/// verified live: id/name/public_id/service/indexed/
+/// updated/favorited/ever_imported).
+class PawchiveCreator {
+  const PawchiveCreator({
+    required this.service,
+    required this.creatorId,
+    required this.name,
+    this.favorited = 0,
+    this.indexed,
+    this.updated,
+  });
+
+  final String service;
+  final String creatorId;
+  final String name;
+
+  /// Site popularity (favourite count), sort `favorited`.
+  final int favorited;
+  final DateTime? indexed;
+  final DateTime? updated;
+
+  String get iconUrl => pawchiveCreatorIconUrl(service, creatorId);
+  String get bannerUrl => pawchiveCreatorBannerUrl(service, creatorId);
+  String get url => '$pawchiveBaseUrl/$service/user/$creatorId';
+
+  /// App search token opening this creator's posts.
+  String get queryToken => 'creator:$service:$creatorId';
+
+  /// Stable favourite-state key (§877).
+  String get key => '$service:$creatorId';
+}
+
+List<PawchiveCreator> pawchiveCreatorsFromJson(Object? data) {
+  if (data is! List) return const [];
+  return [
+    for (final Object? row in data)
+      if (row is Map &&
+          '${row['service'] ?? ''}'.isNotEmpty &&
+          '${row['id'] ?? ''}'.isNotEmpty)
+        PawchiveCreator(
+          service: '${row['service']}',
+          creatorId: '${row['id']}',
+          name: '${row['name'] ?? ''}'.trim().isEmpty
+              ? '${row['service']}:${row['id']}'
+              : '${row['name']}'.trim(),
+          favorited: row['favorited'] is num
+              ? (row['favorited'] as num).toInt()
+              : int.tryParse('${row['favorited'] ?? ''}') ?? 0,
+          indexed: DateTime.tryParse('${row['indexed'] ?? ''}'),
+          updated: DateTime.tryParse('${row['updated'] ?? ''}'),
+        ),
+  ];
+}
+
+/// Site sort orders for the artists page (HAR
+/// search-creator select: favorited=Popularity,
+/// indexed, updated, name, service), descending except
+/// name/service which read A→Z like the site toggle's
+/// default for text.
+enum PawchiveCreatorSort { favorited, updated, indexed, name, service }
+
+List<PawchiveCreator> pawchiveFilterCreators(
+  List<PawchiveCreator> creators, {
+  String query = '',
+  String? service,
+  PawchiveCreatorSort sort = PawchiveCreatorSort.favorited,
+}) {
+  final String needle = query.trim().toLowerCase();
+  final List<PawchiveCreator> out = [
+    for (final PawchiveCreator creator in creators)
+      if ((service == null || creator.service == service) &&
+          (needle.isEmpty ||
+              creator.name.toLowerCase().contains(needle) ||
+              creator.creatorId == needle))
+        creator,
+  ];
+  int byDate(DateTime? a, DateTime? b) =>
+      (b ?? DateTime.fromMillisecondsSinceEpoch(0)).compareTo(
+        a ?? DateTime.fromMillisecondsSinceEpoch(0),
+      );
+  out.sort(
+    (a, b) => switch (sort) {
+      PawchiveCreatorSort.favorited => b.favorited.compareTo(a.favorited),
+      PawchiveCreatorSort.updated => byDate(a.updated, b.updated),
+      PawchiveCreatorSort.indexed => byDate(a.indexed, b.indexed),
+      PawchiveCreatorSort.name => a.name.toLowerCase().compareTo(
+        b.name.toLowerCase(),
+      ),
+      PawchiveCreatorSort.service => a.service.compareTo(b.service),
+    },
+  );
+  return out;
+}
+
+/// One popular tag from `/posts/tags` (§872, HAR tags:
+/// 2000 `<a href="/posts?tag=<name>"><span>name</span>
+/// <span>count</span></a>` rows, most used first).
+class PawchiveTag {
+  const PawchiveTag({required this.name, required this.count});
+  final String name;
+  final int count;
+}
+
+List<PawchiveTag> pawchiveTagsFromHtml(String html) {
+  final List<PawchiveTag> out = [];
+  final Set<String> seen = {};
+  for (final RegExpMatch match in RegExp(
+    r'href="/posts\?tag=([^"&]+)"[^>]*>\s*<span>(.*?)</span>\s*<span>(\d+)</span>',
+    dotAll: true,
+  ).allMatches(html)) {
+    final String name = _stripHtml(match.group(2)!).trim();
+    if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
+    out.add(PawchiveTag(name: name, count: int.tryParse(match.group(3)!) ?? 0));
+  }
+  return out;
+}
+
+/// One post card from a web list page (`/posts?tag=…`,
+/// HAR tags): service/user/id, title, thumbnail and
+/// date. The detail refetch fills file/attachments.
+class PawchiveCard {
+  const PawchiveCard({
+    required this.ref,
+    required this.title,
+    this.thumbnail,
+    this.published,
+  });
+
+  final PawchiveRef ref;
+  final String title;
+  final String? thumbnail;
+  final DateTime? published;
+}
+
+List<PawchiveCard> pawchiveCardsFromHtml(String html) {
+  final List<PawchiveCard> out = [];
+  for (final RegExpMatch card in RegExp(
+    r'post-card post-card--preview"\s+data-id="([^"]+)"\s+'
+    r'data-service="([^"]+)"\s+data-user="([^"]+)"'
+    r'(.*?)(?=post-card post-card--preview"|</section>|$)',
+    dotAll: true,
+  ).allMatches(html)) {
+    final String body = card.group(4)!;
+    final String title = _stripHtml(
+      RegExp(
+            r'post-card__header">(.*?)</header>',
+            dotAll: true,
+          ).firstMatch(body)?.group(1) ??
+          '',
+    ).trim();
+    final String? thumb = RegExp(
+      r'post-card__image"\s+src="([^"]+)"',
+    ).firstMatch(body)?.group(1);
+    final String? date = RegExp(
+      r'datetime="([^"]+)"',
+    ).firstMatch(body)?.group(1);
+    out.add(
+      PawchiveCard(
+        ref: PawchiveRef(
+          service: card.group(2)!,
+          creatorId: card.group(3)!,
+          postId: card.group(1)!,
+        ),
+        title: title,
+        thumbnail: thumb,
+        published: date == null
+            ? null
+            : DateTime.tryParse(date.replaceFirst(' ', 'T')),
+      ),
+    );
+  }
+  return out;
+}
+
+/// A web card as an app post (grid tile; opening it
+/// refetches the full detail by ref).
+Post pawchivePostFromCard(
+  PawchiveCard card, {
+  String? creatorName,
+  bool isFavorited = false,
+}) {
+  final PawchiveRef ref = card.ref;
+  return Post(
+    id: ref.appId(),
+    file: null,
+    sample: card.thumbnail,
+    preview: card.thumbnail,
+    width: 0,
+    height: 0,
+    ext: '',
+    size: 0,
+    variants: null,
+    tags: {
+      'artist': ['${ref.service}:${ref.creatorId}'],
+      'general': ['pawchive', ref.service],
+    },
+    uploaderId: int.tryParse(ref.creatorId) ?? 0,
+    uploaderName: creatorName ?? '${ref.service}:${ref.creatorId}',
+    createdAt:
+        card.published ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+    updatedAt: null,
+    score: 0,
+    vote: null,
+    isDeleted: false,
+    rating: Rating.e,
+    favCount: 0,
+    isFavorited: isFavorited,
+    commentCount: 0,
+    description: card.title,
+    sources: [ref.url],
+    pools: null,
+    relationships: const Relationships(
+      parentId: null,
+      hasChildren: false,
+      hasActiveChildren: null,
+      children: [],
+    ),
+  );
+}
+
+/// §877 favourite creators from `/favorites` (HAR
+/// favourite-posts-and-creators 2026-12-21: default
+/// `type=artist`, sort updated/faved_seq/last_imported,
+/// order desc/asc; cards are `a.user-card` with
+/// data-id/data-service, name/service/updated inside).
+/// Favourite posts reuse [pawchiveCardsFromHtml] on
+/// `/favorites?type=post&sort=…&order=…`.
+List<PawchiveCreator> pawchiveFavoriteCreatorsFromHtml(String html) {
+  final List<PawchiveCreator> out = [];
+  final Set<String> seen = {};
+  for (final RegExpMatch card in RegExp(
+    r'<a\b[^>]*class="user-card[^"]*"[^>]*>(.*?)</a>',
+    dotAll: true,
+  ).allMatches(html)) {
+    final String open = card.group(0)!;
+    final String body = card.group(1)!;
+    String? attr(String name) =>
+        RegExp('$name="([^"]+)"').firstMatch(open)?.group(1);
+    final String? href = attr('href');
+    final RegExpMatch? path = href == null
+        ? null
+        : RegExp(r'/([a-z]+)/user/([^/?#]+)').firstMatch(href);
+    final String service = attr('data-service') ?? path?.group(1) ?? '';
+    final String creatorId = attr('data-id') ?? path?.group(2) ?? '';
+    if (service.isEmpty || creatorId.isEmpty) continue;
+    if (!seen.add('$service:$creatorId')) continue;
+    String textOf(String cls) => _stripHtml(
+      RegExp(
+            'class="$cls"[^>]*>(.*?)</',
+            dotAll: true,
+          ).firstMatch(body)?.group(1) ??
+          '',
+    ).trim();
+    final String name = textOf('user-card__name');
+    final String? date = RegExp(
+      r'datetime="([^"]+)"',
+    ).firstMatch(body)?.group(1);
+    out.add(
+      PawchiveCreator(
+        service: service,
+        creatorId: creatorId,
+        name: name.isEmpty ? '$service:$creatorId' : name,
+        updated: date == null
+            ? null
+            : DateTime.tryParse(date.replaceFirst(' ', 'T')),
+      ),
+    );
+  }
+  return out;
+}
+
+/// Creator service registry for this run (§871): the
+/// app User carries only numeric id + name, so the
+/// service of the last opened creator per id is kept
+/// here for the favourite-creator write. Public
+/// references only, never session state.
+final Map<int, String> _pawchiveCreatorServices = {};
+
+void pawchiveRegisterCreator(String service, String creatorId) {
+  final int? id = int.tryParse(creatorId);
+  if (id != null && service.isNotEmpty) {
+    _pawchiveCreatorServices[id] = service;
+  }
+}
+
+String? pawchiveCreatorServiceForId(int id) => _pawchiveCreatorServices[id];

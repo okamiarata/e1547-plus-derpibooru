@@ -2614,7 +2614,11 @@ void main() {
           .toList();
       expect(writes, hasLength(2));
       expect(writes.first.headers['x-csrf-token'], 'csrf-token');
-      expect(writes.first.headers['Referer'], 'https://www.pixiv.net/');
+      expect(
+        writes.first.headers['Referer'],
+        'https://www.pixiv.net/artworks/123456789',
+      );
+      expect(writes.first.headers['Origin'], 'https://www.pixiv.net');
       expect((writes.first.data as Map)['illust_id'], '123456789');
       expect((writes.last.data as Map)['bookmark_id'], '987');
     });
@@ -3768,18 +3772,19 @@ void main() {
       final WebsiteJsonFetcher? previousFetcher = websiteJsonFetcher;
       addTearDown(() => websiteJsonFetcher = previousFetcher);
       final List<({String pageUrl, String url})> fetches = [];
-      websiteJsonFetcher = ({required pageUrl, required url}) async {
-        fetches.add((pageUrl: pageUrl, url: url));
-        return url.contains('listFollowing')
-            ? '{"body":{"creators":[{"creatorId":"har",'
-                  '"user":{"userId":"9","name":"HAR"},'
-                  '"isFollowed":true}]}}'
-            : '{"body":{"items":[{"id":"5","title":"Home post",'
-                  '"creatorId":"har","feeRequired":0,'
-                  '"publishedDatetime":"2026-12-13T00:00:00+09:00",'
-                  '"tags":[],"user":{"name":"HAR"}}],'
-                  '"nextUrl":""}}';
-      };
+      websiteJsonFetcher =
+          ({required pageUrl, required url, headers = const {}}) async {
+            fetches.add((pageUrl: pageUrl, url: url));
+            return url.contains('listFollowing')
+                ? '{"body":{"creators":[{"creatorId":"har",'
+                      '"user":{"userId":"9","name":"HAR"},'
+                      '"isFollowed":true}]}}'
+                : '{"body":{"items":[{"id":"5","title":"Home post",'
+                      '"creatorId":"har","feeRequired":0,'
+                      '"publishedDatetime":"2026-12-13T00:00:00+09:00",'
+                      '"tags":[],"user":{"name":"HAR"}}],'
+                      '"nextUrl":""}}';
+          };
       final List<FanboxCreator> harFollowing = await fetchFanboxFollowing(
         dio: rejected,
         headers: headers,

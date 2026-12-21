@@ -31,8 +31,9 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     !isYerfVclHost(host) &&
     // §679: IWIFTP file archive is read-only guest.
     !isIwiftpHost(host) &&
-    // §689: Pawchive favorites write is not wired; no heart.
-    !isPawchiveHost(host) &&
+    // §870: Pawchive heart = account favourite write
+    // (HAR favourite-post POST/DELETE 204); guest taps
+    // get the sign-in hint, tile bubble is session-only.
     // §694: ToonKotsu reads are read-only; no heart.
     !isToonkotsuHost(host) &&
     // §814: Hanime community images have no like on the
@@ -86,6 +87,9 @@ bool postFavoriteSessionReady(Client client) {
   final Identity identity = client.identity;
   final String host = identity.host;
   final Map<String, String>? headers = identity.headers;
+  // §870: Pawchive sign-in is the website session; a
+  // saved session may carry no username.
+  if (isPawchiveHost(host)) return hasPawchiveSession(headers);
   if ((identity.username?.trim().isEmpty ?? true)) return false;
   if (isSoFurryHost(host)) return hasSoFurryWebsiteSession(headers);
   if (isTailspaceHost(host) || isEhentaiFamilyHost(host)) {
@@ -428,6 +432,20 @@ class FavoriteButton extends StatelessWidget {
                     );
                     return isLiked;
                   }
+                  if (isPawchiveHost(client.identity.host) &&
+                      !hasPawchiveSession(client.identity.headers)) {
+                    messenger.showSnackBar(
+                      SnackBar(
+                        duration: Duration(seconds: 3),
+                        content: Text(
+                          context.tr(
+                            'Sign in to Pawchive (Edit account) and save the website session to favourite posts. Guest browsing keeps working.',
+                          ),
+                        ),
+                      ),
+                    );
+                    return isLiked;
+                  }
                   if (isWildDreamHost(client.identity.host) &&
                       !hasWildDreamSession(client.identity.headers)) {
                     messenger.showSnackBar(
@@ -569,13 +587,15 @@ class FavoriteButton extends StatelessWidget {
                             isFListHost(client.identity.host) ||
                             isWildDreamHost(client.identity.host) ||
                             isEhentaiFamilyHost(client.identity.host) ||
-                            isBoothHost(client.identity.host))
+                            isBoothHost(client.identity.host) ||
+                            isPixivHost(client.identity.host))
                         ? ''
                         : switch (error) {
                             UnsupportedError(:final message) =>
                               message?.toString() ?? '',
                             DeviantArtException(:final message) => message,
                             BoothException(:final message) => message,
+                            PixivException(:final message) => message,
                             WildDreamException(:final message) => message,
                             ItchException(:final message) => message,
                             EhentaiException(:final message) => message,

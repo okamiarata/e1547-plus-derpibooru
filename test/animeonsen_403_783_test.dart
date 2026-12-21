@@ -92,7 +92,8 @@ void main() {
       dio: dio,
     );
     expect(entries.single.title, 'Beastars');
-    expect(fake.requests, hasLength(2));
+    // §868: index + spotlight, each replaying.
+    expect(fake.requests, hasLength(4));
     expect(
       fake.requests.last.headers['User-Agent'],
       AppInfo.instance.userAgent,

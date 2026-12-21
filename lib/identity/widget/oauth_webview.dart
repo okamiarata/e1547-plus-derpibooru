@@ -116,6 +116,9 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
   /// exchanged or saved before Confirm.
   Uri? _pendingCallback;
 
+  // §853: Back/Confirm bar inside the desktop window.
+  DesktopCaptureBar? _captureBar;
+
   @override
   void initState() {
     super.initState();
@@ -144,6 +147,9 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
     } else {
       _pendingCallback = uri;
     }
+    // §853: light the window bar's Confirm and raise
+    // the app once; saving still waits for the tap.
+    unawaited(_captureBar?.setReady(_desktopWebview, true));
   }
 
   @override
@@ -228,6 +234,7 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
   }
 
   Future<void> _openDesktopWebview() async {
+    final ThemeData theme = Theme.of(context);
     try {
       if (!await WebviewWindow.isWebviewAvailable()) {
         _showError(
@@ -240,7 +247,8 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
       }
       final Webview webview = await WebviewWindow.create(
         configuration: CreateConfiguration(
-          title: widget.title,
+          title: 'FluffyHoofs — ${widget.title}',
+          brightness: theme.brightness,
           windows: WindowsWebviewOptions(
             userDataFolder: await philomenaDesktopWebView2UserDataFolder(),
           ),
@@ -294,6 +302,24 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
         if (identical(_desktopWebview, webview)) _desktopWebview = null;
         setState(() => _desktopClosed = true);
       });
+      _captureBar = DesktopCaptureBar(
+        onConfirm: () {
+          final Uri? pending = _pendingCallback;
+          if (pending == null) {
+            bringFluffyHoofsToFront();
+          } else {
+            _finish(pending);
+          }
+        },
+        confirmLabel: context.tr('Confirm session'),
+        backLabel: context.tr('Back to FluffyHoofs'),
+        waitingLabel: context.tr('Sign in here, then confirm'),
+        readyLabel: context.tr('Session detected'),
+        background: theme.colorScheme.surface,
+        foreground: theme.colorScheme.onSurface,
+        accent: theme.colorScheme.primary,
+      );
+      await _captureBar!.install(webview);
       await webview.launch(widget.authorizeUri.toString());
       _desktopPoll?.cancel();
       _desktopPoll = Timer.periodic(

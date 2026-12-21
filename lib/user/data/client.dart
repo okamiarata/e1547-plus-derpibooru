@@ -141,6 +141,8 @@ class UserClient {
       _isBooth ||
       _isSoFurry ||
       _isWildDream ||
+      // §871 Pawchive favourite-creator write (HAR).
+      _isPawchive ||
       // §354: only when the Dev Tools spec declared a
       // follow endpoint (never faked without one).
       (jsonGallerySpecForHost(identity.host)?.hasFollow ?? false);
@@ -171,6 +173,7 @@ class UserClient {
       return cookie != null && cookie.isNotEmpty;
     }
     if (_isWildDream) return hasWildDreamSession(identity.headers);
+    if (_isPawchive) return hasPawchiveSession(identity.headers);
     final JsonGallerySpec? jsonSpec = jsonGallerySpecForHost(identity.host);
     if (jsonSpec != null && jsonSpec.hasFollow) {
       return jsonGallerySignedIn(jsonSpec, identity.headers);
@@ -890,6 +893,10 @@ class UserClient {
         baseUrl: _furAffinityBase,
       )?.watching;
     }
+    // §871 Pawchive: favourite state per creator is not
+    // in the HARs (only the write); unknown, never faked.
+    // The button starts at Follow and the write is the
+    // site's own POST/DELETE.
     return null;
   }
 
@@ -919,6 +926,9 @@ class UserClient {
         options: Options(
           responseType: ResponseType.plain,
           headers: const {'Referer': '$pixivBaseUrl/'},
+          // §850: same signed-in CSRF page as bookmarks;
+          // never a guest-fallback token.
+          extra: const {'pixivNoGuestFallback': true},
           validateStatus: (status) => status != null && status < 500,
         ),
       );
@@ -946,7 +956,11 @@ class UserClient {
               }
             : {'mode': 'del', 'type': 'bookuser', 'id': user.id.toString()},
         options: Options(
-          headers: {'Referer': '$pixivBaseUrl/', 'x-csrf-token': token},
+          headers: {
+            'Referer': '$pixivBaseUrl/',
+            'Origin': pixivBaseUrl,
+            'x-csrf-token': token,
+          },
           contentType: Headers.formUrlEncodedContentType,
           validateStatus: (status) => status != null && status < 500,
         ),
@@ -1359,6 +1373,48 @@ class UserClient {
       if (current.watching == follow) return;
       // §332: the POST's JSON is_watched is the confirmation.
       await _furAffinityWatchPost(user.name, key: current.key, follow: follow);
+      return;
+    }
+    if (_isPawchive) {
+      // §871 HAR favourite-creator: POST adds, DELETE
+      // removes `/api/v1/favorites/creator/{service}/{id}`,
+      // 204, website-session cookie only.
+      if (!hasPawchiveSession(identity.headers)) {
+        throw UnsupportedError(
+          'Pawchive creator favourites need sign-in. '
+          'Sign in on pawchive.pw inside the app (Edit '
+          'account) and save the session with the '
+          'checkmark.',
+        );
+      }
+      final String? service = pawchiveCreatorServiceForId(user.id);
+      if (service == null || user.id <= 0) {
+        throw UnsupportedError(
+          'Open this creator from Artists or a post '
+          'first, so Pawchive knows its service, then '
+          'favourite it.',
+        );
+      }
+      final String? cookie =
+          identity.headers?['cookie'] ?? identity.headers?['Cookie'];
+      try {
+        await dio.request(
+          '$pawchiveBaseUrl'
+          '${pawchiveFavoriteCreatorPath(service, '${user.id}')}',
+          options: Options(
+            method: follow ? 'POST' : 'DELETE',
+            headers: {
+              'User-Agent': pawchiveUserAgent,
+              'Accept': '*/*',
+              if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+            },
+          ),
+        );
+      } on DioException catch (error) {
+        throw UnsupportedError(
+          pawchiveErrorMessage(error.response?.statusCode),
+        );
+      }
       return;
     }
     throw UnsupportedError(
@@ -1818,10 +1874,13 @@ class UserClient {
           'such creator in the archive.',
         );
       }
+      pawchiveRegisterCreator(service, creatorId);
       return User(
         id: int.tryParse(creatorId) ?? 0,
         name: creatorName,
         avatarId: null,
+        // §871 creator icon (HAR open-creator).
+        avatarUrl: pawchiveCreatorIconUrl(service, creatorId),
         about: null,
         stats: null,
       );

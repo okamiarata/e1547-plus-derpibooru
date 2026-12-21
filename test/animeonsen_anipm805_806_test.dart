@@ -110,7 +110,8 @@ void main() {
       dio: dio,
     );
     expect(entries.single.title, 'Beastars');
-    expect(fake.requests, hasLength(1));
+    // §868: spotlight + index, both with Bearer.
+    expect(fake.requests, hasLength(2));
   });
 
   test('§806 AniPM Episodes from catalogue API, latest each', () async {

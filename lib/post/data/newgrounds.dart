@@ -132,7 +132,6 @@ bool newgroundsHasSessionCookie(Map<String, String>? headers) {
   return false;
 }
 
-
 /// §821 (Okami 2026-12-20 15:27 CST: Home thumbs still
 /// warning tiles on §817): the social card's real img is
 /// the medium_views rendition (~1 MB) or, when the art
@@ -150,9 +149,7 @@ bool newgroundsHasSessionCookie(Map<String, String>? headers) {
 ) {
   String? medium;
   String? full;
-  final String unescaped = window
-      .replaceAll(r'\/', '/')
-      .replaceAll(r'\"', '"');
+  final String unescaped = window.replaceAll(r'\/', '/').replaceAll(r'\"', '"');
   // The window can still hold the previous card; tiers
   // of this card share the parsed image's filename.
   final String? stem = image == null
@@ -179,7 +176,7 @@ bool newgroundsHasSessionCookie(Map<String, String>? headers) {
   return (preview: medium ?? image, file: full ?? medium ?? image);
 }
 
-List<Post> newgroundsPostsFromSocialHtml(String html) {
+List<Post> newgroundsPostsFromSocialHtml(String html, {String? section}) {
   final List<Post> posts = [];
   final Set<String> seen = {};
   for (final RegExpMatch match in RegExp(
@@ -274,16 +271,52 @@ List<Post> newgroundsPostsFromSocialHtml(String html) {
     if (title.isEmpty) {
       title = uri.pathSegments.last.replaceAll('-', ' ').trim();
     }
+    // §874 (HAR cards 2026-12-21): the card itself
+    // names its author («By X» / «by <strong>X</strong>»),
+    // its E/T/M/A rating icon and, for portal cards,
+    // its star score. Reading them from the card beats
+    // the subdomain scan and stops every card painting
+    // as Rating.s. The anchor title attribute is the
+    // clean title (the inner text carries By/score).
+    final String inner = match.group(2) ?? '';
+    final String? titleAttr = RegExp(
+      r'title="([^"]+)"',
+    ).firstMatch(match.group(0) ?? '')?.group(1);
+    if (titleAttr != null && titleAttr.trim().isNotEmpty) {
+      title = newgroundsDecodeEntities(titleAttr).trim();
+    }
+    String? author = newgroundsDecodeEntities(
+      RegExp(
+            r'<span>\s*By\s+([^<]+)</span>',
+            caseSensitive: false,
+          ).firstMatch(inner)?.group(1)?.trim() ??
+          RegExp(
+            r'by\s*<strong>([^<]+)</strong>',
+            caseSensitive: false,
+          ).firstMatch(inner)?.group(1)?.trim() ??
+          '',
+    );
+    if (author.isEmpty) author = null;
+    final Rating rating = switch (RegExp(
+      r'rated-([etma])\b',
+    ).firstMatch(inner)?.group(1)) {
+      'a' => Rating.e,
+      'm' || 't' => Rating.q,
+      _ => Rating.s,
+    };
+    final double? starScore = double.tryParse(
+      RegExp(r'Score:\s*([\d.]+)/').firstMatch(inner)?.group(1) ?? '',
+    );
     // §765: art author lives in the path
     // (art/view/<author>/<slug>); the old subdomain
     // scan found www/favorites and fell back to
     // «Newgrounds» for every card.
-    String? author;
-    if (uri.pathSegments.length >= 3 &&
+    if (author == null &&
+        uri.pathSegments.length >= 3 &&
         uri.pathSegments[0] == 'art' &&
         uri.pathSegments[1] == 'view') {
       author = uri.pathSegments[2];
-    } else {
+    } else if (author == null) {
       final int to = (match.end + 1500).clamp(0, html.length);
       final String segment = html.substring(match.start, to);
       for (final RegExpMatch user in RegExp(
@@ -304,23 +337,38 @@ List<Post> newgroundsPostsFromSocialHtml(String html) {
         preview: newgroundsTierUrls(image, window).preview,
         width: imgWidth ?? 1000,
         height: imgHeight ?? 1000,
-        ext: image == null
+        // §874: a game card is web content (swf/HTML5),
+        // never an image; movie/audio cards keep their
+        // cover ext so the detail paints the cover and
+        // the source link, with the section tag naming
+        // the real kind (no player route was captured).
+        ext: section == 'games'
+            ? 'swf'
+            : image == null
             ? 'txt'
             : (Uri.tryParse(image)?.path.split('.').last ?? 'jpg'),
         size: 0,
         variants: null,
         tags: {
-          'general': const [],
+          'general': [
+            if (section != null) 'newgrounds:$section',
+            if (section == 'movies') 'video',
+            if (section == 'music' ||
+                section == 'voice' ||
+                section == 'podcasts')
+              'audio',
+            if (section == 'comics') 'comic',
+          ],
           'artist': [if (author != null && author != 'www') author],
         },
         uploaderId: 0,
         uploaderName: author == null || author == 'www' ? 'Newgrounds' : author,
         createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
         updatedAt: null,
-        score: 0,
+        score: starScore == null ? 0 : (starScore * 100).round(),
         vote: null,
         isDeleted: false,
-        rating: Rating.s,
+        rating: rating,
         favCount: 0,
         isFavorited: false,
         commentCount: 0,
@@ -338,4 +386,154 @@ List<Post> newgroundsPostsFromSocialHtml(String html) {
     if (posts.length >= 60) break;
   }
   return posts;
+}
+
+/// §874 (Okami 2026-12-21 17:09 CST): Newgrounds has
+/// no Home/Hot of everything — each section has its
+/// own browse (newest) and popular (views) listing, so
+/// Home/Hot are built by combining the sections, fitted
+/// into the Gallery categories that already exist
+/// (All/Image/Video/Music/Reading/Web, no new ones):
+/// Art→Image, Movies→Video, Games→Web,
+/// Music+Voice+Podcasts→Music, and Comics→Pools
+/// (never a Gallery category). Routes, filters and
+/// page sizes are the HARs Okami captured that day
+/// (home/hot art, comics, movies, games, music, voice,
+/// podcasts): browse/popular with interval=all,
+/// sort=date|views, genre=0, artist-type=approved
+/// where the site sends it, offset paging with
+/// inner=1 (28 art/comics, 20 movies/games, 30 audio).
+class NewgroundsSection {
+  const NewgroundsSection({
+    required this.key,
+    required this.category,
+    required this.pageSize,
+    required this.homePath,
+    required this.hotPath,
+    required this.query,
+  });
+
+  /// Section key; also the `newgrounds:<key>` tag.
+  final String key;
+
+  /// Existing Gallery category token this section
+  /// fits into (`image`, `video`, `music`, `web`), or
+  /// `pools` for Comics.
+  final String category;
+  final int pageSize;
+  final String homePath;
+  final String hotPath;
+
+  /// Filter query the site itself sends (without the
+  /// sort, which differs Home vs Hot).
+  final String query;
+
+  String url({required bool hot, required int page}) {
+    final String path = hot ? hotPath : homePath;
+    final String sort = hot ? 'views' : 'date';
+    final String offset = page > 1
+        ? '&offset=${(page - 1) * pageSize}&inner=1'
+        : '';
+    return 'https://www.newgrounds.com$path'
+        '?$query&sort=$sort$offset';
+  }
+}
+
+const List<NewgroundsSection> newgroundsSections = [
+  NewgroundsSection(
+    key: 'art',
+    category: 'image',
+    pageSize: 28,
+    homePath: '/art/browse',
+    hotPath: '/art/popular',
+    query: 'type=all&interval=all&genre=0&artist-type=approved',
+  ),
+  NewgroundsSection(
+    key: 'movies',
+    category: 'video',
+    pageSize: 20,
+    homePath: '/movies/browse',
+    hotPath: '/movies/popular',
+    query: 'interval=all&genre=0',
+  ),
+  NewgroundsSection(
+    key: 'games',
+    category: 'web',
+    pageSize: 20,
+    homePath: '/games/browse',
+    hotPath: '/games/popular',
+    query: 'interval=all&genre=0',
+  ),
+  NewgroundsSection(
+    key: 'music',
+    category: 'music',
+    pageSize: 30,
+    homePath: '/audio/browse',
+    hotPath: '/audio/popular',
+    query: 'type=1&interval=all&genre=0&artist-type=approved',
+  ),
+  NewgroundsSection(
+    key: 'voice',
+    category: 'music',
+    pageSize: 30,
+    homePath: '/audio/browse',
+    hotPath: '/audio/popular',
+    query: 'type=3&interval=all&genre=0&artist-type=approved',
+  ),
+  NewgroundsSection(
+    key: 'podcasts',
+    category: 'music',
+    pageSize: 30,
+    homePath: '/audio/browse',
+    hotPath: '/audio/popular',
+    query: 'type=4&interval=all&genre=0&artist-type=approved',
+  ),
+  NewgroundsSection(
+    key: 'comics',
+    category: 'pools',
+    pageSize: 28,
+    homePath: '/art/browse',
+    hotPath: '/art/popular',
+    query: 'type=comics&interval=all&genre=0&artist-type=approved',
+  ),
+];
+
+/// Sections behind one Gallery category token; `all`
+/// (or no token) is every Gallery section combined —
+/// Comics stay out, they live in Pools (§874).
+List<NewgroundsSection> newgroundsSectionsForCategory(String? category) {
+  if (category == null || category == 'all') {
+    return [
+      for (final NewgroundsSection section in newgroundsSections)
+        if (section.category != 'pools') section,
+    ];
+  }
+  return [
+    for (final NewgroundsSection section in newgroundsSections)
+      if (section.category == category) section,
+  ];
+}
+
+/// §874: interleave the section listings round-robin
+/// so combined Home/Hot really mixes every section
+/// instead of painting one section's whole page first;
+/// duplicates (same canonical link) keep first place.
+List<Post> newgroundsInterleave(List<List<Post>> listings) {
+  final List<Post> out = [];
+  final Set<String> seen = {};
+  final int longest = listings.fold(
+    0,
+    (int max, List<Post> list) => list.length > max ? list.length : max,
+  );
+  for (int i = 0; i < longest; i++) {
+    for (final List<Post> list in listings) {
+      if (i >= list.length) continue;
+      final Post post = list[i];
+      final String link = post.sources.isEmpty
+          ? '${post.id}'
+          : post.sources.first;
+      if (seen.add(link)) out.add(post);
+    }
+  }
+  return out;
 }

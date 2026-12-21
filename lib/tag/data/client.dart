@@ -1,5 +1,6 @@
 import 'package:collection/collection.dart';
 import 'package:dio/dio.dart';
+import 'package:e1547/post/data/pawchive.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 
@@ -63,9 +64,15 @@ class TagClient {
       );
     }
     if (isPawchiveHost(dio.options.baseUrl)) {
-      throw UnsupportedError(
-        'Tag lists are not available on Pawchive: search '
-        'by words or creator:<service>:<id> instead.',
+      // §872 popular tags page (HAR tags), cached.
+      final String prefix = (query?['search[name_matches]'] ?? '')
+          .replaceAll('*', '')
+          .trim();
+      return _pawchiveTags(
+        prefix: prefix,
+        page: page ?? 1,
+        limit: limit ?? 50,
+        cancelToken: cancelToken,
       );
     }
     if (isYerfVclHost(dio.options.baseUrl)) {
@@ -277,7 +284,14 @@ class TagClient {
       return [];
     }
     if (isPawchiveHost(dio.options.baseUrl)) {
-      return [];
+      // §872 autocomplete from the same popular-tags
+      // index; `tag:<name>` opens the site tag page.
+      if (search.length < 2 || search.contains(':')) return [];
+      return _pawchiveTags(
+        prefix: search,
+        page: 1,
+        limit: 3,
+      ).catchError((Object _) => <Tag>[]);
     }
     if (isYerfVclHost(dio.options.baseUrl)) {
       if (search.length < 3 || search.contains(':')) return [];
@@ -339,6 +353,58 @@ class TagClient {
         }.toQuery(),
       );
     }
+  }
+
+  /// §872 Pawchive popular tags (`/posts/tags`, HAR
+  /// tags: 2000 name+count rows), cached for the run.
+  /// Tag names keep the site spelling (spaces); the
+  /// search token is `tag:<name_with_underscores>`.
+  static List<PawchiveTag>? _pawchiveTagsCache;
+
+  Future<List<Tag>> _pawchiveTags({
+    required String prefix,
+    required int page,
+    required int limit,
+    CancelToken? cancelToken,
+  }) async {
+    List<PawchiveTag>? tags = _pawchiveTagsCache;
+    if (tags == null) {
+      final Response response = await dio.get(
+        '$pawchiveBaseUrl/posts/tags',
+        options: Options(
+          headers: const {
+            'User-Agent': pawchiveUserAgent,
+            'Accept': 'text/html',
+          },
+          responseType: ResponseType.plain,
+        ),
+        cancelToken: cancelToken,
+      );
+      tags = pawchiveTagsFromHtml(response.data as String? ?? '');
+      if (tags.isEmpty) {
+        throw UnsupportedError(
+          'Pawchive answered the tags page without tags. '
+          'Try again in a moment.',
+        );
+      }
+      _pawchiveTagsCache = tags;
+    }
+    final String needle = prefix.trim().toLowerCase().replaceAll('_', ' ');
+    final List<PawchiveTag> matched = [
+      for (final PawchiveTag tag in tags)
+        if (needle.isEmpty || tag.name.toLowerCase().contains(needle)) tag,
+    ];
+    final int perPage = limit.clamp(1, 200);
+    return [
+      for (final PawchiveTag tag
+          in matched.skip((page - 1) * perPage).take(perPage))
+        Tag(
+          id: 0,
+          name: 'tag:${tag.name.replaceAll(' ', '_')}',
+          count: tag.count,
+          category: TagCategory.general.id,
+        ),
+    ];
   }
 
   /// §688 Rule34 tags by name prefix from the official

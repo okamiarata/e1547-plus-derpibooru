@@ -39,6 +39,23 @@ class _MangaStatusPageState extends State<MangaStatusPage> {
     final Client client = context.read<Client>();
     final Settings settings = context.read<Settings>();
     if (isToonkotsuHost(client.identity.host)) {
+      // §864 (HAR toonkotsu-status): signed in, the
+      // account Library (tk:library doc) merges into
+      // the local rows; guest/offline keep local.
+      final String? accountRaw = customHostWebStorageSessionFromHeaders(
+        client.identity.headers,
+      )['tk:account'];
+      final account = toonkotsuAccountFromStorage(accountRaw);
+      if (account != null) {
+        final List<String>? merged = await toonkotsuPullLibraryRows(
+          client.dio,
+          user: account.user,
+          localRows: settings.toonkotsuLibraryLocalStatuses.value,
+        );
+        if (merged != null) {
+          settings.toonkotsuLibraryLocalStatuses.value = merged;
+        }
+      }
       return [
         for (final ToonkotsuLibraryRow row in toonkotsuLibraryRowsFor(
           _toonkotsuStatus,

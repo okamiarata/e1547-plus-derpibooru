@@ -210,6 +210,7 @@ abstract final class FurAffinityWebExecutor {
   static Future<String> fetchJson({
     required String pageUrl,
     required String url,
+    Map<String, String> headers = const {},
   }) async {
     final Uri? page = Uri.tryParse(pageUrl);
     final Uri? target = Uri.tryParse(url);
@@ -224,9 +225,36 @@ abstract final class FurAffinityWebExecutor {
         (async () => {
           const post = (value) => $post;
           try {
+            // §840: onPageFinished also fires for the bot
+            // challenge page itself; fetching at once from
+            // the interstitial is intercepted/403 (Kick
+            // Home even guest, §827 fallback included).
+            // Poll past the challenge like readDocument,
+            // bounded; real content wins over lingering
+            // challenge script markers (§106).
+            const challenged = () => {
+              const html = document.documentElement.innerHTML.toLowerCase();
+              if (html.indexOf('story_container') !== -1 ||
+                  html.indexOf('img.toonkotsu.com') !== -1 ||
+                  html.indexOf('/manga/') !== -1 ||
+                  html.indexOf('web.kick.com') !== -1 ||
+                  html.indexOf('__next_data__') !== -1) {
+                return false;
+              }
+              return html.indexOf('challenge-platform') !== -1 ||
+                html.indexOf('cf-challenge') !== -1 ||
+                html.indexOf('_cf_chl') !== -1 ||
+                document.title.toLowerCase().indexOf('just a moment') !== -1;
+            };
+            for (let i = 0; i < 24 && challenged(); i++) {
+              await new Promise((resolve) => setTimeout(resolve, 500));
+            }
             const res = await fetch(${jsonEncode(url)}, {
               credentials: 'include',
-              headers: {'accept': 'application/json, text/plain, */*'},
+              headers: Object.assign(
+                {'accept': 'application/json, text/plain, */*'},
+                ${jsonEncode(headers)},
+              ),
             });
             const text = await res.text();
             post(res.ok ? 'json:' + text : 'error:status:' + res.status);

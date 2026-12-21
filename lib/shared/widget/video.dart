@@ -1,15 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_sub/flutter_sub.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:url_launcher/url_launcher.dart' as urls;
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 export 'package:media_kit_video/media_kit_video.dart';
 
@@ -870,8 +873,39 @@ Size embeddedFullscreenBoxSize(Size available, {double aspectRatio = 16 / 9}) {
 /// itself loads in the app's WebView so its own player
 /// plays — never the native bar/detail player, which
 /// cannot play HTML (Okami tablet Hanime episode:
-/// "Video did not play"). Desktop has no webview_flutter
-/// widget, so there it is an honest open-externally card.
+/// "Video did not play"). §852 (Okami 2026-12-21
+/// 14:26 CST, desktop Bilibili: «En escritorio no
+/// carga el reproductor ni siquiera»): Windows/Linux
+/// have no webview_flutter widget and this used to
+/// paint a black placeholder icon forever. Desktop
+/// now opens the same embed/episode in the native
+/// browser window (WebView2/WebKitGTK, §831 stack),
+/// one window per video shared by detail/fullscreen/
+/// playlist surfaces, and the stage says so with
+/// Play/reopen and honest errors — never silent black.
+/// §852: one native player window per video URL on
+/// desktop, reference-counted by the surfaces showing
+/// it (detail under fullscreen, playlist, media
+/// viewer): entering fullscreen never opens a second
+/// window or double audio, and the window closes when
+/// the last surface leaves. Closing it by hand leaves
+/// the stage with a Play button, never an auto-reopen
+/// loop.
+class _DesktopEmbedWindow {
+  Webview? webview;
+  int refs = 0;
+  bool opening = false;
+  bool open = false;
+  bool userClosed = false;
+  String? error;
+  Timer? isolateTimer;
+  final ValueNotifier<int> version = ValueNotifier<int>(0);
+
+  void bump() => version.value++;
+}
+
+final Map<String, _DesktopEmbedWindow> _desktopEmbedWindows = {};
+
 class EmbeddedPagePlayer extends StatefulWidget {
   const EmbeddedPagePlayer({
     super.key,
@@ -967,7 +1001,27 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// from here and keeps its own controls.
   late final EmbedPlayerControl _control = ({bool? play, bool? muted}) async {
     final WebViewController? controller = _controller;
-    if (controller == null) return;
+    if (controller == null) {
+      // §852: desktop bar play/pause/mute drives the
+      // native player window's <video> elements.
+      final Webview? window = _desktopWindow?.webview;
+      if (window == null) return;
+      final String playJs = play == null
+          ? ''
+          : play
+          ? 'v.play().catch(function(){});'
+          : 'v.pause();';
+      final String muteJs = muted == null ? '' : 'v.muted=${muted};';
+      try {
+        await window.evaluateJavaScript(
+          'document.querySelectorAll("video").forEach(function(v){'
+          '$playJs$muteJs});',
+        );
+      } on Object {
+        // Window closed / page still loading.
+      }
+      return;
+    }
     final String playJs = play == null
         ? ''
         : play
@@ -985,6 +1039,63 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     }
   };
 
+  /// §843: resolved Bilibili embeds (aid/cid filled
+  /// from the view API) by opened URL, so detail ->
+  /// fullscreen -> back does not refetch per surface.
+  static final Map<String, String> _bilibiliResolved = {};
+  int _loadGeneration = 0;
+
+  /// §843: a Bilibili card/bookmark/template link
+  /// usually names only the bvid; the official
+  /// outside embed also carries aid+cid, without
+  /// which many videos answer the generic playback
+  /// error (BV1DqH764EoA, Okami 2026-12-21) while
+  /// the watch page plays. Resolve them from the
+  /// guest view API, bounded; any failure falls
+  /// back to the isOutside form, never a hang.
+  Future<String> _resolvedEmbedUrl(String url) async {
+    final String embed = embeddedPlayerUrlFor(url);
+    if (!bilibiliEmbedNeedsIds(url)) return embed;
+    final String? cached = _bilibiliResolved[url];
+    if (cached != null) return cached;
+    final String? api = bilibiliViewApiUrl(url);
+    if (api == null) return embed;
+    final HttpClient client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final HttpClientRequest request = await client
+          .getUrl(Uri.parse(api))
+          .timeout(const Duration(seconds: 8));
+      request.headers.set(
+        HttpHeaders.userAgentHeader,
+        'Mozilla/5.0 (Linux; Android 14) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/131.0 Mobile Safari/537.36',
+      );
+      request.headers.set(
+        HttpHeaders.refererHeader,
+        canonicalExternalVideoUrl(url),
+      );
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      final HttpClientResponse response = await request.close().timeout(
+        const Duration(seconds: 8),
+      );
+      if (response.statusCode != 200) return embed;
+      final String body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 8));
+      final String? resolved = bilibiliEmbedFromViewData(url, jsonDecode(body));
+      if (resolved == null) return embed;
+      _bilibiliResolved[url] = resolved;
+      return resolved;
+    } on Object {
+      return embed;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// §833: official embed endpoints load inside an
   /// iframe under the app origin, so Twitch's `parent`
   /// matches its embedding page (a searched clip loaded
@@ -995,20 +1106,144 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   void _load(String url) {
     final WebViewController? controller = _controller;
     if (controller == null) return;
-    if (embeddedPlayerNeedsIframeWrapper(url)) {
-      unawaited(
-        controller.loadHtmlString(
-          embeddedIframePlayerHtml(embeddedPlayerUrlFor(url)),
+    final int generation = ++_loadGeneration;
+    unawaited(() async {
+      final String embed = await _resolvedEmbedUrl(url);
+      if (!mounted || generation != _loadGeneration) return;
+      if (embeddedPlayerNeedsIframeWrapper(url)) {
+        await controller.loadHtmlString(
+          embeddedIframePlayerHtml(embed),
           baseUrl: embedPlayerBaseUrl,
+        );
+      } else {
+        await controller.loadRequest(Uri.parse(embed));
+      }
+    }());
+  }
+
+  _DesktopEmbedWindow? _desktopWindow;
+
+  /// §852: join (or create) this video's native
+  /// player window and open it if nobody has yet —
+  /// opening a video detail on desktop plays it, like
+  /// the mobile embed autoplays in the stage.
+  void _acquireDesktopWindow() {
+    final _DesktopEmbedWindow entry = _desktopEmbedWindows.putIfAbsent(
+      widget.url,
+      _DesktopEmbedWindow.new,
+    );
+    _desktopWindow = entry;
+    entry.refs++;
+    entry.version.addListener(_onDesktopWindowChanged);
+    if (!entry.open && !entry.opening && !entry.userClosed) {
+      unawaited(_openDesktopWindow(entry));
+    }
+  }
+
+  void _releaseDesktopWindow() {
+    final _DesktopEmbedWindow? entry = _desktopWindow;
+    if (entry == null) return;
+    _desktopWindow = null;
+    entry.version.removeListener(_onDesktopWindowChanged);
+    entry.refs--;
+    if (entry.refs <= 0) {
+      _desktopEmbedWindows.remove(widget.url);
+      entry.isolateTimer?.cancel();
+      final Webview? window = entry.webview;
+      entry.webview = null;
+      entry.open = false;
+      if (window != null)
+        unawaited(window.close().then((_) {}, onError: (Object _) {}));
+    }
+  }
+
+  void _onDesktopWindowChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openDesktopWindow(_DesktopEmbedWindow entry) async {
+    if (entry.opening || entry.open) return;
+    entry.opening = true;
+    entry.userClosed = false;
+    entry.error = null;
+    entry.bump();
+    try {
+      if (!await WebviewWindow.isWebviewAvailable()) {
+        throw UnsupportedError(
+          'The WebView2 runtime is not installed on this '
+          'computer, so the player window cannot open. '
+          'Install "Microsoft Edge WebView2 Runtime" '
+          'from Microsoft and try again.',
+        );
+      }
+      final String embed = await _resolvedEmbedUrl(widget.url);
+      final Webview window = await WebviewWindow.create(
+        configuration: CreateConfiguration(
+          title: desktopEmbedPlayerTitle(widget.url),
+          windowWidth: 1280,
+          windowHeight: 760,
+          windows: WindowsWebviewOptions(
+            userDataFolder: await philomenaDesktopWebView2UserDataFolder(),
+          ),
         ),
       );
-    } else {
-      unawaited(controller.loadRequest(Uri.parse(embeddedPlayerUrlFor(url))));
+      entry.webview = window;
+      window.onClose.then((_) {
+        entry.isolateTimer?.cancel();
+        if (entry.webview == window) {
+          entry.webview = null;
+          entry.open = false;
+          // Closed by hand while a surface still shows
+          // it: stage offers Play, never auto-reopens.
+          entry.userClosed = entry.refs > 0;
+          entry.bump();
+        }
+      });
+      // §710/§852: ad popups never take the player
+      // window; player/episode hosts navigate freely.
+      await window.setOnUrlRequestCallback(
+        (String requestUrl) => embeddedNavigationAllowed(
+          pageUrl: widget.url,
+          requestUrl: requestUrl,
+          isMainFrame: true,
+        ),
+      );
+      await window.launch(desktopEmbedPlayerLaunchUrl(widget.url, embed));
+      entry.open = true;
+      // §700: an episode page shows only its player,
+      // re-applied while the site mounts it late.
+      final String? isolate = episodePlayerIsolationJs(widget.url);
+      if (isolate != null) {
+        int ticks = 0;
+        entry.isolateTimer?.cancel();
+        entry.isolateTimer = Timer.periodic(const Duration(seconds: 2), (
+          timer,
+        ) {
+          ticks++;
+          if (ticks > 10 || entry.webview != window) {
+            timer.cancel();
+            return;
+          }
+          unawaited(
+            window
+                .evaluateJavaScript(isolate)
+                .then((_) {}, onError: (Object _) {}),
+          );
+        });
+      }
+    } on Object catch (e) {
+      entry.error =
+          'The player window could not open ($e). On '
+          'Linux this usually means WebKitGTK is missing: '
+          'install libwebkit2gtk-4.1-0 and try again.';
+    } finally {
+      entry.opening = false;
+      entry.bump();
     }
   }
 
   void _register() {
-    if (_controller == null) return;
+    if (_controller == null && !philomenaDesktopWebView) return;
     EmbedPlayerControls.register(
       scope: widget.controlScope,
       url: widget.url,
@@ -1032,7 +1267,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   @override
   void initState() {
     super.initState();
-    if (philomenaDesktopWebView) return;
+    if (philomenaDesktopWebView) {
+      _acquireDesktopWindow();
+      _register();
+      return;
+    }
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       // §784 (Okami 2026-12-20 01:08 CST: AniPM player
@@ -1084,6 +1323,30 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           },
         ),
       );
+    // §839 (Okami 2026-12-21 08:46 CST: «Sigue igual
+    // anipm», episode stage black on §837): AniPM's
+    // player is a cross-site iframe (embed.settlar.io)
+    // whose session boot needs third-party cookies —
+    // Android WebView blocks them by default (§681),
+    // and this player WebView never accepted them
+    // (only the sign-in captures did), so the settlar
+    // session never settled and the stage stayed
+    // black. Accept them here, and let media autoplay
+    // without a user gesture (the isolation nudge
+    // cannot reach inside a cross-origin player).
+    final Object platform = _controller!.platform;
+    if (platform is AndroidWebViewController) {
+      unawaited(
+        AndroidWebViewCookieManager(
+          const PlatformWebViewCookieManagerCreationParams(),
+        ).setAcceptThirdPartyCookies(platform, true).catchError((Object _) {}),
+      );
+      unawaited(
+        platform
+            .setMediaPlaybackRequiresUserGesture(false)
+            .catchError((Object _) {}),
+      );
+    }
     _load(widget.url);
     _register();
   }
@@ -1102,13 +1365,38 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     }
     if (oldWidget.url != widget.url) {
       _playerStalled = false;
-      _load(widget.url);
+      if (philomenaDesktopWebView) {
+        // §852: playlist advance — leave the old
+        // video's window, join/open the new one's.
+        final String oldUrl = oldWidget.url;
+        final _DesktopEmbedWindow? entry = _desktopWindow;
+        if (entry != null) {
+          _desktopWindow = null;
+          entry.version.removeListener(_onDesktopWindowChanged);
+          entry.refs--;
+          if (entry.refs <= 0) {
+            _desktopEmbedWindows.remove(oldUrl);
+            entry.isolateTimer?.cancel();
+            final Webview? window = entry.webview;
+            entry.webview = null;
+            entry.open = false;
+            if (window != null) {
+              unawaited(window.close().then((_) {}, onError: (Object _) {}));
+            }
+          }
+        }
+        _acquireDesktopWindow();
+      } else {
+        _load(widget.url);
+      }
     }
   }
 
   @override
   void dispose() {
+    _loadGeneration++;
     _stallTimer?.cancel();
+    _releaseDesktopWindow();
     final EmbedPlayerControl? underneath = EmbedPlayerControls.unregister(
       scope: widget.controlScope,
       url: widget.url,
@@ -1122,6 +1410,87 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     super.dispose();
   }
 
+  /// §852: desktop stage — never the old black
+  /// placeholder. It names where the video plays and
+  /// offers Play/retry when the native window was
+  /// closed by hand or could not open.
+  Widget _desktopStage(BuildContext context) {
+    final _DesktopEmbedWindow? entry = _desktopWindow;
+    final Widget body;
+    if (entry == null || entry.opening) {
+      body = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const HexagonalLoadingIndicator(size: 32),
+          const SizedBox(height: 12),
+          Text(
+            context.tr('Opening player…'),
+            style: const TextStyle(color: Colors.white70),
+          ),
+        ],
+      );
+    } else if (entry.error != null) {
+      body = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.videocam_off_outlined,
+            color: Colors.white54,
+            size: 40,
+          ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Text(
+              entry.error!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70),
+            ),
+          ),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            icon: const Icon(Icons.refresh),
+            label: Text(context.tr('Retry')),
+            onPressed: () => unawaited(_openDesktopWindow(entry)),
+          ),
+        ],
+      );
+    } else if (entry.open) {
+      body = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.open_in_new, color: Colors.white54, size: 40),
+          const SizedBox(height: 8),
+          Text(
+            context.tr('The video is playing in a separate window'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white70),
+          ),
+        ],
+      );
+    } else {
+      body = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            iconSize: 56,
+            icon: const Icon(Icons.play_circle_outline, color: Colors.white70),
+            tooltip: context.tr('Play'),
+            onPressed: () => unawaited(_openDesktopWindow(entry)),
+          ),
+          Text(
+            context.tr('Play'),
+            style: const TextStyle(color: Colors.white70),
+          ),
+        ],
+      );
+    }
+    return ColoredBox(
+      color: Colors.black,
+      child: Center(child: body),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final WebViewController? controller = _controller;
@@ -1132,16 +1501,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     final Size screen = MediaQuery.sizeOf(context);
     final bool landscape = screen.width >= screen.height;
     final Widget surface = controller == null
-        ? const ColoredBox(
-            color: Colors.black,
-            child: Center(
-              child: Icon(
-                Icons.ondemand_video_outlined,
-                color: Colors.white54,
-                size: 48,
-              ),
-            ),
-          )
+        ? _desktopStage(context)
         : WebViewWidget(key: ValueKey<bool>(landscape), controller: controller);
     final Widget boxed = _playerStalled
         ? Stack(
@@ -1212,20 +1572,45 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         },
       );
     }
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        AspectRatio(aspectRatio: 16 / 9, child: boxed),
-        const SizedBox(height: 8),
-        TextButton.icon(
-          icon: const Icon(Icons.open_in_new),
-          label: Text(context.tr('Open externally')),
-          onPressed: () => urls.launchUrl(
-            Uri.parse(canonicalExternalVideoUrl(widget.url)),
-            mode: urls.LaunchMode.externalApplication,
-          ),
-        ),
-      ],
+    // §852 (Okami 2026-12-21 14:28 CST: «El boton de
+    // open externaly aparece detras de la
+    // descripción»): on desktop landscape the detail
+    // caps the media box height, and stage (16:9 of a
+    // wide column) + button row overflowed it, so the
+    // description below painted over the button. The
+    // stage now contains itself in the height left
+    // after reserving the button row; unbounded
+    // (mobile portrait) keeps the plain 16:9 band.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const double buttonRowHeight = 52;
+        Widget stage = AspectRatio(aspectRatio: 16 / 9, child: boxed);
+        if (constraints.maxHeight.isFinite &&
+            constraints.maxWidth.isFinite &&
+            constraints.maxHeight > buttonRowHeight) {
+          final Size box = embeddedFullscreenBoxSize(
+            Size(constraints.maxWidth, constraints.maxHeight - buttonRowHeight),
+          );
+          stage = Center(
+            child: SizedBox(width: box.width, height: box.height, child: boxed),
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            stage,
+            const SizedBox(height: 8),
+            TextButton.icon(
+              icon: const Icon(Icons.open_in_new),
+              label: Text(context.tr('Open externally')),
+              onPressed: () => urls.launchUrl(
+                Uri.parse(canonicalExternalVideoUrl(widget.url)),
+                mode: urls.LaunchMode.externalApplication,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

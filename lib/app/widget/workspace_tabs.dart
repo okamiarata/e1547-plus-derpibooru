@@ -271,6 +271,68 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
     );
   }
 
+  /// §851 (Okami 2026-12-21 13:03 CST): right-click
+  /// options on EVERY tab. The primary tab had
+  /// `onSecondaryTapDown: null` (spec == null), so
+  /// right-clicking it — the tab Okami was on — gave
+  /// no menu at all, above all no «open in a separate
+  /// window». Primary offers duplicate + independent
+  /// window (a copy; the primary itself never closes);
+  /// extra tabs keep split/close too.
+  Future<void> _showTabMenu(
+    BuildContext context,
+    Settings settings, {
+    required int tabIndex,
+    required Offset globalPosition,
+    WorkspaceTabSpec? spec,
+  }) async {
+    final WorkspaceTabSpec effectiveSpec =
+        spec ??
+        WorkspaceTabSpec(
+          mode: settings.drawerMode.value,
+          identityId: settings.identity.value,
+        );
+    final String? choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        globalPosition.dx,
+        globalPosition.dy,
+        globalPosition.dx,
+        globalPosition.dy,
+      ),
+      items: [
+        const PopupMenuItem(value: 'duplicate', child: Text('Duplicate tab')),
+        if (spec != null)
+          const PopupMenuItem(
+            value: 'split',
+            child: Text('Move to split view'),
+          ),
+        const PopupMenuItem(
+          value: 'detach',
+          child: Text('Open in independent window'),
+        ),
+        if (spec != null)
+          const PopupMenuItem(value: 'close', child: Text('Close tab')),
+      ],
+    );
+    if (!context.mounted || choice == null) return;
+    switch (choice) {
+      case 'duplicate':
+        _newTab(settings, spec: effectiveSpec);
+      case 'split':
+        _moveToSplit(settings, effectiveSpec);
+      case 'detach':
+        await _detach(
+          context,
+          settings,
+          spec == null ? -1 : tabIndex - 1,
+          effectiveSpec,
+        );
+      case 'close':
+        _closeTab(settings, tabIndex - 1);
+    }
+  }
+
   Widget _tabChip(
     BuildContext context,
     Settings settings, {
@@ -289,53 +351,65 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
       child: InkWell(
         borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
         onTap: () => settings.activeWorkspaceTab.value = tabIndex,
-        onSecondaryTapDown: spec == null
-            ? null
-            : (details) async {
-                final String? choice = await showMenu<String>(
-                  context: context,
-                  position: RelativeRect.fromLTRB(
-                    details.globalPosition.dx,
-                    details.globalPosition.dy,
-                    details.globalPosition.dx,
-                    details.globalPosition.dy,
-                  ),
-                  items: const [
-                    PopupMenuItem(
-                      value: 'duplicate',
-                      child: Text('Duplicate tab'),
-                    ),
-                    PopupMenuItem(
-                      value: 'split',
-                      child: Text('Move to split view'),
-                    ),
-                    PopupMenuItem(
-                      value: 'detach',
-                      child: Text('Open in independent window'),
-                    ),
-                    PopupMenuItem(value: 'close', child: Text('Close tab')),
-                  ],
-                );
-                if (!context.mounted || choice == null) return;
-                switch (choice) {
-                  case 'duplicate':
-                    _newTab(settings, spec: spec);
-                  case 'split':
-                    _moveToSplit(settings, spec);
-                  case 'detach':
-                    await _detach(context, settings, tabIndex - 1, spec);
-                  case 'close':
-                    _closeTab(settings, tabIndex - 1);
-                }
-              },
+        onSecondaryTapDown: (details) => _showTabMenu(
+          context,
+          settings,
+          tabIndex: tabIndex,
+          globalPosition: details.globalPosition,
+          spec: spec,
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              // §844 (Okami 2026-12-21 12:08 CST): a dot
+              // marks the active tab — the background
+              // tint alone was too subtle, above all
+              // with duplicate labels side by side. The
+              // slot is reserved on every tab (invisible
+              // when inactive) so the bar does not shift
+              // when the active tab changes.
+              SizedBox(
+                width: 8,
+                child: Center(
+                  child: Container(
+                    key: active
+                        ? ValueKey('workspace-tab-active-dot-$tabIndex')
+                        : null,
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: active
+                          ? theme.colorScheme.primary
+                          : Colors.transparent,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
               Icon(icon, size: 16, color: theme.colorScheme.primary),
               const SizedBox(width: 6),
               Text(label, style: theme.textTheme.labelLarge),
+              // §844 (Okami 2026-12-21 12:09 CST): the tab
+              // carrying the active split view wears the
+              // split icon (the app's canonical
+              // view_column, filled as in the menu). Split
+              // lives in the primary tab only, so only
+              // that chip can wear it; extra tabs never do.
+              if (tabIndex == 0 && settings.splitViewEnabled.value) ...[
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: context.tr('Split view'),
+                  child: Icon(
+                    Icons.view_column,
+                    key: const ValueKey('workspace-tab-split-icon'),
+                    size: 16,
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              ],
               if (spec != null) ...[
                 const SizedBox(width: 4),
                 // §739: usable tap target, not just the glyph.
@@ -460,6 +534,8 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
         settings.activeWorkspaceTab,
         settings.drawerMode,
         settings.identity,
+        // §844: split icon on the primary tab chip.
+        settings.splitViewEnabled,
       ]),
       builder: (context, _) {
         final List<WorkspaceTabSpec> specs = settings.workspaceTabSpecs;

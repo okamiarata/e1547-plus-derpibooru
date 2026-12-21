@@ -273,11 +273,14 @@ class MediaViewerPage extends StatelessWidget {
       if (isDirectVideoUrl(video)) return _DirectVideoPlayer(url: video);
       // §685: episode pages (Hanime/HentaiLa/Hentai
       // Haven/Anikoto) load embedded, page and player.
-      if (isEpisodePageUrl(video)) {
+      if (isEpisodePageUrl(video) || isWatchRoomUrl(video)) {
         return Center(child: _EmbedVideoPlayer(url: video));
       }
       final String? embed = _embedUrl(video);
-      if (embed != null && !philomenaDesktopWebView) {
+      // §852: desktop plays embeds in the native
+      // player window through the same shared player;
+      // no more open-externally fallback there.
+      if (embed != null) {
         return _EmbedVideoPlayer(url: embed);
       }
       return _EmbedFallback(url: video, posterUrl: posterUrl, referer: referer);

@@ -81,15 +81,16 @@ void main() {
     });
 
     test('Categories JSON falls back to WebView XHR on 403', () async {
-      websiteJsonFetcher = ({required pageUrl, required url}) async {
-        expect(url, contains('/api/random/'));
-        return jsonEncode({
-          'genres': [
-            {'name': 'Futanari', 'slug': 'futanari', 'count': 10},
-            {'name': 'Yuri', 'slug': 'yuri', 'count': 6},
-          ],
-        });
-      };
+      websiteJsonFetcher =
+          ({required pageUrl, required url, headers = const {}}) async {
+            expect(url, contains('/api/random/'));
+            return jsonEncode({
+              'genres': [
+                {'name': 'Futanari', 'slug': 'futanari', 'count': 10},
+                {'name': 'Yuri', 'slug': 'yuri', 'count': 6},
+              ],
+            });
+          };
       final _Fake fake = _Fake((_) => _body('blocked', status: 403));
       final List<StreamingEntry> entries = await browseStreamingDefinedSection(
         _src(),

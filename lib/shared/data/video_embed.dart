@@ -319,13 +319,18 @@ String canonicalExternalVideoUrl(String url) {
   // §791: the official Bilibili player page is an embed;
   // opening externally goes to the watch page.
   if (host == 'player.bilibili.com') {
+    final String part =
+        uri.queryParameters['p'] ?? uri.queryParameters['page'] ?? '1';
+    final String suffix = part != '1' && RegExp(r'^\d+$').hasMatch(part)
+        ? '?p=$part'
+        : '';
     final String? bvid = uri.queryParameters['bvid'];
     if (bvid != null && bvid.isNotEmpty) {
-      return 'https://www.bilibili.com/video/$bvid';
+      return 'https://www.bilibili.com/video/$bvid$suffix';
     }
     final String? aid = uri.queryParameters['aid'];
     if (aid != null && aid.isNotEmpty) {
-      return 'https://www.bilibili.com/video/av$aid';
+      return 'https://www.bilibili.com/video/av$aid$suffix';
     }
   }
 
@@ -344,6 +349,32 @@ String canonicalExternalVideoUrl(String url) {
 /// viewer instead. No API key exists for these sites
 /// and none is asked for; guest page / website session
 /// only, behind the NSFW gate where the source is NSFW.
+/// §859/§860: a Watch2gether room page (Anikoto
+/// /watch2gether/<id> and its /create/<slug> entry,
+/// AniPM /watch-together/<code>) is HTML with the
+/// site's own player, chat and host controls — it
+/// opens embedded whole in the viewer, never as
+/// direct media and never isolated to just the
+/// player (isolation would hide chat/host panel).
+bool isWatchRoomUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return false;
+  final String host = uri.host.toLowerCase();
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  bool hostIs(String domain) => host == domain || host.endsWith('.$domain');
+  if (hostIs('anikoto.cz') ||
+      hostIs('anikototv.bz') ||
+      hostIs('anikoto.site')) {
+    return segments.length >= 2 && segments[0] == 'watch2gether';
+  }
+  if (hostIs('anipm.pk')) {
+    return segments.length >= 2 && segments[0] == 'watch-together';
+  }
+  return false;
+}
+
 bool isEpisodePageUrl(String url) {
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return false;
@@ -496,6 +527,13 @@ String? episodePlayerIsolationJs(String url) {
       document.querySelectorAll('video, iframe'));
     cands = cands.filter(function(el){
       if (isAd(el)) return false;
+      // §839: a blank/srcdoc iframe is a placeholder,
+      // never the player — isolating it hides the real
+      // player when it mounts beside it.
+      if (el.tagName === 'IFRAME') {
+        var src = el.getAttribute('src') || '';
+        if (!src || src === 'about:blank') return false;
+      }
       var r = el.getBoundingClientRect();
       return r.width > 200 && r.height > 100;
     });
@@ -522,12 +560,27 @@ String? episodePlayerIsolationJs(String url) {
     // an iframe reloads it and some players (HentaiLa /
     // yourupload) come back black. Hide everything that
     // is not an ancestor of the box, in place.
+    // §839: restore what an earlier pass hid first —
+    // AniPM mounts its real player late (settlar
+    // session), and a sibling hidden around an early
+    // preview/banner candidate trapped that player
+    // display:none inside a black stage forever.
+    document.querySelectorAll('[data-fluffy-hidden]').forEach(
+      function(el){
+        el.style.display = el.getAttribute('data-fluffy-hidden');
+        el.removeAttribute('data-fluffy-hidden');
+      });
     var node = box;
     while (node && node !== document.body){
       var parent = node.parentElement;
       if (!parent) break;
       Array.prototype.forEach.call(parent.children, function(el){
-        if (el !== node) el.style.display = 'none';
+        if (el !== node) {
+          if (!el.hasAttribute('data-fluffy-hidden')) {
+            el.setAttribute('data-fluffy-hidden', el.style.display || '');
+          }
+          el.style.display = 'none';
+        }
       });
       parent.style.margin = '0';
       parent.style.padding = '0';
@@ -607,12 +660,157 @@ String? episodePlayerIsolationJs(String url) {
 """;
 }
 
+/// §843 (Okami 2026-12-21 09:07 CST: «Hay muchos
+/// videos en bilibili que salen con ese error de
+/// reproduccion, lo abri externamente y si se ve bien
+/// el video», ejemplo BV1DqH764EoA): the official
+/// share embed Bilibili itself hands out is
+/// `player.html?isOutside=true&aid=…&bvid=…&cid=…&p=…`.
+/// §791 built only `bvid&page=…` — no `isOutside`
+/// (the player then expects an in-site embedding
+/// page, not the app origin), no `aid`/`cid` (many
+/// videos answer the generic «无法正常播放» error
+/// page without them, while the watch page plays),
+/// and `page=` where the share form carries `p=`.
+/// One shared builder for every surface (Streaming
+/// detail, Gallery viewer, media viewer, playlist,
+/// bookmarks/templates with a saved Bilibili link):
+/// watch/player/saved forms all normalize to the
+/// official outside embed, keeping part and any
+/// aid/cid already present.
+String? bilibiliOfficialEmbedUrl(String url, {String? aid, String? cid}) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'bilibili.com' && !host.endsWith('.bilibili.com')) {
+    return null;
+  }
+  String digits(String? value) =>
+      value != null && RegExp(r'^\d+$').hasMatch(value.trim())
+      ? value.trim()
+      : '';
+  final String bvid =
+      RegExp(r'(BV[0-9A-Za-z]+)').firstMatch(url)?.group(1) ?? '';
+  String resolvedAid = digits(aid);
+  if (resolvedAid.isEmpty) resolvedAid = digits(uri.queryParameters['aid']);
+  if (resolvedAid.isEmpty) {
+    resolvedAid =
+        RegExp(r'/video/av(\d+)').firstMatch(uri.path)?.group(1) ?? '';
+  }
+  String resolvedCid = digits(cid);
+  if (resolvedCid.isEmpty) resolvedCid = digits(uri.queryParameters['cid']);
+  if (bvid.isEmpty && resolvedAid.isEmpty) return null;
+  String part = digits(uri.queryParameters['p'] ?? uri.queryParameters['page']);
+  if (part.isEmpty || part == '0') part = '1';
+  final List<String> params = [
+    'isOutside=true',
+    if (resolvedAid.isNotEmpty) 'aid=$resolvedAid',
+    if (bvid.isNotEmpty) 'bvid=$bvid',
+    if (resolvedCid.isNotEmpty) 'cid=$resolvedCid',
+    'p=$part',
+    'high_quality=1',
+    'danmaku=0',
+    'autoplay=1',
+  ];
+  return 'https://player.bilibili.com/player.html?${params.join('&')}';
+}
+
+/// §843: a Bilibili embed still missing the aid/cid
+/// the official share form carries — resolve them
+/// from the view API before loading the player.
+bool bilibiliEmbedNeedsIds(String url) {
+  final String? embed = bilibiliOfficialEmbedUrl(url);
+  if (embed == null) return false;
+  final Map<String, String> query = Uri.parse(embed).queryParameters;
+  return (query['aid'] ?? '').isEmpty || (query['cid'] ?? '').isEmpty;
+}
+
+/// §843: view-API route naming a Bilibili video's
+/// aid/bvid/cid (and per-part pages[].cid).
+String? bilibiliViewApiUrl(String url) {
+  final String bvid =
+      RegExp(r'(BV[0-9A-Za-z]+)').firstMatch(url)?.group(1) ?? '';
+  if (bvid.isNotEmpty) {
+    return 'https://api.bilibili.com/x/web-interface/view?bvid=$bvid';
+  }
+  final String? embed = bilibiliOfficialEmbedUrl(url);
+  final String aid = embed == null
+      ? ''
+      : (Uri.parse(embed).queryParameters['aid'] ?? '');
+  return aid.isEmpty
+      ? null
+      : 'https://api.bilibili.com/x/web-interface/view?aid=$aid';
+}
+
+/// §843: official embed from a view-API answer
+/// (`{code:0,data:{aid,bvid,cid,pages:[{page,cid}]}}`),
+/// picking the cid of the part the card opened.
+/// Null when the answer names no aid/cid, so the
+/// caller falls back to the isOutside form instead
+/// of hanging on a black stage.
+String? bilibiliEmbedFromViewData(String url, Object? view) {
+  final Object? data = view is Map ? (view['data'] ?? view) : null;
+  if (data is! Map) return null;
+  String digits(Object? value) {
+    final String text = '${value ?? ''}'.trim();
+    return RegExp(r'^\d+$').hasMatch(text) ? text : '';
+  }
+
+  final String? base = bilibiliOfficialEmbedUrl(url);
+  if (base == null) return null;
+  final int part =
+      int.tryParse(Uri.parse(base).queryParameters['p'] ?? '1') ?? 1;
+  String cid = '';
+  final Object? pages = data['pages'];
+  if (pages is List) {
+    for (final Object? page in pages) {
+      if (page is Map && '${page['page'] ?? ''}' == '$part') {
+        cid = digits(page['cid']);
+        break;
+      }
+    }
+  }
+  if (cid.isEmpty) cid = digits(data['cid']);
+  final String aid = digits(data['aid']);
+  if (aid.isEmpty && cid.isEmpty) return null;
+  final String bvid = '${data['bvid'] ?? ''}'.trim();
+  return bilibiliOfficialEmbedUrl(
+    bvid.startsWith('BV')
+        ? 'https://www.bilibili.com/video/$bvid?p=$part'
+        : url,
+    aid: aid.isEmpty ? null : aid,
+    cid: cid.isEmpty ? null : cid,
+  );
+}
+
 /// §685: the URL the embedded viewer actually loads for
 /// an embed/episode page: channel/watch pages become
 /// their official embed player, episode pages load as
 /// themselves (their own player lives in the page; an
 /// iframe wrapper can be refused by the site), anything
 /// else passes through unchanged.
+/// §852 (Okami 2026-12-21 14:26 CST, desktop Bilibili
+/// BV1DjmmzXEaG: «En escritorio no carga el reproductor
+/// ni siquiera»): Windows/Linux have no embedded
+/// webview_flutter widget, so the embed/episode plays
+/// in the native desktop browser window instead
+/// (WebView2/WebKitGTK, the §831/feed-reader stack).
+/// The window loads the resolved embed top-level —
+/// official player endpoints (Bilibili isOutside,
+/// YouTube/Kick/Vimeo embed, Twitch player/clips) and
+/// episode pages alike; a local iframe-wrapper file
+/// would carry a file:// origin, which Twitch's
+/// parent check and YouTube's referrer check reject
+/// worse than the top-level player page.
+String desktopEmbedPlayerLaunchUrl(String url, String resolvedEmbed) =>
+    resolvedEmbed.trim().isEmpty ? embeddedPlayerUrlFor(url) : resolvedEmbed;
+
+/// §852: native player-window title from the source host.
+String desktopEmbedPlayerTitle(String url) {
+  final String host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+  return host.isEmpty ? 'FluffyHoofs player' : 'FluffyHoofs • $host';
+}
+
 String embeddedPlayerUrlFor(String url) {
   final String trimmed = url.trim();
   final Uri? uri = Uri.tryParse(trimmed);
@@ -668,17 +866,11 @@ String embeddedPlayerUrlFor(String url) {
   // mpv. Load the official player embed for BV/av ids,
   // keeping the part (?p=) the card opened.
   if (host == 'bilibili.com' || host.endsWith('.bilibili.com')) {
-    if (host == 'player.bilibili.com') return trimmed;
-    final RegExpMatch? bv = RegExp(r'(BV[0-9A-Za-z]+)').firstMatch(trimmed);
-    final RegExpMatch? av = RegExp(r'/video/av(\d+)').firstMatch(uri.path);
-    if (bv != null || av != null) {
-      final String page = uri.queryParameters['p'] ?? '1';
-      final String id = bv != null
-          ? 'bvid=${bv.group(1)}'
-          : 'aid=${av!.group(1)}';
-      return 'https://player.bilibili.com/player.html?$id'
-          '&page=$page&high_quality=1&danmaku=0&autoplay=1';
-    }
+    // §843: official outside share form (isOutside +
+    // aid/bvid/cid + p), also normalizing a saved
+    // §791 player URL that lacks it.
+    final String? embed = bilibiliOfficialEmbedUrl(trimmed);
+    if (embed != null) return embed;
   }
   if ((host == 'vimeo.com' || host == 'www.vimeo.com') &&
       segments.isNotEmpty &&
@@ -718,6 +910,7 @@ bool isEmbedPlayerUrl(String url) {
     return false;
   }
   if (isEpisodePageUrl(url)) return true;
+  if (isWatchRoomUrl(url)) return true;
   final String host = uri.host.toLowerCase();
   final List<String> segments = uri.pathSegments
       .where((segment) => segment.isNotEmpty)

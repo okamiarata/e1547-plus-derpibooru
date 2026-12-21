@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:e1547/post/post.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// §694 ToonKotsu (Okami 2026-12-18): https://toonkotsu.com
 /// manga/manhwa/manhua reader, Gallery alternative to
@@ -1068,17 +1070,46 @@ Uint8List _aesEncryptBlock(Uint8List input, List<Uint8List> roundKeys) {
 }
 
 /// §714 (Okami 2026-12-19): ToonKotsu Status
-/// categories, exact order. No verified account
-/// Library route yet, so rows stay local (guest
-/// usable) instead of faking sync.
+/// categories. §864 (HAR toonkotsu-status, Okami
+/// 2026-12-21 16:09 CST): the Library tabs/statuses
+/// are all/reading/planned/completed/paused/
+/// dropped/liked — Paused was missing here. The
+/// account Library syncs as the `tk:library` doc
+/// through POST /api/account/sync {user, revs,
+/// push:{doc:{base,value}}}; each entry is
+/// {id,title,cover,at,status,...}. Rows stay local
+/// for guest and merge the account doc on sign-in.
 enum ToonkotsuLibraryStatus {
   all,
   reading,
   planToRead,
   completed,
+  paused,
   dropped,
   liked,
 }
+
+/// §864: site status string for a stored status
+/// (planned, not planToRead; all/liked are views).
+String? toonkotsuSiteStatus(ToonkotsuLibraryStatus status) => switch (status) {
+  ToonkotsuLibraryStatus.reading => 'reading',
+  ToonkotsuLibraryStatus.planToRead => 'planned',
+  ToonkotsuLibraryStatus.completed => 'completed',
+  ToonkotsuLibraryStatus.paused => 'paused',
+  ToonkotsuLibraryStatus.dropped => 'dropped',
+  _ => null,
+};
+
+ToonkotsuLibraryStatus? toonkotsuStatusFromSite(String? value) => switch (value
+    ?.trim()
+    .toLowerCase()) {
+  'reading' => ToonkotsuLibraryStatus.reading,
+  'planned' || 'plan' || 'plan-to-read' => ToonkotsuLibraryStatus.planToRead,
+  'completed' => ToonkotsuLibraryStatus.completed,
+  'paused' || 'on-hold' || 'on_hold' => ToonkotsuLibraryStatus.paused,
+  'dropped' => ToonkotsuLibraryStatus.dropped,
+  _ => null,
+};
 
 extension ToonkotsuLibraryStatusLabel on ToonkotsuLibraryStatus {
   String get label => switch (this) {
@@ -1086,6 +1117,7 @@ extension ToonkotsuLibraryStatusLabel on ToonkotsuLibraryStatus {
     ToonkotsuLibraryStatus.reading => 'Reading',
     ToonkotsuLibraryStatus.planToRead => 'Plan to read',
     ToonkotsuLibraryStatus.completed => 'Completed',
+    ToonkotsuLibraryStatus.paused => 'Paused',
     ToonkotsuLibraryStatus.dropped => 'Dropped',
     ToonkotsuLibraryStatus.liked => 'Liked',
   };
@@ -1179,17 +1211,111 @@ Post? toonkotsuPostFromLibraryRow(ToonkotsuLibraryRow row) =>
 
 /// §715 (Okami 2026-12-19): Home is the site's Latest
 /// section (https://toonkotsu.com/latest) — titles by
-/// newest chapter, not browse sort=follows. Latest is
-/// server-rendered (HAR toonkotsu-latest: no JSON API
-/// call; the RSC payload carries
-/// `"first":[{manga:{...},chapters:[...],more:n}]`,
-/// 99 titles). Parse that array out of the payload
-/// (plain RSC or escaped HTML flight data); each title
-/// keeps its newest chapter + group in the description
-/// and updatedAt, cover/author/tags/rating as browse.
+/// newest chapter, not browse sort=follows.
+/// §846 (HAR toonkotsu-home, Okami 2026-12-21 12:31
+/// CST): the page itself now loads Latest from
+/// `GET /api/latest?page=N` (100 titles a page,
+/// `{items:[{manga:{...},chapters:[...],more:n}],
+/// total:null,page:N,pages:null,updates:[...]}`; the
+/// document request answered 503 and the RSC body was
+/// not in the capture). That JSON is the primary Home
+/// route; the older RSC `"first":[...]` payload stays
+/// parsed as a fallback. Each title keeps its newest
+/// chapter + group in the description and updatedAt,
+/// cover/author/tags/rating as browse.
+/// §838: whether an RSC/document body actually carries
+/// the payload [marker] (plain RSC or escaped flight
+/// data). A 200 without it is a challenge/shell page,
+/// not an empty listing.
+bool toonkotsuRscPayloadPresent(String body, String marker) =>
+    body.contains(marker) || body.contains(marker.replaceAll('"', r'\"'));
+
+String _htmlText(String raw) => raw
+    .replaceAll(RegExp(r'<[^>]+>'), ' ')
+    .replaceAll('&amp;', '&')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&apos;', "'")
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
+/// §838 (Okami 2026-12-21 08:45 CST: «Latest answered
+/// without titles» on §837): the hidden-WebView read
+/// returns the rendered document, whose flight scripts
+/// may already be consumed while the cards themselves
+/// are in the DOM. Parse those cards — an anchor to
+/// `/manga/<code>` wrapping a cover image — so a
+/// rendered Latest/browse page still yields its titles
+/// instead of an honest-but-useless empty error.
+List<Post> toonkotsuDomPosts(String body) {
+  final List<Post> out = [];
+  final Set<String> seen = {};
+  for (final RegExpMatch match in RegExp(
+    r'''<a\b[^>]*href=["'](?:https://(?:www\.)?toonkotsu\.com)?/manga/([A-Za-z0-9_-]+)["'][^>]*>(.*?)</a>''',
+    dotAll: true,
+    caseSensitive: false,
+  ).allMatches(body)) {
+    final String code = match.group(1)!;
+    final String inner = match.group(2) ?? '';
+    if (!seen.add(code)) continue;
+    final RegExpMatch? img = RegExp(
+      r'<img\b[^>]*>',
+      caseSensitive: false,
+    ).firstMatch(inner);
+    if (img == null) continue;
+    String? attr(String name) => RegExp(
+      '$name=["\']([^"\']*)["\']',
+      caseSensitive: false,
+    ).firstMatch(img.group(0)!)?.group(1);
+    final String? heading = RegExp(
+      r'<h[1-4]\b[^>]*>(.*?)</h[1-4]>',
+      dotAll: true,
+      caseSensitive: false,
+    ).firstMatch(inner)?.group(1);
+    final String title = _htmlText(
+      (heading != null && _htmlText(heading).isNotEmpty)
+          ? heading
+          : (attr('alt') ?? ''),
+    );
+    final String? src = attr('src');
+    final Post? post = toonkotsuPostFromSeries({
+      'id': code,
+      if (title.isNotEmpty) 'title': title,
+      if (src != null && src.startsWith('http')) 'cover': src,
+    });
+    if (post != null) out.add(post);
+  }
+  return out;
+}
+
+/// §846: Latest entries from the `/api/latest?page=N`
+/// JSON answer (HAR toonkotsu-home 2026-12-21). The
+/// `updates` twin of `items` is the same list and is
+/// never double-counted.
+List<Post> toonkotsuLatestApiPosts(Object? data) {
+  Object? decoded = data;
+  if (data is String) {
+    try {
+      decoded = jsonDecode(data);
+    } on FormatException {
+      return const [];
+    }
+  }
+  final List<Map<String, dynamic>> entries = _maps(
+    decoded is Map ? decoded['items'] : decoded,
+  );
+  return _toonkotsuLatestEntryPosts(entries);
+}
+
 List<Post> toonkotsuLatestPosts(String body) {
   final List<Map<String, dynamic>> entries = _rscMaps(body, '"first":[');
-  if (entries.isEmpty) return const [];
+  if (entries.isEmpty) return toonkotsuDomPosts(body);
+  return _toonkotsuLatestEntryPosts(entries);
+}
+
+List<Post> _toonkotsuLatestEntryPosts(List<Map<String, dynamic>> entries) {
   final List<Post> out = [];
   final Set<int> seen = {};
   for (final Map<String, dynamic> entry in entries) {
@@ -1340,7 +1466,9 @@ List<Post> toonkotsuBrowsePosts(String body) {
     final Post? post = toonkotsuPostFromSeries(row);
     if (post != null && seen.add(post.id)) out.add(post);
   }
-  return out;
+  // §838: rendered document without its flight payload
+  // still carries the cards in the DOM.
+  return out.isEmpty ? toonkotsuDomPosts(body) : out;
 }
 
 /// §720 (Okami 2026-12-19): the manga page itself
@@ -1544,4 +1672,160 @@ Map<String, ToonkotsuCategoryCover> toonkotsuCategoryCoversFromPosts(
     }
   }
   return out;
+}
+
+/// §863 (HAR toonkotsu-history, Okami 2026-12-21
+/// 16:07 CST): ToonKotsu History is NOT an account
+/// feed either. /history is a client shell (the
+/// document even answered 503 once); no request
+/// carries the history — the browser keeps manga
+/// codes locally and the page resolves them with
+/// /manga/<code> plus /api/facts?ids=<codes> for the
+/// latest chapter. The app mirrors the site, like
+/// MangaDex §858: chapters read here record their
+/// manga code, newest first, and History resolves
+/// those codes. Desktop-browser history does not
+/// sync to the account or to this app.
+const String toonkotsuHistoryPrefsKey = 'toonkotsu.historyCodes';
+const int toonkotsuHistoryCap = 100;
+
+bool toonkotsuIsMangaCode(String value) =>
+    RegExp(r'^[A-Za-z0-9_-]{4,32}$').hasMatch(value.trim());
+
+List<String> toonkotsuHistoryCodesWith(
+  List<String> rows, {
+  required String code,
+}) {
+  final String trimmed = code.trim();
+  if (!toonkotsuIsMangaCode(trimmed)) return List.of(rows);
+  return [
+    trimmed,
+    for (final String row in rows)
+      if (row.trim() != trimmed && toonkotsuIsMangaCode(row.trim())) row.trim(),
+  ].take(toonkotsuHistoryCap).toList();
+}
+
+List<String> _toonkotsuHistoryCodes = const [];
+bool _toonkotsuHistoryLoaded = false;
+
+Future<List<String>> toonkotsuHistoryCodes() async {
+  if (!_toonkotsuHistoryLoaded) {
+    _toonkotsuHistoryLoaded = true;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      _toonkotsuHistoryCodes = [
+        for (final String row
+            in prefs.getStringList(toonkotsuHistoryPrefsKey) ??
+                const <String>[])
+          if (toonkotsuIsMangaCode(row.trim())) row.trim(),
+      ].take(toonkotsuHistoryCap).toList();
+    } on Object {
+      // Local history is a convenience; never block reading.
+    }
+  }
+  return List.of(_toonkotsuHistoryCodes);
+}
+
+Future<void> toonkotsuRecordHistoryCode(String code) async {
+  if (!toonkotsuIsMangaCode(code)) return;
+  final List<String> current = await toonkotsuHistoryCodes();
+  _toonkotsuHistoryCodes = toonkotsuHistoryCodesWith(current, code: code);
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(toonkotsuHistoryPrefsKey, _toonkotsuHistoryCodes);
+  } on Object {
+    // In-memory history still applies this run.
+  }
+}
+
+/// Test seam: forget the in-memory copy so a mocked
+/// SharedPreferences value is read fresh.
+void toonkotsuHistoryResetForTest() {
+  _toonkotsuHistoryCodes = const [];
+  _toonkotsuHistoryLoaded = false;
+}
+
+/// §864: merge the account `tk:library` doc value
+/// ({code:{id,title,cover,status,...}}) into local
+/// rows. The account status/title/cover win; a local
+/// Liked flag survives (likes sync as their own
+/// `tk:likes` doc, whose shape this HAR does not
+/// carry, so it is never guessed).
+List<String> toonkotsuLibraryRowsMergedWithAccount(
+  List<String> localRows,
+  Object? libraryDoc,
+) {
+  if (libraryDoc is! Map) return List.of(localRows);
+  final Map<String, ToonkotsuLibraryRow> byCode = {
+    for (final ToonkotsuLibraryRow row in toonkotsuLibraryRows(localRows))
+      row.code: row,
+  };
+  for (final MapEntry<dynamic, dynamic> entry in libraryDoc.entries) {
+    final Object? value = entry.value;
+    if (value is! Map) continue;
+    final String code = '${value['id'] ?? entry.key}'.trim();
+    if (!toonkotsuIsMangaCode(code)) continue;
+    final ToonkotsuLibraryRow? existing = byCode[code];
+    final String title = '${value['title'] ?? ''}'.trim();
+    final String cover = '${value['cover'] ?? ''}'.trim();
+    byCode[code] = (
+      status:
+          toonkotsuStatusFromSite('${value['status'] ?? ''}') ??
+          existing?.status ??
+          ToonkotsuLibraryStatus.all,
+      code: code,
+      liked: existing?.liked ?? false,
+      title: title.isEmpty ? (existing?.title ?? code) : title,
+      cover: cover.isEmpty ? existing?.cover : cover,
+    );
+  }
+  return [
+    for (final ToonkotsuLibraryRow row in byCode.values) _toonkotsuRowText(row),
+  ];
+}
+
+/// §864: pull the account Library through the sync
+/// route the HAR proves. Sending rev 0 for
+/// `tk:library` asks for the current doc; the answer
+/// carries newer docs under `docs`. Any failure
+/// returns null and the local rows stand — guest and
+/// offline keep working, nothing is faked. Pushing
+/// local changes back needs the doc rev a pull
+/// answer carries, which this HAR (push-only, docs
+/// empty) does not prove, so no push is attempted.
+Future<List<String>?> toonkotsuPullLibraryRows(
+  Dio dio, {
+  required String user,
+  required List<String> localRows,
+}) async {
+  if (user.trim().isEmpty) return null;
+  try {
+    final Response<Object?> response = await dio.post<Object?>(
+      'https://toonkotsu.com/api/account/sync',
+      data: {
+        'user': user.trim(),
+        'revs': {'tk:library': 0},
+        'push': <String, Object?>{},
+      },
+      options: Options(
+        headers: {
+          'User-Agent': toonkotsuUserAgent,
+          'Content-Type': 'application/json',
+          'Origin': 'https://toonkotsu.com',
+          'Referer': 'https://toonkotsu.com/library',
+        },
+      ),
+    );
+    Object? data = response.data;
+    if (data is String) data = jsonDecode(data);
+    if (data is! Map) return null;
+    final Object? docs = data['docs'];
+    if (docs is! Map) return null;
+    Object? doc = docs['tk:library'];
+    if (doc is Map && doc['value'] is Map) doc = doc['value'];
+    if (doc is! Map) return null;
+    return toonkotsuLibraryRowsMergedWithAccount(localRows, doc);
+  } on Object {
+    return null;
+  }
 }

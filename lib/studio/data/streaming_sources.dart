@@ -18,7 +18,8 @@ import 'package:e1547/shared/data/hosts.dart' show isIwiftpHost;
 import 'package:e1547/shared/data/komga.dart';
 import 'package:e1547/shared/data/md5.dart';
 import 'package:e1547/shared/data/sha256.dart';
-import 'package:e1547/shared/data/video_embed.dart' show twitchOfficialEmbedUrl;
+import 'package:e1547/shared/data/video_embed.dart'
+    show bilibiliOfficialEmbedUrl, twitchOfficialEmbedUrl;
 import 'package:e1547/shared/data/website_document.dart';
 import 'package:e1547/studio/data/feed_client.dart';
 import 'package:e1547/studio/data/picarto_feed.dart'
@@ -1724,15 +1725,13 @@ String streamingResolvedUrl(String raw) {
     }
   }
   if (host.contains('bilibili.com')) {
-    final RegExpMatch? match = RegExp(r'(BV[0-9A-Za-z]+)').firstMatch(raw);
-    if (match != null) {
-      // §791: keep the part and ask the official
-      // player to autoplay without danmaku overlay.
-      final String page = uri.queryParameters['p'] ?? '1';
-      return 'https://player.bilibili.com/player.html'
-          '?bvid=${match.group(1)}&page=$page'
-          '&high_quality=1&danmaku=0&autoplay=1';
-    }
+    // §843: same official outside share form as the
+    // embedded viewer (isOutside + aid/bvid/cid + p)
+    // through the one shared builder — the §791
+    // bvid&page form answered the generic playback
+    // error on many videos (BV1DqH764EoA).
+    final String? embed = bilibiliOfficialEmbedUrl(raw.trim());
+    if (embed != null) return embed;
   }
   if (host.contains('vimeo.com')) {
     final RegExpMatch? match = RegExp(r'/(\d+)').firstMatch(uri.path);
@@ -2663,9 +2662,18 @@ Map<String, String> hentaiHavenApiHeaders(
 List<StreamingEntry> bilibiliEntriesFromApi(Object? data) {
   final List<StreamingEntry> entries = [];
   final Set<String> seen = {};
-  void walk(Object? node) {
+  void walk(Object? node, [String inheritedAuthor = '']) {
     if (node is Map) {
-      final String bvid = '${node['bvid'] ?? ''}';
+      // §854 (HAR Drive 2026-12-21): History rows name
+      // bvid/cid/oid under history{} and the author as
+      // author_name; Following archive rows sit under
+      // modules.module_dynamic.major.archive with the
+      // author in the sibling module_author.
+      final Object? history = node['history'];
+      final Map<dynamic, dynamic> historyMap = history is Map
+          ? history
+          : const {};
+      final String bvid = '${node['bvid'] ?? historyMap['bvid'] ?? ''}';
       final String title = '${node['title'] ?? ''}'
           .replaceAll(RegExp(r'<[^>]+>'), '')
           .trim();
@@ -2673,14 +2681,30 @@ List<StreamingEntry> bilibiliEntriesFromApi(Object? data) {
         String pic = '${node['pic'] ?? node['cover'] ?? ''}';
         if (pic.startsWith('//')) pic = 'https:$pic';
         final Object? owner = node['owner'] ?? node['upper'];
-        final String author = owner is Map
+        String author = owner is Map
             ? '${owner['name'] ?? ''}'
-            : '${node['author'] ?? ''}';
+            : '${node['author'] ?? node['author_name'] ?? ''}';
+        if (author.trim().isEmpty) author = inheritedAuthor;
         if (!adultCategoryBlocked(title)) {
           entries.add(
             StreamingEntry(
               title: title,
-              url: 'https://www.bilibili.com/video/$bvid',
+              // §843: carry the row's aid/cid when it
+              // names them (rcmd/popular rows do), so
+              // the official embed is complete without
+              // a view-API round trip; rows without
+              // them resolve in the player instead.
+              url: () {
+                final String aid =
+                    '${node['aid'] ?? historyMap['oid'] ?? node['id'] ?? ''}';
+                final String cid = '${node['cid'] ?? historyMap['cid'] ?? ''}';
+                final List<String> query = [
+                  if (RegExp(r'^\d+$').hasMatch(aid)) 'aid=$aid',
+                  if (RegExp(r'^\d+$').hasMatch(cid)) 'cid=$cid',
+                ];
+                return 'https://www.bilibili.com/video/$bvid'
+                    '${query.isEmpty ? '' : '?${query.join('&')}'}';
+              }(),
               thumbnailUrl: pic,
               author: author,
               category: '${node['tname'] ?? node['typename'] ?? ''}',
@@ -2688,16 +2712,28 @@ List<StreamingEntry> bilibiliEntriesFromApi(Object? data) {
               // rows name it aid (rcmd/arc) or id (fav
               // resources / search).
               originId: () {
-                final String aid = '${node['aid'] ?? node['id'] ?? ''}';
+                final String aid =
+                    '${node['aid'] ?? historyMap['oid'] ?? node['id'] ?? ''}';
                 return RegExp(r'^\d+$').hasMatch(aid) ? aid : '';
               }(),
             ),
           );
         }
       }
-      node.values.forEach(walk);
+      String childAuthor = inheritedAuthor;
+      final Object? modules = node['modules'];
+      if (modules is Map && modules['module_author'] is Map) {
+        final String name = '${(modules['module_author'] as Map)['name'] ?? ''}'
+            .trim();
+        if (name.isNotEmpty) childAuthor = name;
+      }
+      for (final Object? value in node.values) {
+        walk(value, childAuthor);
+      }
     } else if (node is List) {
-      node.forEach(walk);
+      for (final Object? value in node) {
+        walk(value, inheritedAuthor);
+      }
     }
   }
 
@@ -2722,18 +2758,100 @@ Future<List<StreamingEntry>> _bilibiliApiEntries(
   return bilibiliEntriesFromApi(response.data);
 }
 
+/// §854 (HAR bilibili_home de Okami, Drive
+/// 2026-12-21): Home is the WBI-signed
+/// x/web-interface/wbi/index/top/feed/rcmd feed
+/// (fresh_type=4, ps=12, fresh_idx/brush growing on
+/// scroll), not the unsigned index/top/feed/rcmd the
+/// app asked before. Signed first, unsigned as the
+/// fallback that already worked; page>1 is the scroll
+/// continuation (fresh_idx/brush advance together).
 Future<List<StreamingEntry>> _browseBilibiliApi(
   StreamingSource source, {
   required bool popular,
   Dio? dio,
-}) => _bilibiliApiEntries(
-  source,
-  popular
-      ? 'https://api.bilibili.com/x/web-interface/popular?ps=20&pn=1'
-      : 'https://api.bilibili.com/x/web-interface/index/top/feed/rcmd'
-            '?ps=20&fresh_type=3',
-  dio: dio,
-);
+  int page = 1,
+}) async {
+  if (popular) {
+    return _bilibiliApiEntries(
+      source,
+      'https://api.bilibili.com/x/web-interface/popular?ps=20&pn=$page',
+      dio: dio,
+    );
+  }
+  final Map<String, String> params = {
+    'fresh_type': '4',
+    'feed_version': 'V8',
+    'fresh_idx': '$page',
+    'fresh_idx_1h': '$page',
+    'brush': '$page',
+    'ps': '12',
+    'fetch_row': '1',
+    'y_num': '4',
+    'last_y_num': '4',
+    'screen': '2239-1400',
+    'device': 'linux',
+    'homepage_ver': '1',
+    'last_showlist': '',
+    'uniq_id': '',
+  };
+  final String? signed = await _bilibiliWbiUrl(
+    source,
+    '/x/web-interface/wbi/index/top/feed/rcmd',
+    params,
+    dio: dio,
+  );
+  if (signed != null) {
+    try {
+      final List<StreamingEntry> entries = await _bilibiliApiEntries(
+        source,
+        signed,
+        dio: dio,
+      );
+      if (entries.isNotEmpty) return entries;
+    } on Object {
+      // Unsigned fallback below.
+    }
+  }
+  return _bilibiliApiEntries(
+    source,
+    'https://api.bilibili.com/x/web-interface/index/top/feed/rcmd'
+    '?ps=20&fresh_type=3',
+    dio: dio,
+  );
+}
+
+/// §854: sign one WBI route with the nav wbi_img pair
+/// (§829 machinery, shared). Null when nav names no
+/// keys — callers keep their unsigned fallback.
+Future<String?> _bilibiliWbiUrl(
+  StreamingSource source,
+  String path,
+  Map<String, String> params, {
+  Dio? dio,
+  String referer = 'https://www.bilibili.com/',
+}) async {
+  final Object? nav = await _bilibiliApiJsonSafe(
+    source,
+    'https://api.bilibili.com/x/web-interface/nav',
+    dio: dio,
+    referer: referer,
+  );
+  final Object? wbiImg = nav is Map && nav['data'] is Map
+      ? (nav['data'] as Map)['wbi_img']
+      : null;
+  if (wbiImg is! Map) return null;
+  String keyOf(Object? url) => '${url ?? ''}'.split('/').last.split('.').first;
+  final String imgKey = keyOf(wbiImg['img_url']);
+  final String subKey = keyOf(wbiImg['sub_url']);
+  if (imgKey.isEmpty || subKey.isEmpty) return null;
+  final Map<String, String> signed = bilibiliWbiSignedParams(
+    params,
+    bilibiliWbiMixinKey(imgKey, subKey),
+    wts: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+  );
+  return Uri.https('api.bilibili.com', path, signed).toString();
+}
 
 /// §793 (Okami 2026-12-20 09:48 CST): Bilibili Search
 /// scraped the search SPA and answered «without search
@@ -2798,12 +2916,69 @@ Future<List<StreamingEntry>> browseBilibiliCategory(
 Future<List<StreamingEntry>> browseBilibiliFollowing(
   StreamingSource source, {
   Dio? dio,
-}) => _bilibiliApiEntries(
-  source,
-  'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all'
-  '?type=video&page=1',
-  dio: dio,
-);
+  int page = 1,
+  String offset = '',
+}) async {
+  // §854 (HAR bilibili_following): the site asks
+  // type=all (archive rows parse, other dynamics
+  // filter out) and paginates with offset=<cursor>
+  // from data.offset; page alone is the fallback.
+  final Object? data = await _bilibiliApiJson(
+    source,
+    'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all'
+    '?type=all&platform=web&page=$page'
+    '${offset.isEmpty ? '' : '&offset=${Uri.encodeQueryComponent(offset)}'}',
+    dio: dio,
+  );
+  final Object? inner = data is Map ? data['data'] : null;
+  _bilibiliCursors['following'] = inner is Map
+      ? '${inner['offset'] ?? ''}'
+      : '';
+  return bilibiliEntriesFromApi(data);
+}
+
+/// §854 (HAR bilibili_my_history): Bilibili has its
+/// own History — x/web-interface/history/cursor,
+/// paginated by max/view_at from data.cursor. It was
+/// missing from the menu entirely (§721 rule:
+/// History gathers every source's own history).
+Future<List<StreamingEntry>> browseBilibiliHistory(
+  StreamingSource source, {
+  Dio? dio,
+  int page = 1,
+  String cursor = '',
+}) async {
+  final List<String> parts = cursor.split('|');
+  final String max = parts.isNotEmpty && parts.first.isNotEmpty
+      ? parts.first
+      : '0';
+  final String viewAt = parts.length > 1 && parts[1].isNotEmpty
+      ? parts[1]
+      : '0';
+  final Object? data = await _bilibiliApiJson(
+    source,
+    'https://api.bilibili.com/x/web-interface/history/cursor'
+    '?max=$max&view_at=$viewAt'
+    '&business=${page > 1 ? 'archive' : ''}&ps=20&type=all',
+    dio: dio,
+  );
+  _bilibiliCursors['history'] = _bilibiliHistoryCursorOf(data);
+  return bilibiliEntriesFromApi(data);
+}
+
+String _bilibiliHistoryCursorOf(Object? data) {
+  final Object? inner = data is Map ? data['data'] : null;
+  final Object? cursor = inner is Map ? inner['cursor'] : null;
+  if (cursor is! Map) return '';
+  final String max = '${cursor['max'] ?? ''}';
+  final String viewAt = '${cursor['view_at'] ?? ''}';
+  return max.isEmpty || max == '0' ? '' : '$max|$viewAt';
+}
+
+/// §854: scroll cursors the last first-page load
+/// earned (Following offset, History max|view_at),
+/// keyed by section; page 1 always resets them.
+final Map<String, String> _bilibiliCursors = {};
 
 /// §795/§796: Bilibili account uid from the saved
 /// website session (DedeUserID cookie) or a numeric
@@ -2845,8 +3020,9 @@ Future<List<StreamingEntry>> browseBilibiliPlaylists(
   if (uid.isEmpty) return const [];
   final Object? data = await _bilibiliApiJson(
     source,
+    // §849 HAR: type=2 is the video-folder list.
     'https://api.bilibili.com/x/v3/fav/folder/created/list-all'
-    '?up_mid=$uid',
+    '?type=2&up_mid=$uid',
     dio: dio,
   );
   final List<StreamingEntry> folders = [];
@@ -2883,8 +3059,10 @@ Future<List<StreamingEntry>> browseBilibiliFavFolder(
   Dio? dio,
 }) => _bilibiliApiEntries(
   source,
+  // §854 (HAR bilibili_my_playlist): ps=40 with
+  // order/type/tid, the site's own folder listing.
   'https://api.bilibili.com/x/v3/fav/resource/list'
-  '?media_id=$mediaId&pn=1&ps=20&platform=web',
+  '?media_id=$mediaId&pn=1&ps=40&order=mtime&type=0&tid=0&platform=web',
   dio: dio,
 );
 
@@ -3165,46 +3343,109 @@ Future<void> bilibiliSetFavourite(
       'cannot be sent to your favlist yet.',
     );
   }
-  final List<StreamingEntry> folders = await browseBilibiliPlaylists(
-    source,
-    dio: dio,
-  );
-  final String fid = folders.isEmpty
-      ? ''
-      : Uri.parse(folders.first.url).queryParameters['fid'] ?? '';
-  if (fid.isEmpty) {
+  // §849 (HAR bilibili_video_like_playlist de Okami
+  // 2026-12-21 12:45 CST, «El har de reproduccion y
+  // controles de video de bilibili»): like and
+  // favlist are separate site actions — POST
+  // x/web-interface/archive/like (aid, like=1) and
+  // the fav folder picker GET
+  // x/v3/fav/folder/created/list-all?type=2&rid=<aid>
+  // &up_mid=<uid> naming fav_state per folder, then
+  // POST x/v3/fav/resource/deal per chosen folder
+  // (platform=web). The heart now syncs both: like
+  // first, then the favlist; un-heart removes the
+  // video from every folder whose fav_state says it
+  // is in there (the HAR adds to two folders; §830
+  // only ever removed from the first).
+  Future<void> postForm(String url, Map<String, String> data) async {
+    final Response<Object?> response = await (dio ?? streamingDio())
+        .post<Object?>(
+          url,
+          data: data,
+          options: Options(
+            validateStatus: (_) => true,
+            contentType: Headers.formUrlEncodedContentType,
+            headers: {
+              ...adultSiteHeaders(source, referer: entry.url),
+              'Accept': 'application/json',
+            },
+          ),
+        );
+    final Object? body = _jsonBody(response.data);
+    final int code = body is Map ? (body['code'] as num?)?.toInt() ?? -1 : -1;
+    if (code != 0) {
+      throw StateError(
+        'Bilibili refused the favourite (code $code). '
+        'Reconnect the website session in Edit account '
+        'or try again; nothing was faked locally.',
+      );
+    }
+  }
+
+  await postForm('https://api.bilibili.com/x/web-interface/archive/like', {
+    'aid': aid,
+    // HAR proves like=1; 2 is the site's unlike value.
+    'like': favourite ? '1' : '2',
+    'csrf': csrf,
+  });
+  final String uid = bilibiliAccountUid(source);
+  final Object? folderData = uid.isEmpty
+      ? null
+      : await _bilibiliApiJsonSafe(
+          source,
+          'https://api.bilibili.com/x/v3/fav/folder/created/list-all'
+          '?type=2&rid=$aid&up_mid=$uid',
+          dio: dio,
+          referer: entry.url,
+        );
+  final List<({String id, bool favState})> folders = [];
+  void walkFolders(Object? node) {
+    if (node is Map) {
+      final String id = '${node['id'] ?? ''}';
+      if (RegExp(r'^\d+$').hasMatch(id) && node.containsKey('media_count')) {
+        folders.add((id: id, favState: '${node['fav_state'] ?? ''}' == '1'));
+      }
+      node.values.forEach(walkFolders);
+    } else if (node is List) {
+      node.forEach(walkFolders);
+    }
+  }
+
+  walkFolders(folderData);
+  if (folders.isEmpty) {
+    final List<StreamingEntry> listed = await browseBilibiliPlaylists(
+      source,
+      dio: dio,
+    );
+    for (final StreamingEntry folder in listed) {
+      final String fid = Uri.parse(folder.url).queryParameters['fid'] ?? '';
+      if (fid.isNotEmpty) folders.add((id: fid, favState: false));
+    }
+  }
+  if (folders.isEmpty) {
     throw StateError(
       'Bilibili answered without a favourite folder '
       'for your account; nothing was saved.',
     );
   }
-  final Response<Object?> response = await (dio ?? streamingDio())
-      .post<Object?>(
-        'https://api.bilibili.com/x/v3/fav/resource/deal',
-        data: {
-          'rid': aid,
-          'type': '2',
-          'add_media_ids': favourite ? fid : '',
-          'del_media_ids': favourite ? '' : fid,
-          'csrf': csrf,
-        },
-        options: Options(
-          validateStatus: (_) => true,
-          contentType: Headers.formUrlEncodedContentType,
-          headers: {
-            ...adultSiteHeaders(source, referer: entry.url),
-            'Accept': 'application/json',
-          },
-        ),
-      );
-  final Object? body = _jsonBody(response.data);
-  final int code = body is Map ? (body['code'] as num?)?.toInt() ?? -1 : -1;
-  if (code != 0) {
-    throw StateError(
-      'Bilibili refused the favourite (code $code). '
-      'Reconnect the website session in Edit account '
-      'or try again; nothing was faked locally.',
-    );
+  final List<String> targets = favourite
+      ? (folders.any((f) => f.favState) ? const [] : [folders.first.id])
+      : () {
+          final List<String> inFolders = [
+            for (final f in folders)
+              if (f.favState) f.id,
+          ];
+          return inFolders.isEmpty ? [folders.first.id] : inFolders;
+        }();
+  for (final String fid in targets) {
+    await postForm('https://api.bilibili.com/x/v3/fav/resource/deal', {
+      'rid': aid,
+      'type': '2',
+      'add_media_ids': favourite ? fid : '',
+      'del_media_ids': favourite ? '' : fid,
+      'platform': 'web',
+      'csrf': csrf,
+    });
   }
 }
 
@@ -3237,20 +3478,29 @@ Future<String?> _adultHtmlViaWebView(String url) async {
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   final Uri? uri = Uri.tryParse(url);
   if (reader == null || uri == null || uri.host.isEmpty) return null;
-  try {
-    // §826 (Okami 2026-12-20 15:35 CST: Hentai Haven
-    // cargando sin fin): the hidden WebView read had
-    // no bound; a stuck page spun forever. Bound it
-    // and fall through to the honest error.
-    final String html = await reader(
-      host: 'https://${uri.host}/',
-      url: url,
-    ).timeout(const Duration(seconds: 25));
-    if (html.trim().isNotEmpty && !adultHtmlIsChallenge(html)) {
-      return html;
+  // §841 (Okami 2026-12-21 08:58 CST: «Cuando recien
+  // abri la app Hengai Haven si cargaba, pero ahora
+  // sale asi» — Home 403 even guest minutes after it
+  // loaded): one pass only. When the clearance has
+  // gone stale the first navigation lands on the
+  // challenge, whose solved reload kills the reader
+  // script (§837) or returns the interstitial, and
+  // the read gave up although the clearance was now
+  // live in the hidden browser. Two passes, like
+  // ToonKotsu §837; each bounded (§826).
+  for (int pass = 0; pass < 2; pass++) {
+    try {
+      final String html = await reader(
+        host: 'https://${uri.host}/',
+        url: url,
+      ).timeout(const Duration(seconds: 25));
+      if (html.trim().isNotEmpty && !adultHtmlIsChallenge(html)) {
+        return html;
+      }
+    } on Object {
+      // Second pass on the earned clearance; then the
+      // honest bot-check error.
     }
-  } on Object {
-    // Honest bot-check error below.
   }
   return null;
 }
@@ -3301,11 +3551,20 @@ Future<Object?> adultSiteJsonGet(
                 },
         )
         .toString();
-    final String text = await fetcher(
-      pageUrl: 'https://hentaihaven.xxx/',
-      url: full,
-    ).timeout(const Duration(seconds: 25));
-    return _jsonBody(text) ?? data;
+    // §841: same two passes as the document reader.
+    for (int pass = 0; pass < 2; pass++) {
+      try {
+        final String text = await fetcher(
+          pageUrl: 'https://hentaihaven.xxx/',
+          url: full,
+        ).timeout(const Duration(seconds: 25));
+        final Object? decoded = _jsonBody(text);
+        if (decoded != null) return decoded;
+      } on Object {
+        // Second pass; then the Dio body/error.
+      }
+    }
+    return data;
   } on Object {
     return data;
   }
@@ -3500,6 +3759,40 @@ List<StreamingEntry> parseHentaiHavenCards(
         url: 'https://hentaihaven.xxx/$kind/$slug/',
         author: 'Hentai Haven',
         thumbnailUrl: poster,
+        nsfw: true,
+      ),
+    );
+    if (byUrl.length >= 80) break;
+  }
+  // §847 (HAR hentaihaven-home 2026-12-21): the
+  // Home listing rows live in the Next flight payload
+  // (initial.data: slug, cms link, title.rendered,
+  // meta.vraven_remote_thumbnail) — plain in an RSC
+  // answer, escaped inside the document. Anchors can
+  // be absent (shell/RSC read), so parse the rows
+  // themselves; 20 per /watch/page/<n>/ in the HAR.
+  final String flight = html.replaceAll(r'\"', '"').replaceAll(r'\/', '/');
+  for (final RegExpMatch match in RegExp(
+    r'"slug":"([a-z0-9-]+)","link":"https://cms\.hentaihaven\.xxx/watch/([a-z0-9-]+)/"'
+    r'.{0,300}?"title":\{"rendered":"([^"]*)"\}'
+    r'(?:.{0,120}?"vraven_remote_thumbnail":"([^"]*)")?',
+    dotAll: true,
+  ).allMatches(flight)) {
+    final String slug = match.group(1)!;
+    if (slug != match.group(2) || slug == 'page') continue;
+    final String title = clean(match.group(3) ?? '');
+    String poster = (match.group(4) ?? '').trim();
+    if (poster.isNotEmpty && !poster.startsWith('http')) {
+      poster =
+          'https://img.hentaihaven.xxx/'
+          '${poster.split('/').map(Uri.encodeComponent).join('/')}';
+    }
+    add(
+      StreamingEntry(
+        title: title.isEmpty ? slugTitle(slug) : title,
+        url: 'https://hentaihaven.xxx/watch/$slug/',
+        author: 'Hentai Haven',
+        thumbnailUrl: poster.startsWith('http') ? poster : '',
         nsfw: true,
       ),
     );
@@ -3704,18 +3997,31 @@ String? hentaiHavenListingUrlFor({
   };
 }
 
-/// §835: page <n> of a Hentai Haven listing, the
-/// site's /page/<n>/ form before any query
-/// (/watch/page/2/?sort=latest).
+/// §835/§847: page <n> of a Hentai Haven listing,
+/// the site's /page/<n>/ form (Okami 2026-12-21
+/// 12:40 CST + HAR hentaihaven-home: Home is
+/// /watch/?sort=latest, then /watch/page/2/ …
+/// /watch/page/6/ — the site's own pagination drops
+/// the sort query; §835 kept it, an extrapolation
+/// the HAR disproves). Search q/genre stay.
 String hentaiHavenListingPageUrl(String listingUrl, int page) {
   if (page <= 1) return listingUrl;
   final Uri uri = Uri.parse(listingUrl);
   final String path = uri.path.endsWith('/') ? uri.path : '${uri.path}/';
   // Already paginated: replace the page number.
   final String paged = path.replaceFirst(RegExp(r'page/\d+/$'), 'page/$page/');
-  return uri
-      .replace(path: paged == path ? '${path}page/$page/' : paged)
-      .toString();
+  final Map<String, String> query = {...uri.queryParameters}..remove('sort');
+  // Rebuilt, not Uri.replace: replace keeps the old
+  // query when handed an empty one, sort included.
+  return Uri(
+    scheme: uri.scheme,
+    userInfo: uri.userInfo,
+    host: uri.host,
+    port: uri.hasPort ? uri.port : null,
+    path: paged == path ? '${path}page/$page/' : paged,
+    queryParameters: query.isEmpty ? null : query,
+    fragment: uri.fragment.isEmpty ? null : uri.fragment,
+  ).toString();
 }
 
 /// §835: one more listing page; empty means the
@@ -3728,7 +4034,15 @@ Future<List<StreamingEntry>> browseHentaiHavenListingPage(
 }) async {
   final String url = hentaiHavenListingPageUrl(listingUrl, page);
   final String html = await fetchAdultSiteHtml(source, url, dio: dio);
-  return parseHentaiHavenCards(html, source, url);
+  final List<StreamingEntry> cards = parseHentaiHavenCards(html, source, url);
+  if (cards.isNotEmpty) return cards;
+  // §847: a shell answer parses empty and would end
+  // the scroll for good; re-read the rendered page
+  // in the hidden WebView before calling it the end
+  // (the search §835 pattern). Truly empty = ended.
+  final String? rendered = await _adultHtmlViaWebView(url);
+  if (rendered == null) return cards;
+  return parseHentaiHavenCards(rendered, source, url);
 }
 
 /// §835 (Okami 2026-12-20 22:29 CST: «La busqueda no
@@ -4660,7 +4974,22 @@ Future<List<StreamingEntry>> searchStreamingSource(
       // §835: never the latest rail as «results».
       return searchHentaiHaven(source, q, dio: dio);
     case StreamingSourceKind.tiktok:
-      // §721 defined search routes/filters.
+      // §856: HAR search API tabs first (general/
+      // video/user/photo); Live search keeps its
+      // defined page. Embedded scrape is fallback
+      // inside searchTikTok.
+      if (!tiktokIsLive(source)) {
+        final List<StreamingEntry> found = await searchTikTok(
+          source,
+          q,
+          dio: dio,
+        );
+        if (found.isNotEmpty) return found;
+        throw StateError(
+          '${source.name} answered without search cards. '
+          'Sign in with a website session or try again.',
+        );
+      }
       final String? url = streamingDefinedSearchUrl(source, q);
       if (url == null) return browseStreamingSource(source, dio: dio);
       final String html = await fetchAdultSiteHtml(source, url, dio: dio);
@@ -6119,17 +6448,20 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
         following,
         favourites,
         playlists,
+        // §854: own History proven by HAR
+        // (history/cursor); it was missing.
+        history,
         bookmarks,
         profile,
       ];
     case StreamingSourceKind.picarto:
-      // §751: Recommended left the menu — the
-      // "Canales recomendados para ti" block is not in
-      // the root HTML (only favicon/logo assets came
-      // back) and §721 said only if it can be extracted,
-      // never faked.
+      // §867: Recommended is extractable now — the
+      // HAR (Okami 2026-12-21) proves
+      // recommended-channels/<userId>, so the §721
+      // "only if it can be extracted" section returns.
       return [
         home,
+        item('Recommended', StreamingBrowseMode.recommended),
         categories,
         search,
         subs,
@@ -6623,6 +6955,9 @@ String? streamingDefinedSectionUrl(
       'https://m.youtube.com/feed/library',
     (StreamingSourceKind.youtube, StreamingBrowseMode.history) =>
       'https://m.youtube.com/feed/history',
+    // §855: Profile = feed/you (FElibrary HAR).
+    (StreamingSourceKind.youtube, StreamingBrowseMode.profile) =>
+      'https://www.youtube.com/feed/you',
     (StreamingSourceKind.tiktok, StreamingBrowseMode.newStreams) =>
       tiktokIsLive(source)
           ? 'https://www.tiktok.com/live'
@@ -6639,6 +6974,21 @@ String? streamingDefinedSectionUrl(
       'https://www.tiktok.com/live/event',
     (StreamingSourceKind.tiktok, StreamingBrowseMode.profile) =>
       user.isEmpty ? null : 'https://www.tiktok.com/@$user',
+    // §856: Playlists = collections (HAR
+    // collection_list); Favourites tabs are profile
+    // routes, defined so the account section loads.
+    (StreamingSourceKind.tiktok, StreamingBrowseMode.playlists) =>
+      tiktokIsLive(source)
+          ? null
+          : (user.isEmpty
+                ? 'https://www.tiktok.com/'
+                : 'https://www.tiktok.com/@$user'),
+    (StreamingSourceKind.tiktok, StreamingBrowseMode.favourites) =>
+      tiktokIsLive(source)
+          ? null
+          : (user.isEmpty
+                ? 'https://www.tiktok.com/'
+                : 'https://www.tiktok.com/@$user'),
     (StreamingSourceKind.bilibili, StreamingBrowseMode.newStreams) =>
       'https://www.bilibili.com/',
     (StreamingSourceKind.bilibili, StreamingBrowseMode.popular) =>
@@ -6652,6 +7002,8 @@ String? streamingDefinedSectionUrl(
       'https://space.bilibili.com/',
     (StreamingSourceKind.bilibili, StreamingBrowseMode.profile) =>
       'https://space.bilibili.com/',
+    (StreamingSourceKind.bilibili, StreamingBrowseMode.history) =>
+      'https://www.bilibili.com/history',
     (StreamingSourceKind.picarto, StreamingBrowseMode.newStreams) =>
       'https://picarto.tv/explore/stream',
     (StreamingSourceKind.picarto, StreamingBrowseMode.categories) =>
@@ -6733,12 +7085,12 @@ String? streamingDefinedSearchUrl(StreamingSource source, String query) {
           : 'https://anipm.pk/search?q=${enc(q)}',
     StreamingSourceKind.youtube => switch (prefix) {
       'playlist' =>
-        'https://m.youtube.com/results?search_query=${enc(rest)}&sp=EgIQAw%3D%3D',
+        'https://www.youtube.com/results?search_query=${enc(rest)}&sp=EgIQAw%3D%3D',
       'channel' =>
-        'https://m.youtube.com/results?search_query=${enc(rest)}&sp=EgIQAg%3D%3D',
+        'https://www.youtube.com/results?search_query=${enc(rest)}&sp=EgIQAg%3D%3D',
       'shorts' =>
-        'https://m.youtube.com/results?search_query=${enc(rest)}&sp=EgIQCQ%3D%3D',
-      _ => 'https://m.youtube.com/results?search_query=${enc(q)}',
+        'https://www.youtube.com/results?search_query=${enc(rest)}&sp=EgIQCQ%3D%3D',
+      _ => 'https://www.youtube.com/results?search_query=${enc(q)}',
     },
     StreamingSourceKind.tiktok => switch (prefix) {
       'user' => 'https://www.tiktok.com/search/user?q=${enc(rest)}',
@@ -7129,6 +7481,1344 @@ List<StreamingEntry> parseTikTokEmbeddedCards(
   return byUrl.values.toList();
 }
 
+/// §856 (HARs tiktok_* de Okami, Drive 2026-12-21):
+/// API itemList rows share the embedded-state item
+/// shape §807 parses (id/desc/author.uniqueId/
+/// video.cover), so one consider() serves both.
+/// Search answers item_list/user_list, collections
+/// collectionList, playlists playList — none parsed
+/// before, so those sections answered without cards.
+List<StreamingEntry> parseTikTokApiCards(Object? data, StreamingSource source) {
+  final Map<String, StreamingEntry> byUrl = {};
+  void add(StreamingEntry entry) {
+    if (prohibitedSignals(
+      host: 'tiktok.com',
+      tags: [entry.title],
+      description: entry.title,
+      rating: source.nsfw ? Rating.e : Rating.s,
+    )) {
+      return;
+    }
+    byUrl.putIfAbsent(entry.url, () => entry);
+  }
+
+  void considerItem(Map<dynamic, dynamic> item) {
+    final Object? authorRaw = item['author'];
+    final Map<dynamic, dynamic> author = authorRaw is Map
+        ? authorRaw
+        : const {};
+    final String uniqueId = _pick(author, const ['uniqueId']).trim();
+    final String id = _pick(item, const ['id']).trim();
+    if (uniqueId.isEmpty || !RegExp(r'^\d+$').hasMatch(id)) return;
+    final Object? videoRaw = item['video'];
+    final Map<dynamic, dynamic> video = videoRaw is Map ? videoRaw : const {};
+    String title = _pick(item, const ['desc', 'title']).trim();
+    if (title.isEmpty) title = '@$uniqueId';
+    String poster = _pick(video, const [
+      'cover',
+      'originCover',
+      'dynamicCover',
+      'reflowCover',
+    ]);
+    if (!poster.startsWith('http')) {
+      poster = _pick(item, const ['cover', 'thumbnailUrl']);
+    }
+    add(
+      StreamingEntry(
+        title: title,
+        url: 'https://www.tiktok.com/@$uniqueId/video/$id',
+        author: uniqueId,
+        thumbnailUrl: poster.startsWith('http') ? poster : '',
+        nsfw: source.nsfw,
+        originId: id,
+        creatorId: _pick(author, const ['id', 'secUid']),
+      ),
+    );
+  }
+
+  void considerUser(Map<dynamic, dynamic> row) {
+    final Object? infoRaw = row['user_info'] ?? row['userInfo'] ?? row;
+    final Map<dynamic, dynamic> info = infoRaw is Map ? infoRaw : const {};
+    final String uniqueId = _pick(info, const ['unique_id', 'uniqueId']).trim();
+    if (uniqueId.isEmpty) return;
+    final String nickname = _pick(info, const ['nickname']).trim();
+    String avatar = _pick(info, const [
+      'avatar_thumb',
+      'avatarThumb',
+      'avatarLarger',
+      'avatarMedium',
+    ]);
+    if (avatar.isEmpty && info['avatar_thumb'] is Map) {
+      final Object? urls = (info['avatar_thumb'] as Map)['url_list'];
+      if (urls is List && urls.isNotEmpty) avatar = '${urls.first}';
+    }
+    add(
+      StreamingEntry(
+        title: nickname.isEmpty ? '@$uniqueId' : nickname,
+        url: 'https://www.tiktok.com/@$uniqueId',
+        author: '@$uniqueId',
+        thumbnailUrl: avatar.startsWith('http') ? avatar : '',
+        nsfw: source.nsfw,
+        isFolder: true,
+        category: 'Creator',
+        creatorId: _pick(info, const ['uid', 'id', 'sec_uid', 'secUid']),
+        originId: _pick(info, const ['sec_uid', 'secUid']),
+      ),
+    );
+  }
+
+  void considerCollection(Map<dynamic, dynamic> row) {
+    final String id = _pick(row, const ['collectionId', 'id']).trim();
+    final String name = _pick(row, const ['name', 'mixName']).trim();
+    if (id.isEmpty || name.isEmpty) return;
+    final String userName = _pick(row, const ['userName']).trim();
+    add(
+      StreamingEntry(
+        title: name,
+        url: userName.isEmpty
+            ? 'https://www.tiktok.com/collection/$name-$id'
+            : 'https://www.tiktok.com/@$userName/collection/$name-$id',
+        author: userName.isEmpty ? 'TikTok' : userName,
+        thumbnailUrl: _pick(row, const ['cover']),
+        nsfw: source.nsfw,
+        isFolder: true,
+        category: '${_pick(row, const ['total', 'videoCount'])} videos',
+        originId: id,
+      ),
+    );
+  }
+
+  void walk(Object? node, int depth) {
+    if (depth > 10 || byUrl.length >= 120) return;
+    if (node is Map) {
+      if (node['author'] is Map && node['video'] is Map) {
+        considerItem(node);
+      }
+      if (node.containsKey('user_info') || node.containsKey('unique_id')) {
+        considerUser(node);
+      }
+      if (node.containsKey('collectionId') ||
+          (node.containsKey('mixId') && node.containsKey('mixName'))) {
+        considerCollection(node);
+      }
+      for (final Object? value in node.values) {
+        walk(value, depth + 1);
+      }
+    } else if (node is List) {
+      for (final Object? value in node) {
+        walk(value, depth + 1);
+      }
+    }
+  }
+
+  walk(data, 0);
+  return byUrl.values.toList();
+}
+
+/// §856: cursor of a TikTok API page (cursor /
+/// maxCursor / minCursor), '' when exhausted.
+String tiktokCursorOf(Object? data) {
+  if (data is Map) {
+    if ('${data['hasMore'] ?? data['has_more'] ?? ''}' == 'false') {
+      return '';
+    }
+    for (final String key in const ['cursor', 'maxCursor', 'minCursor']) {
+      final String value = '${data[key] ?? ''}'.trim();
+      if (value.isNotEmpty && value != '0') return value;
+    }
+  }
+  return '';
+}
+
+/// §856: one TikTok API GET. The HAR query carries
+/// site-JS signature params the app cannot invent or
+/// copy; the request goes from inside the hidden
+/// WebView first (live session, site origin) and over
+/// Dio with the saved session as fallback, with only
+/// the essential params. Whether TikTok answers
+/// unsigned is phone-only; failure is honest.
+Future<Object?> tiktokApiGet(
+  StreamingSource source,
+  String path,
+  Map<String, String> params, {
+  Dio? dio,
+  String pageUrl = 'https://www.tiktok.com/foryou',
+}) async {
+  final Uri uri = Uri.https('www.tiktok.com', path, {
+    'aid': '1988',
+    'app_name': 'tiktok_web',
+    'device_platform': 'web_pc',
+    ...params,
+  });
+  final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+  if (fetcher != null && dio == null) {
+    try {
+      final String text = await fetcher(
+        pageUrl: pageUrl,
+        url: uri.toString(),
+        headers: const {},
+      ).timeout(const Duration(seconds: 25));
+      final Object? decoded = _jsonBody(text);
+      if (decoded != null) return decoded;
+    } on Object {
+      // Dio fallback below.
+    }
+  }
+  final Response<Object?> response = await (dio ?? streamingDio()).get<Object?>(
+    uri.toString(),
+    options: Options(
+      validateStatus: (_) => true,
+      headers: {
+        ...adultSiteHeaders(source, referer: pageUrl),
+        'Accept': 'application/json',
+      },
+    ),
+  );
+  return _jsonBody(response.data);
+}
+
+Future<Object?> tiktokApiPost(
+  StreamingSource source,
+  String path,
+  Map<String, String> params, {
+  Dio? dio,
+  String pageUrl = 'https://www.tiktok.com/foryou',
+}) async {
+  final Uri uri = Uri.https('www.tiktok.com', path, {
+    'aid': '1988',
+    'app_name': 'tiktok_web',
+    'device_platform': 'web_pc',
+    ...params,
+  });
+  final WebsiteJsonPoster? poster = websiteJsonPoster;
+  if (poster != null && dio == null) {
+    try {
+      final String text = await poster(
+        pageUrl: pageUrl,
+        url: uri.toString(),
+        body: '',
+        csrfTokenFromPage: false,
+      ).timeout(const Duration(seconds: 25));
+      final Object? decoded = _jsonBody(text);
+      if (decoded != null) return decoded;
+    } on Object {
+      // Dio fallback below.
+    }
+  }
+  final Response<Object?> response = await (dio ?? streamingDio())
+      .post<Object?>(
+        uri.toString(),
+        options: Options(
+          validateStatus: (_) => true,
+          headers: {
+            ...adultSiteHeaders(source, referer: pageUrl),
+            'Accept': 'application/json',
+          },
+        ),
+      );
+  return _jsonBody(response.data);
+}
+
+bool _tiktokOk(Object? data) =>
+    data is Map &&
+    ('${data['statusCode'] ?? data['status_code'] ?? ''}' == '0' ||
+        data.containsKey('itemList') ||
+        data.containsKey('data'));
+
+/// §856: own secUid, needed by profile-tab routes.
+/// From the saved session username page state when
+/// present, else the user/detail route by uniqueId.
+Future<String> tiktokOwnSecUid(StreamingSource source, {Dio? dio}) async {
+  final String user = source.username.trim().replaceFirst('@', '');
+  if (user.isEmpty) return '';
+  try {
+    final String html = await fetchAdultSiteHtml(
+      source,
+      'https://www.tiktok.com/@$user',
+      dio: dio,
+    );
+    final RegExpMatch? m = RegExp(r'"secUid"\s*:\s*"([^"]+)"').firstMatch(html);
+    if (m != null) return m.group(1)!;
+  } on Object {
+    // Honest empty below.
+  }
+  return '';
+}
+
+final Map<String, String> _tiktokCursors = {};
+
+/// §856: TikTok Video defined sections from the HAR
+/// routes. First page also tries the embedded page
+/// state (already proven §807) when the API answers
+/// empty, so a signature wall never regresses Home.
+Future<List<StreamingEntry>> browseTikTokSection(
+  StreamingSource source,
+  StreamingBrowseMode mode, {
+  Dio? dio,
+  int page = 1,
+  String variant = '',
+  String searchQuery = '',
+}) async {
+  final String key = '${mode.name}|$variant|$searchQuery';
+  final String cursor = page > 1 ? (_tiktokCursors[key] ?? '') : '';
+  if (page > 1 && cursor.isEmpty && mode != StreamingBrowseMode.newStreams) {
+    // pullType feeds page without a cursor.
+    if (mode != StreamingBrowseMode.popular &&
+        mode != StreamingBrowseMode.follows) {
+      return const [];
+    }
+  }
+  if (page <= 1) _tiktokCursors.remove(key);
+  final String user = source.username.trim().replaceFirst('@', '');
+  Future<List<StreamingEntry>> api(
+    String path,
+    Map<String, String> params, {
+    String pageUrl = 'https://www.tiktok.com/foryou',
+  }) async {
+    final Object? data = await tiktokApiGet(
+      source,
+      path,
+      params,
+      dio: dio,
+      pageUrl: pageUrl,
+    );
+    _tiktokCursors[key] = tiktokCursorOf(data);
+    return parseTikTokApiCards(data, source);
+  }
+
+  switch (mode) {
+    case StreamingBrowseMode.newStreams:
+      if (variant == 'friends') {
+        return api('/api/friends/item_list/', {
+          'count': '9',
+          'pullType': page > 1 ? '2' : '1',
+        }, pageUrl: 'https://www.tiktok.com/friends');
+      }
+      // §807 proven path first on page 1 (embedded
+      // state); API is the scroll/fallback route.
+      if (page > 1) {
+        return api('/api/recommend/item_list/', {
+          'count': '16',
+          'pullType': '2',
+        });
+      }
+      break;
+    case StreamingBrowseMode.popular:
+      if (page > 1) {
+        return api('/api/explore/item_list/', {
+          'count': '8',
+          'pullType': '2',
+        }, pageUrl: 'https://www.tiktok.com/explore');
+      }
+      break;
+    case StreamingBrowseMode.follows:
+      if (variant == 'manageFollows') {
+        return api('/api/user/list/', {
+          'count': '25',
+          'scene': '21',
+          if (cursor.isNotEmpty) 'minCursor': cursor,
+        }, pageUrl: 'https://www.tiktok.com/following');
+      }
+      final List<StreamingEntry> entries =
+          await api('/api/following/item_list/', {
+            'count': '9',
+            'cursor': cursor.isEmpty ? '0' : cursor,
+            'pullType': page > 1 ? '2' : '1',
+          }, pageUrl: 'https://www.tiktok.com/following');
+      if (entries.isNotEmpty || page > 1) return entries;
+      break;
+    case StreamingBrowseMode.favourites:
+      // §856: Compartidos/Favoritos/Me gusta tabs,
+      // HAR routes repost/collect/favorite item_list.
+      final String secUid = await tiktokOwnSecUid(source, dio: dio);
+      if (secUid.isEmpty) {
+        throw StateError(
+          'TikTok Favourites needs your @username in '
+          'Edit account to read your profile tabs.',
+        );
+      }
+      final String path = switch (variant) {
+        'shared' => '/api/repost/item_list/',
+        'liked' => '/api/favorite/item_list/',
+        _ => '/api/user/collect/item_list/',
+      };
+      return api(path, {
+        'count': '16',
+        'cursor': cursor.isEmpty ? '0' : cursor,
+        'secUid': secUid,
+      }, pageUrl: 'https://www.tiktok.com/@$user');
+    case StreamingBrowseMode.playlists:
+      final String secUid = await tiktokOwnSecUid(source, dio: dio);
+      if (secUid.isEmpty) return const [];
+      return api('/api/user/collection_list/', {
+        'count': '30',
+        'cursor': cursor.isEmpty ? '0' : cursor,
+        'secUid': secUid,
+      }, pageUrl: 'https://www.tiktok.com/@$user');
+    case StreamingBrowseMode.profile:
+      if (user.isEmpty) return const [];
+      final String secUid = await tiktokOwnSecUid(source, dio: dio);
+      if (secUid.isNotEmpty) {
+        final List<StreamingEntry> entries = await api('/api/post/item_list/', {
+          'count': '16',
+          'cursor': cursor.isEmpty ? '0' : cursor,
+          'secUid': secUid,
+        }, pageUrl: 'https://www.tiktok.com/@$user');
+        if (entries.isNotEmpty || page > 1) return entries;
+      }
+      break;
+    default:
+      break;
+  }
+  // Embedded-state fallback (first page only).
+  if (page > 1) return const [];
+  final String? url = streamingDefinedSectionUrl(source, mode);
+  if (url == null) return const [];
+  final String html = await fetchAdultSiteHtml(source, url, dio: dio);
+  return parseStreamingDefinedCards(html, source, url);
+}
+
+/// §856: search by tab (HAR search general/video/
+/// user/photo full routes).
+Future<List<StreamingEntry>> searchTikTok(
+  StreamingSource source,
+  String query, {
+  Dio? dio,
+  int page = 1,
+}) async {
+  final (String prefix, String rest) = () {
+    final int i = query.indexOf(':');
+    if (i <= 0) return ('', query);
+    return (query.substring(0, i).toLowerCase(), query.substring(i + 1).trim());
+  }();
+  final String path = switch (prefix) {
+    'video' => '/api/search/item/full/',
+    'user' => '/api/search/user/full/',
+    'photo' => '/api/search/photo/full/',
+    _ => '/api/search/general/full/',
+  };
+  final int offset = (page - 1) * 12;
+  final Object? data = await tiktokApiGet(
+    source,
+    path,
+    {'keyword': rest, 'count': '12', 'cursor': '$offset', 'offset': '$offset'},
+    dio: dio,
+    pageUrl:
+        'https://www.tiktok.com/search?q=${Uri.encodeQueryComponent(rest)}',
+  );
+  final List<StreamingEntry> entries = parseTikTokApiCards(data, source);
+  if (entries.isNotEmpty || page > 1) return entries;
+  final String? url = streamingDefinedSearchUrl(source, query);
+  if (url == null) return entries;
+  final String html = await fetchAdultSiteHtml(source, url, dio: dio);
+  return parseStreamingDefinedCards(html, source, url);
+}
+
+/// §856 (HARs like/favourite): heart = digg
+/// (type=1/0) + collect (action=1/2) on the account.
+Future<void> tiktokSetLike(
+  StreamingSource source,
+  StreamingEntry entry, {
+  required bool liked,
+  Dio? dio,
+}) async {
+  String id = entry.originId.trim();
+  if (!RegExp(r'^\d+$').hasMatch(id)) {
+    id = RegExp(r'/video/(\d+)').firstMatch(entry.url)?.group(1) ?? '';
+  }
+  if (id.isEmpty) {
+    throw StateError('TikTok did not name this video id to like.');
+  }
+  final Object? digg = await tiktokApiPost(source, '/api/commit/item/digg/', {
+    'aweme_id': id,
+    'type': liked ? '1' : '0',
+    'from_page': 'following',
+  }, dio: dio);
+  if (!_tiktokOk(digg)) {
+    throw StateError(
+      'TikTok refused the like with your saved session; '
+      'it was not faked locally. Reconnect TikTok in '
+      'Edit account or try again.',
+    );
+  }
+  final Object? collect = await tiktokApiPost(source, '/api/item/collect/', {
+    'itemId': id,
+    'action': liked ? '1' : '2',
+    'from_page': 'following',
+  }, dio: dio);
+  if (!_tiktokOk(collect)) {
+    throw StateError(
+      'TikTok liked the video but refused the favourite '
+      'collect; check Favoritos on TikTok.',
+    );
+  }
+}
+
+/// §856/§857: follow write. Video uses the relation
+/// route family; Live HAR proves
+/// POST webcast/user/relation/update/ with
+/// follow_type + to_user_id. The same endpoint is
+/// used for both variants (one TikTok account).
+Future<void> tiktokSetFollow(
+  StreamingSource source,
+  StreamingEntry entry, {
+  required bool follow,
+  Dio? dio,
+}) async {
+  String userId = entry.creatorId.trim();
+  if (!RegExp(r'^\d+$').hasMatch(userId)) userId = '';
+  if (userId.isEmpty) {
+    throw StateError(
+      'TikTok follow needs the creator id; open the '
+      'creator from Manage follows and try again.',
+    );
+  }
+  final Object? data = await tiktokApiPost(
+    source,
+    '/webcast/user/relation/update/',
+    {'follow_type': follow ? '1' : '2', 'to_user_id': userId},
+    dio: dio,
+    pageUrl: 'https://www.tiktok.com/live',
+  );
+  if (!_tiktokOk(data)) {
+    throw StateError(
+      'TikTok refused the follow with your saved '
+      'session; nothing was faked locally.',
+    );
+  }
+}
+
+/// §857 (HARs tiktok_live_*): Home/Following/
+/// Categories lives come from webcast/feed/ with a
+/// channel_id per surface (86 Home suggested, 88/1111006
+/// Following, 89 Gaming, 1222001 Lifestyle, 1111009
+/// opened game category), paginated by max_time in
+/// extra. Categories tree is feed/drawer_tabs/
+/// (scene=2) sub_tabs with cover/viewer_count.
+/// Rows: data[] {type,rid,data:{id,title,user_count,
+/// cover.url_list, owner...}}.
+List<StreamingEntry> parseTikTokLiveFeed(Object? data, StreamingSource source) {
+  final Map<String, StreamingEntry> byUrl = {};
+  final Object? rows = data is Map ? data['data'] : null;
+  if (rows is! List) return const [];
+  for (final Object? row in rows) {
+    if (row is! Map) continue;
+    final Object? inner = row['data'];
+    if (inner is! Map) continue;
+    final String title = '${inner['title'] ?? ''}'.trim();
+    final Object? owner = inner['owner'];
+    String uniqueId = '';
+    String nickname = '';
+    String userId = '${inner['owner_user_id'] ?? ''}';
+    if (owner is Map) {
+      uniqueId = _pick(owner, const ['unique_id', 'uniqueId']).trim();
+      nickname = _pick(owner, const ['nickname']).trim();
+      if (userId.isEmpty) userId = _pick(owner, const ['id', 'id_str']);
+    }
+    if (title.isEmpty && uniqueId.isEmpty) continue;
+    String cover = '';
+    final Object? coverRaw = inner['cover'];
+    if (coverRaw is Map) {
+      final Object? urls = coverRaw['url_list'];
+      if (urls is List && urls.isNotEmpty) cover = '${urls.first}';
+    }
+    final String url = uniqueId.isEmpty
+        ? 'https://www.tiktok.com/live'
+        : 'https://www.tiktok.com/@$uniqueId/live';
+    if (prohibitedSignals(
+      host: 'tiktok.com',
+      tags: [title],
+      description: title,
+      rating: source.nsfw ? Rating.e : Rating.s,
+    )) {
+      continue;
+    }
+    byUrl.putIfAbsent(
+      url,
+      () => StreamingEntry(
+        title: title.isEmpty ? '@$uniqueId' : title,
+        url: url,
+        author: nickname.isEmpty ? uniqueId : nickname,
+        thumbnailUrl: cover.startsWith('http') ? cover : '',
+        nsfw: source.nsfw,
+        isLive: true,
+        category: '${inner['user_count'] ?? ''} watching',
+        creatorId: userId,
+        originId: '${inner['id_str'] ?? inner['id'] ?? ''}',
+      ),
+    );
+  }
+  return byUrl.values.toList();
+}
+
+List<StreamingEntry> parseTikTokLiveDrawerTabs(
+  Object? data,
+  StreamingSource source,
+) {
+  final Map<String, StreamingEntry> byTitle = {};
+  final Object? rows = data is Map ? data['data'] : null;
+  if (rows is! List) return const [];
+  for (final Object? row in rows) {
+    if (row is! Map) continue;
+    final Object? subTabs = row['sub_tabs'];
+    if (subTabs is! List) continue;
+    for (final Object? tab in subTabs) {
+      if (tab is! Map) continue;
+      final String name = '${tab['tab_name'] ?? ''}'.trim();
+      if (name.isEmpty) continue;
+      if (prohibitedSignals(
+        host: 'tiktok.com',
+        tags: [name],
+        description: name,
+        rating: source.nsfw ? Rating.e : Rating.s,
+      )) {
+        continue;
+      }
+      byTitle.putIfAbsent(
+        name.toLowerCase(),
+        () => StreamingEntry(
+          title: name,
+          url:
+              'https://www.tiktok.com/live/category/'
+              '${Uri.encodeComponent(name.toLowerCase().replaceAll(' ', '-'))}',
+          author: 'TikTok Live',
+          thumbnailUrl: '${tab['cover_url'] ?? ''}',
+          nsfw: source.nsfw,
+          isFolder: true,
+          category: '${tab['viewer_count'] ?? ''} watching',
+        ),
+      );
+    }
+  }
+  return byTitle.values.toList();
+}
+
+final Map<String, String> _tiktokLiveMaxTime = {};
+
+Future<List<StreamingEntry>> browseTikTokLiveSection(
+  StreamingSource source,
+  StreamingBrowseMode mode, {
+  Dio? dio,
+  int page = 1,
+  String variant = '',
+  String? urlOverride,
+}) async {
+  final String key = '${mode.name}|${urlOverride ?? ''}';
+  if (page <= 1) _tiktokLiveMaxTime.remove(key);
+  if (mode == StreamingBrowseMode.categories && urlOverride == null) {
+    final Object? data = await tiktokApiGet(
+      source,
+      '/webcast/feed/drawer_tabs/',
+      {'scene': '2'},
+      dio: dio,
+      pageUrl: 'https://www.tiktok.com/live/category',
+    );
+    final List<StreamingEntry> folders = parseTikTokLiveDrawerTabs(
+      data,
+      source,
+    );
+    if (folders.isNotEmpty) return folders;
+    // Fall through to the page tree scrape (§756).
+    final String html = await fetchAdultSiteHtml(
+      source,
+      'https://www.tiktok.com/live/category',
+      dio: dio,
+    );
+    return parseTikTokLiveCategoryFolders(
+      html,
+      'https://www.tiktok.com/live/category',
+    );
+  }
+  if (mode == StreamingBrowseMode.events) {
+    final Object? data = await tiktokApiGet(
+      source,
+      '/tiktok/event/recommend/v1',
+      {'count': '4'},
+      dio: dio,
+      pageUrl: 'https://www.tiktok.com/live/event',
+    );
+    final List<StreamingEntry> events = parseTikTokLiveEvents(data, source);
+    if (events.isNotEmpty || page > 1) return events;
+  }
+  final String channelId = switch (mode) {
+    StreamingBrowseMode.follows => '1111006',
+    StreamingBrowseMode.categories => '1111009',
+    _ => '86',
+  };
+  final Object? data = await tiktokApiGet(
+    source,
+    '/webcast/feed/',
+    {
+      'channel_id': channelId,
+      'max_time': page > 1 ? (_tiktokLiveMaxTime[key] ?? '0') : '0',
+      if (mode == StreamingBrowseMode.follows) 'from_page': 'following',
+    },
+    dio: dio,
+    pageUrl: mode == StreamingBrowseMode.follows
+        ? 'https://www.tiktok.com/live/following'
+        : 'https://www.tiktok.com/live',
+  );
+  if (data is Map && data['extra'] is Map) {
+    _tiktokLiveMaxTime[key] = '${(data['extra'] as Map)['max_time'] ?? ''}';
+  }
+  final List<StreamingEntry> entries = parseTikTokLiveFeed(data, source);
+  if (entries.isNotEmpty || page > 1) return entries;
+  // Embedded fallback first page.
+  final String? url = urlOverride ?? streamingDefinedSectionUrl(source, mode);
+  if (url == null) return entries;
+  final String html = await fetchAdultSiteHtml(source, url, dio: dio);
+  return parseStreamingDefinedCards(html, source, url);
+}
+
+List<StreamingEntry> parseTikTokLiveEvents(
+  Object? data,
+  StreamingSource source,
+) {
+  final Object? rows = data is Map ? data['events'] : null;
+  if (rows is! List) return const [];
+  return [
+    for (final Object? row in rows)
+      if (row is Map &&
+          '${row['title'] ?? row['name'] ?? ''}'.trim().isNotEmpty)
+        StreamingEntry(
+          title: '${row['title'] ?? row['name']}'.trim(),
+          url: 'https://www.tiktok.com/live/event',
+          author: 'TikTok Live',
+          thumbnailUrl: _pick(row, const [
+            'cover_url',
+            'cover',
+            'image_url',
+            'banner_url',
+          ]),
+          nsfw: source.nsfw,
+          category: 'Event',
+          originId: '${row['id'] ?? row['event_id'] ?? ''}',
+        ),
+  ];
+}
+
+/// §857 (HAR bilibili_my_follows): Manage follows =
+/// x/relation/followings (ps=24, gaia_source=main_web);
+/// follow write = x/relation/modify (act=1/2, csrf).
+Future<List<StreamingEntry>> browseBilibiliManageFollows(
+  StreamingSource source, {
+  Dio? dio,
+  int page = 1,
+}) async {
+  final String uid = bilibiliAccountUid(source);
+  if (uid.isEmpty) return const [];
+  final Object? data = await _bilibiliApiJson(
+    source,
+    'https://api.bilibili.com/x/relation/followings'
+    '?order=desc&order_type=&vmid=$uid&pn=$page&ps=24'
+    '&gaia_source=main_web',
+    dio: dio,
+  );
+  final List<StreamingEntry> entries = [];
+  void walk(Object? node) {
+    if (node is Map) {
+      final String mid = '${node['mid'] ?? ''}';
+      final String uname = '${node['uname'] ?? ''}'.trim();
+      if (RegExp(r'^\d+$').hasMatch(mid) && uname.isNotEmpty) {
+        entries.add(
+          StreamingEntry(
+            title: uname,
+            url: 'https://space.bilibili.com/$mid',
+            author: '${node['sign'] ?? 'Bilibili'}',
+            thumbnailUrl: '${node['face'] ?? ''}',
+            isFolder: true,
+            category: 'Creator',
+            creatorId: mid,
+            originId: mid,
+          ),
+        );
+      }
+      node.values.forEach(walk);
+    } else if (node is List) {
+      node.forEach(walk);
+    }
+  }
+
+  walk(data);
+  return entries;
+}
+
+Future<void> bilibiliSetFollow(
+  StreamingSource source,
+  StreamingEntry entry, {
+  required bool follow,
+  Dio? dio,
+}) async {
+  final String csrf =
+      RegExp(r'bili_jct=([^;]+)').firstMatch(source.secret)?.group(1) ?? '';
+  String mid = entry.creatorId.trim();
+  if (!RegExp(r'^\d+$').hasMatch(mid)) {
+    mid =
+        RegExp(r'space\.bilibili\.com/(\d+)').firstMatch(entry.url)?.group(1) ??
+        '';
+  }
+  if (csrf.isEmpty || mid.isEmpty) {
+    throw StateError(
+      'Bilibili follow needs the website session and '
+      'the creator id; reconnect in Edit account.',
+    );
+  }
+  final Response<Object?> response = await (dio ?? streamingDio())
+      .post<Object?>(
+        'https://api.bilibili.com/x/relation/modify',
+        data: {
+          'fid': mid,
+          'act': follow ? '1' : '2',
+          're_src': '11',
+          'csrf': csrf,
+        },
+        options: Options(
+          validateStatus: (_) => true,
+          contentType: Headers.formUrlEncodedContentType,
+          headers: {
+            ...adultSiteHeaders(source, referer: entry.url),
+            'Accept': 'application/json',
+          },
+        ),
+      );
+  final Object? body = _jsonBody(response.data);
+  final int code = body is Map ? (body['code'] as num?)?.toInt() ?? -1 : -1;
+  if (code != 0) {
+    throw StateError(
+      'Bilibili refused the follow (code $code); '
+      'nothing was faked locally.',
+    );
+  }
+}
+
+/// §855 (HARs youtube_* de Okami, Drive 2026-12-21):
+/// the modern cards are lockupViewModel (contentId +
+/// contentType VIDEO/PLAYLIST, title in
+/// metadata.lockupMetadataViewModel.title.content,
+/// author in metadataRows, cover in
+/// contentImage.thumbnailViewModel /
+/// collectionThumbnailViewModel), shortsLockupViewModel
+/// (videoId in onTap reelWatchEndpoint / entityId),
+/// channelRenderer (FEchannels Manage follows) and
+/// playlistVideoRenderer (Watch Later VLWL). The §809
+/// parser only knew videoId+title renderers, so
+/// Following/Likes/Playlists answered ~zero cards.
+/// One shared parser for embedded ytInitialData and
+/// Innertube browse responses; ads never become cards.
+List<StreamingEntry> parseYouTubeInnertubeCards(
+  Object? data,
+  StreamingSource source, {
+  int limit = 120,
+}) {
+  String textOf(Object? node) {
+    if (node is Map) {
+      final String content = '${node['content'] ?? ''}'.trim();
+      if (content.isNotEmpty) return content;
+      final String simple = '${node['simpleText'] ?? ''}'.trim();
+      if (simple.isNotEmpty) return simple;
+      final Object? runs = node['runs'];
+      if (runs is List) {
+        return runs
+            .map((r) => r is Map ? '${r['text'] ?? ''}' : '')
+            .join()
+            .trim();
+      }
+    }
+    return '';
+  }
+
+  String thumbOf(Object? node) {
+    if (node is Map) {
+      final Object? sources = node['sources'];
+      if (sources is List && sources.isNotEmpty && sources.last is Map) {
+        final String url = '${(sources.last as Map)['url'] ?? ''}';
+        if (url.startsWith('http')) return url;
+        if (url.startsWith('//')) return 'https:$url';
+      }
+      final Object? thumbs = node['thumbnails'];
+      if (thumbs is List && thumbs.isNotEmpty && thumbs.last is Map) {
+        String url = '${(thumbs.last as Map)['url'] ?? ''}';
+        if (url.startsWith('//')) url = 'https:$url';
+        if (url.startsWith('http')) return url;
+      }
+      for (final Object? value in node.values) {
+        final String found = thumbOf(value);
+        if (found.isNotEmpty) return found;
+      }
+    } else if (node is List) {
+      for (final Object? value in node) {
+        final String found = thumbOf(value);
+        if (found.isNotEmpty) return found;
+      }
+    }
+    return '';
+  }
+
+  final Map<String, StreamingEntry> byUrl = {};
+  void add(StreamingEntry entry) {
+    if (byUrl.length >= limit) return;
+    if (prohibitedSignals(
+      host: 'youtube.com',
+      tags: [entry.title],
+      description: entry.title,
+      rating: source.nsfw ? Rating.e : Rating.s,
+    )) {
+      return;
+    }
+    byUrl.putIfAbsent(entry.url, () => entry);
+  }
+
+  void considerLockup(Map<dynamic, dynamic> node) {
+    final String contentId = '${node['contentId'] ?? ''}'.trim();
+    final String type = '${node['contentType'] ?? ''}';
+    final Object? metadata = node['metadata'];
+    final Object? lockupMeta = metadata is Map
+        ? metadata['lockupMetadataViewModel']
+        : null;
+    final String title = lockupMeta is Map ? textOf(lockupMeta['title']) : '';
+    if (contentId.isEmpty || title.isEmpty) return;
+    String author = '';
+    final Object? rows = lockupMeta is Map ? lockupMeta['metadata'] : null;
+    final Object? metaRows = rows is Map
+        ? (rows['contentMetadataViewModel'] is Map
+              ? (rows['contentMetadataViewModel'] as Map)['metadataRows']
+              : null)
+        : null;
+    if (metaRows is List && metaRows.isNotEmpty && metaRows.first is Map) {
+      final Object? parts = (metaRows.first as Map)['metadataParts'];
+      if (parts is List && parts.isNotEmpty && parts.first is Map) {
+        author = textOf((parts.first as Map)['text']);
+      }
+    }
+    if (author.isEmpty && lockupMeta is Map) {
+      final String label =
+          '${(lockupMeta['image'] is Map ? (lockupMeta['image'] as Map)['decoratedAvatarViewModel'] : null)}';
+      final RegExpMatch? m = RegExp(
+        r'(?:Ir al canal|Go to channel)\s+([^,]+)',
+      ).firstMatch(label);
+      if (m != null) author = m.group(1)!.trim();
+    }
+    final String thumb = thumbOf(node['contentImage']);
+    final bool live = '${node['metadata']}'.contains('liveBadgeText');
+    if (type.contains('PLAYLIST') || contentId.startsWith('PL')) {
+      add(
+        StreamingEntry(
+          title: title,
+          url: 'https://www.youtube.com/playlist?list=$contentId',
+          author: author.isEmpty ? 'YouTube' : author,
+          thumbnailUrl: thumb,
+          nsfw: source.nsfw,
+          isFolder: true,
+          category: 'Playlist',
+          originId: contentId,
+        ),
+      );
+    } else if (RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(contentId)) {
+      add(
+        StreamingEntry(
+          title: title,
+          url: 'https://www.youtube.com/watch?v=$contentId',
+          author: author.isEmpty ? 'YouTube' : author,
+          thumbnailUrl: thumb.isEmpty
+              ? 'https://i.ytimg.com/vi/$contentId/hqdefault.jpg'
+              : thumb,
+          nsfw: source.nsfw,
+          isLive: live,
+          originId: contentId,
+        ),
+      );
+    }
+  }
+
+  void considerShorts(Map<dynamic, dynamic> node) {
+    String videoId = '';
+    final Object? onTap = node['onTap'];
+    final String flat = '$onTap';
+    final RegExpMatch? m = RegExp(
+      r'/shorts/([A-Za-z0-9_-]{11})',
+    ).firstMatch(flat);
+    if (m != null) videoId = m.group(1)!;
+    if (videoId.isEmpty) {
+      final String entity = '${node['entityId'] ?? ''}';
+      final RegExpMatch? e = RegExp(r'([A-Za-z0-9_-]{11})$').firstMatch(entity);
+      if (e != null) videoId = e.group(1)!;
+    }
+    if (videoId.isEmpty) return;
+    String title = '';
+    final Object? overlay = node['overlayMetadata'];
+    if (overlay is Map) {
+      title = textOf(
+        (overlay['primaryText'] is Map)
+            ? (overlay['primaryText'] as Map)
+            : null,
+      );
+      if (title.isEmpty) title = '${overlay['primaryText'] ?? ''}'.trim();
+    }
+    if (title.isEmpty) {
+      title = '${node['accessibilityText'] ?? ''}'.split(',').first.trim();
+    }
+    if (title.isEmpty) title = 'Short';
+    final String thumb = thumbOf(node['thumbnailViewModel']);
+    add(
+      StreamingEntry(
+        title: title,
+        url: 'https://www.youtube.com/shorts/$videoId',
+        author: 'YouTube',
+        thumbnailUrl: thumb.isEmpty
+            ? 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg'
+            : thumb,
+        nsfw: source.nsfw,
+        category: 'Shorts',
+        originId: videoId,
+      ),
+    );
+  }
+
+  void considerChannel(Map<dynamic, dynamic> node) {
+    final String channelId = '${node['channelId'] ?? ''}'.trim();
+    final String title = textOf(node['title']);
+    if (!channelId.startsWith('UC') || title.isEmpty) return;
+    String handle = '';
+    final Object? nav = node['navigationEndpoint'];
+    if (nav is Map && nav['browseEndpoint'] is Map) {
+      handle = '${(nav['browseEndpoint'] as Map)['canonicalBaseUrl'] ?? ''}';
+    }
+    add(
+      StreamingEntry(
+        title: title,
+        url: handle.startsWith('/@')
+            ? 'https://www.youtube.com$handle'
+            : 'https://www.youtube.com/channel/$channelId',
+        author: handle.isEmpty ? 'YouTube' : handle,
+        thumbnailUrl: thumbOf(node['thumbnail']),
+        nsfw: source.nsfw,
+        isFolder: true,
+        category: 'Channel',
+        creatorId: channelId,
+        originId: channelId,
+      ),
+    );
+  }
+
+  void considerVideo(Map<dynamic, dynamic> node) {
+    final String videoId = '${node['videoId'] ?? ''}'.trim();
+    final String title = textOf(node['title']);
+    if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId) || title.isEmpty) {
+      return;
+    }
+    String author = textOf(node['ownerText']);
+    if (author.isEmpty) author = textOf(node['longBylineText']);
+    if (author.isEmpty) author = textOf(node['shortBylineText']);
+    String thumb = thumbOf(node['thumbnail']);
+    if (thumb.isEmpty) {
+      thumb = 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
+    }
+    add(
+      StreamingEntry(
+        title: title,
+        url: 'https://www.youtube.com/watch?v=$videoId',
+        author: author.isEmpty ? 'YouTube' : author,
+        thumbnailUrl: thumb,
+        nsfw: source.nsfw,
+        isLive:
+            '${node['badges']}'.contains('LIVE') ||
+            node.containsKey('liveBroadcastDetails'),
+        originId: videoId,
+      ),
+    );
+  }
+
+  void walk(Object? node, String parentKey, int depth) {
+    if (depth > 18 || byUrl.length >= limit) return;
+    if (node is Map) {
+      final String key = parentKey.toLowerCase();
+      final bool ad = key.contains('promoted') || key.contains('adslot');
+      if (!ad) {
+        if (parentKey == 'lockupViewModel') considerLockup(node);
+        if (parentKey == 'shortsLockupViewModel') considerShorts(node);
+        if (parentKey == 'channelRenderer') considerChannel(node);
+        if (node.containsKey('videoId') && node.containsKey('title')) {
+          considerVideo(node);
+        }
+      }
+      for (final MapEntry<dynamic, dynamic> e in node.entries) {
+        walk(e.value, '${e.key}', depth + 1);
+      }
+    } else if (node is List) {
+      for (final Object? value in node) {
+        walk(value, parentKey, depth + 1);
+      }
+    }
+  }
+
+  walk(data, '', 0);
+  return byUrl.values.toList();
+}
+
+/// §855: Innertube continuation token of a browse
+/// response / embedded state (scroll pagination).
+String youTubeContinuationOf(Object? data) {
+  String found = '';
+  void walk(Object? node, int depth) {
+    if (found.isNotEmpty || depth > 18) return;
+    if (node is Map) {
+      final Object? cont = node['continuationItemRenderer'];
+      if (cont is Map) {
+        final Object? endpoint = cont['continuationEndpoint'];
+        final Object? command = endpoint is Map
+            ? endpoint['continuationCommand']
+            : null;
+        if (command is Map) found = '${command['token'] ?? ''}';
+        if (found.isNotEmpty) return;
+      }
+      for (final Object? value in node.values) {
+        walk(value, depth + 1);
+      }
+    } else if (node is List) {
+      for (final Object? value in node) {
+        walk(value, depth + 1);
+      }
+    }
+  }
+
+  walk(data, 0);
+  return found;
+}
+
+/// §855: browseId per defined section, from the HARs
+/// (FEsubscriptions, VLLL, VLWL,
+/// FEplaylist_aggregation, FEhistory, FElibrary+you,
+/// FEchannels Manage follows). Home has no browseId
+/// in its HAR (document + continuation), so Home
+/// reads the www document and paginates by its
+/// continuation.
+({String browseId, String params})? youTubeBrowseTarget(
+  StreamingBrowseMode mode, {
+  String variant = '',
+}) {
+  if (variant == 'manageFollows') {
+    return (browseId: 'FEchannels', params: '');
+  }
+  return switch (mode) {
+    StreamingBrowseMode.follows => (browseId: 'FEsubscriptions', params: ''),
+    StreamingBrowseMode.favourites => (browseId: 'VLLL', params: ''),
+    StreamingBrowseMode.watchLater => (browseId: 'VLWL', params: ''),
+    StreamingBrowseMode.playlists => (
+      browseId: 'FEplaylist_aggregation',
+      params: '',
+    ),
+    StreamingBrowseMode.history => (browseId: 'FEhistory', params: ''),
+    StreamingBrowseMode.profile => (browseId: 'FElibrary', params: 'KgN5b3U='),
+    _ => null,
+  };
+}
+
+Map<String, Object?> _youTubeInnertubeBody(Map<String, Object?> extra) => {
+  'context': {
+    'client': {
+      'clientName': 'WEB',
+      // HAR clientVersion 2026-12-20; the shape is
+      // what the site checks, not the exact build.
+      'clientVersion': '2.20261217.11.00',
+      'hl': 'es-419',
+      'gl': 'MX',
+      'platform': 'DESKTOP',
+    },
+  },
+  ...extra,
+};
+
+Object? _youTubeJsonBody(Object? data) {
+  if (data is String) {
+    String text = data.trim();
+    // Innertube anti-XSSI prefix.
+    if (text.startsWith(")]}'")) {
+      text = text.substring(text.indexOf('{'));
+    }
+    return _jsonBody(text);
+  }
+  return data;
+}
+
+/// §855: one Innertube POST — inside the hidden
+/// WebView first (live session, site origin, the
+/// §312 poster), Dio with the saved session as the
+/// fallback. Never logs cookie/header values.
+Future<Object?> youTubeInnertubePost(
+  StreamingSource source,
+  String path,
+  Map<String, Object?> extra, {
+  Dio? dio,
+}) async {
+  final String url =
+      'https://www.youtube.com/youtubei/v1/$path'
+      '?prettyPrint=false';
+  final Map<String, Object?> body = _youTubeInnertubeBody(extra);
+  final WebsiteJsonPoster? poster = websiteJsonPoster;
+  if (poster != null && dio == null) {
+    try {
+      final String text = await poster(
+        pageUrl: 'https://www.youtube.com/',
+        url: url,
+        body: jsonEncode(body),
+        csrfTokenFromPage: false,
+      ).timeout(const Duration(seconds: 25));
+      final Object? decoded = _youTubeJsonBody(text);
+      if (decoded != null) return decoded;
+    } on Object {
+      // Dio fallback below.
+    }
+  }
+  final Response<String> response = await (dio ?? streamingDio()).post<String>(
+    url,
+    data: body,
+    options: Options(
+      validateStatus: (_) => true,
+      // §855: plain, Dio's JSON transformer chokes
+      // on the )]}' anti-XSSI prefix.
+      responseType: ResponseType.plain,
+      contentType: Headers.jsonContentType,
+      headers: {
+        'User-Agent': adultSiteUserAgent,
+        'Accept': 'application/json',
+        'Origin': 'https://www.youtube.com',
+        'Referer': 'https://www.youtube.com/',
+        'X-YouTube-Client-Name': '1',
+        'X-YouTube-Client-Version': '2.20261217.11.00',
+        if (source.secret.contains('=')) 'Cookie': source.secret.trim(),
+      },
+    ),
+  );
+  return _youTubeJsonBody(response.data);
+}
+
+/// §855: scroll continuations earned by the last
+/// first-page load, keyed by section/variant.
+final Map<String, String> _youTubeContinuations = {};
+
+Future<List<StreamingEntry>> browseYouTubeSection(
+  StreamingSource source,
+  StreamingBrowseMode mode, {
+  Dio? dio,
+  int page = 1,
+  String variant = '',
+}) async {
+  final String key = '${mode.name}|$variant';
+  if (page > 1) {
+    final String token = _youTubeContinuations[key] ?? '';
+    if (token.isEmpty) return const [];
+    final Object? data = await youTubeInnertubePost(source, 'browse', {
+      'continuation': token,
+    }, dio: dio);
+    _youTubeContinuations[key] = youTubeContinuationOf(data);
+    return parseYouTubeInnertubeCards(data, source);
+  }
+  _youTubeContinuations.remove(key);
+  final ({String browseId, String params})? target = youTubeBrowseTarget(
+    mode,
+    variant: variant,
+  );
+  if (target == null) {
+    // Home: www document embedded state + continuation.
+    final String html = await fetchAdultSiteHtml(
+      source,
+      'https://www.youtube.com/',
+      dio: dio,
+    );
+    final Object? state = youTubeEmbeddedData(html);
+    _youTubeContinuations[key] = youTubeContinuationOf(state);
+    final List<StreamingEntry> entries = parseYouTubeInnertubeCards(
+      state,
+      source,
+    );
+    if (entries.isNotEmpty) return entries;
+    return parseYouTubeEmbeddedCards(html, source);
+  }
+  final Object? data = await youTubeInnertubePost(source, 'browse', {
+    'browseId': target.browseId,
+    if (target.params.isNotEmpty) 'params': target.params,
+  }, dio: dio);
+  _youTubeContinuations[key] = youTubeContinuationOf(data);
+  return parseYouTubeInnertubeCards(data, source);
+}
+
+/// §855 (HAR youtube_like): like/removelike write to
+/// the account. The HAR params are per-video opaque
+/// button params; without them the endpoint is tried
+/// as-is and a refusal is an honest error, never a
+/// local-only heart.
+Future<void> youTubeSetLike(
+  StreamingSource source,
+  StreamingEntry entry, {
+  required bool liked,
+  Dio? dio,
+}) async {
+  String videoId = entry.originId.trim();
+  if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId)) {
+    videoId =
+        RegExp(
+          r'(?:v=|/shorts/|/embed/)([A-Za-z0-9_-]{11})',
+        ).firstMatch(entry.url)?.group(1) ??
+        '';
+  }
+  if (videoId.isEmpty) {
+    throw StateError('YouTube did not name this video id to like.');
+  }
+  final Object? data = await youTubeInnertubePost(
+    source,
+    liked ? 'like/like' : 'like/removelike',
+    {
+      'target': {'videoId': videoId},
+    },
+    dio: dio,
+  );
+  if (data == null || (data is Map && data.containsKey('error'))) {
+    throw StateError(
+      'YouTube refused the like with your saved session; '
+      'it was not faked locally. Reconnect YouTube in '
+      'Edit account or try again.',
+    );
+  }
+}
+
+/// §855 (HAR youtube_follow_channel):
+/// subscription/subscribe|unsubscribe by channelIds.
+Future<void> youTubeSetFollow(
+  StreamingSource source,
+  StreamingEntry entry, {
+  required bool follow,
+  Dio? dio,
+}) async {
+  String channelId = entry.creatorId.trim();
+  if (!channelId.startsWith('UC')) {
+    channelId =
+        RegExp(
+          r'/channel/(UC[A-Za-z0-9_-]+)',
+        ).firstMatch(entry.url)?.group(1) ??
+        '';
+  }
+  if (channelId.isEmpty) {
+    throw StateError(
+      'YouTube follow needs the channel id; open the '
+      'channel from Manage follows and try again.',
+    );
+  }
+  final Object? data = await youTubeInnertubePost(
+    source,
+    follow ? 'subscription/subscribe' : 'subscription/unsubscribe',
+    {
+      'channelIds': [channelId],
+    },
+    dio: dio,
+  );
+  if (data == null || (data is Map && data.containsKey('error'))) {
+    throw StateError(
+      'YouTube refused the follow with your saved '
+      'session; nothing was faked locally.',
+    );
+  }
+}
+
 /// §809 (Okami 2026-12-20 14:08 CST: YouTube Home
 /// Signed in «without cards»): m.youtube.com is an
 /// SPA shell — verified live, zero /watch hrefs in
@@ -7139,10 +8829,10 @@ List<StreamingEntry> parseTikTokEmbeddedCards(
 /// from the byline, thumbnail from the renderer or
 /// the canonical i.ytimg cover. Ads never become
 /// cards; the hard block applies.
-List<StreamingEntry> parseYouTubeEmbeddedCards(
-  String html,
-  StreamingSource source,
-) {
+/// §855: the ytInitialData object of a YouTube page
+/// (hex-escaped on mobile, plain on desktop), shared
+/// by the card parser and Home continuation.
+Object? youTubeEmbeddedData(String html) {
   Object? data;
   final int marker = html.indexOf('ytInitialData');
   if (marker >= 0) {
@@ -7204,86 +8894,13 @@ List<StreamingEntry> parseYouTubeEmbeddedCards(
       }
     }
   }
-  if (data == null) return const [];
-
-  String textOf(Object? node) {
-    if (node is Map) {
-      final String simple = '${node['simpleText'] ?? ''}'.trim();
-      if (simple.isNotEmpty) return simple;
-      final Object? runs = node['runs'];
-      if (runs is List) {
-        return runs
-            .map((r) => r is Map ? '${r['text'] ?? ''}' : '')
-            .join()
-            .trim();
-      }
-    }
-    return '';
-  }
-
-  final Map<String, StreamingEntry> byUrl = {};
-  void consider(Map<dynamic, dynamic> node) {
-    final String videoId = '${node['videoId'] ?? ''}'.trim();
-    final String title = textOf(node['title']);
-    if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId) || title.isEmpty) {
-      return;
-    }
-    final String url = 'https://www.youtube.com/watch?v=$videoId';
-    if (byUrl.containsKey(url)) return;
-    if (prohibitedSignals(
-      host: 'youtube.com',
-      tags: [title],
-      description: title,
-      rating: source.nsfw ? Rating.e : Rating.s,
-    )) {
-      return;
-    }
-    String author = textOf(node['ownerText']);
-    if (author.isEmpty) author = textOf(node['longBylineText']);
-    if (author.isEmpty) author = textOf(node['shortBylineText']);
-    String thumb = '';
-    final Object? thumbnail = node['thumbnail'];
-    final Object? thumbs = thumbnail is Map ? thumbnail['thumbnails'] : null;
-    if (thumbs is List && thumbs.isNotEmpty && thumbs.last is Map) {
-      thumb = '${(thumbs.last as Map)['url'] ?? ''}';
-    }
-    if (!thumb.startsWith('http')) {
-      thumb = 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
-    }
-    byUrl[url] = StreamingEntry(
-      title: title,
-      url: url,
-      author: author.isEmpty ? 'YouTube' : author,
-      thumbnailUrl: thumb,
-      nsfw: source.nsfw,
-      isLive:
-          '${node['badges']}'.contains('LIVE') ||
-          node.containsKey('liveBroadcastDetails'),
-    );
-  }
-
-  void walk(Object? node, String parentKey, int depth) {
-    if (depth > 16 || byUrl.length >= 60) return;
-    if (node is Map) {
-      final String key = parentKey.toLowerCase();
-      if (node.containsKey('videoId') &&
-          !key.contains('promoted') &&
-          !key.contains('ad')) {
-        consider(node);
-      }
-      for (final MapEntry<dynamic, dynamic> e in node.entries) {
-        walk(e.value, '${e.key}', depth + 1);
-      }
-    } else if (node is List) {
-      for (final Object? value in node) {
-        walk(value, parentKey, depth + 1);
-      }
-    }
-  }
-
-  walk(data, '', 0);
-  return byUrl.values.toList();
+  return data;
 }
+
+List<StreamingEntry> parseYouTubeEmbeddedCards(
+  String html,
+  StreamingSource source,
+) => parseYouTubeInnertubeCards(youTubeEmbeddedData(html), source);
 
 List<StreamingEntry> parseStreamingDefinedCards(
   String html,
@@ -7462,6 +9079,392 @@ List<StreamingEntry> parseStreamingDefinedCards(
   return byUrl.values.toList();
 }
 
+/// §859 Anikoto Watch2gether rooms (HARs Drive
+/// 2026-12-21: anikototv-watch2gether{,-my-rooms,
+/// -join-episode,-start-room}): the listing is server
+/// HTML — `.w2g-item.<status>` cards linking
+/// `/watch2gether/<id>` with poster, anime name,
+/// EP/sub-dub/duration meta, Live now/Ended time and
+/// the host row; pagination is `?page=<n>`, status
+/// tabs `?status=live|scheduled|waiting|ended`, and
+/// My Rooms is `/watch2gether/my-rooms`. A room page
+/// runs the site's own socket.io sync + embed, so it
+/// opens embedded whole (chat/host panel included),
+/// never isolated to just the player.
+List<StreamingEntry> parseAnikotoWatchRooms(
+  String html,
+  StreamingSource source,
+) {
+  String clean(String value) => anikotoDecodeEntities(
+    value.replaceAll(RegExp(r'<[^>]+>'), ' '),
+  ).replaceAll(RegExp(r'\s+'), ' ').trim();
+  final Map<String, StreamingEntry> byUrl = {};
+  for (final RegExpMatch card in RegExp(
+    r'<div class="w2g-item\s+(\w+)"[^>]*>(.*?)</a>\s*</div>',
+    dotAll: true,
+  ).allMatches(html)) {
+    final String status = (card.group(1) ?? '').trim();
+    final String body = card.group(2) ?? '';
+    final String id =
+        RegExp(r'href="/watch2gether/(\d+)"').firstMatch(body)?.group(1) ?? '';
+    if (id.isEmpty) continue;
+    final String url = 'https://anikoto.cz/watch2gether/$id';
+    if (byUrl.containsKey(url)) continue;
+    final String title = clean(
+      RegExp(r'<div class="name">([^<]+)</div>').firstMatch(body)?.group(1) ??
+          '',
+    );
+    final String meta = clean(
+      RegExp(
+            r'<div class="meta">(.*?)</div>',
+            dotAll: true,
+          ).firstMatch(body)?.group(1) ??
+          '',
+    );
+    final String time = clean(
+      RegExp(
+            r'<div class="time">\s*<span>([^<]+)</span>',
+          ).firstMatch(body)?.group(1) ??
+          '',
+    );
+    final List<String> names = [
+      for (final RegExpMatch m in RegExp(
+        r'<div class="name">([^<]+)</div>',
+      ).allMatches(body))
+        clean(m.group(1) ?? ''),
+    ];
+    final String host = names.length > 1 ? names[1] : '';
+    final String poster =
+        RegExp(r'<img src="(https?://[^"]+)"').firstMatch(body)?.group(1) ?? '';
+    final String avatar =
+        RegExp(
+          r'<div class="avatar">\s*<img src="(https?://[^"]+)"',
+        ).firstMatch(body)?.group(1) ??
+        '';
+    byUrl[url] = StreamingEntry(
+      title: title.isEmpty ? 'Watch2gether room' : title,
+      url: url,
+      author: host,
+      avatarUrl: avatar,
+      thumbnailUrl: poster,
+      isLive: status == 'live',
+      category: [
+        if (meta.isNotEmpty) meta,
+        if (time.isNotEmpty) time else status,
+      ].join(' · '),
+      nsfw: source.nsfw,
+    );
+  }
+  return byUrl.values.toList();
+}
+
+Future<List<StreamingEntry>> fetchAnikotoWatchRooms(
+  StreamingSource source, {
+  Dio? dio,
+  String variant = '',
+  int page = 1,
+}) async {
+  final bool mine = variant == 'myRooms';
+  if (mine && !anikotoHasWebSession(source)) {
+    throw StateError(
+      'Anikoto My Rooms needs sign-in. Sign in on '
+      'Anikoto inside FluffyHoofs first; Browse stays '
+      'available as guest.',
+    );
+  }
+  final String base = mine
+      ? 'https://anikoto.cz/watch2gether/my-rooms'
+      : 'https://anikoto.cz/watch2gether';
+  final String url = page > 1 ? '$base?page=$page' : base;
+  final String html = await fetchAdultSiteHtml(source, url, dio: dio);
+  final List<StreamingEntry> rooms = parseAnikotoWatchRooms(html, source);
+  if (rooms.isEmpty && !mine && page <= 1) {
+    throw StateError(
+      'Anikoto Watch2gether answered without rooms. '
+      'Try again in a moment or sign in with a website '
+      'session.',
+    );
+  }
+  return rooms;
+}
+
+/// §859: creating an Anikoto room is opening
+/// `/watch2gether/create/<slug>` signed in (HAR
+/// start-room referer); the site redirects to the new
+/// room with its host panel (Start Live, episodes).
+/// The slug comes from the series/episode watch URL.
+String? anikotoWatchRoomCreateUrl(String entryUrl) {
+  final Uri? uri = Uri.tryParse(entryUrl.trim());
+  if (uri == null || !isAnikotoHost(uri.host)) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length < 2 || segments.first != 'watch') return null;
+  return 'https://anikoto.cz/watch2gether/create/'
+      '${Uri.encodeComponent(segments[1])}';
+}
+
+/// §860 AniPM Watch Together rooms (HARs Drive
+/// 2026-12-21: anipm-watch2gether{,-join-episode,
+/// -start-room,-start-room-2,-join-by-code}):
+/// `GET /api/watch/rooms` lists public rooms
+/// ({code,name,title{title,cover,adult},episode,lang,
+/// playing,members,hostName,hostAvatar,locked});
+/// a room page is `/watch-together/<code>` and the
+/// SPA joins/syncs itself (POST .../join, long-poll
+/// GET .../<code>?after=&v=&sig=&wait=1, POST
+/// .../state), so it opens embedded whole.
+List<StreamingEntry> parseAniPmWatchRooms(
+  Object? data,
+  StreamingSource source,
+) {
+  final Object? rows = data is Map ? data['rooms'] : data;
+  return [
+    if (rows is List)
+      for (final Object? item in rows)
+        if (item is Map && '${item['code'] ?? ''}'.trim().isNotEmpty)
+          () {
+            final Map<dynamic, dynamic> title = item['title'] is Map
+                ? item['title'] as Map
+                : const {};
+            final String anime = '${title['title'] ?? ''}'.trim();
+            final String name = '${item['name'] ?? ''}'.trim();
+            final int members = (item['members'] as num? ?? 0).round();
+            return StreamingEntry(
+              title: name.isEmpty ? anime : name,
+              url: aniPmWatchRoomUrl('${item['code']}'),
+              author: '${item['hostName'] ?? ''}'.trim(),
+              avatarUrl: '${item['hostAvatar'] ?? ''}'.trim().isEmpty
+                  ? ''
+                  : _aniPmAbsolute('${item['hostAvatar']}'),
+              thumbnailUrl: '${title['cover'] ?? ''}'.trim().isEmpty
+                  ? ''
+                  : _aniPmAbsolute('${title['cover']}'),
+              isLive: item['playing'] == true,
+              category: [
+                if (anime.isNotEmpty && anime != name) anime,
+                if ((item['episode'] as num? ?? 0) > 0)
+                  'EP ${(item['episode'] as num).round()}',
+                if ('${item['lang'] ?? ''}'.trim().isNotEmpty)
+                  '${item['lang']}'.trim().toUpperCase(),
+                if (members > 0) '$members watching',
+                if (item['locked'] == true) 'Locked',
+              ].join(' · '),
+              nsfw: source.nsfw || title['adult'] == true,
+            );
+          }(),
+  ];
+}
+
+String aniPmWatchRoomUrl(String code) =>
+    'https://anipm.pk/watch-together/'
+    '${Uri.encodeComponent(code.trim())}';
+
+/// §860: a join-by-code entry accepts the bare code
+/// or a pasted room link; anything else is refused
+/// instead of opening a guessed page.
+String? aniPmWatchRoomCodeFromInput(String input) {
+  final String trimmed = input.trim();
+  if (trimmed.isEmpty) return null;
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.host.isNotEmpty) {
+    if (!uri.host.toLowerCase().endsWith('anipm.pk')) return null;
+    final List<String> segments = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.length >= 2 && segments.first == 'watch-together') {
+      return segments[1];
+    }
+    return null;
+  }
+  return RegExp(r'^[A-Za-z0-9_-]{4,32}$').hasMatch(trimmed) ? trimmed : null;
+}
+
+Map<String, String> aniPmApiHeaders(StreamingSource source) => {
+  'User-Agent': adultSiteUserAgent,
+  'Accept': 'application/json',
+  'Referer': 'https://anipm.pk/watch-together',
+  if (source.secret.trim().contains('=')) 'Cookie': source.secret.trim(),
+};
+
+Future<Object?> _aniPmJsonGet(
+  StreamingSource source,
+  String url, {
+  Dio? dio,
+}) async {
+  final Response<Object?> response = await (dio ?? streamingDio()).get<Object?>(
+    url,
+    options: Options(headers: aniPmApiHeaders(source)),
+  );
+  Object? data = response.data;
+  if (data is String) data = jsonDecode(data);
+  return data;
+}
+
+Future<List<StreamingEntry>> fetchAniPmWatchRooms(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final Object? data = await _aniPmJsonGet(
+    source,
+    'https://anipm.pk/api/watch/rooms',
+    dio: dio,
+  );
+  // No public rooms right now is a real empty state,
+  // never a faked listing.
+  return parseAniPmWatchRooms(data, source);
+}
+
+/// §860: creating an AniPM room is
+/// `POST /api/watch/rooms {anilistId,episode,lang,
+/// isPublic}` signed in (HAR start-room), answering
+/// `{code}`. The card carries the series id; its
+/// anilistId comes from the series API the HAR reads.
+Future<String> createAniPmWatchRoom(
+  StreamingSource source, {
+  required String seriesId,
+  required int episode,
+  String lang = 'sub',
+  Dio? dio,
+}) async {
+  if (!source.secret.trim().contains('=')) {
+    throw StateError(
+      'AniPM Watch Together needs sign-in to create a '
+      'room. Sign in on AniPM inside FluffyHoofs first; '
+      'joining a public room stays available.',
+    );
+  }
+  final Dio client = dio ?? streamingDio();
+  final Object? series = await _aniPmJsonGet(
+    source,
+    'https://anipm.pk/api/anime/series/$seriesId?routes=e4',
+    dio: client,
+  );
+  final String anilistId = series is Map
+      ? '${series['anilistId'] ?? ''}'.trim()
+      : '';
+  if (anilistId.isEmpty || anilistId == 'null') {
+    throw StateError(
+      'AniPM answered without the AniList id for this '
+      'anime, so no room was created.',
+    );
+  }
+  final Response<Object?> response = await client.post<Object?>(
+    'https://anipm.pk/api/watch/rooms',
+    data: {
+      'anilistId': anilistId,
+      'episode': episode,
+      'lang': lang,
+      'isPublic': true,
+    },
+    options: Options(
+      headers: {
+        ...aniPmApiHeaders(source),
+        'Content-Type': 'application/json',
+        'Origin': 'https://anipm.pk',
+      },
+    ),
+  );
+  Object? data = response.data;
+  if (data is String) data = jsonDecode(data);
+  final String code = data is Map ? '${data['code'] ?? ''}'.trim() : '';
+  if (code.isEmpty) {
+    throw StateError(
+      'AniPM did not return a room code. The room was '
+      'not created; try again signed in.',
+    );
+  }
+  return aniPmWatchRoomUrl(code);
+}
+
+/// §861 AniPM Weekly / Calendario (HAR anipm-weekly
+/// 2026-12-21, in the index): `GET
+/// /api/anime/airing-week` items carry title, poster,
+/// routeId, episode, kind sub/dub, airingAt (ms) and
+/// adult. Cards are the series folder with the air
+/// day/time, episode and kind; variant sub/dub is the
+/// site's Todo/Sub/Dub filter.
+List<StreamingEntry> parseAniPmWeekly(
+  Object? data,
+  StreamingSource source, {
+  String variant = '',
+}) {
+  final Object? rows = data is Map ? data['items'] : data;
+  final List<Map<dynamic, dynamic>> items =
+      [
+        if (rows is List)
+          for (final Object? item in rows)
+            if (item is Map &&
+                '${item['title'] ?? ''}'.trim().isNotEmpty &&
+                (variant != 'sub' && variant != 'dub' ||
+                    '${item['kind'] ?? ''}'.trim().toLowerCase() == variant))
+              item,
+      ]..sort(
+        (a, b) => ((a['airingAt'] as num? ?? 0)).compareTo(
+          b['airingAt'] as num? ?? 0,
+        ),
+      );
+  const List<String> days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  return [
+    for (final Map<dynamic, dynamic> item in items)
+      () {
+        final int airingAt = (item['airingAt'] as num? ?? 0).round();
+        final DateTime? when = airingAt > 0
+            ? DateTime.fromMillisecondsSinceEpoch(airingAt).toLocal()
+            : null;
+        final String routeId = '${item['routeId'] ?? item['id'] ?? ''}'.trim();
+        return StreamingEntry(
+          originId: '${item['id'] ?? ''}',
+          title: '${item['title']}',
+          url: 'https://anipm.pk/anime/$routeId',
+          isFolder: true,
+          author: 'AniPM',
+          thumbnailUrl: '${item['poster'] ?? ''}'.trim().isEmpty
+              ? ''
+              : _aniPmAbsolute('${item['poster']}'),
+          category: [
+            if (when != null)
+              '${days[when.weekday - 1]} '
+                  '${when.hour.toString().padLeft(2, '0')}:'
+                  '${when.minute.toString().padLeft(2, '0')}',
+            if ((item['episode'] as num? ?? 0) > 0)
+              'EP ${(item['episode'] as num).round()}',
+            if ('${item['kind'] ?? ''}'.trim().isNotEmpty)
+              '${item['kind']}'.trim().toUpperCase(),
+            if (item['delayed'] == true) 'Delayed',
+            if (item['final'] == true) 'Final',
+          ].join(' · '),
+          nsfw: source.nsfw || item['adult'] == true,
+        );
+      }(),
+  ];
+}
+
+Future<List<StreamingEntry>> fetchAniPmWeekly(
+  StreamingSource source, {
+  Dio? dio,
+  String variant = '',
+}) async {
+  final Object? data = await _aniPmJsonGet(
+    source,
+    'https://anipm.pk/api/anime/airing-week',
+    dio: dio,
+  );
+  final List<StreamingEntry> entries = parseAniPmWeekly(
+    data,
+    source,
+    variant: variant,
+  );
+  if (entries.isEmpty) {
+    throw StateError(
+      'AniPM Weekly answered without airing cards'
+      '${variant == 'sub' || variant == 'dub' ? ' for ${variant.toUpperCase()}' : ''}. '
+      'Try again in a moment.',
+    );
+  }
+  return entries;
+}
+
 /// §721: browse one defined section. Existing API
 /// routes keep winning (Picarto/Twitch/Kick live,
 /// Anikoto library, anime catalogues); defined pages
@@ -7474,6 +9477,9 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
   bool nsfwAllowed = false,
   String? urlOverride,
   String variant = '',
+  // §854: scroll page for the HAR sources that
+  // paginate (Bilibili/YouTube/TikTok); 1 = first.
+  int page = 1,
 }) async {
   // §756 (Okami 2026-12-19 23:31 CST): Hot/Discover
   // is TikTok Video (§721), never TikTok Live — no
@@ -7514,14 +9520,6 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
       'TikTok Live. Add TikTok Video for Hot and '
       'Friends; Live keeps Home, Categories, Search, '
       'Following, Events and Profile.',
-    );
-  }
-  if (source.kind == StreamingSourceKind.picarto &&
-      mode == StreamingBrowseMode.recommended) {
-    throw StateError(
-      'Picarto Recommended cannot be extracted from '
-      'the site yet, so it is not shown instead of '
-      'faking it.',
     );
   }
   // §749: Twitch My Categories are the categories the
@@ -7632,6 +9630,12 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
         validateStatus: (_) => true,
       ),
     );
+    if (r.statusCode == 401 || r.statusCode == 403) {
+      final Object? data = await kickWebViewJson(
+        'https://kick.com/api/v1/user/categories/top',
+      );
+      if (data != null) return parseKickCategories(data, source);
+    }
     if ((r.statusCode ?? 500) >= 400) {
       throw StateError(
         'Kick My Categories failed (${r.statusCode}) '
@@ -7792,18 +9796,13 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
           mode == StreamingBrowseMode.profile)) {
     return fetchAnimeOnsenAccount(source, dio: dio);
   }
-  // §748 AniPM Weekly is the Calendario block inside
-  // the site home (definition 2026-12-19); its real
-  // route/anchor is not in the HARs, so say so
-  // honestly instead of repeating Home (Okami
-  // 2026-12-19 23:04 CST).
+  // §861 AniPM Weekly (HAR anipm-weekly 2026-12-21:
+  // «el calendar de anipm esta en el index»): the
+  // Calendario block reads GET /api/anime/airing-week;
+  // variant sub/dub is its Todo/Sub/Dub filter.
   if (source.kind == StreamingSourceKind.anipm &&
       mode == StreamingBrowseMode.weekly) {
-    throw StateError(
-      'AniPM Weekly is the Calendario block inside '
-      'anipm.pk/; its route needs a sanitized HAR of '
-      'that block first. Nothing is faked meanwhile.',
-    );
+    return fetchAniPmWeekly(source, dio: dio, variant: variant);
   }
   // §748 AniPM History (library#history): guest is
   // honestly empty, never the SPA's favicon/js/css
@@ -7881,22 +9880,48 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
       return sections;
     }
   }
-  // HAR-only: room sync, TikTok profile tabs and the
-  // Picarto Following filter have no verified route.
+  // §859/§860 Watch2gether (HARs Drive 2026-12-21:
+  // abrir la sección, abrir un room, crear un room y,
+  // en AniPM, unirse por código). Anikoto lists rooms
+  // in server HTML (/watch2gether, /my-rooms, ?page=);
+  // AniPM lists them at GET /api/watch/rooms. Opening
+  // a room loads the site's own room page embedded, so
+  // its chat/host sync runs as on the site.
   if (mode == StreamingBrowseMode.watch2gether) {
-    throw StateError(
-      'Watch2gether on ${source.name} opens at '
-      '${streamingDefinedSectionUrl(source, mode)}; room '
-      'sync needs a sanitized HAR of a real room first. '
-      'Nothing is faked meanwhile.',
-    );
+    if (source.kind == StreamingSourceKind.anikoto) {
+      return fetchAnikotoWatchRooms(
+        source,
+        dio: dio,
+        variant: variant,
+        page: page,
+      );
+    }
+    if (source.kind == StreamingSourceKind.anipm) {
+      return fetchAniPmWatchRooms(source, dio: dio);
+    }
+    throw StateError('Watch2gether is not a section of ${source.name}.');
   }
-  if (mode == StreamingBrowseMode.follows &&
-      source.kind == StreamingSourceKind.picarto) {
-    throw StateError(
-      'Picarto Following is the Siguiendo filter inside '
-      'explore/stream; its route needs a sanitized HAR '
-      'first. Manage follows keeps your followed list.',
+  // §865-§867 Picarto from Okami's HARs (2026-12-21,
+  // following + home filters): Home/Following are the
+  // explore/stream filter_params API on ptvintern,
+  // Manage follows is /api/following/<userId>,
+  // Recommended is recommended-channels/<userId>,
+  // Categories is languages-categories, and Clips is
+  // explore type=video (explore/videos recordings).
+  if (source.kind == StreamingSourceKind.picarto &&
+      (mode == StreamingBrowseMode.newStreams ||
+          mode == StreamingBrowseMode.follows ||
+          mode == StreamingBrowseMode.recommended ||
+          mode == StreamingBrowseMode.clips ||
+          mode == StreamingBrowseMode.categories)) {
+    return browsePicartoSection(
+      source,
+      mode,
+      dio: dio,
+      nsfwAllowed: nsfwAllowed,
+      variant: variant,
+      page: page,
+      urlOverride: urlOverride,
     );
   }
   // Existing verified routes first.
@@ -7929,6 +9954,14 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
   final String? url = urlOverride ?? streamingDefinedSectionUrl(source, mode);
   if (url == null) {
     return browseStreamingSource(source, dio: dio);
+  }
+  // §868 AnimeOnsen Home (HAR Okami 2026-12-21
+  // «home de animeonsen»): spotlight + index paginated
+  // start/limit=30, guest shape (no auth header in
+  // the HAR); saved session still rides §805.
+  if (source.kind == StreamingSourceKind.animeonsen &&
+      mode == StreamingBrowseMode.newStreams) {
+    return fetchAnimeOnsenHome(source, dio: dio, page: page);
   }
   // Anime catalogues keep their verified API/parsers;
   // the defined URL rides as the page to open.
@@ -7982,12 +10015,32 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
       'session in Edit account or try again.',
     );
   }
+  // §854: History via history/cursor (above).
+  if (source.kind == StreamingSourceKind.bilibili &&
+      mode == StreamingBrowseMode.history) {
+    if (page <= 1) _bilibiliCursors.remove('history');
+    final List<StreamingEntry> entries = await browseBilibiliHistory(
+      source,
+      dio: dio,
+      page: page,
+      cursor: page > 1 ? (_bilibiliCursors['history'] ?? '') : '',
+    );
+    if (entries.isNotEmpty || page > 1) return entries;
+    throw StateError(
+      'Bilibili History answered without cards even '
+      'with your saved session. Reconnect the website '
+      'session in Edit account or try again.',
+    );
+  }
   // §794: Following via dynamic feed API (above).
   if (source.kind == StreamingSourceKind.bilibili &&
       mode == StreamingBrowseMode.follows) {
+    if (page <= 1) _bilibiliCursors.remove('following');
     final List<StreamingEntry> entries = await browseBilibiliFollowing(
       source,
       dio: dio,
+      page: page,
+      offset: page > 1 ? (_bilibiliCursors['following'] ?? '') : '',
     );
     if (entries.isNotEmpty) return entries;
     throw StateError(
@@ -8024,6 +10077,7 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
       source,
       popular: mode == StreamingBrowseMode.popular,
       dio: dio,
+      page: page,
     );
     if (entries.isNotEmpty) return entries;
     throw StateError(
@@ -8033,30 +10087,6 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
       'or try again.',
     );
   }
-  // §774: Picarto Clips scraped explore/videos SPA
-  // the same way. Clips are the online channels'
-  // videos from the official channel route.
-  if (source.kind == StreamingSourceKind.picarto &&
-      mode == StreamingBrowseMode.clips) {
-    return fetchPicartoClips(source, dio: dio);
-  }
-  // §774 (Okami 2026-12-20 00:42 CST): Picarto
-  // Categories scraped explore/categories SPA and
-  // answered «without cards» signed in. Real
-  // categories group the official online list.
-  if (source.kind == StreamingSourceKind.picarto &&
-      mode == StreamingBrowseMode.categories) {
-    final String? categoryName = Uri.tryParse(
-      urlOverride ?? '',
-    )?.queryParameters['category_name'];
-    final List<StreamingEntry> live = await _browsePicarto(source, dio: dio);
-    if (categoryName != null && categoryName.isNotEmpty) {
-      return live
-          .where((e) => e.category.toLowerCase() == categoryName.toLowerCase())
-          .toList();
-    }
-    return picartoCategoryFolders(live, source);
-  }
   // §772 (Okami 2026-12-20 00:37 CST): Twitch
   // Categories scraped the directory SPA and answered
   // «without cards» signed in. Helix games/top is
@@ -8064,6 +10094,72 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
   if (source.kind == StreamingSourceKind.twitch &&
       mode == StreamingBrowseMode.categories) {
     return fetchTwitchCategories(source, dio: dio);
+  }
+  // §855: YouTube defined sections read Innertube
+  // browse (HAR browseIds) / www Home state, never
+  // the m.youtube.com SPA scrape that missed lockup
+  // cards. Empty Innertube falls back to the scrape.
+  if (source.kind == StreamingSourceKind.youtube &&
+      (mode == StreamingBrowseMode.newStreams ||
+          mode == StreamingBrowseMode.follows ||
+          mode == StreamingBrowseMode.favourites ||
+          mode == StreamingBrowseMode.watchLater ||
+          mode == StreamingBrowseMode.playlists ||
+          mode == StreamingBrowseMode.history ||
+          mode == StreamingBrowseMode.profile)) {
+    try {
+      final List<StreamingEntry> entries = await browseYouTubeSection(
+        source,
+        mode,
+        dio: dio,
+        page: page,
+        variant: variant,
+      );
+      if (entries.isNotEmpty || page > 1) return entries;
+    } on Object {
+      if (page > 1) rethrow;
+      // First page scrape fallback below.
+    }
+  }
+  // §856/§857: TikTok Video/Live defined sections
+  // read the HAR API routes first; embedded-state
+  // scrape stays as first-page fallback inside.
+  if (source.kind == StreamingSourceKind.tiktok &&
+      (mode == StreamingBrowseMode.newStreams ||
+          mode == StreamingBrowseMode.popular ||
+          mode == StreamingBrowseMode.follows ||
+          mode == StreamingBrowseMode.favourites ||
+          mode == StreamingBrowseMode.playlists ||
+          mode == StreamingBrowseMode.profile ||
+          mode == StreamingBrowseMode.categories ||
+          mode == StreamingBrowseMode.events)) {
+    final List<StreamingEntry> entries = tiktokIsLive(source)
+        ? await browseTikTokLiveSection(
+            source,
+            mode,
+            dio: dio,
+            page: page,
+            variant: variant,
+            urlOverride: urlOverride,
+          )
+        : await browseTikTokSection(
+            source,
+            mode,
+            dio: dio,
+            page: page,
+            variant: variant,
+          );
+    if (entries.isNotEmpty || page > 1) return entries;
+    if (mode == StreamingBrowseMode.favourites ||
+        mode == StreamingBrowseMode.playlists) {
+      return entries;
+    }
+  }
+  // §857: Bilibili Manage follows variant.
+  if (source.kind == StreamingSourceKind.bilibili &&
+      mode == StreamingBrowseMode.follows &&
+      variant == 'manageFollows') {
+    return browseBilibiliManageFollows(source, dio: dio, page: page);
   }
   final String html = await fetchAdultSiteHtml(source, url, dio: dio);
   List<StreamingEntry> entries = source.kind == StreamingSourceKind.hentaiHaven
@@ -8839,7 +10935,13 @@ bool streamingLikeSyncsWithAccount(StreamingSource source) =>
     (source.kind == StreamingSourceKind.hentaiHaven ||
         // §830: Bilibili heart = send to the account
         // favlist (bilibiliSetFavourite), a real write.
-        source.kind == StreamingSourceKind.bilibili);
+        source.kind == StreamingSourceKind.bilibili ||
+        // §855: YouTube heart = Innertube like/like
+        // (HAR youtube_like), a real account write.
+        source.kind == StreamingSourceKind.youtube ||
+        // §856: TikTok heart = digg/collect writes
+        // (HARs like/favourite), account only.
+        (source.kind == StreamingSourceKind.tiktok && !tiktokIsLive(source)));
 
 String twitchOAuthAuthorizeUrl({String state = ''}) =>
     Uri.https('id.twitch.tv', '/oauth2/authorize', {
@@ -9020,6 +11122,93 @@ bool _truthy(Object? value) =>
 /// §662 Picarto live channels from the official public
 /// API. Playback stays on the official channel page; the
 /// API list is discovery/feed data, not a scraped stream.
+///
+/// §865 (HARs Okami 2026-12-21, following + home
+/// filters): the site's own explore/stream list is
+/// `GET ptvintern.picarto.tv/api/explore?first=40&
+/// page=<n>&order_by[field]=viewers&order_by[order]=
+/// DESC&type=stream` with `filter_params[<name>]=true`
+/// toggles — adult (includes adult; without it adult
+/// channels are excluded), gaming, multistream,
+/// commissions and following (the Siguiendo filter).
+/// Rows carry name/title/adult/online/viewers/avatar/
+/// image_thumbnail/categories[{id,name}]/tags. The
+/// same endpoint with type=video is explore/videos
+/// (recordings; it ignores filter_params in the HAR).
+/// Following list is `/api/following/<userId>` and
+/// Recommended is `/api/recommended-channels/<userId>`
+/// (first=10, optional filter_params[adult]=true);
+/// Categories is `/api/languages-categories`.
+/// The HARs carry no Cookie/Authorization headers
+/// (sanitized), so the saved web-session cookie /
+/// OAuth token rides exactly like the other Picarto
+/// routes; whether ptvintern accepts it is phone-only.
+Map<String, String> picartoApiHeaders(StreamingSource source) => {
+  'Accept': 'application/json',
+  'Origin': 'https://picarto.tv',
+  'Referer': 'https://picarto.tv/explore/stream',
+  'lang': 'es',
+  if (source.secret.contains('=')) 'Cookie': source.secret.trim(),
+  if (streamingTokenSecret(source).isNotEmpty)
+    'Authorization': 'Bearer ${streamingTokenSecret(source)}',
+};
+
+String _picartoRowCategory(Map<dynamic, dynamic> row) {
+  final String flat = _pick(row, const ['category']);
+  if (flat.isNotEmpty) return flat;
+  final Object? categories = row['categories'];
+  if (categories is List && categories.isNotEmpty) {
+    final Object? first = categories.first;
+    if (first is Map) return _pick(first, const ['name', 'label']);
+    return '$first'.trim();
+  }
+  return '';
+}
+
+StreamingEntry? _picartoChannelEntry(
+  Map<dynamic, dynamic> row,
+  StreamingSource source, {
+  bool? liveOverride,
+}) {
+  final String name = _pick(row, const [
+    'name',
+    'channel_name',
+    'channel',
+    'username',
+  ]);
+  if (name.isEmpty) return null;
+  final String streamTitle = _pick(row, const ['title', 'stream_title']);
+  // §730: thumbnails.web carries the real preview,
+  // web_large the placeholder; explore rows carry
+  // image_thumbnail directly.
+  final String thumbnail = row['thumbnails'] is Map
+      ? _pick(row['thumbnails'] as Map, const [
+          'web',
+          'tablet',
+          'mobile',
+          'web_large',
+        ])
+      : _pick(row, const ['image_thumbnail', 'thumbnail', 'preview', 'avatar']);
+  return StreamingEntry(
+    title: [
+      name,
+      if (streamTitle.isNotEmpty && streamTitle != name) streamTitle,
+    ].join(' — '),
+    url: 'https://picarto.tv/${Uri.encodeComponent(name)}',
+    thumbnailUrl: picartoLiveThumbnailUrl(thumbnail),
+    author: name,
+    avatarUrl: _pick(row, const ['avatar', 'avatar_url']),
+    category: _picartoRowCategory(row),
+    isLive: liveOverride ?? _truthy(row['online'] ?? true),
+    nsfw:
+        source.nsfw ||
+        _truthy(row['adult']) ||
+        _truthy(row['nsfw']) ||
+        _truthy(row['is_adult']),
+    creatorId: _pick(row, const ['id']),
+  );
+}
+
 List<StreamingEntry> parsePicartoOnline(Object? data, StreamingSource source) {
   return [
     for (final Map<dynamic, dynamic> row in _mapRows(data, const [
@@ -9027,40 +11216,421 @@ List<StreamingEntry> parsePicartoOnline(Object? data, StreamingSource source) {
       'channels',
       'online',
       'results',
+      'following',
+      'recommendedChannels',
     ]))
-      if (_pick(row, const ['name', 'channel', 'username']).isNotEmpty)
+      ?_picartoChannelEntry(row, source),
+  ];
+}
+
+/// §865: explore query in the HAR's exact shape.
+Map<String, Object> picartoExploreQuery({
+  Set<String> filters = const {},
+  int page = 1,
+  String type = 'stream',
+  String categoryId = '',
+}) => {
+  'first': 40,
+  'page': page,
+  for (final String filter in filters) 'filter_params[$filter]': 'true',
+  if (categoryId.isNotEmpty) 'filter_params[category]': categoryId,
+  'order_by[field]': 'viewers',
+  'order_by[order]': 'DESC',
+  'type': type,
+};
+
+Future<List<StreamingEntry>> fetchPicartoExplore(
+  StreamingSource source, {
+  Dio? dio,
+  Set<String> filters = const {},
+  int page = 1,
+  String type = 'stream',
+  String categoryId = '',
+  bool nsfwAllowed = false,
+}) async {
+  final Dio client = dio ?? streamingDio();
+  final Response<Object?> response = await client.get<Object?>(
+    'https://ptvintern.picarto.tv/api/explore',
+    queryParameters: picartoExploreQuery(
+      filters: {
+        ...filters,
+        // §721 definition: Contenido adulto is a site
+        // filter, off by default; app NSFW on turns it on.
+        if (nsfwAllowed && type == 'stream') 'adult',
+      },
+      page: page,
+      type: type,
+      categoryId: categoryId,
+    ),
+    options: Options(
+      headers: picartoApiHeaders(source),
+      validateStatus: (_) => true,
+    ),
+  );
+  if ((response.statusCode ?? 500) >= 400) {
+    throw StateError(
+      'Picarto explore answered HTTP ${response.statusCode}. '
+      'Reconnect the website session in Edit account or '
+      'try again.',
+    );
+  }
+  final List<StreamingEntry> entries = type == 'video'
+      ? parsePicartoVideoRows(response.data, source)
+      : parsePicartoOnline(response.data, source);
+  // type=video ignores filter_params in the HAR, so
+  // adult recordings are hidden here when NSFW is off.
+  return nsfwAllowed
+      ? entries
+      : entries.where((e) => !e.nsfw || source.nsfw).toList();
+}
+
+/// §866: explore/videos recording rows (type=video):
+/// {id,title,adult,channel{name,avatar},category{name},
+/// video_recording_image_url,created_at,tags}.
+List<StreamingEntry> parsePicartoVideoRows(
+  Object? data,
+  StreamingSource source,
+) {
+  return [
+    for (final Map<dynamic, dynamic> row in _mapRows(data, const ['data']))
+      if (_pick(row, const ['title', 'name']).isNotEmpty)
+        () {
+          final Map<dynamic, dynamic> channel = row['channel'] is Map
+              ? row['channel'] as Map
+              : const {};
+          final String author = _pick(channel, const ['name']);
+          final String id = _pick(row, const ['id']);
+          return StreamingEntry(
+            title: _pick(row, const ['title', 'name']),
+            url: author.isNotEmpty && id.isNotEmpty
+                ? 'https://picarto.tv/${Uri.encodeComponent(author)}'
+                      '/videos/${Uri.encodeComponent(id)}'
+                : 'https://picarto.tv/explore/videos',
+            thumbnailUrl: _pick(row, const [
+              'video_recording_image_url',
+              'thumbnail',
+              'image_thumbnail',
+            ]),
+            author: author,
+            avatarUrl: _pick(channel, const ['avatar']),
+            category: row['category'] is Map
+                ? _pick(row['category'] as Map, const ['name'])
+                : 'Clip',
+            nsfw: source.nsfw || _truthy(row['adult']),
+          );
+        }(),
+  ];
+}
+
+/// §865: the signed-in user's numeric id, from the
+/// site's GraphQL `me` (HAR GetUserDetails) with the
+/// saved session. Never logged or persisted.
+Future<String> fetchPicartoUserId(StreamingSource source, {Dio? dio}) async {
+  final Dio client = dio ?? streamingDio();
+  final Response<Object?> response = await client.post<Object?>(
+    'https://ptvintern.picarto.tv/ptvapi',
+    data: {
+      'query': 'query { me { id channel { name } } }',
+      'variables': <String, Object?>{},
+    },
+    options: Options(
+      headers: picartoApiHeaders(source),
+      validateStatus: (_) => true,
+    ),
+  );
+  final Object? body = _jsonBody(response.data);
+  final Object? me = body is Map && body['data'] is Map
+      ? (body['data'] as Map)['me']
+      : null;
+  final String id = me is Map ? _pick(me, const ['id']) : '';
+  if (id.isEmpty) {
+    throw StateError(
+      'Picarto did not name your account with the saved '
+      'session. Reconnect the website session in Edit '
+      'account and try again.',
+    );
+  }
+  return id;
+}
+
+Future<List<StreamingEntry>> fetchPicartoFollowingList(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final String userId = await fetchPicartoUserId(source, dio: dio);
+  final Dio client = dio ?? streamingDio();
+  final Response<Object?> response = await client.get<Object?>(
+    'https://ptvintern.picarto.tv/api/following/$userId',
+    options: Options(
+      headers: picartoApiHeaders(source),
+      validateStatus: (_) => true,
+    ),
+  );
+  if ((response.statusCode ?? 500) >= 400) {
+    throw StateError(
+      'Picarto following answered HTTP '
+      '${response.statusCode}. Reconnect the website '
+      'session in Edit account or try again.',
+    );
+  }
+  return parsePicartoOnline(response.data, source);
+}
+
+/// §865-§867: Picarto defined sections from the HARs.
+Future<List<StreamingEntry>> browsePicartoSection(
+  StreamingSource source,
+  StreamingBrowseMode mode, {
+  Dio? dio,
+  bool nsfwAllowed = false,
+  String variant = '',
+  int page = 1,
+  String? urlOverride,
+}) async {
+  switch (mode) {
+    case StreamingBrowseMode.newStreams:
+      final Set<String> filters = variant
+          .split(',')
+          .map((f) => f.trim())
+          .where(
+            (f) => const {'gaming', 'multistream', 'commissions'}.contains(f),
+          )
+          .toSet();
+      try {
+        final List<StreamingEntry> entries = await fetchPicartoExplore(
+          source,
+          dio: dio,
+          filters: filters,
+          page: page,
+          nsfwAllowed: nsfwAllowed,
+        );
+        if (entries.isNotEmpty || filters.isNotEmpty || page > 1) {
+          return entries;
+        }
+      } on Object {
+        if (filters.isNotEmpty) rethrow;
+        // Guest-proven online API stays the fallback
+        // for the unfiltered Home (§662).
+      }
+      return _browsePicarto(source, dio: dio);
+    case StreamingBrowseMode.follows:
+      if (!source.isSignedIn) {
+        throw StateError(
+          'Sign in on Picarto to see Following. '
+          'Subscriptions keeps your local creators '
+          'without an account.',
+        );
+      }
+      if (variant == 'manageFollows') {
+        final List<StreamingEntry> followed = await fetchPicartoFollowingList(
+          source,
+          dio: dio,
+        );
+        if (followed.isEmpty) {
+          throw StateError(
+            'Picarto says you are not following any '
+            'channel yet. Follow one on the site and it '
+            'will show here.',
+          );
+        }
+        // Live first, then the rest of the list.
+        return [
+          ...followed.where((e) => e.isLive),
+          ...followed.where((e) => !e.isLive),
+        ];
+      }
+      final List<StreamingEntry> live = await fetchPicartoExplore(
+        source,
+        dio: dio,
+        filters: const {'following'},
+        page: page,
+        nsfwAllowed: nsfwAllowed,
+      );
+      if (live.isNotEmpty || page > 1) return live;
+      // The HAR only captured following combined with
+      // every other filter (empty intersection). If the
+      // lone Siguiendo filter answers empty, the
+      // following list's online channels are the same
+      // section, never a faked feed.
+      final List<StreamingEntry> followed = await fetchPicartoFollowingList(
+        source,
+        dio: dio,
+      );
+      final List<StreamingEntry> online = followed
+          .where((e) => e.isLive)
+          .toList();
+      if (online.isNotEmpty) return online;
+      throw StateError(
+        followed.isEmpty
+            ? 'Picarto says you are not following any '
+                  'channel yet. Manage follows shows your '
+                  'list once you follow someone.'
+            : 'None of the channels you follow on '
+                  'Picarto is live right now. Manage '
+                  'follows shows the full list.',
+      );
+    case StreamingBrowseMode.recommended:
+      if (!source.isSignedIn) {
+        throw StateError(
+          'Sign in on Picarto to see Recommended '
+          'channels for your account.',
+        );
+      }
+      final String userId = await fetchPicartoUserId(source, dio: dio);
+      final Dio client = dio ?? streamingDio();
+      final Response<Object?> response = await client.get<Object?>(
+        'https://ptvintern.picarto.tv/api/'
+        'recommended-channels/$userId',
+        queryParameters: {
+          'first': 10,
+          if (nsfwAllowed) 'filter_params[adult]': 'true',
+        },
+        options: Options(
+          headers: picartoApiHeaders(source),
+          validateStatus: (_) => true,
+        ),
+      );
+      if ((response.statusCode ?? 500) >= 400) {
+        throw StateError(
+          'Picarto Recommended answered HTTP '
+          '${response.statusCode}. Reconnect the '
+          'website session in Edit account or try again.',
+        );
+      }
+      final List<StreamingEntry> entries = parsePicartoOnline(
+        response.data,
+        source,
+      );
+      return nsfwAllowed
+          ? entries
+          : entries.where((e) => !e.nsfw || source.nsfw).toList();
+    case StreamingBrowseMode.clips:
+      return fetchPicartoClips(
+        source,
+        dio: dio,
+        page: page,
+        nsfwAllowed: nsfwAllowed,
+      );
+    case StreamingBrowseMode.categories:
+      final Uri? opened = Uri.tryParse(urlOverride ?? '');
+      final String categoryName =
+          opened?.queryParameters['category_name'] ?? '';
+      final String categoryId = opened?.queryParameters['category_id'] ?? '';
+      if (categoryName.isEmpty && categoryId.isEmpty) {
+        return fetchPicartoCategoryFolders(
+          source,
+          dio: dio,
+          nsfwAllowed: nsfwAllowed,
+        );
+      }
+      // Opened category: explore with the category
+      // filter (debuts proves filter_params[category]);
+      // if the endpoint ignores it, rows that do not
+      // match are dropped locally, and an empty answer
+      // falls back to filtering the online list (§801).
+      try {
+        final List<StreamingEntry> entries = await fetchPicartoExplore(
+          source,
+          dio: dio,
+          page: page,
+          categoryId: categoryId,
+          nsfwAllowed: nsfwAllowed,
+        );
+        final List<StreamingEntry> matching = categoryName.isEmpty
+            ? entries
+            : entries
+                  .where(
+                    (e) =>
+                        e.category.toLowerCase() == categoryName.toLowerCase(),
+                  )
+                  .toList();
+        if (matching.isNotEmpty || page > 1) return matching;
+      } on Object {
+        if (page > 1) rethrow;
+      }
+      final List<StreamingEntry> live = await _browsePicarto(source, dio: dio);
+      return live
+          .where((e) => e.category.toLowerCase() == categoryName.toLowerCase())
+          .toList();
+    default:
+      throw StateError('${mode.name} is not a Picarto section.');
+  }
+}
+
+/// §866: category folders from languages-categories
+/// (real ids + online counts), falling back to
+/// grouping the online list (§774) if it fails.
+Future<List<StreamingEntry>> fetchPicartoCategoryFolders(
+  StreamingSource source, {
+  Dio? dio,
+  bool nsfwAllowed = false,
+}) async {
+  try {
+    final Dio client = dio ?? streamingDio();
+    final Response<Object?> response = await client.get<Object?>(
+      'https://ptvintern.picarto.tv/api/languages-categories',
+      options: Options(
+        headers: picartoApiHeaders(source),
+        validateStatus: (_) => true,
+      ),
+    );
+    if ((response.statusCode ?? 500) < 400) {
+      final List<StreamingEntry> folders = parsePicartoCategoryFolders(
+        response.data,
+        source,
+        nsfwAllowed: nsfwAllowed,
+      );
+      if (folders.isNotEmpty) return folders;
+    }
+  } on Object {
+    // Fall through to the online-list grouping.
+  }
+  final List<StreamingEntry> live = await _browsePicarto(source, dio: dio);
+  return picartoCategoryFolders(live, source);
+}
+
+List<StreamingEntry> parsePicartoCategoryFolders(
+  Object? data,
+  StreamingSource source, {
+  bool nsfwAllowed = false,
+}) {
+  final Object? body = _jsonBody(data);
+  final Object? categories = body is Map ? body['categories'] : null;
+  final List<Map<dynamic, dynamic>> rows = _mapRows(categories, const [])
+    ..sort((a, b) {
+      final num av = a['online_channels'] is num
+          ? a['online_channels'] as num
+          : 0;
+      final num bv = b['online_channels'] is num
+          ? b['online_channels'] as num
+          : 0;
+      return bv.compareTo(av);
+    });
+  return [
+    for (final Map<dynamic, dynamic> row in rows)
+      if (_pick(row, const ['label', 'name']).isNotEmpty &&
+          (nsfwAllowed ||
+              !const {
+                'adult',
+                'hentai',
+              }.contains(_pick(row, const ['label', 'name']).toLowerCase())))
         StreamingEntry(
-          title: [
-            _pick(row, const ['name', 'channel', 'username']),
-            _pick(row, const ['title', 'stream_title']),
-          ].where((part) => part.isNotEmpty).join(' — '),
+          title: _pick(row, const ['label', 'name']),
           url:
-              'https://picarto.tv/${Uri.encodeComponent(_pick(row, const ['name', 'channel', 'username']))}',
-          // §730 (Okami 2026-12-19 20:09 CST: every card
-          // "NO THUMBNAIL YET"): the web_large (_720)
-          // variant serves the site placeholder while
-          // web/tablet/mobile carry the real preview —
-          // Feeds already preferred web, Streaming took
-          // web_large through the generic _pick order.
-          thumbnailUrl: picartoLiveThumbnailUrl(
-            row['thumbnails'] is Map
-                ? _pick(row['thumbnails'] as Map, const [
-                    'web',
-                    'tablet',
-                    'mobile',
-                    'web_large',
-                  ])
-                : _pick(row, const ['thumbnail', 'preview', 'avatar']),
-          ),
-          author: _pick(row, const ['name', 'channel', 'username']),
-          avatarUrl: _pick(row, const ['avatar', 'avatar_url']),
-          category: _pick(row, const ['category']),
-          isLive: true,
+              'https://picarto.tv/explore/categories'
+              '/${_pick(row, const ['id'])}'
+              '/${Uri.encodeComponent(_pick(row, const ['label', 'name']))}'
+              '?category_name='
+              '${Uri.encodeComponent(_pick(row, const ['label', 'name']))}'
+              '&category_id=${_pick(row, const ['id'])}',
+          isFolder: true,
+          author: 'Picarto',
+          category: '${row['online_channels'] ?? 0} live',
           nsfw:
               source.nsfw ||
-              _truthy(row['adult']) ||
-              _truthy(row['nsfw']) ||
-              _truthy(row['is_adult']),
+              const {
+                'adult',
+                'hentai',
+              }.contains(_pick(row, const ['label', 'name']).toLowerCase()),
         ),
   ];
 }
@@ -9303,7 +11873,25 @@ List<StreamingEntry> picartoClipEntries(
 Future<List<StreamingEntry>> fetchPicartoClips(
   StreamingSource source, {
   Dio? dio,
+  int page = 1,
+  bool nsfwAllowed = false,
 }) async {
+  // §866: Clips is explore/videos — explore type=video
+  // recordings, paginated 40 at a time (HAR). The
+  // §802 live-channel videos route stays the fallback
+  // if explore answers empty/fails on page 1.
+  try {
+    final List<StreamingEntry> recordings = await fetchPicartoExplore(
+      source,
+      dio: dio,
+      page: page,
+      type: 'video',
+      nsfwAllowed: nsfwAllowed,
+    );
+    if (recordings.isNotEmpty || page > 1) return recordings;
+  } on Object {
+    if (page > 1) rethrow;
+  }
   final List<StreamingEntry> live = await _browsePicarto(source, dio: dio);
   final Dio client = dio ?? streamingDio();
   final Options options = Options(
@@ -9317,8 +11905,6 @@ Future<List<StreamingEntry>> fetchPicartoClips(
   final List<StreamingEntry> clips = [];
   for (final StreamingEntry channel in live.take(12)) {
     try {
-      // §802: channel/name has no videos; the official
-      // channel-videos route lists the recordings.
       final Response<Object?> response = await client.get<Object?>(
         'https://api.picarto.tv/api/v1/channel/name/'
         '${Uri.encodeComponent(channel.author)}/videos',
@@ -9334,13 +11920,13 @@ Future<List<StreamingEntry>> fetchPicartoClips(
   }
   if (clips.isEmpty) {
     throw StateError(
-      'Picarto answered without clips from the live '
-      'channels right now. If explore/videos shows '
-      'clips on the site, a sanitized HAR of that page '
-      'wires the exact route; nothing is faked meanwhile.',
+      'Picarto answered without clips right now. '
+      'Nothing is faked meanwhile.',
     );
   }
-  return clips;
+  return nsfwAllowed
+      ? clips
+      : clips.where((e) => !e.nsfw || source.nsfw).toList();
 }
 
 Future<List<StreamingEntry>> _browsePicarto(
@@ -9526,9 +12112,137 @@ Future<List<StreamingEntry>> _searchTwitch(
 StreamingBrowseMode streamingSearchModeAfterSubmit(
   StreamingSourceKind kind,
   StreamingBrowseMode current,
-) => kind == StreamingSourceKind.twitch && current == StreamingBrowseMode.clips
+) =>
+    // §842 (Okami 2026-12-21 09:01 CST: «Si busco en
+    // categorias me muestra streams y no categorias»;
+    // 09:02: «Debe mostrar categorias filtradas por
+    // tags cuando se busque en categorias»): the same
+    // §828 class — submitting inside Categories / My
+    // Categories forced Home, so the general stream
+    // search answered. Category search stays in
+    // Categories on every source and shows categories
+    // filtered by the term, never streams.
+    current == StreamingBrowseMode.categories ||
+        current == StreamingBrowseMode.myCategories
+    ? current
+    : kind == StreamingSourceKind.twitch && current == StreamingBrowseMode.clips
     ? StreamingBrowseMode.clips
     : StreamingBrowseMode.newStreams;
+
+/// §842: category folders from Helix category rows
+/// (games/top and search/categories share the shape).
+List<StreamingEntry> parseTwitchCategoryRows(
+  Object? data,
+  StreamingSource source,
+) {
+  final Object? body = _jsonBody(data);
+  final Object? rows = body is Map ? body['data'] : null;
+  return [
+    for (final Map<dynamic, dynamic> row in _mapRows(rows, const []))
+      if (_pick(row, const ['name']).isNotEmpty)
+        StreamingEntry(
+          title: _pick(row, const ['name']),
+          url:
+              'https://www.twitch.tv/directory/category/'
+              '${Uri.encodeComponent(_pick(row, const ['name']).toLowerCase().replaceAll(' ', '-'))}'
+              '?game_id=${Uri.encodeComponent(_pick(row, const ['id']))}',
+          isFolder: true,
+          thumbnailUrl: _pick(row, const [
+            'box_art_url',
+          ]).replaceAll('{width}', '285').replaceAll('{height}', '380'),
+          author: 'Twitch',
+          creatorId: _pick(row, const ['id']),
+          category: 'Category',
+          nsfw: source.nsfw,
+        ),
+  ];
+}
+
+bool streamingCategoryMatchesQuery(StreamingEntry entry, String query) {
+  final String q = query.trim().toLowerCase();
+  if (q.isEmpty) return true;
+  return entry.title.toLowerCase().contains(q) ||
+      entry.category.toLowerCase().contains(q);
+}
+
+/// §842: searching inside Categories shows categories
+/// filtered by the term/tag, never streams. Twitch
+/// asks Helix search/categories (the top-50 list alone
+/// would miss most terms); Kick keeps only the
+/// category folders of its search API; My Categories
+/// filters the followed list; every other source
+/// filters its own defined Categories folders.
+Future<List<StreamingEntry>> searchStreamingCategories(
+  StreamingSource source,
+  String query, {
+  bool myCategories = false,
+  Dio? dio,
+}) async {
+  final String term = query
+      .trim()
+      .replaceFirst(RegExp(r'^tag:', caseSensitive: false), '')
+      .trim();
+  if (term.isEmpty) {
+    return browseStreamingDefinedSection(
+      source,
+      myCategories
+          ? StreamingBrowseMode.myCategories
+          : StreamingBrowseMode.categories,
+      dio: dio,
+    );
+  }
+  if (source.kind == StreamingSourceKind.twitch && !myCategories) {
+    final String token = streamingTokenSecret(source);
+    if (token.isEmpty) {
+      throw StateError(
+        'Twitch Categories search needs the OAuth '
+        'sign-in; Twitch has no guest mode. Reconnect '
+        'Twitch in Edit account and try again.',
+      );
+    }
+    final Response<Object?> response = await (dio ?? streamingDio())
+        .get<Object?>(
+          'https://api.twitch.tv/helix/search/categories',
+          queryParameters: {'query': term, 'first': 50},
+          options: Options(
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Client-Id': twitchOAuthClientId,
+            },
+            validateStatus: (_) => true,
+          ),
+        );
+    if ((response.statusCode ?? 500) >= 400) {
+      throw StateError(
+        'Twitch Categories search failed '
+        '(${response.statusCode}). Try again.',
+      );
+    }
+    return parseTwitchCategoryRows(response.data, source);
+  }
+  if (source.kind == StreamingSourceKind.kick && !myCategories) {
+    final List<StreamingEntry> found = await _searchKick(
+      source,
+      term,
+      dio: dio,
+    );
+    return [
+      for (final StreamingEntry e in found)
+        if (e.isFolder) e,
+    ];
+  }
+  final List<StreamingEntry> folders = await browseStreamingDefinedSection(
+    source,
+    myCategories
+        ? StreamingBrowseMode.myCategories
+        : StreamingBrowseMode.categories,
+    dio: dio,
+  );
+  return [
+    for (final StreamingEntry e in folders)
+      if (streamingCategoryMatchesQuery(e, term)) e,
+  ];
+}
 
 Future<List<StreamingEntry>> searchTwitchVideosClips(
   StreamingSource source,
@@ -9674,27 +12388,7 @@ Future<List<StreamingEntry>> fetchTwitchCategories(
       'Reconnect Twitch in Edit account and try again.',
     );
   }
-  final Object? body = _jsonBody(response.data);
-  final Object? rows = body is Map ? body['data'] : null;
-  return [
-    for (final Map<dynamic, dynamic> row in _mapRows(rows, const []))
-      if (_pick(row, const ['name']).isNotEmpty)
-        StreamingEntry(
-          title: _pick(row, const ['name']),
-          url:
-              'https://www.twitch.tv/directory/category/'
-              '${Uri.encodeComponent(_pick(row, const ['name']).toLowerCase().replaceAll(' ', '-'))}'
-              '?game_id=${Uri.encodeComponent(_pick(row, const ['id']))}',
-          isFolder: true,
-          thumbnailUrl: _pick(row, const [
-            'box_art_url',
-          ]).replaceAll('{width}', '285').replaceAll('{height}', '380'),
-          author: 'Twitch',
-          creatorId: _pick(row, const ['id']),
-          category: 'Category',
-          nsfw: source.nsfw,
-        ),
-  ];
+  return parseTwitchCategoryRows(response.data, source);
 }
 
 Future<List<StreamingEntry>> fetchTwitchFollowedCategories(
@@ -10189,6 +12883,8 @@ Map<String, String> kickApiHeaders(
       'Origin': '${ref.scheme}://${ref.host}',
     'Accept': 'application/json',
     'Accept-Language': 'es-MX,es-US;q=0.9,es;q=0.8,en-US;q=0.7,en;q=0.6',
+    // §848 HAR kick-home: every Home XHR carries it.
+    'Cache-Control': 'max-age=0',
     'x-app-platform': 'web',
     'sec-ch-ua': '"Chromium";v="131", "Google Chrome";v="131"',
     'sec-ch-ua-mobile': '?0',
@@ -10236,43 +12932,65 @@ Future<Response<Object?>> kickPublicGet(
     );
   }
   if (response.statusCode == 401 || response.statusCode == 403) {
-    // §827: plain HTTP still walled even guest — last
-    // try is the site's own XHR inside the hidden
-    // WebView (real browser, live session), the
-    // §808/§811 pattern. Bounded; honest 403 below.
-    final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
-    final Uri? uri = Uri.tryParse(url);
-    if (fetcher != null && uri != null) {
-      try {
-        final String full = uri
-            .replace(
-              queryParameters: queryParameters == null
-                  ? uri.queryParameters
-                  : {
-                      ...uri.queryParameters,
-                      for (final e in queryParameters.entries)
-                        e.key: '${e.value}',
-                    },
-            )
-            .toString();
-        final String text = await fetcher(
-          pageUrl: 'https://kick.com/',
-          url: full,
-        ).timeout(const Duration(seconds: 25));
-        final Object? data = _jsonBody(text);
-        if (data != null) {
-          return Response<Object?>(
-            requestOptions: response.requestOptions,
-            statusCode: 200,
-            data: data,
-          );
-        }
-      } on Object {
-        // Honest 403 error at the caller.
-      }
+    final Object? data = await kickWebViewJson(
+      url,
+      queryParameters: queryParameters,
+    );
+    if (data != null) {
+      return Response<Object?>(
+        requestOptions: response.requestOptions,
+        statusCode: 200,
+        data: data,
+      );
     }
   }
   return response;
+}
+
+/// §840 (Okami 2026-12-21 08:56 CST, Kick Home 403
+/// even guest on §837): the §827 WebView fallback
+/// fetched without the HAR's `x-app-platform: web`
+/// header (every kick-home/search/categories XHR
+/// carries it; the preflight even lists it), so the
+/// site's own XHR shape was incomplete and the bot
+/// check answered the fallback exactly like plain
+/// HTTP. It also ran once, on the challenge page
+/// itself when Cloudflare was still solving — the
+/// §837 lesson. Two passes with the HAR header; the
+/// second mounts on the clearance the first earned.
+/// Returns decoded JSON, or null honestly.
+Future<Object?> kickWebViewJson(
+  String url, {
+  Map<String, Object?>? queryParameters,
+}) async {
+  final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+  final Uri? uri = Uri.tryParse(url);
+  if (fetcher == null || uri == null) return null;
+  final String full = uri
+      .replace(
+        queryParameters: queryParameters == null
+            ? uri.queryParameters
+            : {
+                ...uri.queryParameters,
+                for (final e in queryParameters.entries) e.key: '${e.value}',
+              },
+      )
+      .toString();
+  for (int pass = 0; pass < 2; pass++) {
+    try {
+      final String text = await fetcher(
+        pageUrl: 'https://kick.com/',
+        url: full,
+        headers: const {'x-app-platform': 'web'},
+      ).timeout(const Duration(seconds: 25));
+      final Object? data = _jsonBody(text);
+      if (data != null) return data;
+    } on Object {
+      // Second pass on the earned clearance; then the
+      // caller's honest 403.
+    }
+  }
+  return null;
 }
 
 bool kickHasWebSession(StreamingSource source) =>
@@ -10367,6 +13085,14 @@ Future<List<StreamingEntry>> _browseKick(
       ),
     );
     if (r.statusCode == 401 || r.statusCode == 403) {
+      // §840: account route, same bot check — the
+      // hidden WebView carries the live session (never
+      // a guest retry, which would fake empty).
+      final Object? data = await kickWebViewJson(
+        'https://kick.com/api/v2/channels/followed',
+        queryParameters: {'limit': 50},
+      );
+      if (data != null) return parseKickLivestreams(data, source);
       // §752: never blame/delete a saved session that
       // Edit shows as Signed in; the route rejected
       // this request form.
@@ -10419,39 +13145,70 @@ Future<List<StreamingEntry>> _browseKick(
   // §698: a web session reads the site's own livestreams
   // route (HAR); an OAuth token reads the public API.
   final bool web = kickHasWebSession(source);
+  // §848 (HAR kick-home de Okami 2026-12-21 12:44 CST,
+  // «el har de la home de kick»): Home's real route is
+  // web.kick.com/api/v1/recommendations/livestreams/list
+  // ?limit=24&display_language=es (+ cursor/next_cursor
+  // pagination), Referer kick.com/, Origin kick.com,
+  // x-app-platform web — never the §698 guessed
+  // /api/v1/livestreams?sort=viewer_count_desc, which
+  // the bot check kept 403ing (§803/§827/§840). The
+  // guessed routes stay as fallbacks only.
   // §803: validate + guest retry; a 403 bot check on the
   // cookie form must not kill Home blaming the sign-in.
-  Response<Object?> response = await kickPublicGet(
-    source,
-    web
-        ? 'https://web.kick.com/api/v1/livestreams'
-        : 'https://api.kick.com/public/v2/livestreams',
-    referer: 'https://kick.com/',
-    queryParameters: web
-        ? {'limit': 24, 'sort': 'viewer_count_desc', 'display_language': 'es'}
-        : {'limit': 50},
-    dio: dio,
-  );
-  List<StreamingEntry> live = parseKickLivestreams(response.data, source);
-  if (live.isEmpty && web) {
-    // Last public fallback: the v2 livestreams listing.
+  final List<({String url, String referer, Map<String, Object?> query})>
+  routes = web
+      ? const [
+          (
+            url:
+                'https://web.kick.com/api/v1/recommendations/'
+                'livestreams/list',
+            referer: 'https://kick.com/',
+            query: {'limit': 24, 'display_language': 'es'},
+          ),
+          (
+            url: 'https://web.kick.com/api/v1/livestreams',
+            referer: 'https://kick.com/',
+            query: {
+              'limit': 24,
+              'sort': 'viewer_count_desc',
+              'display_language': 'es',
+            },
+          ),
+          (
+            url: 'https://kick.com/api/v2/livestreams',
+            referer: 'https://kick.com/browse',
+            query: {
+              'limit': 24,
+              'sort': 'viewer_count_desc',
+              'display_language': 'es',
+            },
+          ),
+        ]
+      : const [
+          (
+            url: 'https://api.kick.com/public/v2/livestreams',
+            referer: 'https://kick.com/',
+            query: {'limit': 50},
+          ),
+        ];
+  Response<Object?>? response;
+  List<StreamingEntry> live = const [];
+  for (final route in routes) {
     response = await kickPublicGet(
       source,
-      'https://kick.com/api/v2/livestreams',
-      referer: 'https://kick.com/browse',
-      queryParameters: {
-        'limit': 24,
-        'sort': 'viewer_count_desc',
-        'display_language': 'es',
-      },
+      route.url,
+      referer: route.referer,
+      queryParameters: route.query,
       dio: dio,
     );
     live = parseKickLivestreams(response.data, source);
+    if (live.isNotEmpty) break;
   }
   if (live.isEmpty) {
     throw StateError(
       'Kick answered without live channels '
-      '(${response.statusCode}) even guest; your saved '
+      '(${response?.statusCode}) even guest; your saved '
       'session was not deleted. If kick.com loads in '
       'the browser, a sanitized HAR of Home wires the '
       'exact route.',
@@ -10652,14 +13409,6 @@ Future<List<StreamingEntry>> browseStreamingChannel(
       }
       return entries;
     case StreamingSourceKind.kick:
-      final Options options = Options(
-        headers: kickApiHeaders(
-          source,
-          'https://kick.com/',
-          url: 'https://kick.com/api/v2/channels/',
-        ),
-        validateStatus: (_) => true,
-      );
       // §752: channel info says whether it is live;
       // offline never gets a fake live card that
       // "could not play".
@@ -10668,10 +13417,14 @@ Future<List<StreamingEntry>> browseStreamingChannel(
       String liveTitle = '';
       String liveThumb = '';
       try {
-        final Response<Object?> info = await client.get<Object?>(
+        // §840: public route through the shared helper
+        // (guest retry + WebView), not bare Dio.
+        final Response<Object?> info = await kickPublicGet(
+          source,
           'https://kick.com/api/v2/channels/'
           '${Uri.encodeComponent(name)}/info',
-          options: options,
+          referer: 'https://kick.com/',
+          dio: client,
         );
         final Object? body = _jsonBody(info.data);
         if (body is Map) {
@@ -10719,10 +13472,12 @@ Future<List<StreamingEntry>> browseStreamingChannel(
       final List<StreamingEntry> entries = [channelEntry];
       // HAR: web.kick.com/api/v1/clips lists clips with
       // their channel; keep only this channel's.
-      final Response<Object?> clips = await client.get<Object?>(
+      final Response<Object?> clips = await kickPublicGet(
+        source,
         'https://web.kick.com/api/v1/clips',
+        referer: 'https://kick.com/',
         queryParameters: {'sort': 'views', 'time': 'week'},
-        options: options,
+        dio: client,
       );
       entries.addAll(
         parseKickClips(clips.data, source).where(
@@ -11317,7 +14072,11 @@ String anikotoVrfFromWatchHtml(String html) =>
 /// the site loads the week from /ajax/schedule/page
 /// (HAR anikototv-weekly), sc-card anchors carrying
 /// title, episode, SUB/DUB and poster.
-List<StreamingEntry> parseAnikotoSchedule(String html, StreamingSource source) {
+List<StreamingEntry> parseAnikotoSchedule(
+  String html,
+  StreamingSource source, {
+  String dayLabel = '',
+}) {
   final Map<String, StreamingEntry> byUrl = {};
   for (final RegExpMatch match in RegExp(
     r'<a class="sc-card" href="([^"]+)"[^>]*>(.*?)</a>',
@@ -11361,6 +14120,7 @@ List<StreamingEntry> parseAnikotoSchedule(String html, StreamingSource source) {
         isFolder: true,
         author: 'Anikoto',
         category: [
+          if (dayLabel.isNotEmpty) dayLabel,
           if (episode.isNotEmpty) episode,
           if (type.isNotEmpty) type.toUpperCase(),
         ].join(' · '),
@@ -11576,7 +14336,46 @@ Future<List<StreamingEntry>> _browseAnikoto(
     } on Object {
       // Plain HTML answer: parse it as-is.
     }
-    final List<StreamingEntry> entries = parseAnikotoSchedule(listHtml, source);
+    // §862 (HAR anikototv-weekly 2026-12-21): the page
+    // ajax only carries today; the week strip lists
+    // each day (sc-day data-time/data-label) and
+    // /ajax/schedule/page/date?tz=&time=<day> returns
+    // that day's cards. Read the whole week, day by
+    // day; a day that fails keeps today's cards.
+    final List<(String, String)> days = [
+      for (final RegExpMatch day in RegExp(
+        r'class="sc-day[^"]*" data-time="(\d+)" '
+        r'data-label="([^"]+)"',
+      ).allMatches(listHtml))
+        (day.group(1) ?? '', day.group(2) ?? ''),
+    ];
+    List<StreamingEntry> entries = parseAnikotoSchedule(listHtml, source);
+    if (days.length > 1) {
+      final List<StreamingEntry> week = [];
+      for (final (String time, String label) in days) {
+        try {
+          final String dayBody = await fetchHtml(
+            'https://anikoto.cz/ajax/schedule/page/date'
+            '?tz=$tz&time=$time',
+            referer: 'https://anikoto.cz/schedule',
+            xhr: true,
+          );
+          String dayHtml = dayBody;
+          try {
+            final Object? decoded = jsonDecode(dayBody);
+            if (decoded is Map && decoded['result'] is String) {
+              dayHtml = decoded['result'] as String;
+            }
+          } on Object {
+            // Plain HTML answer: parse it as-is.
+          }
+          week.addAll(parseAnikotoSchedule(dayHtml, source, dayLabel: label));
+        } on Object {
+          // One day failing never empties the week.
+        }
+      }
+      if (week.isNotEmpty) entries = week;
+    }
     if (entries.isEmpty) {
       throw StateError(
         'Anikoto Weekly answered without schedule cards. '
@@ -11759,7 +14558,15 @@ List<StreamingEntry> parseAnimeOnsenIndex(
               originId: '${item['content_id']}',
               title: [
                 '${item['content_title_en'] ?? ''}'.trim(),
-                '${item['content_title'] ?? ''}'.trim(),
+                // §868: spotlight rows carry
+                // content_title as [original, english].
+                if (item['content_title'] is List)
+                  ...(item['content_title'] as List)
+                      .map((t) => '$t'.trim())
+                      .toList()
+                      .reversed
+                else
+                  '${item['content_title'] ?? ''}'.trim(),
               ].firstWhere((t) => t.isNotEmpty, orElse: () => 'AnimeOnsen'),
               url:
                   'https://www.animeonsen.xyz/details/'
@@ -12034,6 +14841,86 @@ Future<List<StreamingEntry>> _browseAnimeOnsen(
   Object? data = response.data;
   if (data is String) data = jsonDecode(data);
   final List<StreamingEntry> entries = parseAnimeOnsenIndex(data, source);
+  if (entries.isEmpty) {
+    throw StateError(
+      'AnimeOnsen answered without catalogue results. '
+      'Check the connection and tap Retry.',
+    );
+  }
+  return entries;
+}
+
+/// §868 AnimeOnsen Home from the HAR (Okami
+/// 2026-12-21): `GET /v4/content/index/recent/
+/// spotlight` (5 recent, banner 1200x360) plus
+/// `GET /v4/content/index?start=<n>&limit=30`
+/// (cursor.next proves more pages; the site scrolls
+/// start=30,60,90…). Guest shape — no Cookie/
+/// Authorization header in the HAR — with the saved
+/// session still riding §805 and the §747 guest
+/// retry. Spotlight leads page 1, deduped against
+/// the index rows behind it.
+Future<List<StreamingEntry>> fetchAnimeOnsenHome(
+  StreamingSource source, {
+  Dio? dio,
+  int page = 1,
+}) async {
+  final Dio client = dio ?? streamingDio();
+  Future<List<StreamingEntry>> indexPage(int start) async {
+    final Response<Object?> response = await _animeOnsenRequest(
+      source,
+      client,
+      (headers) => client.get<Object?>(
+        'https://api.animeonsen.xyz/v4/content/index',
+        queryParameters: {'start': start, 'limit': 30},
+        options: Options(headers: headers),
+      ),
+    );
+    Object? data = response.data;
+    if (data is String) data = jsonDecode(data);
+    return parseAnimeOnsenIndex(data, source);
+  }
+
+  if (page > 1) return indexPage((page - 1) * 30);
+  final List<StreamingEntry> index = await indexPage(0);
+  List<StreamingEntry> spotlight = const [];
+  try {
+    final Response<Object?> response = await _animeOnsenRequest(
+      source,
+      client,
+      (headers) => client.get<Object?>(
+        'https://api.animeonsen.xyz/v4/content/index/'
+        'recent/spotlight',
+        options: Options(headers: headers),
+      ),
+    );
+    Object? data = response.data;
+    if (data is String) data = jsonDecode(data);
+    spotlight = [
+      for (final StreamingEntry e in parseAnimeOnsenIndex(data, source))
+        StreamingEntry(
+          originId: e.originId,
+          title: e.title,
+          url: e.url,
+          isFolder: true,
+          author: e.author,
+          thumbnailUrl:
+              'https://api.animeonsen.xyz/v4/image/1200x360/'
+              '${e.originId}',
+          category: 'Spotlight',
+          nsfw: e.nsfw,
+        ),
+    ];
+  } on Object {
+    // Spotlight is a bonus row; the index is Home.
+    spotlight = const [];
+  }
+  final Set<String> seen = {for (final e in spotlight) e.url};
+  final List<StreamingEntry> entries = [
+    ...spotlight,
+    for (final StreamingEntry e in index)
+      if (seen.add(e.url)) e,
+  ];
   if (entries.isEmpty) {
     throw StateError(
       'AnimeOnsen answered without catalogue results. '
@@ -12704,6 +15591,15 @@ Future<void> streamingSetFollow(
         like: follow,
         dio: client,
       );
+    case StreamingSourceKind.youtube:
+      // §855 HAR subscription/subscribe.
+      await youTubeSetFollow(source, entry, follow: follow, dio: dio);
+    case StreamingSourceKind.tiktok:
+      // §856/§857 HAR relation writes.
+      await tiktokSetFollow(source, entry, follow: follow, dio: dio);
+    case StreamingSourceKind.bilibili:
+      // §857 HAR relation/modify.
+      await bilibiliSetFollow(source, entry, follow: follow, dio: dio);
     default:
       throw StateError('Follow is not wired for ${source.name}.');
   }

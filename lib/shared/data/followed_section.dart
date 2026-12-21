@@ -8,6 +8,7 @@ import 'package:e1547/shared/data/ehentai.dart';
 import 'package:e1547/shared/data/furaffinity.dart';
 import 'package:e1547/shared/data/furpic.dart';
 import 'package:e1547/shared/data/fursuitdb.dart';
+import 'package:e1547/shared/data/hosts.dart';
 import 'package:e1547/shared/data/inkbunny.dart';
 import 'package:e1547/shared/data/itaku.dart';
 import 'package:e1547/shared/data/itch.dart';
@@ -157,6 +158,27 @@ FollowedSection followedSectionForHost(String host) {
       tags: 'tailspace:feed',
     );
   }
+  if (isNewgroundsHost(host)) {
+    // §874 HARs: /social is the following feed (Post
+    // Updates), favorite-artists-movies its movies
+    // variant; no follows-list capture, so Follows
+    // stays unlisted rather than invented.
+    return const FollowedSection(
+      FollowedSectionKind.listing,
+      sourceName: 'Newgrounds',
+      tags: 'newgrounds:feed',
+    );
+  }
+  if (isPawchiveHost(host)) {
+    // §877 HAR /favorites: favourite creators are the
+    // Follows list; Post Updates aggregates their
+    // newest posts (`pawchive:feed`).
+    return const FollowedSection(
+      FollowedSectionKind.listing,
+      sourceName: 'Pawchive',
+      tags: 'pawchive:feed',
+    );
+  }
   // §354: a Dev Tools JSON source that declared follows
   // and/or post-updates endpoints gets the sections;
   // without endpoints there is nothing honest to show.
@@ -269,6 +291,9 @@ bool sourceHasAudioVideoContent(String host, {Map<String, String>? headers}) {
       isSoFurryHost(host) ||
       isInkbunnyHost(host) ||
       isWeasylHost(host) ||
+      // §874: Newgrounds audio sections (Music/Voice/
+      // Podcasts) are real music content.
+      isNewgroundsHost(host) ||
       isSheezyHost(host);
   return (music: music, video: true);
 }
@@ -286,7 +311,9 @@ String multimediaGalleryTypeQuery(String host, {required bool music}) {
   if (music) {
     if (isSheezyHost(host)) return 'category:audio';
     if (isSoFurryHost(host)) return 'category:music';
-    if (isFurAffinityHost(host) || isInkbunnyHost(host)) {
+    if (isFurAffinityHost(host) ||
+        isInkbunnyHost(host) ||
+        isNewgroundsHost(host)) {
       return 'type:music';
     }
     return '';
@@ -304,6 +331,7 @@ String multimediaGalleryTypeQuery(String host, {required bool music}) {
       // §553: Itaku maps type:video to is_video server-side
       // and Rule34 filters it locally across raw pages.
       isItakuHost(host) ||
+      isNewgroundsHost(host) ||
       isRule34Host(host)) {
     return 'type:video';
   }

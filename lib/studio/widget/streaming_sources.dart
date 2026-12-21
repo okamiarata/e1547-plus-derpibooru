@@ -3005,6 +3005,15 @@ class _StreamingDesktopWebSessionPageState
   String? _error;
   String? _cookieHeader;
 
+  // §845: external identity-provider round-trip made
+  // (Google/Apple/…); the return proof needs it, as
+  // mobile already passes (§745) and Gallery desktop
+  // now does.
+  bool _sawExternalAuth = false;
+
+  // §853: Back/Confirm bar inside the sign-in window.
+  DesktopCaptureBar? _captureBar;
+
   String get _host => Uri.tryParse(widget.url)?.host ?? '';
 
   @override
@@ -3014,6 +3023,7 @@ class _StreamingDesktopWebSessionPageState
   }
 
   Future<void> _open() async {
+    final ThemeData theme = Theme.of(context);
     setState(() {
       _creating = true;
       _browserClosed = false;
@@ -3034,7 +3044,8 @@ class _StreamingDesktopWebSessionPageState
       }
       final Webview webview = await WebviewWindow.create(
         configuration: CreateConfiguration(
-          title: 'Sign in • ${widget.name}',
+          title: 'FluffyHoofs — Sign in • ${widget.name}',
+          brightness: theme.brightness,
           windows: WindowsWebviewOptions(
             userDataFolder: await philomenaDesktopWebView2UserDataFolder(),
           ),
@@ -3050,8 +3061,33 @@ class _StreamingDesktopWebSessionPageState
       await webview.setOnUrlRequestCallback((String url) {
         final Uri? uri = Uri.tryParse(url);
         if (uri == null) return false;
+        if (captureExternalAuthHost(widget.url, uri)) {
+          _sawExternalAuth = true;
+        }
         return captureHostNavigationAllowed(widget.url, uri);
       });
+      _captureBar = DesktopCaptureBar(
+        onConfirm: () {
+          final String? secret = _cookieHeader;
+          if (secret == null) {
+            bringFluffyHoofsToFront();
+            return;
+          }
+          _done = true;
+          unawaited(() async {
+            await _close();
+            if (mounted) Navigator.of(context).pop(secret);
+          }());
+        },
+        confirmLabel: context.tr('Confirm session'),
+        backLabel: context.tr('Back to FluffyHoofs'),
+        waitingLabel: context.tr('Sign in here, then confirm'),
+        readyLabel: context.tr('Session detected'),
+        background: theme.colorScheme.surface,
+        foreground: theme.colorScheme.onSurface,
+        accent: theme.colorScheme.primary,
+      );
+      await _captureBar!.install(webview);
       await webview.launch(widget.url);
       _poll = Timer.periodic(
         const Duration(seconds: 2),
@@ -3076,6 +3112,22 @@ class _StreamingDesktopWebSessionPageState
     if (webview == null || _done || _checking) return;
     _checking = true;
     try {
+      // §845: never probe the provider's own page
+      // (Google «Redirigiendo»/chooser); mark the
+      // round-trip and wait for the return.
+      String? currentUrl;
+      try {
+        currentUrl = webview.navigationState.value.url;
+      } on Object {
+        currentUrl = null;
+      }
+      final Uri? currentUri = Uri.tryParse(currentUrl ?? '');
+      if (currentUri != null &&
+          captureExternalAuthHost(widget.url, currentUri)) {
+        _sawExternalAuth = true;
+        unawaited(_captureBar?.setReady(webview, false));
+        return;
+      }
       final List<WebviewCookie> all = await webview.getAllCookies();
       // §808: main host wins duplicate names.
       final List<Map<String, String>> perOrigin = [
@@ -3122,6 +3174,7 @@ class _StreamingDesktopWebSessionPageState
         pageUrl: pageUrl,
         webStorage: probe.webStorage,
         host: _host,
+        returnedFromExternalAuth: _sawExternalAuth,
       );
       if (!ready && _host == 'hentaihaven.xxx' && cookies.isNotEmpty) {
         ready = await hentaiHavenSessionAuthenticated(cookies);
@@ -3143,6 +3196,7 @@ class _StreamingDesktopWebSessionPageState
               : null,
         );
       }
+      unawaited(_captureBar?.setReady(webview, ready));
     } on Object {
       // Window closed between calls; onClose deals with it.
     } finally {
@@ -3619,6 +3673,16 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   // §721: top variant buttons (AniPM Anime/Episodes,
   // TikTok Friends/Favourites tabs, Twitch Videos/Clips).
   String _definedVariant = '';
+  // §866: Picarto Home filter toggles (HAR
+  // filter_params gaming/multistream/commissions;
+  // Contenido adulto rides the app NSFW switch).
+  final Set<String> _picartoFilters = {};
+
+  String get _sectionVariant =>
+      _source.kind == StreamingSourceKind.picarto &&
+          _mode == StreamingBrowseMode.newStreams
+      ? _picartoFilters.join(',')
+      : _definedVariant;
   late Future<List<StreamingEntry>> _future = _load();
 
   // §804: HentaiLa catalogue pagination — scrolling
@@ -3660,10 +3724,47 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         )
       : null;
 
+  // §854-§857: HAR sources paginate on scroll too
+  // (Bilibili fresh_idx/offset/cursor, YouTube
+  // continuation, TikTok cursor/pullType, Live
+  // max_time) through the same defined-section call.
+  bool get _harSourcePaginates =>
+      ((_source.kind == StreamingSourceKind.bilibili ||
+              _source.kind == StreamingSourceKind.youtube ||
+              _source.kind == StreamingSourceKind.tiktok ||
+              // §865-§866: Picarto explore paginates
+              // page=<n> (Home/Following/Clips).
+              (_source.kind == StreamingSourceKind.picarto &&
+                  _definedVariant != 'manageFollows') ||
+              // §868: AnimeOnsen Home index paginates
+              // start/limit=30 on scroll.
+              (_source.kind == StreamingSourceKind.animeonsen &&
+                  _mode == StreamingBrowseMode.newStreams)) ||
+          // §859: Anikoto rooms paginate ?page=<n>.
+          (_source.kind == StreamingSourceKind.anikoto &&
+              _mode == StreamingBrowseMode.watch2gether)) &&
+      widget.channel == null &&
+      widget.path == null &&
+      _searchQuery.trim().isEmpty &&
+      const {
+        StreamingBrowseMode.newStreams,
+        StreamingBrowseMode.popular,
+        StreamingBrowseMode.follows,
+        StreamingBrowseMode.favourites,
+        StreamingBrowseMode.watchLater,
+        StreamingBrowseMode.playlists,
+        StreamingBrowseMode.history,
+        StreamingBrowseMode.profile,
+        StreamingBrowseMode.categories,
+        StreamingBrowseMode.events,
+        StreamingBrowseMode.watch2gether,
+        StreamingBrowseMode.clips,
+      }.contains(_mode);
+
   Future<void> _loadMoreCatalogue() async {
     final Map<String, String>? query = _catalogueQuery;
     final String? listingUrl = _hentaiHavenListingUrl;
-    if ((query == null && listingUrl == null) ||
+    if ((query == null && listingUrl == null && !_harSourcePaginates) ||
         _catalogueLoadingMore ||
         _catalogueExhausted) {
       return;
@@ -3680,9 +3781,17 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       final int next = _cataloguePage + 1;
       final List<StreamingEntry> raw = query != null
           ? await browseHentaiLaCataloguePage(_source, query: query, page: next)
-          : await browseHentaiHavenListingPage(
+          : listingUrl != null
+          ? await browseHentaiHavenListingPage(
               _source,
-              listingUrl: listingUrl!,
+              listingUrl: listingUrl,
+              page: next,
+            )
+          : await browseStreamingDefinedSection(
+              _source,
+              _mode,
+              nsfwAllowed: !nsfwHiddenSwitch.value,
+              variant: _sectionVariant,
               page: next,
             );
       if (!mounted || _catalogueExtrasFor != _future) return;
@@ -3756,6 +3865,18 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     if ((widget.path ?? '').startsWith('fluffy-status://')) {
       return _statusEntries();
     }
+    // §855: YouTube Watch Later signed in is the
+    // account VLWL playlist (HAR), not only local
+    // copies; guest keeps the local section.
+    if (_mode == StreamingBrowseMode.watchLater &&
+        _source.kind == StreamingSourceKind.youtube &&
+        _source.isSignedIn) {
+      return browseStreamingDefinedSection(
+        _source,
+        _mode,
+        nsfwAllowed: !nsfwHiddenSwitch.value,
+      );
+    }
     if (_mode == StreamingBrowseMode.bookmarks ||
         _mode == StreamingBrowseMode.watchLater) {
       return _personalEntries(
@@ -3818,16 +3939,25 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       );
     }
     // §721 defined sections (Okami 2026-12-19).
+    // §856: TikTok Favourites tabs have HAR routes
+    // now (repost/collect/favorite item_list).
     if (_mode == StreamingBrowseMode.favourites &&
         _source.kind == StreamingSourceKind.tiktok &&
         !tiktokIsLive(_source)) {
-      return Future.error(
-        StateError(
-          'TikTok Favourites (Compartidos / Favoritos / '
-          'Me gusta) lives in profile tabs without their '
-          'own links; a sanitized HAR of each tab is '
-          'needed first. Nothing is faked meanwhile.',
-        ),
+      if (!_source.isSignedIn) {
+        return Future.error(
+          StateError(
+            'TikTok Favourites (Compartidos / Favoritos / '
+            'Me gusta) needs your website session. Sign '
+            'in on TikTok inside FluffyHoofs.',
+          ),
+        );
+      }
+      return browseStreamingDefinedSection(
+        _source,
+        _mode,
+        nsfwAllowed: !nsfwHiddenSwitch.value,
+        variant: _definedVariant,
       );
     }
     // §781: Playlists merges local + account lists
@@ -3841,7 +3971,31 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         _source,
         _mode,
         nsfwAllowed: !nsfwHiddenSwitch.value,
+        variant: _definedVariant,
       );
+    }
+    // §842 (Okami 2026-12-21 09:01–09:02 CST):
+    // searching inside Categories / My Categories
+    // shows categories filtered by the term/tag,
+    // never streams. Local My Categories (Picarto /
+    // TikTok) filter their personal folders here.
+    if ((_mode == StreamingBrowseMode.categories ||
+            _mode == StreamingBrowseMode.myCategories) &&
+        _searchQuery.trim().isNotEmpty &&
+        widget.path == null) {
+      final bool my =
+          _mode == StreamingBrowseMode.myCategories ||
+          _definedVariant == 'myCategories';
+      if (my &&
+          (_source.kind == StreamingSourceKind.picarto ||
+              _source.kind == StreamingSourceKind.tiktok)) {
+        final List<StreamingEntry> personal = await _universalSectionEntries();
+        return [
+          for (final StreamingEntry e in _categoryFolders(personal))
+            if (streamingCategoryMatchesQuery(e, _searchQuery)) e,
+        ];
+      }
+      return searchStreamingCategories(_source, _searchQuery, myCategories: my);
     }
     // §749: My Categories is a top button inside
     // Categories now (legacy drawer mode still works).
@@ -3876,7 +4030,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         _source,
         _mode,
         nsfwAllowed: !nsfwHiddenSwitch.value,
-        variant: _definedVariant,
+        variant: _sectionVariant,
         urlOverride: switch ((_source.kind, _definedVariant)) {
           (StreamingSourceKind.anipm, 'episodes') => 'https://anipm.pk/latest',
           (StreamingSourceKind.tiktok, 'friends') =>
@@ -3905,14 +4059,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     // the signed-in account (or sign-in). Weekly,
     // Watch2gether and Hot without a verified popular
     // route stay honest pending-HAR states.
-    if (_mode == StreamingBrowseMode.watch2gether ||
-        (_mode == StreamingBrowseMode.popular &&
-            !streamingKindHasPopularRoute(_source.kind))) {
-      final String section = switch (_mode) {
-        StreamingBrowseMode.weekly => 'Weekly',
-        StreamingBrowseMode.watch2gether => 'Watch2gether',
-        _ => 'Hot',
-      };
+    if (_mode == StreamingBrowseMode.popular &&
+        !streamingKindHasPopularRoute(_source.kind)) {
+      const String section = 'Hot';
       return Future.error(
         StateError(
           '$section on ${_source.name} needs a verified '
@@ -3928,6 +4077,19 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
           'Subscriptions keeps your local creators '
           'without an account.',
         ),
+      );
+    }
+    // §855/§856: YouTube/TikTok Profile signed in is
+    // the account section (feed/you, own @), never
+    // only the generic account card.
+    if (_mode == StreamingBrowseMode.profile &&
+        _source.isSignedIn &&
+        (_source.kind == StreamingSourceKind.youtube ||
+            _source.kind == StreamingSourceKind.tiktok)) {
+      return browseStreamingDefinedSection(
+        _source,
+        _mode,
+        nsfwAllowed: !nsfwHiddenSwitch.value,
       );
     }
     if (_mode == StreamingBrowseMode.profile) {
@@ -4001,7 +4163,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       streamingKindUsesSeriesFolders(_source.kind) &&
       widget.channel == null &&
       _mode != StreamingBrowseMode.bookmarks &&
-      _mode != StreamingBrowseMode.watchLater;
+      _mode != StreamingBrowseMode.watchLater &&
+      // §859-§861: rooms and Weekly cards are already
+      // their own entries, never regrouped as series.
+      _mode != StreamingBrowseMode.watch2gether &&
+      _mode != StreamingBrowseMode.weekly;
 
   String get _groupOrigin => _searchQuery.trim().isNotEmpty
       ? 'search'
@@ -4550,8 +4716,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   void _submitSearch(String value) {
     setState(() {
       _searchQuery = value.trim();
-      // §828: Twitch Videos/Clips search stays in the
-      // section so §797 tag filtering actually runs.
+      // §828/§842: Twitch Videos/Clips and Categories
+      // search stay in their section (tag/category
+      // filtering), never the general stream search.
       _mode = streamingSearchModeAfterSubmit(_source.kind, _mode);
       _future = _load();
     });
@@ -4840,6 +5007,147 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     );
   }
 
+  /// §860: join an AniPM room by its code (or a pasted
+  /// room link); the room page joins/syncs itself.
+  Future<void> _joinAniPmRoomByCode() async {
+    final TextEditingController controller = TextEditingController();
+    final String? input = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(context.tr('Join by code')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: context.tr('Room code or link'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(context.tr('Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+            child: Text(context.tr('Join')),
+          ),
+        ],
+      ),
+    );
+    if (input == null || input.isEmpty || !mounted) return;
+    final String? code = aniPmWatchRoomCodeFromInput(input);
+    if (code == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tr('That is not an AniPM room code or link.')),
+        ),
+      );
+      return;
+    }
+    await _play(
+      StreamingEntry(
+        title: '${context.tr('Watch Together')} · $code',
+        url: aniPmWatchRoomUrl(code),
+        author: 'AniPM',
+      ),
+    );
+  }
+
+  /// §859/§860: create a Watch2gether room from a
+  /// series/episode card. Anikoto opens its create
+  /// page (host panel in the room); AniPM posts the
+  /// room API and opens the new room.
+  bool _canCreateWatchRoom(StreamingEntry entry) =>
+      (_source.kind == StreamingSourceKind.anikoto &&
+          anikotoWatchRoomCreateUrl(entry.url) != null) ||
+      (_source.kind == StreamingSourceKind.anipm &&
+          entry.originId.trim().isNotEmpty &&
+          entry.url.contains('anipm.pk/anime/'));
+
+  Future<void> _createWatchRoom(StreamingEntry entry) async {
+    if (_source.kind == StreamingSourceKind.anikoto) {
+      final String? createUrl = anikotoWatchRoomCreateUrl(entry.url);
+      if (createUrl == null) return;
+      if (!anikotoHasWebSession(_source)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              context.tr(
+                'Anikoto Watch2gether needs sign-in to '
+                'create a room. Sign in inside '
+                'FluffyHoofs first.',
+              ),
+            ),
+          ),
+        );
+        return;
+      }
+      await _play(
+        StreamingEntry(
+          title: entry.title,
+          url: createUrl,
+          author: entry.author,
+          thumbnailUrl: entry.thumbnailUrl,
+          nsfw: entry.nsfw,
+        ),
+      );
+      return;
+    }
+    final int episode =
+        int.tryParse(
+          RegExp(
+                r'[Ee]pisode[- ](\d+)',
+              ).firstMatch('${entry.title} ${entry.url}')?.group(1) ??
+              '',
+        ) ??
+        1;
+    final String? lang = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(context.tr('Create room')),
+        content: Text('${entry.title}\n${context.tr('Public room on AniPM')}'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(context.tr('Cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop('dub'),
+            child: const Text('Dub'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop('sub'),
+            child: const Text('Sub'),
+          ),
+        ],
+      ),
+    );
+    if (lang == null || !mounted) return;
+    try {
+      final String roomUrl = await createAniPmWatchRoom(
+        _source,
+        seriesId: entry.originId.trim(),
+        episode: episode,
+        lang: lang,
+      );
+      if (!mounted) return;
+      await _play(
+        StreamingEntry(
+          title: entry.title,
+          url: roomUrl,
+          author: entry.author,
+          thumbnailUrl: entry.thumbnailUrl,
+          nsfw: entry.nsfw,
+        ),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(friendlySourceError('$error'))));
+    }
+  }
+
   Future<void> _save(
     StreamingEntry entry, {
     required bool watchLater,
@@ -5047,6 +5355,16 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       // favlist; un-heart removes it from that folder.
       await bilibiliSetFavourite(_source, entry, favourite: liked);
     }
+    if (_source.kind == StreamingSourceKind.youtube && _source.isSignedIn) {
+      // §855: heart = Innertube like/like (HAR).
+      await youTubeSetLike(_source, entry, liked: liked);
+    }
+    if (_source.kind == StreamingSourceKind.tiktok &&
+        !tiktokIsLive(_source) &&
+        _source.isSignedIn) {
+      // §856: heart = digg + collect (HARs).
+      await tiktokSetLike(_source, entry, liked: liked);
+    }
     final List<String> next = List.of(settings.likedStreamingEntries.value);
     if (liked) {
       if (!next.contains(key)) next.add(key);
@@ -5082,6 +5400,10 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                 ? (nowLiked
                       ? 'Saved to Bilibili favourites'
                       : 'Removed from Bilibili favourites')
+                : _source.kind == StreamingSourceKind.youtube
+                ? (nowLiked ? 'Liked on YouTube' : 'Removed YouTube like')
+                : _source.kind == StreamingSourceKind.tiktok
+                ? (nowLiked ? 'Liked on TikTok' : 'Removed TikTok like')
                 : 'Liked on Hentai Haven',
           ),
         ),
@@ -5092,7 +5414,12 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   Future<void> _followOrSubscribe(StreamingEntry entry) async {
     if ((_source.kind == StreamingSourceKind.twitch ||
             _source.kind == StreamingSourceKind.kick ||
-            _source.kind == StreamingSourceKind.hentaiHaven) &&
+            _source.kind == StreamingSourceKind.hentaiHaven ||
+            // §855/§856/§857: account follow writes
+            // proven by HAR (subscribe / relation).
+            _source.kind == StreamingSourceKind.youtube ||
+            _source.kind == StreamingSourceKind.tiktok ||
+            _source.kind == StreamingSourceKind.bilibili) &&
         _source.isSignedIn) {
       try {
         await streamingSetFollow(_source, entry, follow: true);
@@ -5356,10 +5683,28 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                       _mode == StreamingBrowseMode.favourites)) ||
               (_source.kind == StreamingSourceKind.twitch &&
                   _mode == StreamingBrowseMode.clips) ||
+              // §855-§857: Following / Manage follows
+              // top buttons (HAR FEchannels, user/list
+              // scene=21, relation/followings).
+              (_mode == StreamingBrowseMode.follows &&
+                  (_source.kind == StreamingSourceKind.youtube ||
+                      _source.kind == StreamingSourceKind.tiktok ||
+                      _source.kind == StreamingSourceKind.bilibili ||
+                      // §865: Picarto Following / Manage
+                      // follows (HAR following list).
+                      _source.kind == StreamingSourceKind.picarto)) ||
               // §749: Categories / My Categories on top,
               // never a side-menu button.
               (_mode == StreamingBrowseMode.categories &&
-                  streamingHasMyCategories(_source)))
+                  streamingHasMyCategories(_source)) ||
+              // §859-§861: Watch2gether top buttons
+              // (Browse/My Rooms, Rooms/Join by code)
+              // and AniPM Weekly Todo/Sub/Dub.
+              (_mode == StreamingBrowseMode.watch2gether &&
+                  (_source.kind == StreamingSourceKind.anikoto ||
+                      _source.kind == StreamingSourceKind.anipm)) ||
+              (_mode == StreamingBrowseMode.weekly &&
+                  _source.kind == StreamingSourceKind.anipm))
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
               child: Row(
@@ -5371,6 +5716,25 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                               ('My Categories', 'myCategories'),
                             ]
                           : switch (_source.kind) {
+                              _
+                                  when _mode ==
+                                          StreamingBrowseMode.watch2gether &&
+                                      _source.kind ==
+                                          StreamingSourceKind.anikoto =>
+                                const [('Browse', ''), ('My Rooms', 'myRooms')],
+                              _
+                                  when _mode ==
+                                      StreamingBrowseMode.watch2gether =>
+                                const [
+                                  ('Rooms', ''),
+                                  ('Join by code', 'joinCode'),
+                                ],
+                              _ when _mode == StreamingBrowseMode.weekly =>
+                                const [
+                                  ('All', ''),
+                                  ('Sub', 'sub'),
+                                  ('Dub', 'dub'),
+                                ],
                               StreamingSourceKind.anipm => const [
                                 ('Anime', ''),
                                 ('Episodes', 'episodes'),
@@ -5385,6 +5749,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                   ('Favoritos', 'favourites'),
                                   ('Me gusta', 'liked'),
                                 ],
+                              _ when _mode == StreamingBrowseMode.follows =>
+                                const [
+                                  ('Following', ''),
+                                  ('Manage follows', 'manageFollows'),
+                                ],
                               _ => const [('Home', ''), ('Friends', 'friends')],
                             }) ...[
                     Expanded(
@@ -5392,14 +5761,65 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                         expand: true,
                         label: context.tr(label),
                         selected: _definedVariant == variant,
+                        onSelected: (_) {
+                          // §860: Join by code is an action,
+                          // not a listing variant.
+                          if (variant == 'joinCode') {
+                            _joinAniPmRoomByCode();
+                            return;
+                          }
+                          setState(() {
+                            _definedVariant = variant;
+                            _future = _load();
+                          });
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+            ),
+          // §866: Picarto Home filters (HAR
+          // filter_params): Gaming / Multistream /
+          // Commissions toggles; Adult mirrors the app
+          // NSFW switch (§721 Contenido adulto).
+          if (_source.kind == StreamingSourceKind.picarto &&
+              _mode == StreamingBrowseMode.newStreams &&
+              widget.path == null &&
+              widget.channel == null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+              child: Row(
+                children: [
+                  for (final (String label, String filter) in const [
+                    ('Gaming', 'gaming'),
+                    ('Multistream', 'multistream'),
+                    ('Commissions', 'commissions'),
+                  ]) ...[
+                    Expanded(
+                      child: CenteredChoiceChip(
+                        expand: true,
+                        label: context.tr(label),
+                        selected: _picartoFilters.contains(filter),
                         onSelected: (_) => setState(() {
-                          _definedVariant = variant;
+                          if (!_picartoFilters.remove(filter)) {
+                            _picartoFilters.add(filter);
+                          }
                           _future = _load();
                         }),
                       ),
                     ),
                     const SizedBox(width: 8),
                   ],
+                  Expanded(
+                    child: CenteredChoiceChip(
+                      expand: true,
+                      label: context.tr('Adult'),
+                      selected: !nsfwHiddenSwitch.value,
+                      onSelected: null,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -5583,6 +6003,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                   ),
                                   tooltip: context.tr('Options'),
                                   onSelected: (action) => switch (action) {
+                                    'createRoom' => _createWatchRoom(entry),
                                     'bookmark' => _save(
                                       entry,
                                       watchLater: false,
@@ -5627,6 +6048,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                       value: 'open',
                                       child: Text(context.tr('Open')),
                                     ),
+                                    if (_canCreateWatchRoom(entry))
+                                      PopupMenuItem(
+                                        value: 'createRoom',
+                                        child: Text(context.tr('Create room')),
+                                      ),
                                     if (streamingEntryCanSetStatus(
                                       entry,
                                       _source.kind,
@@ -6038,6 +6464,8 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                       _addToLocalPlaylist(
                                                         entry,
                                                       ),
+                                                    'createRoom' =>
+                                                      _createWatchRoom(entry),
                                                     'sendVideos' =>
                                                       _saveToSection(
                                                         entry,
@@ -6087,6 +6515,17 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                         context.tr('Play'),
                                                       ),
                                                     ),
+                                                    if (_canCreateWatchRoom(
+                                                      entry,
+                                                    ))
+                                                      PopupMenuItem(
+                                                        value: 'createRoom',
+                                                        child: Text(
+                                                          context.tr(
+                                                            'Create room',
+                                                          ),
+                                                        ),
+                                                      ),
                                                     if (!entry.isLive)
                                                       PopupMenuItem(
                                                         value: 'bookmark',

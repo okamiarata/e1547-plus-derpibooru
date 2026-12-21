@@ -100,7 +100,7 @@ void main() {
         'https://hentaihaven.xxx/watch/?sort=latest',
         2,
       ),
-      'https://hentaihaven.xxx/watch/page/2/?sort=latest',
+      'https://hentaihaven.xxx/watch/page/2/', // §847 HAR: sort dropped
     );
     expect(
       hentaiHavenListingPageUrl('https://hentaihaven.xxx/browse/trending/', 3),

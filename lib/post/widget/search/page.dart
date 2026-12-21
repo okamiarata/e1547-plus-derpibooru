@@ -295,6 +295,31 @@ class GalleryContentTypeBar extends StatelessWidget {
               if (category != null) tags.add('category:$category');
               params.update((value) => value.copyWith(tags: tags.join(' ')));
             }
+            if (isNewgroundsHost(client.identity.host)) {
+              // §874: Newgrounds sections onto the
+              // existing chips, server-side — Image=Art,
+              // Video=Movies, Music=Music+Voice+Podcasts,
+              // Web=Games; Reading points at Pools
+              // (Comics live there, Okami 2026-12-21).
+              // All = every section combined.
+              final params = context.read<PostParamsController>();
+              final List<String> tags = (params.value.tags ?? '')
+                  .split(RegExp(r'\s+'))
+                  .where(
+                    (t) => t.isNotEmpty && !t.toLowerCase().startsWith('type:'),
+                  )
+                  .toList();
+              final String? token = switch (type) {
+                GalleryContentType.image => 'type:image',
+                GalleryContentType.music => 'type:music',
+                GalleryContentType.reading => 'type:reading',
+                GalleryContentType.video => 'type:video',
+                GalleryContentType.web => 'type:web',
+                _ => null,
+              };
+              if (token != null) tags.add(token);
+              params.update((value) => value.copyWith(tags: tags.join(' ')));
+            }
             if (isBoothHost(client.identity.host)) {
               // BOOTH browse categories onto existing
               // chips (HAR 2026-12-11): Image=

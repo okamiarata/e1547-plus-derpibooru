@@ -108,6 +108,14 @@ class PostClient {
   /// back to the artist tag, so later pages go straight there.
   final Set<String> _artistFallbackQueries = {};
 
+  /// §846: ToonKotsu `/api/latest` pages (100 titles
+  /// each, HAR toonkotsu-home) cached briefly so the
+  /// app's smaller pages slice one answer instead of
+  /// refetching it per scroll step. Raw posts; the
+  /// visible/match filters run per request.
+  final Map<int, ({DateTime at, List<Post> posts})> _toonkotsuLatestApiCache =
+      {};
+
   /// Whether this client talks to a Philomena host (Derpibooru, Furbooru,
   /// Ponybooru, Tantabus) instead of an e621/Danbooru host.
   bool get _isPhilomena => isPhilomenaHost(identity.host);
@@ -273,6 +281,15 @@ class PostClient {
   bool get _isToonkotsu => isToonkotsuHost(identity.host);
 
   static final Map<String, String> _pawchiveCreatorNames = {};
+
+  /// §877 favourite state from `/favorites` (HAR
+  /// favourite-posts-and-creators): cached for the run
+  /// so hearts start filled where the account already
+  /// favourited, never guessed for guest.
+  static Set<String>? _pawchiveFavPostKeys;
+  static Set<String>? _pawchiveFavCreatorKeys;
+  static List<PawchiveCreator>? _pawchiveFavCreators;
+  static List<PawchiveCard>? _pawchiveFavCards;
 
   static final Map<int, Post> _iwiftpPosts = {};
 
@@ -2332,7 +2349,6 @@ class PostClient {
         _isBooth ||
         _isItch ||
         _isTumblr ||
-        _isNewgrounds ||
         _isMangaDex ||
         _isToonkotsu ||
         _isHanime ||
@@ -2353,11 +2369,14 @@ class PostClient {
         cancelToken: cancelToken,
       ).then(_filterTwitter);
     }
-    if (_isFurAffinity) {
+    if (_isFurAffinity || _isNewgrounds) {
       // FurAffinity list items have no file URL (the thumb stands
       // in for it), so the file-null filter would drop the whole
       // page. Flash stays too: it shows as web content
-      // (thumbnail + planet, opens externally).
+      // (thumbnail + planet, opens externally). §874:
+      // Newgrounds games are the same web content — the
+      // swf filter was dropping every Games card from
+      // combined Home/Hot.
       return _search(
         page: page,
         limit: limit,
@@ -4049,7 +4068,7 @@ class PostClient {
     _throwIfYerf('Adding server-side favorites');
     _throwIfYerfVcl('Adding server-side favorites');
     _throwIfIwiftp('Adding server-side favorites');
-    _throwIfPawchive('Adding server-side favorites');
+    if (_isPawchive) return _pawchiveSetFavorite(postId, favorite: true);
     _throwIfToonkotsu('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
@@ -4133,7 +4152,7 @@ class PostClient {
     _throwIfYerf('Removing server-side favorites');
     _throwIfYerfVcl('Removing server-side favorites');
     _throwIfIwiftp('Removing server-side favorites');
-    _throwIfPawchive('Removing server-side favorites');
+    if (_isPawchive) return _pawchiveSetFavorite(postId, favorite: false);
     _throwIfToonkotsu('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
@@ -6927,7 +6946,24 @@ class PostClient {
     Map<String, dynamic>? queryParameters,
     CancelToken? cancelToken,
     bool rsc = false,
+    String? rscMarker,
+    Map<String, String>? extraHeaders,
   }) async {
+    // §838 (Okami 2026-12-21 08:45 CST: «Latest
+    // answered without titles» on §837): a 200 whose
+    // body lacks the RSC payload is a challenge/shell
+    // page, not an empty listing — it must fall
+    // through to the document retry and the WebView
+    // instead of painting the empty error. A rendered
+    // document whose cards are in the DOM (§838 DOM
+    // parser) is usable even without the flight data.
+    bool usable(Response response) {
+      if (!rsc || rscMarker == null) return true;
+      final String body = '${response.data ?? ''}';
+      return toonkotsuRscPayloadPresent(body, rscMarker) ||
+          body.contains('/manga/');
+    }
+
     Future<Response> attempt(
       Map<String, String> headers, {
       bool documentShape = false,
@@ -6937,6 +6973,7 @@ class PostClient {
       options: Options(
         headers: {
           ...headers,
+          ...?extraHeaders,
           // §715 Latest server component payload.
           if (rsc && !documentShape) 'Accept': 'text/x-component',
           if (rsc && !documentShape) 'RSC': '1',
@@ -6945,11 +6982,17 @@ class PostClient {
       ),
       cancelToken: cancelToken,
     );
+    int? refusalStatus;
     try {
-      return await attempt(_toonkotsuHeaders);
+      final Response first = await attempt(_toonkotsuHeaders);
+      if (usable(first)) return first;
+      refusalStatus = 403;
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
-      final int? status = error.response?.statusCode;
+      refusalStatus = error.response?.statusCode;
+    }
+    {
+      final int? status = refusalStatus;
       // §737 guest bot check (Okami 2026-12-19 20:34
       // CST): one honest retry before failing. A stale
       // stored cookie can trip the check, so retry
@@ -6973,10 +7016,16 @@ class PostClient {
         headers['Accept'] = rsc
             ? 'text/html,application/xhtml+xml,*/*;q=0.8'
             : '*/*';
+        int? retryStatus;
         try {
-          return await attempt(headers, documentShape: true);
+          final Response retry = await attempt(headers, documentShape: true);
+          if (usable(retry)) return retry;
+          retryStatus = 403;
         } on DioException catch (retryError) {
           if (CancelToken.isCancel(retryError)) rethrow;
+          retryStatus = retryError.response?.statusCode;
+        }
+        {
           // §811 (Okami 2026-12-20 14:11 CST: Home bot
           // check guest again): plain HTTP is walled
           // even after the §737 retry — read through
@@ -6988,11 +7037,10 @@ class PostClient {
             path,
             queryParameters: queryParameters,
             rsc: rsc,
+            rscMarker: rscMarker,
           );
           if (viaWebView != null) return viaWebView;
-          throw UnsupportedError(
-            toonkotsuErrorMessage(retryError.response?.statusCode),
-          );
+          throw UnsupportedError(toonkotsuErrorMessage(retryStatus));
         }
       }
       throw UnsupportedError(toonkotsuErrorMessage(status));
@@ -7007,6 +7055,7 @@ class PostClient {
     String path, {
     Map<String, dynamic>? queryParameters,
     bool rsc = false,
+    String? rscMarker,
   }) async {
     final Uri uri = Uri.parse('$toonkotsuBaseUrl$path').replace(
       queryParameters: queryParameters?.map(
@@ -7029,7 +7078,14 @@ class PostClient {
             url: uri.toString(),
           );
           final String lower = html.toLowerCase();
+          // §838: a pass without the payload (and
+          // without rendered cards) is the shell/
+          // challenge, never the listing — take the
+          // second pass on the live clearance.
           if (html.trim().isEmpty ||
+              (rscMarker != null &&
+                  !toonkotsuRscPayloadPresent(html, rscMarker) &&
+                  !html.contains('/manga/')) ||
               (lower.contains('just a moment') &&
                   !lower.contains('"first"') &&
                   !lower.contains(r'\"first\"'))) {
@@ -7069,6 +7125,86 @@ class PostClient {
     return null;
   }
 
+  /// §846 (HAR toonkotsu-home, Okami 2026-12-21
+  /// 12:31 CST): one `/api/latest?page=N` answer —
+  /// the route the Latest page itself calls (100
+  /// titles a page, `Accept: */*`, Referer
+  /// `/latest`), instead of scraping the RSC payload
+  /// of a document that answered 503 in the capture.
+  /// Cached for a minute per client so app pages
+  /// slice one answer; a failed page is never cached.
+  Future<List<Post>> _toonkotsuLatestApiPage(
+    int apiPage, {
+    CancelToken? cancelToken,
+  }) async {
+    final ({DateTime at, List<Post> posts})? cached =
+        _toonkotsuLatestApiCache[apiPage];
+    if (cached != null &&
+        DateTime.now().difference(cached.at) < const Duration(minutes: 1)) {
+      return cached.posts;
+    }
+    final Response response = await _toonkotsuGet(
+      '/api/latest',
+      queryParameters: {'page': apiPage},
+      cancelToken: cancelToken,
+      extraHeaders: const {
+        'Accept': '*/*',
+        'Referer': '$toonkotsuBaseUrl/latest',
+      },
+    );
+    final List<Post> posts = toonkotsuLatestApiPosts(response.data);
+    if (posts.isNotEmpty) {
+      _toonkotsuLatestApiCache[apiPage] = (at: DateTime.now(), posts: posts);
+    }
+    return posts;
+  }
+
+  /// §846: the app page [start]..[start]+[size] of
+  /// Latest, walking `/api/latest` pages until enough
+  /// visible/matching titles are collected (the API
+  /// page is 100 titles, the app page at most 60, so
+  /// no title is skipped or repeated between app
+  /// pages). An empty API page ends the walk.
+  Future<({List<Post> posts, int collected})> _toonkotsuLatestApiSlice({
+    required int start,
+    required int size,
+    required ToonkotsuQuery parsed,
+    CancelToken? cancelToken,
+  }) async {
+    final List<Post> collected = [];
+    final Set<int> seen = {};
+    for (int apiPage = 1; collected.length < start + size; apiPage++) {
+      final List<Post> raw;
+      try {
+        raw = await _toonkotsuLatestApiPage(apiPage, cancelToken: cancelToken);
+      } on Object catch (error) {
+        if (error is DioException && CancelToken.isCancel(error)) {
+          rethrow;
+        }
+        if (collected.length <= start) rethrow;
+        break;
+      }
+      if (raw.isEmpty) break;
+      for (final Post post in raw) {
+        if (seen.add(post.id) &&
+            _toonkotsuVisible(post) &&
+            toonkotsuPostMatches(parsed, post)) {
+          collected.add(post);
+        }
+      }
+    }
+    if (start >= collected.length) {
+      return (posts: const <Post>[], collected: collected.length);
+    }
+    return (
+      posts: collected.sublist(
+        start,
+        (start + size).clamp(0, collected.length),
+      ),
+      collected: collected.length,
+    );
+  }
+
   /// §716 Categories columns from the site taxonomy
   /// (`GET /api/tags`, genre + theme groups).
   Future<List<ToonkotsuCategory>> toonkotsuCategories() async {
@@ -7093,9 +7229,25 @@ class PostClient {
     List<ToonkotsuCategory> categories,
   ) async {
     try {
-      final Response response = await _toonkotsuGet('/latest', rsc: true);
+      // §846: seed from the same `/api/latest` answer
+      // Home reads (HAR toonkotsu-home), not the RSC
+      // document; the RSC payload is the fallback.
+      List<Post> raw = const [];
+      try {
+        raw = await _toonkotsuLatestApiPage(1);
+      } on Object {
+        raw = const [];
+      }
+      if (raw.isEmpty) {
+        final Response response = await _toonkotsuGet(
+          '/latest',
+          rsc: true,
+          rscMarker: '"first":[',
+        );
+        raw = toonkotsuLatestPosts('${response.data ?? ''}');
+      }
       final List<Post> posts = [
-        for (final Post post in toonkotsuLatestPosts('${response.data ?? ''}'))
+        for (final Post post in raw)
           if (_toonkotsuVisible(post)) post,
       ];
       for (final Post post in posts) {
@@ -7118,6 +7270,7 @@ class PostClient {
       '/browse',
       queryParameters: {'tags': category.name},
       rsc: true,
+      rscMarker: '"items":[',
     );
     final ToonkotsuQuery parsed = toonkotsuParseQuery(category.query);
     final List<Post> posts = [
@@ -7228,73 +7381,94 @@ class PostClient {
     return post;
   }
 
-  /// §722: source History (MangaDex my/history,
-  /// ToonKotsu /history) read with the account session;
-  /// guest gets the honest sign-in message, no faked
-  /// local history. Account data route still wants a
-  /// HAR to confirm on device.
+  /// §722/§858/§863: source History. ToonKotsu and
+  /// MangaDex both keep website history in that
+  /// browser (HARs), so both read what was read in
+  /// this app. MangaDex
+  /// History is local chapter UUIDs resolved through
+  /// the API (HAR mangadex-history: the website keeps
+  /// them in that browser; no account request carries
+  /// the history), so guest and Signed in both read
+  /// the chapters read in this app, newest first, and
+  /// browser history is never claimed to sync.
   Future<List<Post>> mangaHistory() async {
     final bool dex = isMangaDexHost(identity.host);
     if (!dex && !_isToonkotsu) {
       throw UnsupportedError('This source has no History section of its own.');
     }
-    final String url = dex
-        ? 'https://mangadex.org/my/history'
-        : 'https://toonkotsu.com/history';
-    final Response response = await dio.get<String>(
-      url,
-      options: Options(
-        responseType: ResponseType.plain,
-        headers: {'User-Agent': 'Mozilla/5.0', ...?identity.headers},
-      ),
-    );
-    final String html = '${response.data ?? ''}';
-    final List<Post> posts = [];
     if (dex) {
-      final Set<String> seen = {};
-      for (final RegExpMatch match in RegExp(
-        r'/title/([0-9a-fA-F-]{36})',
-      ).allMatches(html)) {
-        final String id = match.group(1)!;
-        if (!seen.add(id)) continue;
-        try {
-          final Post? post = mangaDexPostFromManga(
-            await mangaDexManga(dio, id),
-            preferredLanguage: mangaDexPreferred,
-          );
-          if (post != null && _toonkotsuVisible(post)) posts.add(post);
-        } on Object {
-          continue;
-        }
-        if (posts.length >= 30) break;
-      }
-    } else {
-      final Set<String> seen = {};
-      for (final RegExpMatch match in RegExp(
-        r'/manga/([A-Za-z0-9_-]+)',
-      ).allMatches(html)) {
-        final String code = match.group(1)!;
-        if (!seen.add(code)) continue;
-        registerToonkotsuRef(
-          toonkotsuMangaPostId(code),
-          ToonkotsuRef(kind: 'manga', code: code),
+      final List<String> chapterIds = await mangaDexHistoryChapterIds();
+      if (chapterIds.isEmpty) {
+        throw UnsupportedError(
+          'No MangaDex history yet in FluffyHoofs. '
+          'Open a chapter and it will appear here, '
+          'newest first. MangaDex keeps website '
+          'history in that browser, so history from '
+          'your desktop browser does not sync to the '
+          'account or to this app.',
         );
-        try {
-          final Post post = await _getToonkotsu(toonkotsuMangaPostId(code));
-          if (_toonkotsuVisible(post)) posts.add(post);
-        } on Object {
-          continue;
-        }
-        if (posts.length >= 30) break;
       }
+      try {
+        final List<Post> posts = await mangaDexHistoryPosts(
+          dio,
+          chapterIds: chapterIds,
+          preferredLanguage: mangaDexPreferred,
+          bearerToken: await mangaDexResolveBearerToken(dio, identity.headers),
+        );
+        final List<Post> visible = [
+          for (final Post post in posts)
+            if (_toonkotsuVisible(post)) post,
+        ];
+        if (visible.isEmpty) {
+          throw UnsupportedError(
+            'Your MangaDex history chapters could not '
+            'be shown (removed on MangaDex, or hidden '
+            'by your filters). Reading another chapter '
+            'adds it here.',
+          );
+        }
+        return visible;
+      } on MangaDexException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+    }
+    // §863 (HAR toonkotsu-history): /history is a
+    // client shell; history codes live in that
+    // browser and resolve via /manga/<code> +
+    // /api/facts. Mirror it with the codes read in
+    // this app, newest first; never claim the
+    // desktop browser history syncs.
+    final List<String> codes = await toonkotsuHistoryCodes();
+    if (codes.isEmpty) {
+      throw UnsupportedError(
+        'No ToonKotsu history yet in FluffyHoofs. '
+        'Open a chapter and its manga will appear '
+        'here, newest first. ToonKotsu keeps website '
+        'history in that browser, so history from '
+        'your desktop browser does not sync to the '
+        'account or to this app.',
+      );
+    }
+    final List<Post> posts = [];
+    for (final String code in codes) {
+      registerToonkotsuRef(
+        toonkotsuMangaPostId(code),
+        ToonkotsuRef(kind: 'manga', code: code),
+      );
+      try {
+        final Post post = await _getToonkotsu(toonkotsuMangaPostId(code));
+        if (_toonkotsuVisible(post)) posts.add(post);
+      } on Object {
+        continue;
+      }
+      if (posts.length >= 30) break;
     }
     if (posts.isEmpty) {
       throw UnsupportedError(
-        'No history came back from $url. The session is '
-        'recognized, but this History route answered '
-        'without entries; a sanitized HAR of History '
-        '(no Cookie/Authorization/CSRF/tokens) will pin '
-        'the account route. No history is faked.',
+        'Your ToonKotsu history manga could not be '
+        'shown (removed on ToonKotsu, or hidden by '
+        'your filters). Reading another chapter adds '
+        'it here.',
       );
     }
     return posts;
@@ -7350,6 +7524,7 @@ class PostClient {
       '/manga/${Uri.encodeComponent(code)}',
       cancelToken: cancelToken,
       rsc: true,
+      rscMarker: '"chapters":',
     );
     final List<Map<String, dynamic>> rows = toonkotsuRscChapterRows(
       '${page.data ?? ''}',
@@ -7442,6 +7617,7 @@ class PostClient {
             '/author/$slug',
             cancelToken: cancelToken,
             rsc: true,
+            rscMarker: '"items":[',
           );
           final List<Post> posts = [
             for (final Post post in toonkotsuBrowsePosts(
@@ -7483,6 +7659,7 @@ class PostClient {
         queryParameters: {'tags': parsed.tagNames.join(',')},
         cancelToken: cancelToken,
         rsc: true,
+        rscMarker: '"items":[',
       );
       final List<Post> posts = [
         for (final Post post in toonkotsuBrowsePosts('${response.data ?? ''}'))
@@ -7505,83 +7682,136 @@ class PostClient {
     }
     // §715: Home (empty q) is Latest
     // (toonkotsu.com/latest, newest chapter first),
-    // replacing §702 browse sort=follows. Latest is
-    // server-rendered; read its RSC payload. A payload
-    // without titles is an honest error, never a
-    // silent popular list under the Latest name.
+    // replacing §702 browse sort=follows.
+    // §846 (HAR toonkotsu-home, Okami 2026-12-21
+    // 12:31 CST): the Latest page itself loads
+    // `GET /api/latest?page=N`; that JSON is Home's
+    // primary route now. The RSC `"first":[...]`
+    // payload (§715/§838) and the §737 guest browse
+    // stay as fallbacks, never a silent popular list
+    // under the Latest name when Latest answered.
     final bool browse = parsed.searchText.trim().isEmpty;
     if (browse) {
       // Hot (order:rank/score, no text) stays the
       // popular browse; plain Home is Latest.
       final bool hot = parsed.orderScore;
-      Response response;
-      bool latestFellBack = false;
+      final int size = (limit ?? 30).clamp(1, 60);
+      final int start = (pageNumber - 1) * size;
+      List<Post> sliceOf(List<Post> posts) {
+        final List<Post> filtered = [
+          for (final Post post in posts)
+            if (_toonkotsuVisible(post) && toonkotsuPostMatches(parsed, post))
+              post,
+        ];
+        if (start >= filtered.length) return const [];
+        return filtered.sublist(
+          start,
+          (start + size).clamp(0, filtered.length),
+        );
+      }
+
+      List<Post> browseRows(Object? data) => [
+        for (final Map<String, dynamic> row in toonkotsuSearchRows(data))
+          if (toonkotsuPostFromSeries(row) case final Post post) post,
+      ];
+
       if (hot) {
-        response = await _toonkotsuGet(
+        final Response response = await _toonkotsuGet(
           '/api/browse',
           queryParameters: {'sort': 'follows'},
           cancelToken: cancelToken,
         );
-      } else {
-        try {
-          response = await _toonkotsuGet(
-            '/latest',
-            cancelToken: cancelToken,
-            rsc: true,
-          );
-        } on UnsupportedError {
-          // §737: Latest RSC is the guest surface the
-          // bot check refused; the §702 guest browse
-          // route is the fallback before giving up.
-          latestFellBack = true;
-          response = await _toonkotsuGet(
-            '/api/browse',
-            queryParameters: {'sort': 'follows'},
-            cancelToken: cancelToken,
+        final List<Post> posts = sliceOf(browseRows(response.data));
+        if (posts.isEmpty && pageNumber == 1) {
+          throw UnsupportedError(
+            'ToonKotsu Hot answered without titles. '
+            'Try again in a moment, or search by title.',
           );
         }
+        for (final Post post in posts) {
+          registerToonkotsuKnownPost(post);
+        }
+        return posts;
       }
-      final List<Post> posts = hot
-          ? [
-              for (final Map<String, dynamic> row in toonkotsuSearchRows(
-                response.data,
-              ))
-                if (toonkotsuPostFromSeries(row) case final Post post)
-                  if (_toonkotsuVisible(post) &&
-                      toonkotsuPostMatches(parsed, post))
-                    post,
-            ]
-          : latestFellBack
-          ? [
-              for (final Map<String, dynamic> row in toonkotsuSearchRows(
-                response.data,
-              ))
-                if (toonkotsuPostFromSeries(row) case final Post post)
-                  if (_toonkotsuVisible(post) &&
-                      toonkotsuPostMatches(parsed, post))
-                    post,
-            ]
-          : [
-              for (final Post post in toonkotsuLatestPosts(
-                '${response.data ?? ''}',
-              ))
-                if (_toonkotsuVisible(post) &&
-                    toonkotsuPostMatches(parsed, post))
-                  post,
-            ];
-      if (posts.isEmpty) {
-        throw UnsupportedError(
-          'ToonKotsu ${hot ? 'Hot' : 'Latest'} answered without titles. '
-          'Try again in a moment, or search by title.',
+
+      Object? latestError;
+      try {
+        final ({List<Post> posts, int collected}) latest =
+            await _toonkotsuLatestApiSlice(
+              start: start,
+              size: size,
+              parsed: parsed,
+              cancelToken: cancelToken,
+            );
+        if (latest.posts.isNotEmpty) {
+          for (final Post post in latest.posts) {
+            registerToonkotsuKnownPost(post);
+          }
+          return latest.posts;
+        }
+        // Titles came back but this app page is past
+        // them: the honest end of Latest, not a
+        // fallback that would repeat other titles.
+        if (latest.collected > 0) return const [];
+      } on Object catch (error) {
+        if (error is DioException && CancelToken.isCancel(error)) {
+          rethrow;
+        }
+        latestError = error;
+      }
+      // §715/§838 fallback: the RSC payload of the
+      // Latest document (plain, escaped flight data
+      // or rendered DOM cards).
+      try {
+        final Response response = await _toonkotsuGet(
+          '/latest',
+          cancelToken: cancelToken,
+          rsc: true,
+          rscMarker: '"first":[',
         );
+        final List<Post> raw = toonkotsuLatestPosts('${response.data ?? ''}');
+        final List<Post> posts = sliceOf(raw);
+        if (posts.isNotEmpty) {
+          for (final Post post in posts) {
+            registerToonkotsuKnownPost(post);
+          }
+          return posts;
+        }
+        if (raw.isNotEmpty && pageNumber > 1) return const [];
+      } on Object catch (error) {
+        if (error is DioException && CancelToken.isCancel(error)) {
+          rethrow;
+        }
+        latestError ??= error;
       }
-      for (final Post post in posts) {
-        registerToonkotsuKnownPost(post);
+      // §737 last fallback: the guest browse route.
+      try {
+        final Response fallback = await _toonkotsuGet(
+          '/api/browse',
+          queryParameters: {'sort': 'follows'},
+          cancelToken: cancelToken,
+        );
+        final List<Post> posts = sliceOf(browseRows(fallback.data));
+        if (posts.isNotEmpty) {
+          for (final Post post in posts) {
+            registerToonkotsuKnownPost(post);
+          }
+          return posts;
+        }
+      } on Object catch (error) {
+        if (error is DioException && CancelToken.isCancel(error)) {
+          rethrow;
+        }
+        latestError ??= error;
       }
-      final int size = (limit ?? 30).clamp(1, 60);
-      final int start = (pageNumber - 1) * size;
-      if (start >= posts.length) return const [];
-      return posts.sublist(start, (start + size).clamp(0, posts.length));
+      if (pageNumber > 1) return const [];
+      final Object? failure = latestError;
+      throw UnsupportedError(
+        failure is UnsupportedError && failure.message != null
+            ? failure.message!
+            : 'ToonKotsu Latest answered without titles. '
+                  'Try again in a moment, or search by title.',
+      );
     }
     final Response response = await _toonkotsuGet(
       '/api/search',
@@ -7705,6 +7935,10 @@ class PostClient {
         'series chapter list.',
       );
     }
+    // §863: reading a chapter records its manga in
+    // the local History, newest first (HAR: the site
+    // keeps history in the browser, not the account).
+    await toonkotsuRecordHistoryCode(ref.code);
     final String chapterId =
         toonkotsuRefForId(chapterPost.id)?.chapterId ?? ref.chapterKey;
     List<ToonkotsuPage> pages = const [];
@@ -7997,6 +8231,7 @@ class PostClient {
         postId: '${row['id'] ?? ''}',
       );
       pawchiveRegisterRef(ref);
+      pawchiveRegisterCreator(ref.service, ref.creatorId);
       for (int i = 0; i < built.children.length; i++) {
         pawchiveRegisterRef(ref, attachment: i + 1);
       }
@@ -8008,9 +8243,153 @@ class PostClient {
       )) {
         continue;
       }
-      out.add(built.post);
+      out.add(
+        (_pawchiveFavPostKeys?.contains(ref.key) ?? false)
+            ? built.post.copyWith(isFavorited: true)
+            : built.post,
+      );
     }
     return out;
+  }
+
+  bool get _pawchiveSignedIn =>
+      (identity.headers?[HttpHeaders.cookieHeader]?.trim().isNotEmpty ?? false);
+
+  /// §877 load `/favorites` creators + posts (web
+  /// routes from the HAR, not the guessed account API):
+  /// `type=artist` default sorted by new-post date and
+  /// `type=post&sort=faved_seq`, both desc. Signed in
+  /// only; guest throws the honest sign-in answer.
+  Future<void> _pawchiveLoadFavorites({
+    bool refresh = false,
+    CancelToken? cancelToken,
+  }) async {
+    if (!refresh && _pawchiveFavPostKeys != null) return;
+    if (!_pawchiveSignedIn) {
+      throw UnsupportedError(
+        'Pawchive favorites need sign-in. Sign in on '
+        'pawchive.pw inside the app (Edit account) and '
+        'save the session with the checkmark, or browse '
+        'as guest.',
+      );
+    }
+    Future<String> page(Map<String, dynamic> query) async {
+      try {
+        final Response response = await dio.get(
+          '$pawchiveBaseUrl/favorites',
+          queryParameters: query,
+          options: Options(
+            headers: {..._pawchiveHeaders, 'Accept': 'text/html'},
+            responseType: ResponseType.plain,
+          ),
+          cancelToken: cancelToken,
+        );
+        return response.data as String? ?? '';
+      } on DioException catch (error) {
+        if (CancelToken.isCancel(error)) rethrow;
+        throw UnsupportedError(
+          pawchiveErrorMessage(error.response?.statusCode),
+        );
+      }
+    }
+
+    final List<String> pages = await Future.wait([
+      page({'type': 'artist', 'sort': 'updated', 'order': 'desc'}),
+      page({'type': 'post', 'sort': 'faved_seq', 'order': 'desc'}),
+    ]);
+    _pawchiveFavCreators = pawchiveFavoriteCreatorsFromHtml(pages[0]);
+    _pawchiveFavCards = pawchiveCardsFromHtml(pages[1]);
+    _pawchiveFavCreatorKeys = {
+      for (final PawchiveCreator creator in _pawchiveFavCreators!) creator.key,
+    };
+    _pawchiveFavPostKeys = {
+      for (final PawchiveCard card in _pawchiveFavCards!) card.ref.key,
+    };
+    for (final PawchiveCreator creator in _pawchiveFavCreators!) {
+      pawchiveRegisterCreator(creator.service, creator.creatorId);
+      _pawchiveCreatorNames['${creator.service}/${creator.creatorId}'] =
+          creator.name;
+    }
+    for (final PawchiveCard card in _pawchiveFavCards!) {
+      pawchiveRegisterRef(card.ref);
+      pawchiveRegisterCreator(card.ref.service, card.ref.creatorId);
+    }
+  }
+
+  /// Best-effort favourite state for grids/detail: an
+  /// expired session never blocks guest-readable posts.
+  Future<void> _pawchiveWarmFavorites({CancelToken? cancelToken}) async {
+    if (!_pawchiveSignedIn || _pawchiveFavPostKeys != null) return;
+    try {
+      await _pawchiveLoadFavorites(cancelToken: cancelToken);
+    } on Object {
+      // Hearts start outline; Favourites itself errors
+      // honestly when opened.
+    }
+  }
+
+  /// §877 favourite creators (Follows list + Artists
+  /// heart state), signed in only.
+  Future<List<PawchiveCreator>> pawchiveFavoriteCreators({
+    CancelToken? cancelToken,
+    bool refresh = false,
+  }) async {
+    if (!_isPawchive) {
+      throw UnsupportedError('Favourite creators are only on Pawchive.');
+    }
+    await _pawchiveLoadFavorites(refresh: refresh, cancelToken: cancelToken);
+    return _pawchiveFavCreators ?? const [];
+  }
+
+  Future<Set<String>> pawchiveFavoriteCreatorKeys({
+    CancelToken? cancelToken,
+  }) async {
+    await pawchiveFavoriteCreators(cancelToken: cancelToken);
+    return _pawchiveFavCreatorKeys ?? const {};
+  }
+
+  /// Keep the cached heart state in step with a write
+  /// the user just made in Artists/Follows.
+  void pawchiveNoteCreatorFavorite(String key, {required bool favorite}) {
+    if (favorite) {
+      _pawchiveFavCreatorKeys?.add(key);
+    } else {
+      _pawchiveFavCreatorKeys?.remove(key);
+      _pawchiveFavCreators?.removeWhere((creator) => creator.key == key);
+    }
+  }
+
+  /// §877 Post Updates: newest posts from favourite
+  /// creators (bounded: first 20 creators, 10 newest
+  /// each, merged by date; the site has no combined
+  /// feed page in the HAR, so this aggregates the
+  /// verified creator-posts API instead of inventing
+  /// a route).
+  Future<List<Post>> _pawchiveFeed({
+    required int page,
+    required int perPage,
+    CancelToken? cancelToken,
+  }) async {
+    await _pawchiveLoadFavorites(cancelToken: cancelToken);
+    final List<PawchiveCreator> creators = (_pawchiveFavCreators ?? const [])
+        .take(20)
+        .toList();
+    final List<List<Map<String, dynamic>>> pages = await Future.wait([
+      for (final PawchiveCreator creator in creators)
+        _pawchiveGet(
+          '/api/v1/${creator.service}/user/${creator.creatorId}/posts',
+          queryParameters: {'o': 0},
+          cancelToken: cancelToken,
+        ).then(
+          (response) => pawchivePostRows(response.data).take(10).toList(),
+          onError: (Object _) => <Map<String, dynamic>>[],
+        ),
+    ]);
+    final List<Map<String, dynamic>> rows = [for (final page in pages) ...page];
+    await _pawchiveEnrichCreators(rows, cancelToken: cancelToken);
+    final List<Post> posts = _pawchivePosts(rows, const PawchiveQuery())
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return posts.skip((page - 1) * perPage).take(perPage).toList();
   }
 
   /// §689 Pawchive search: recent posts / text search
@@ -8026,6 +8405,27 @@ class PostClient {
   }) async {
     final PawchiveQuery parsed = pawchiveParseQuery(query?['tags'] ?? '');
     final int perPage = (limit ?? 50).clamp(1, 50);
+    if (parsed.feed) {
+      return _pawchiveFeed(
+        page: page ?? 1,
+        perPage: perPage,
+        cancelToken: cancelToken,
+      );
+    }
+    await _pawchiveWarmFavorites(cancelToken: cancelToken);
+    if (parsed.random) {
+      // §873: one random post per page request; page 2+
+      // is another random draw, never a repeated grid.
+      return [await _pawchiveRandomPost(cancelToken: cancelToken)];
+    }
+    if (parsed.tag != null && !parsed.isCreator) {
+      return _searchPawchiveTag(
+        parsed,
+        page: page ?? 1,
+        perPage: perPage,
+        cancelToken: cancelToken,
+      );
+    }
     int offset = ((page ?? 1) - 1) * 50;
     final List<Post> out = [];
     for (int fetch = 0; fetch < 4 && out.length < perPage; fetch++) {
@@ -8067,6 +8467,7 @@ class PostClient {
       );
     }
     final PawchiveRef ref = entry.ref;
+    await _pawchiveWarmFavorites(cancelToken: cancelToken);
     final Response response = await _pawchiveGet(
       '/api/v1/${ref.service}/user/${ref.creatorId}'
       '/post/${ref.postId}',
@@ -8106,40 +8507,259 @@ class PostClient {
     )) {
       throw UnsupportedError(prohibitedContentMessage);
     }
-    return post;
+    return (_pawchiveFavPostKeys?.contains(ref.key) ?? false)
+        ? post.copyWith(isFavorited: true)
+        : post;
   }
 
-  /// §689 Pawchive account favorites: read with the
-  /// website session (`/api/v1/account/favorites`).
-  /// Guest gets the honest sign-in answer, never a
-  /// silent empty page.
+  /// §877 Pawchive account favorites: the web
+  /// `/favorites?type=post` cards from the HAR (the
+  /// guessed `/api/v1/account/favorites` route is
+  /// gone), marked favourited; opening one refetches
+  /// its detail. Guest gets the honest sign-in answer.
   Future<List<Post>> _pawchiveFavorites({
     int? page,
     int? limit,
     CancelToken? cancelToken,
   }) async {
+    await _pawchiveLoadFavorites(cancelToken: cancelToken);
+    final int perPage = (limit ?? 50).clamp(1, 50);
+    final List<Post> posts =
+        [
+              for (final PawchiveCard card in _pawchiveFavCards ?? const [])
+                pawchivePostFromCard(
+                  card,
+                  creatorName:
+                      _pawchiveCreatorNames['${card.ref.service}/${card.ref.creatorId}'],
+                  isFavorited: true,
+                ),
+            ]
+            .where(
+              (post) => !postIsProhibited(
+                host: identity.host,
+                post: post,
+                headers: identity.headers,
+              ),
+            )
+            .toList();
+    return posts.skip(((page ?? 1) - 1) * perPage).take(perPage).toList();
+  }
+
+  /// §870 Pawchive favourite write (HAR favourite-post
+  /// 2026-12-21): POST adds, DELETE removes on
+  /// `/api/v1/favorites/post/{service}/{creator}/{post}`,
+  /// 204, website-session cookie only. Guest gets the
+  /// honest sign-in answer; the heart never fakes local.
+  Future<void> _pawchiveSetFavorite(
+    int postId, {
+    required bool favorite,
+  }) async {
+    final entry = pawchiveRefForAppId(postId);
+    if (entry == null) {
+      throw UnsupportedError(
+        'This Pawchive post is not loaded yet. Open it '
+        'from search, a creator page or its link, then '
+        'favourite it.',
+      );
+    }
     final String? cookie = identity.headers?[HttpHeaders.cookieHeader]?.trim();
     if (cookie == null || cookie.isEmpty) {
       throw UnsupportedError(
-        'Pawchive favorites need sign-in. Sign in on '
+        'Pawchive favourites need sign-in. Sign in on '
         'pawchive.pw inside the app (Edit account) and '
-        'save the session with the checkmark, or browse '
-        'as guest.',
+        'save the session with the checkmark.',
       );
     }
+    try {
+      await dio.request(
+        '$pawchiveBaseUrl${pawchiveFavoritePostPath(entry.ref)}',
+        options: Options(
+          method: favorite ? 'POST' : 'DELETE',
+          headers: _pawchiveHeaders,
+        ),
+      );
+      if (favorite) {
+        _pawchiveFavPostKeys?.add(entry.ref.key);
+      } else {
+        _pawchiveFavPostKeys?.remove(entry.ref.key);
+        _pawchiveFavCards?.removeWhere((card) => card.ref.key == entry.ref.key);
+      }
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      throw UnsupportedError(pawchiveErrorMessage(error.response?.statusCode));
+    }
+  }
+
+  /// §872 Pawchive tag page: the API ignores `tag`
+  /// (live probe), so the site page `/posts?tag=&o=`
+  /// (HAR tags) is parsed into cards; opening a card
+  /// refetches the full detail. Native `q` text beside
+  /// the tag filters the cards locally by title.
+  Future<List<Post>> _searchPawchiveTag(
+    PawchiveQuery parsed, {
+    required int page,
+    required int perPage,
+    CancelToken? cancelToken,
+  }) async {
+    final int offset = (page - 1) * 50;
+    final Response response;
+    try {
+      response = await dio.get(
+        '$pawchiveBaseUrl/posts',
+        queryParameters: {'tag': parsed.tag, 'o': offset},
+        options: Options(
+          headers: {..._pawchiveHeaders, 'Accept': 'text/html'},
+          responseType: ResponseType.plain,
+        ),
+        cancelToken: cancelToken,
+      );
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      throw UnsupportedError(pawchiveErrorMessage(error.response?.statusCode));
+    }
+    final List<PawchiveCard> cards = pawchiveCardsFromHtml(
+      response.data as String? ?? '',
+    );
+    final List<Post> out = [];
+    for (final PawchiveCard card in cards) {
+      pawchiveRegisterRef(card.ref);
+      pawchiveRegisterCreator(card.ref.service, card.ref.creatorId);
+      final Post post = pawchivePostFromCard(
+        card,
+        isFavorited: _pawchiveFavPostKeys?.contains(card.ref.key) ?? false,
+      );
+      if (parsed.text.isNotEmpty &&
+          !card.title.toLowerCase().contains(parsed.text.toLowerCase())) {
+        continue;
+      }
+      if (postIsProhibited(
+        host: identity.host,
+        post: post,
+        headers: identity.headers,
+      )) {
+        continue;
+      }
+      out.add(post);
+    }
+    return out.take(perPage).toList();
+  }
+
+  /// §873 Pawchive random post (HAR random-post:
+  /// `GET /posts/random` 302 to a post page). The
+  /// redirect target is the ref; the detail API fills
+  /// the post. A random creator is `/artists/random`
+  /// in the Artists page instead.
+  Future<Post> _pawchiveRandomPost({CancelToken? cancelToken}) async {
+    final Response response;
+    try {
+      response = await dio.get(
+        '$pawchiveBaseUrl/posts/random',
+        options: Options(
+          headers: {..._pawchiveHeaders, 'Accept': 'text/html'},
+          responseType: ResponseType.plain,
+          followRedirects: false,
+          validateStatus: (status) =>
+              status != null && status >= 200 && status < 400,
+        ),
+        cancelToken: cancelToken,
+      );
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      throw UnsupportedError(pawchiveErrorMessage(error.response?.statusCode));
+    }
+    final String? location = response.headers.value('location');
+    final PawchiveRef? ref = location == null
+        ? null
+        : pawchiveRefFromUrl(
+            location.startsWith('http')
+                ? location
+                : '$pawchiveBaseUrl$location',
+          );
+    if (ref == null) {
+      throw UnsupportedError(
+        'Pawchive random did not land on a post. '
+        'Try again in a moment.',
+      );
+    }
+    pawchiveRegisterRef(ref);
+    pawchiveRegisterCreator(ref.service, ref.creatorId);
+    return _getPawchive(ref.appId(), cancelToken: cancelToken);
+  }
+
+  /// §871 Pawchive creators index for the Artists page
+  /// (HAR search-creator/creators): one
+  /// `GET /api/v1/creators` (~16 MB, ~100k creators)
+  /// cached for the run, filtered/sorted client side
+  /// exactly like the site. Bounded by a generous
+  /// timeout; failure is honest with retry in the page.
+  static List<PawchiveCreator>? _pawchiveCreatorsCache;
+
+  Future<List<PawchiveCreator>> pawchiveCreators({
+    CancelToken? cancelToken,
+    bool refresh = false,
+  }) async {
+    if (!_isPawchive) {
+      throw UnsupportedError('The Artists index is only on Pawchive.');
+    }
+    if (!refresh && _pawchiveCreatorsCache != null) {
+      return _pawchiveCreatorsCache!;
+    }
     final Response response = await _pawchiveGet(
-      '/api/v1/account/favorites',
-      queryParameters: {'type': 'post'},
+      '/api/v1/creators',
       cancelToken: cancelToken,
     );
-    final List<Map<String, dynamic>> rows = pawchivePostRows(response.data);
-    await _pawchiveEnrichCreators(rows, cancelToken: cancelToken);
-    final List<Post> posts = _pawchivePosts(
-      rows,
-      const PawchiveQuery(),
-    ).map((post) => post.copyWith(isFavorited: true)).toList();
-    final int perPage = (limit ?? 50).clamp(1, 50);
-    return posts.skip(((page ?? 1) - 1) * perPage).take(perPage).toList();
+    final List<PawchiveCreator> creators = pawchiveCreatorsFromJson(
+      response.data,
+    );
+    if (creators.isEmpty) {
+      throw UnsupportedError(
+        'Pawchive answered the creators index without '
+        'creators. Try again in a moment.',
+      );
+    }
+    for (final PawchiveCreator creator in creators) {
+      pawchiveRegisterCreator(creator.service, creator.creatorId);
+    }
+    _pawchiveCreatorsCache = creators;
+    return creators;
+  }
+
+  /// §871 random creator (HAR random: `GET
+  /// /artists/random` 302 to a creator page), as the
+  /// app search token for that creator.
+  Future<String> pawchiveRandomCreatorToken({CancelToken? cancelToken}) async {
+    if (!_isPawchive) {
+      throw UnsupportedError('Random creator is only on Pawchive.');
+    }
+    final Response response;
+    try {
+      response = await dio.get(
+        '$pawchiveBaseUrl/artists/random',
+        options: Options(
+          headers: {..._pawchiveHeaders, 'Accept': 'text/html'},
+          responseType: ResponseType.plain,
+          followRedirects: false,
+          validateStatus: (status) =>
+              status != null && status >= 200 && status < 400,
+        ),
+        cancelToken: cancelToken,
+      );
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      throw UnsupportedError(pawchiveErrorMessage(error.response?.statusCode));
+    }
+    final String? location = response.headers.value('location');
+    final RegExpMatch? match = location == null
+        ? null
+        : RegExp(r'/([a-z]+)/user/([^/?#]+)').firstMatch(location);
+    if (match == null) {
+      throw UnsupportedError(
+        'Pawchive random did not land on a creator. '
+        'Try again in a moment.',
+      );
+    }
+    pawchiveRegisterCreator(match.group(1)!, match.group(2)!);
+    return 'creator:${match.group(1)}:${match.group(2)}';
   }
 
   /// §679 IWIFTP Gallery: plain words search the whole
@@ -8531,6 +9151,17 @@ class PostClient {
     // cut off. Each section now reads its own route
     // (HARs newgrounds-search-tag / art-popular /
     // home-categories) with real pagination.
+    // §874 (Okami 2026-12-21 17:09 CST): there is no
+    // Home/Hot of everything on the site, so Home
+    // (newest) and Hot (views) combine every section's
+    // browse/popular listing from his HARs, fitted
+    // into the existing Gallery categories — Art→Image,
+    // Movies→Video, Games→Web, Music+Voice+Podcasts→
+    // Music — and Comics go to Pools, never Gallery.
+    // Signed-in Home is no longer the /social feed:
+    // that is Post Updates (`newgrounds:feed`, HAR
+    // newgrounds-following-feed; its movies variant is
+    // favorite-artists-movies).
     final int pageNumber = page ?? 1;
     final List<String> tokens = (query?['tags'] ?? '')
         .split(RegExp(r'\s+'))
@@ -8538,6 +9169,7 @@ class PostClient {
         .toList();
     bool hot = false;
     bool favourites = false;
+    bool following = false;
     String? artist;
     String? type;
     final List<String> terms = [];
@@ -8547,6 +9179,10 @@ class PostClient {
         hot = lower != 'order:id' && lower != 'order:created_at';
       } else if (lower.startsWith('fav:') || lower == 'my:faves') {
         favourites = true;
+      } else if (lower == 'newgrounds:feed' ||
+          lower == 'following:me' ||
+          lower == 'newgrounds:following') {
+        following = true;
       } else if (lower.startsWith('artist:')) {
         artist = token.substring(7);
       } else if (lower.startsWith('type:')) {
@@ -8569,14 +9205,45 @@ class PostClient {
       return response.data.toString();
     }
 
+    // §874: offset pages answer JSON {title,total,
+    // content} with the cards HTML inside `content`
+    // (every HAR inner=1 response); page 1 is the
+    // document. Unwrap so one parser reads both.
+    String unwrapListing(String body) {
+      final String trimmed = body.trimLeft();
+      if (!trimmed.startsWith('{')) return body;
+      try {
+        final Object? decoded = jsonDecode(body);
+        if (decoded is Map && decoded['content'] is String) {
+          return decoded['content'] as String;
+        }
+      } catch (_) {
+        // Not JSON after all: parse as HTML.
+      }
+      return body;
+    }
+
     List<Post> typed(List<Post> posts) {
       if (type == null) return posts;
       return posts.where((post) {
         final String link = post.sources.firstOrNull ?? '';
+        final List<String> general = post.tags['general'] ?? const [];
         return switch (type) {
-          'image' || 'reading' => link.contains('/art/view/'),
-          'video' => link.contains('/portal/view/'),
-          'music' || 'audio' => link.contains('/audio/listen/'),
+          'image' || 'art' => link.contains('/art/view/'),
+          'reading' || 'comics' || 'comic' =>
+            link.contains('/art/view/') &&
+                (general.contains('newgrounds:comics') || general.isEmpty),
+          'video' || 'movies' || 'movie' =>
+            link.contains('/portal/view/') &&
+                !general.contains('newgrounds:games'),
+          'web' ||
+          'games' ||
+          'game' => general.contains('newgrounds:games') || post.ext == 'swf',
+          'music' ||
+          'audio' ||
+          'voice' ||
+          'podcasts' ||
+          'podcast' => link.contains('/audio/listen/'),
           _ => true,
         };
       }).toList();
@@ -8596,6 +9263,45 @@ class PostClient {
       return typed(newgroundsPostsFromSocialHtml(html));
     }
 
+    // §874: one section listing page, or the combined
+    // Home/Hot/category page interleaving every section
+    // behind it. A section that fails (bot wall on one
+    // listing) does not empty the combined page while
+    // others answer; all failing rethrows the first.
+    Future<List<Post>> sectionListing(String? category) async {
+      final List<NewgroundsSection> sections = newgroundsSectionsForCategory(
+        category,
+      );
+      if (sections.isEmpty) {
+        throw UnsupportedError(
+          'Newgrounds Comics live in Pools, not in a '
+          'Gallery category. Open Pools for the newest '
+          'and hottest comics.',
+        );
+      }
+      final List<Object> errors = [];
+      final List<List<Post>> listings = await Future.wait([
+        for (final NewgroundsSection section in sections)
+          () async {
+            try {
+              final String body = await fetchHtml(
+                section.url(hot: hot, page: pageNumber),
+              );
+              return newgroundsPostsFromSocialHtml(
+                unwrapListing(body),
+                section: section.key,
+              );
+            } catch (e) {
+              errors.add(e);
+              return const <Post>[];
+            }
+          }(),
+      ]);
+      final List<Post> combined = newgroundsInterleave(listings);
+      if (combined.isEmpty && errors.isNotEmpty) throw errors.first;
+      return combined;
+    }
+
     try {
       if (terms.isNotEmpty) {
         final String q = Uri.encodeQueryComponent(terms.join(' '));
@@ -8604,8 +9310,10 @@ class PostClient {
             : '';
         final List<Post> posts = typed(
           newgroundsPostsFromSocialHtml(
-            await fetchHtml(
-              'https://www.newgrounds.com/search/summary?terms=$q$offset',
+            unwrapListing(
+              await fetchHtml(
+                'https://www.newgrounds.com/search/summary?terms=$q$offset',
+              ),
             ),
           ),
         );
@@ -8622,20 +9330,24 @@ class PostClient {
         return typed(
           newgroundsPostsFromSocialHtml(
             await fetchHtml('https://$artist.newgrounds.com/art'),
+            section: 'art',
           ),
         );
       }
-      if (hot) {
-        final String offset = pageNumber > 1
-            ? '&offset=${(pageNumber - 1) * 28}&inner=1'
-            : '';
-        return typed(
-          newgroundsPostsFromSocialHtml(
-            await fetchHtml(
-              'https://www.newgrounds.com/art/popular'
-              '?interval=month&sort=views$offset',
-            ),
-          ),
+      if (following) {
+        if (!signedIn) {
+          throw UnsupportedError(
+            'Newgrounds Post Updates need your website '
+            'session. Sign in and try again.',
+          );
+        }
+        // §874 HARs: /social is the following feed;
+        // favorite-artists-movies is its movies variant.
+        return feedChain(
+          type == 'video' || type == 'movies' || type == 'movie'
+              ? 'https://www.newgrounds.com/social/feeds/show/'
+                    'favorite-artists-movies'
+              : 'https://www.newgrounds.com/social',
         );
       }
       if (favourites) {
@@ -8659,6 +9371,7 @@ class PostClient {
                 'https://${username.toLowerCase()}.newgrounds.com'
                 '/favorites/art',
               ),
+              section: 'art',
             ),
           );
         }
@@ -8666,26 +9379,42 @@ class PostClient {
           'https://www.newgrounds.com/social/feeds/show/favorite-artists',
         );
       }
-      if (signedIn) {
-        return feedChain('https://www.newgrounds.com/social');
-      }
-      if (pageNumber > 1) return const [];
-      final Response response = await dio.get(
-        newgroundsLatestRss,
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: {'Accept': 'application/rss+xml, text/xml'},
-        ),
-        cancelToken: cancelToken,
-      );
-      final String body = response.data.toString();
-      if (!body.contains('<item>')) {
-        throw UnsupportedError(
-          'Newgrounds did not answer its guest feed. '
-          'Sign in with a website session or try again.',
+      // §874 Home/Hot, combined or one existing
+      // category. Comics (`type:reading`) point at
+      // Pools instead of faking a Gallery listing.
+      final String? category = switch (type) {
+        null || 'all' => null,
+        'image' || 'art' => 'image',
+        'video' || 'movies' || 'movie' => 'video',
+        'web' || 'games' || 'game' => 'web',
+        'music' || 'audio' || 'voice' || 'podcasts' || 'podcast' => 'music',
+        'reading' || 'comics' || 'comic' => 'reading',
+        _ => null,
+      };
+      try {
+        return await sectionListing(category);
+      } on UnsupportedError {
+        rethrow;
+      } catch (_) {
+        // Guest fallback: the public latest RSS still
+        // answers where the listings are bot-walled
+        // (§660); it is Home page 1 only, never Hot or
+        // a category dressed up as the RSS.
+        if (signedIn || hot || category != null || pageNumber > 1) {
+          rethrow;
+        }
+        final Response response = await dio.get(
+          newgroundsLatestRss,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {'Accept': 'application/rss+xml, text/xml'},
+          ),
+          cancelToken: cancelToken,
         );
+        final String body = response.data.toString();
+        if (!body.contains('<item>')) rethrow;
+        return typed(newgroundsPostsFromRss(body));
       }
-      return typed(newgroundsPostsFromRss(body));
     } on UnsupportedError {
       rethrow;
     } on DioException catch (e) {
@@ -8704,6 +9433,40 @@ class PostClient {
                   'Check your connection and try again.',
       );
     }
+  }
+
+  /// §874: Newgrounds Comics for the Pools page
+  /// (Okami 2026-12-21: «comics se va a pools») — the
+  /// art browse/popular listing filtered type=comics,
+  /// newest or hottest, offset-paged like the site.
+  Future<List<Post>> newgroundsComics({
+    bool hot = false,
+    int page = 1,
+    CancelToken? cancelToken,
+  }) async {
+    final NewgroundsSection comics = newgroundsSections.firstWhere(
+      (section) => section.key == 'comics',
+    );
+    final Response response = await dio.get(
+      comics.url(hot: hot, page: page),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {'Accept': 'text/html,application/xhtml+xml'},
+      ),
+      cancelToken: cancelToken,
+    );
+    String body = response.data.toString();
+    if (body.trimLeft().startsWith('{')) {
+      try {
+        final Object? decoded = jsonDecode(body);
+        if (decoded is Map && decoded['content'] is String) {
+          body = decoded['content'] as String;
+        }
+      } catch (_) {
+        // Parse as HTML below.
+      }
+    }
+    return newgroundsPostsFromSocialHtml(body, section: 'comics');
   }
 
   /// F-List image search (HAR 2026-12-10): one Gallery page is
@@ -14375,7 +15138,14 @@ class PostClient {
             'tags': <String>[],
           },
           options: Options(
-            headers: {'Referer': '$pixivBaseUrl/', 'x-csrf-token': token},
+            // §850: the site's own XHR shape — artwork
+            // page referer + Origin, JSON body.
+            contentType: Headers.jsonContentType,
+            headers: {
+              'Referer': '$pixivBaseUrl/artworks/$illustId',
+              'Origin': pixivBaseUrl,
+              'x-csrf-token': token,
+            },
             validateStatus: (status) => status != null && status < 500,
           ),
         );
@@ -14402,7 +15172,12 @@ class PostClient {
         '$pixivBaseUrl/ajax/illusts/bookmarks/delete',
         data: {'bookmark_id': bookmarkId.toString()},
         options: Options(
-          headers: {'Referer': '$pixivBaseUrl/', 'x-csrf-token': token},
+          contentType: Headers.jsonContentType,
+          headers: {
+            'Referer': '$pixivBaseUrl/artworks/$illustId',
+            'Origin': pixivBaseUrl,
+            'x-csrf-token': token,
+          },
           validateStatus: (status) => status != null && status < 500,
         ),
       );
@@ -14462,6 +15237,13 @@ class PostClient {
         options: Options(
           responseType: ResponseType.plain,
           headers: const {'Referer': '$pixivBaseUrl/'},
+          // §850 (Okami 2026-12-21 12:58 CST, escritorio:
+          // «me da error al dar like en pixiv»): the CSRF
+          // page must be the signed-in page. The dio
+          // interceptor's guest fallback could answer a
+          // challenged homepage as guest, minting a guest
+          // token the bookmark POST then fails with.
+          extra: const {'pixivNoGuestFallback': true},
           validateStatus: (status) => status != null && status < 500,
         ),
       );
@@ -14479,7 +15261,12 @@ class PostClient {
     }
     final Object? data = response.data;
     final String? token = data is String ? pixivCsrfToken(data) : null;
-    if (token == null) {
+    // §850: a token from a page naming another/no user
+    // is not this session's token.
+    final String? pageUser = data is String ? pixivLoggedInUserId(data) : null;
+    final int? selfId = _pixivSelfId();
+    if (token == null ||
+        (pageUser != null && selfId != null && pageUser != '$selfId')) {
       throw const PixivException(
         'Pixiv session expired or challenged. $pixivSessionHelp',
       );
