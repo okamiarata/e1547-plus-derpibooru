@@ -17,6 +17,7 @@ import 'package:e1547/shared/data/custom_hosts.dart'
 import 'package:e1547/shared/data/hosts.dart' show isIwiftpHost;
 import 'package:e1547/shared/data/komga.dart';
 import 'package:e1547/shared/data/md5.dart';
+import 'package:e1547/shared/data/sha1.dart';
 import 'package:e1547/shared/data/sha256.dart';
 import 'package:e1547/shared/data/video_embed.dart'
     show bilibiliOfficialEmbedUrl, twitchOfficialEmbedUrl;
@@ -8814,10 +8815,78 @@ Object? _youTubeJsonBody(Object? data) {
   return data;
 }
 
+/// §889 (Okami 2026-12-21 18:55 CST, §888: YouTube
+/// Home Signed in still «answered without cards»):
+/// Innertube does not authenticate on cookies alone.
+/// Verified live guest: browse FEwhat_to_watch with
+/// the app's exact shape answers 200 loggedOut with
+/// only the «Busca algo para comenzar» feedNudge —
+/// zero cards — and the www document under the
+/// mobile agent is the same nudge shell. The site
+/// signs its own requests SAPISIDHASH (the HARs'
+/// x-goog-authuser / bootstrap-logged-in shape):
+/// Authorization carries sha1 of
+/// "<ts> <SAPISID> <origin>" per SAPISID cookie
+/// variant. Without it the saved session was never
+/// presented, so Home (and every Innertube section,
+/// like and follow) read as logged out. The cookie
+/// value only feeds the hash; nothing is logged.
+Map<String, String> youTubeAuthHeaders(
+  String cookieHeader, {
+  int? timestampSeconds,
+}) {
+  String cookie(String name) {
+    for (final String part in cookieHeader.split(';')) {
+      final int eq = part.indexOf('=');
+      if (eq > 0 && part.substring(0, eq).trim() == name) {
+        return part.substring(eq + 1).trim();
+      }
+    }
+    return '';
+  }
+
+  const String origin = 'https://www.youtube.com';
+  final int ts =
+      timestampSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  final List<String> hashes = [];
+  for (final (String scheme, String name) in const [
+    ('SAPISIDHASH', 'SAPISID'),
+    ('SAPISID1PHASH', '__Secure-1PAPISID'),
+    ('SAPISID3PHASH', '__Secure-3PAPISID'),
+  ]) {
+    final String value = cookie(name);
+    if (value.isEmpty) continue;
+    hashes.add('$scheme ${ts}_${sha1Hex(utf8.encode('$ts $value $origin'))}');
+  }
+  if (hashes.isEmpty) return const {};
+  return {
+    'Authorization': hashes.join(' '),
+    'X-Origin': origin,
+    'X-Goog-AuthUser': '0',
+  };
+}
+
+/// §889: an Innertube answer that proves the request
+/// was read logged out (or refused) must not
+/// short-circuit the signed Dio route.
+bool youTubeInnertubeLoggedOut(Object? data) {
+  if (data is! Map) return true;
+  if (data.containsKey('error')) return true;
+  final Object? context = data['responseContext'];
+  final Object? main = context is Map
+      ? context['mainAppWebResponseContext']
+      : null;
+  return main is Map && main['loggedOut'] == true;
+}
+
 /// §855: one Innertube POST — inside the hidden
 /// WebView first (live session, site origin, the
 /// §312 poster), Dio with the saved session as the
-/// fallback. Never logs cookie/header values.
+/// fallback. §889: the poster fetch carries cookies
+/// but cannot sign SAPISIDHASH (HttpOnly), so a
+/// loggedOut/error answer falls through to the
+/// signed Dio route instead of returning cardless.
+/// Never logs cookie/header values.
 Future<Object?> youTubeInnertubePost(
   StreamingSource source,
   String path,
@@ -8829,7 +8898,7 @@ Future<Object?> youTubeInnertubePost(
       '?prettyPrint=false';
   final Map<String, Object?> body = _youTubeInnertubeBody(extra);
   final WebsiteJsonPoster? poster = websiteJsonPoster;
-  if (poster != null && dio == null) {
+  if (poster != null) {
     try {
       final String text = await poster(
         pageUrl: 'https://www.youtube.com/',
@@ -8838,7 +8907,11 @@ Future<Object?> youTubeInnertubePost(
         csrfTokenFromPage: false,
       ).timeout(const Duration(seconds: 25));
       final Object? decoded = _youTubeJsonBody(text);
-      if (decoded != null) return decoded;
+      if (decoded != null &&
+          !(youTubeInnertubeLoggedOut(decoded) &&
+              youTubeAuthHeaders(source.secret).isNotEmpty)) {
+        return decoded;
+      }
     } on Object {
       // Dio fallback below.
     }
@@ -8860,6 +8933,10 @@ Future<Object?> youTubeInnertubePost(
         'X-YouTube-Client-Name': '1',
         'X-YouTube-Client-Version': '2.20261217.11.00',
         if (source.secret.contains('=')) 'Cookie': source.secret.trim(),
+        // §889: sign the saved session (see
+        // youTubeAuthHeaders); cookies alone read
+        // loggedOut and Home answered cardless.
+        ...youTubeAuthHeaders(source.secret),
       },
     ),
   );
@@ -8893,7 +8970,28 @@ Future<List<StreamingEntry>> browseYouTubeSection(
     variant: variant,
   );
   if (target == null) {
-    // Home: www document embedded state + continuation.
+    // §884/§889 Home: FEwhat_to_watch Innertube first,
+    // signed with the saved session (§889 — unsigned
+    // it answers the loggedOut feedNudge, zero cards,
+    // verified live guest, and §888 still failed on
+    // device). The www document under the mobile
+    // agent is that same nudge shell, so it is only
+    // the fallback now, never the first read.
+    try {
+      final Object? data = await youTubeInnertubePost(source, 'browse', {
+        'browseId': 'FEwhat_to_watch',
+      }, dio: dio);
+      final List<StreamingEntry> entries = parseYouTubeInnertubeCards(
+        data,
+        source,
+      );
+      if (entries.isNotEmpty) {
+        _youTubeContinuations[key] = youTubeContinuationOf(data);
+        return entries;
+      }
+    } on Object {
+      // Document fallback below.
+    }
     final String html = await fetchAdultSiteHtml(
       source,
       'https://www.youtube.com/',
@@ -8911,13 +9009,6 @@ Future<List<StreamingEntry>> browseYouTubeSection(
       source,
     );
     if (embedded.isNotEmpty) return embedded;
-    // §884 (Okami 2026-12-21 18:14 CST: YouTube Home
-    // «answered without cards» Signed in): the www
-    // document under the mobile agent is an SPA shell
-    // whose embedded state carried no cards, and Home
-    // had no Innertube route of its own. FEwhat_to_watch
-    // is Home's browseId; read it like every other
-    // section (WebView poster first, Dio fallback).
     final Object? data = await youTubeInnertubePost(source, 'browse', {
       'browseId': 'FEwhat_to_watch',
     }, dio: dio);
