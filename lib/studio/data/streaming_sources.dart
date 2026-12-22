@@ -2488,6 +2488,59 @@ List<StreamingEntry> parseHentaiLaCatalogoData(
   return entries;
 }
 
+/// §896 (Okami 2026-12-21 20:52-20:53 CST: AniPM
+/// «marca que estoy en guest» and reconnecting opened
+/// a black sign-in page): AniPM's own session route
+/// is GET /api/auth/me — guest answers {"user":null}
+/// (verified live guest 2026-12-21), a signed-in
+/// session names its user. That answer, never a
+/// guest cookie or a DOM marker, is the capture
+/// proof, like Hentai Haven §710 / Anikoto §728.
+bool aniPmAuthMeSignedIn(Object? data) {
+  if (data is! Map) return false;
+  final Object? user = data['user'];
+  if (user is Map) return user.isNotEmpty;
+  return user is String && user.trim().isNotEmpty;
+}
+
+/// §896: AniPM session proof from captured cookies,
+/// Dio first and the hidden WebView fetch as the
+/// Cloudflare-walled fallback (§808 shape).
+Future<bool> aniPmSessionAuthenticated(
+  Map<String, String> cookies, {
+  Dio? dio,
+}) async {
+  if (cookies.isEmpty) return false;
+  try {
+    final Response<Object?> status = await (dio ?? streamingDio()).get<Object?>(
+      'https://anipm.pk/api/auth/me',
+      options: Options(
+        headers: {
+          'Cookie': cookies.entries
+              .map((e) => '${e.key}=${e.value}')
+              .join('; '),
+          'Referer': 'https://anipm.pk/',
+          'Accept': 'application/json',
+        },
+      ),
+    );
+    if (aniPmAuthMeSignedIn(status.data)) return true;
+  } on Object {
+    // WebView proof below.
+  }
+  final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+  if (fetcher == null) return false;
+  try {
+    final String text = await fetcher(
+      pageUrl: 'https://anipm.pk/',
+      url: 'https://anipm.pk/api/auth/me',
+    ).timeout(const Duration(seconds: 25));
+    return aniPmAuthMeSignedIn(_jsonBody(text));
+  } on Object {
+    return false;
+  }
+}
+
 /// §710 Hentai Haven session proof (Okami 2026-12-18
 /// 23:58 CST: palomita opaca): the SPA page carries no
 /// logout/account marker the generic capture proof
@@ -8992,9 +9045,8 @@ Future<Object?> youTubeInnertubePost(
   // (never values), so the next log proves whether
   // the session family survived capture (§892
   // origin merge) instead of guessing.
-  bool hasCookie(String name) => RegExp(
-    '(^|;\\s*)${RegExp.escape(name)}=',
-  ).hasMatch(source.secret);
+  bool hasCookie(String name) =>
+      RegExp('(^|;\\s*)${RegExp.escape(name)}=').hasMatch(source.secret);
 
   void leg(String name, String outcome, [int? status]) {
     logger.info('Innertube {path} {leg} {outcome}', {
@@ -11594,15 +11646,45 @@ bool _truthy(Object? value) =>
 /// (sanitized), so the saved web-session cookie /
 /// OAuth token rides exactly like the other Picarto
 /// routes; whether ptvintern accepts it is phone-only.
-Map<String, String> picartoApiHeaders(StreamingSource source) => {
-  'Accept': 'application/json',
-  'Origin': 'https://picarto.tv',
-  'Referer': 'https://picarto.tv/explore/stream',
-  'lang': 'es',
-  if (source.secret.contains('=')) 'Cookie': source.secret.trim(),
-  if (streamingTokenSecret(source).isNotEmpty)
-    'Authorization': 'Bearer ${streamingTokenSecret(source)}',
-};
+/// §899 (Okami 2026-12-21 21:22 CST, desktop
+/// Recommended: «Picarto did not name your account
+/// with the saved session» while Signed in): the
+/// HARs' OPTIONS preflights prove ptvintern requests
+/// carry `authorization` (access-control-request-
+/// headers: authorization,cache-control,lang) — the
+/// SPA authenticates with a Bearer token from Web
+/// Storage, not the cookie alone (guest `me` answers
+/// Unauthenticated/me:null, verified live). The
+/// capture now stores that token beside the cookies
+/// under the §805 pseudo-cookie, like AnimeOnsen;
+/// headers lift it into Authorization and never send
+/// it as a cookie. Reconnect once to capture it.
+Map<String, String> picartoApiHeaders(StreamingSource source) {
+  String bearer = streamingTokenSecret(source);
+  final List<String> cookies = [];
+  for (final String part in source.secret.trim().split(';')) {
+    final String trimmed = part.trim();
+    if (trimmed.startsWith('$animeOnsenBearerCookie=')) {
+      bearer = trimmed.substring(animeOnsenBearerCookie.length + 1).trim();
+    } else if (trimmed.contains('=')) {
+      cookies.add(trimmed);
+    }
+  }
+  return {
+    'Accept': 'application/json',
+    'Origin': 'https://picarto.tv',
+    'Referer': 'https://picarto.tv/explore/stream',
+    'lang': 'es',
+    if (cookies.isNotEmpty) 'Cookie': cookies.join('; '),
+    if (bearer.isNotEmpty) 'Authorization': 'Bearer $bearer',
+  };
+}
+
+/// §899: whether the saved Picarto session carries
+/// the Bearer the API actually authenticates with
+/// (names only, for the log/error below).
+bool picartoSessionHasBearer(StreamingSource source) =>
+    picartoApiHeaders(source).containsKey('Authorization');
 
 String _picartoRowCategory(Map<dynamic, dynamic> row) {
   final String flat = _pick(row, const ['category']);
@@ -11794,14 +11876,54 @@ Future<String> fetchPicartoUserId(StreamingSource source, {Dio? dio}) async {
       ? (body['data'] as Map)['me']
       : null;
   final String id = me is Map ? _pick(me, const ['id']) : '';
-  if (id.isEmpty) {
-    throw StateError(
-      'Picarto did not name your account with the saved '
-      'session. Reconnect the website session in Edit '
-      'account and try again.',
-    );
+  // §899: names/outcome only, never values — the next
+  // exported log says whether the Bearer rode at all.
+  Logger('PicartoAccount').info(
+    'me status=${response.statusCode} '
+    'has_bearer=${picartoSessionHasBearer(source)} '
+    'outcome=${id.isNotEmpty ? 'ok' : 'unauthenticated'}',
+  );
+  if (id.isNotEmpty) return id;
+  // §899 fallback: the public channel detail names
+  // the account id for the saved username (guest,
+  // verified live), so Recommended/Following can
+  // still address the account when `me` refuses the
+  // session shape; those endpoints still authenticate
+  // on their own and error honestly without it.
+  final String name = source.name.trim();
+  if (name.isNotEmpty && !name.contains(' ')) {
+    try {
+      final Response<Object?> detail = await client.get<Object?>(
+        'https://ptvintern.picarto.tv/api/channel/detail/'
+        '${Uri.encodeComponent(name)}',
+        options: Options(
+          headers: picartoApiHeaders(source),
+          validateStatus: (_) => true,
+        ),
+      );
+      final Object? detailBody = _jsonBody(detail.data);
+      final Object? channel = detailBody is Map ? detailBody['channel'] : null;
+      final String channelId = channel is Map
+          ? _pick(channel, const ['id'])
+          : '';
+      // The detail only counts when it names the same
+      // account the source was saved for.
+      final String channelName = channel is Map
+          ? _pick(channel, const ['name'])
+          : '';
+      if (channelId.isNotEmpty &&
+          channelName.toLowerCase() == name.toLowerCase()) {
+        return channelId;
+      }
+    } on Object {
+      // Fall through to the honest error below.
+    }
   }
-  return id;
+  throw StateError(
+    'Picarto did not name your account with the saved '
+    'session. Reconnect the website session in Edit '
+    'account and try again.',
+  );
 }
 
 Future<List<StreamingEntry>> fetchPicartoFollowingList(

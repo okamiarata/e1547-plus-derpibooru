@@ -2604,6 +2604,14 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
   int _processingPolls = 0;
   bool _stuckProcessing = false;
   Timer? _readinessPoll;
+  // §896: Gallery §253 blank-page guard, ported —
+  // progress, main-frame error and blank polls, so a
+  // black SPA sign-in (AniPM, phone + PC) recovers
+  // once and then banners honestly, never silent.
+  int _loadProgress = 0;
+  String? _loadError;
+  int _blankPolls = 0;
+  bool _blankRecoveryTried = false;
 
   WebViewController _createController() {
     final WebViewController controller = WebViewController()
@@ -2619,6 +2627,7 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
       // browse fetch sends, so a cf_clearance issued
       // here stays valid there (it is UA-bound).
       ..setUserAgent(adultSiteUserAgent)
+      ..setBackgroundColor(Theme.of(context).colorScheme.surface)
       ..setNavigationDelegate(
         NavigationDelegate(
           // §703: same host guard as Gallery captures —
@@ -2639,9 +2648,30 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
                 ? NavigationDecision.navigate
                 : NavigationDecision.prevent;
           },
-          onPageStarted: (_) => _pageFinished = false,
+          onProgress: (int progress) {
+            if (mounted) setState(() => _loadProgress = progress);
+          },
+          onWebResourceError: (WebResourceError error) {
+            if (error.isForMainFrame ?? true) {
+              if (mounted) {
+                setState(
+                  () => _loadError =
+                      'The sign-in page could not load '
+                      '(${error.description}). Check the '
+                      'connection and tap Reload.',
+                );
+              }
+            }
+          },
+          onPageStarted: (_) {
+            _pageFinished = false;
+            if (mounted && _loadError != null) {
+              setState(() => _loadError = null);
+            }
+          },
           onPageFinished: (_) {
             _pageFinished = true;
+            if (mounted) setState(() => _loadProgress = 100);
             unawaited(_refresh());
           },
         ),
@@ -2654,8 +2684,40 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
         ).setAcceptThirdPartyCookies(platform, true).catchError((Object _) {}),
       );
     }
-    unawaited(controller.loadRequest(Uri.parse(widget.url)));
+    unawaited(_clearThenLoad(controller));
     return controller;
+  }
+
+  /// §896: the Gallery capture drops stale Cloudflare
+  /// transport cookies before loading (a stale
+  /// cf_clearance challenge-loops the login page);
+  /// session cookies stay. Bounded, never blocks.
+  Future<void> _clearThenLoad(WebViewController controller) async {
+    try {
+      await clearCloudflareCookiesForHost(
+        Uri.tryParse(widget.url)?.host ?? '',
+      ).timeout(const Duration(seconds: 5));
+    } on Object {
+      // Load with whatever cookies exist.
+    }
+    if (!mounted) return;
+    await controller.loadRequest(Uri.parse(widget.url));
+  }
+
+  /// §896: one automatic blank recovery (drop the
+  /// origin's service worker/app-shell cache, reload
+  /// once), then an honest banner with Reload.
+  Future<void> _recoverBlankPage() async {
+    try {
+      await _controller.runJavaScriptReturningResult(
+        streamingCaptureRecoveryScript,
+      );
+    } on Object {
+      // Reload anyway; the banner is the next step.
+    }
+    if (mounted) {
+      await _controller.loadRequest(Uri.parse(widget.url));
+    }
   }
 
   @override
@@ -2740,6 +2802,33 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
       } on Object {
         // A failed probe proves nothing extra.
       }
+      // §896: blank-page guard — a finished page with
+      // near-empty probe text for several polls never
+      // mounted (AniPM black sign-in). Recover once
+      // (service worker/app-shell drop + reload), then
+      // banner with Reload instead of silent black.
+      if (streamingCapturePageBlank(probe.pageHtml)) {
+        _blankPolls++;
+        if (!_blankRecoveryTried &&
+            _blankPolls >= streamingCaptureBlankRecoveryPolls) {
+          _blankRecoveryTried = true;
+          _blankPolls = 0;
+          unawaited(_recoverBlankPage());
+        } else if (_blankPolls >= streamingCaptureBlankBannerPolls &&
+            mounted &&
+            _loadError == null) {
+          setState(
+            () => _loadError =
+                'The sign-in page stayed blank. Tap '
+                'Reload to try again; nothing was saved.',
+          );
+        }
+      } else {
+        _blankPolls = 0;
+        if (mounted && _loadError != null) {
+          setState(() => _loadError = null);
+        }
+      }
       final Map<String, String> proofCookies = {
         ...cookies,
         // Kick's session cookie names sit outside the
@@ -2783,6 +2872,13 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
           cookies.isNotEmpty) {
         ready = await kickSessionAuthenticated(cookies);
       }
+      // §896: AniPM proof is /api/auth/me, never the
+      // generic marker scan (guest stayed guest).
+      if (!ready &&
+          (Uri.tryParse(widget.url)?.host ?? '').endsWith('anipm.pk') &&
+          cookies.isNotEmpty) {
+        ready = await aniPmSessionAuthenticated(cookies);
+      }
       // §745: a callback page stuck on
       // «Procesando...»/Processing after external auth
       // must never hang silently — surface Reload /
@@ -2804,9 +2900,16 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
         setState(() {
           _stuckProcessing = _processingPolls >= 3;
           _cookieHeader = ready
-              ? (Uri.tryParse(widget.url)?.host ?? '').endsWith(
-                      'animeonsen.xyz',
-                    )
+              ? ((Uri.tryParse(widget.url)?.host ?? '').endsWith(
+                          'animeonsen.xyz',
+                        ) ||
+                        // §899: Picarto's ptvintern API
+                        // authenticates with the same Web
+                        // Storage Bearer (HAR preflights),
+                        // not the cookie alone.
+                        (Uri.tryParse(widget.url)?.host ?? '').endsWith(
+                          'picarto.tv',
+                        ))
                     // §805: keep the Web Storage Bearer
                     // token beside the cookies; browse
                     // sends it as Authorization.
@@ -2919,6 +3022,26 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
                 ],
               ),
             ),
+          // §896: §253 blank guard surfaces — progress
+          // while loading, honest error + Reload when
+          // the page fails or stays black.
+          if (_loadProgress < 100)
+            LinearProgressIndicator(value: _loadProgress / 100),
+          if (_loadError != null && !ready)
+            MaterialBanner(
+              content: Text(context.tr(_loadError!)),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    _blankPolls = 0;
+                    _blankRecoveryTried = false;
+                    setState(() => _loadError = null);
+                    unawaited(_recoverBlankPage());
+                  },
+                  child: Text(context.tr('Reload')),
+                ),
+              ],
+            ),
           Expanded(child: WebViewWidget(controller: _controller)),
         ],
       ),
@@ -2954,8 +3077,9 @@ Widget streamingWebSessionCapturePage({
         kickCookies: kickCookies,
       );
 
-/// §831: cookie header (plus AnimeOnsen Bearer, §805)
-/// a capture returns, shared by mobile/desktop shape.
+/// §831: cookie header (plus AnimeOnsen Bearer, §805;
+/// §899 Picarto Bearer the same way) a capture
+/// returns, shared by mobile/desktop shape.
 String streamingCaptureSecret({
   required Map<String, String> cookies,
   required String host,
@@ -2964,7 +3088,7 @@ String streamingCaptureSecret({
   final String header = cookies.entries
       .map((e) => '${e.key}=${e.value}')
       .join('; ');
-  return host.endsWith('animeonsen.xyz')
+  return host.endsWith('animeonsen.xyz') || host.endsWith('picarto.tv')
       ? animeOnsenWebSessionSecret(header, webStorage)
       : header;
 }
@@ -2998,6 +3122,12 @@ class _StreamingDesktopWebSessionPageState
   bool _checking = false;
   String? _error;
   String? _cookieHeader;
+  // §896: blank sign-in window guard (AniPM black
+  // on PC too) — recover once, then banner honestly
+  // in the app page instead of a silent grey window.
+  int _blankPolls = 0;
+  bool _blankRecoveryTried = false;
+  String? _blankError;
 
   // §845: external identity-provider round-trip made
   // (Google/Apple/…); the return proof needs it, as
@@ -3163,6 +3293,35 @@ class _StreamingDesktopWebSessionPageState
       } on Object {
         pageUrl = null;
       }
+      // §896: blank-window guard, same polls as mobile.
+      if (streamingCapturePageBlank(probe.pageHtml)) {
+        _blankPolls++;
+        if (!_blankRecoveryTried &&
+            _blankPolls >= streamingCaptureBlankRecoveryPolls) {
+          _blankRecoveryTried = true;
+          _blankPolls = 0;
+          try {
+            await webview.evaluateJavaScript(streamingCaptureRecoveryScript);
+          } on Object {
+            // Relaunch anyway; the banner is next.
+          }
+          await webview.launch(widget.url);
+        } else if (_blankPolls >= streamingCaptureBlankBannerPolls &&
+            mounted &&
+            _blankError == null) {
+          setState(
+            () => _blankError =
+                'The sign-in page stayed blank in the '
+                'browser window. Tap Reload sign-in page '
+                'to try again; nothing was saved.',
+          );
+        }
+      } else {
+        _blankPolls = 0;
+        if (mounted && _blankError != null) {
+          setState(() => _blankError = null);
+        }
+      }
       final Map<String, String> proofCookies = {
         ...cookies,
         if (widget.kickCookies && cookies.keys.any(kickSessionCookieName))
@@ -3184,6 +3343,9 @@ class _StreamingDesktopWebSessionPageState
       }
       if (!ready && _host.endsWith('kick.com') && cookies.isNotEmpty) {
         ready = await kickSessionAuthenticated(cookies);
+      }
+      if (!ready && _host.endsWith('anipm.pk') && cookies.isNotEmpty) {
+        ready = await aniPmSessionAuthenticated(cookies);
       }
       if (mounted) {
         setState(
@@ -3281,6 +3443,29 @@ class _StreamingDesktopWebSessionPageState
                                 'is saved until you tap it.',
                     ),
                   ),
+                  if (_blankError != null && !ready) ...[
+                    const SizedBox(height: 16),
+                    Text(context.tr(_blankError!)),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: () async {
+                        _blankPolls = 0;
+                        _blankRecoveryTried = false;
+                        setState(() => _blankError = null);
+                        final Webview? webview = _webview;
+                        if (webview == null) return;
+                        try {
+                          await webview.evaluateJavaScript(
+                            streamingCaptureRecoveryScript,
+                          );
+                        } on Object {
+                          // Relaunch anyway.
+                        }
+                        await webview.launch(widget.url);
+                      },
+                      child: Text(context.tr('Reload sign-in page')),
+                    ),
+                  ],
                   if (_browserClosed) ...[
                     const SizedBox(height: 16),
                     Text(

@@ -1132,6 +1132,50 @@ const String customHostWebStorageSessionHeader =
 /// read on the site the user is signing in on, are never
 /// logged, and are saved only when the user taps the lit
 /// check/Confirm button.
+/// §896 (Okami 2026-12-21 20:52-20:54 CST: AniPM
+/// reconnect sign-in black on phone and «tambien
+/// aparece en negro en pc»): the Streaming capture
+/// had none of the Gallery capture's §253 blank-page
+/// guard — no progress, no main-frame error, no
+/// blank detection — so an SPA that never mounts
+/// (AniPM's dark shell) sat silent black forever and
+/// the session could never be reconnected, leaving
+/// the source guest. A finished capture page whose
+/// probe text is still near-empty after several
+/// polls is blank, not loading.
+bool streamingCapturePageBlank(String probePageText) =>
+    probePageText.replaceAll(RegExp(r'\s+'), ' ').trim().length < 40;
+
+/// §896: blank polls (2 s apart) before the capture
+/// recovers once, and before it banners honestly.
+const int streamingCaptureBlankRecoveryPolls = 5;
+const int streamingCaptureBlankBannerPolls = 10;
+
+/// §896: one automatic blank-page recovery per
+/// capture, the §527 Kurosearch shape generalized:
+/// drop the origin's service workers and Cache
+/// Storage (never localStorage or cookies, where
+/// the session lives), then the caller reloads the
+/// sign-in page once. A stale PWA app-shell is the
+/// known cause of a grey/black SPA capture.
+const String streamingCaptureRecoveryScript = r'''
+(async () => {
+  try {
+    if (navigator.serviceWorker) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+  } catch (_) {}
+  try {
+    if (window.caches) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch (_) {}
+  return 'recovered';
+})()
+''';
+
 const String customHostCaptureProbeScript = r'''
 JSON.stringify((() => {
   const storage = {};
@@ -1577,6 +1621,13 @@ bool hasCustomHostSession(Map<String, String>? headers) {
     if (value.isNotEmpty &&
         !lower.startsWith('cf_') &&
         !lower.startsWith('__cf') &&
+        // §757/§896: Bilibili guest transport cookies
+        // (buvid3/buvid4/b_nut/_uuid) never count as a
+        // signed-in session by themselves.
+        lower != 'buvid3' &&
+        lower != 'buvid4' &&
+        lower != 'b_nut' &&
+        lower != '_uuid' &&
         !lower.startsWith('_ga') &&
         !lower.startsWith('_gid') &&
         !lower.contains('csrf') &&
@@ -1633,6 +1684,11 @@ bool customHostCaptureSessionReady({
         // 2026-12-19 20:10 CST); its proof is
         // kickSessionAuthenticated's session route.
         'kick.com',
+        // §896: AniPM too (Okami 2026-12-21 20:53 CST:
+        // «anipm marca que estoy en guest»); its proof
+        // is aniPmSessionAuthenticated's /api/auth/me,
+        // guest answers {"user":null}.
+        'anipm.pk',
       }.contains(bareCustomHostName(host))) {
     return false;
   }
@@ -1881,6 +1937,47 @@ bool customHostCaptureSessionReady({
     if ((bareHost == 'pawchive.pw' || bareHost == 'itaku.ee') && guestPrompt) {
       return false;
     }
+  }
+  // §897: Hentai Haven desktop false negative
+  // (Okami 2026-12-21 21:09 CST: «Hentaihaven no me
+  // deja confirmar sesion en escritorio» — signed-in
+  // home with ACCOUNT/<username>/Sign out in the
+  // sidebar, Confirm still opaque). Its §710 proof
+  // is cms user-status, but on desktop that leg is
+  // Cloudflare-walled over Dio and the WebView
+  // fetcher fallback is the mobile hidden WebView,
+  // so it can never light there; the generic scan
+  // also missed because its cookie name falls
+  // outside the candidate gate. Proof, mirroring
+  // §767: a real (non-transport) cookie plus the
+  // signed-only Sign out marker and no password
+  // form; guests get Sign in/Register and never
+  // Sign out, so §728 stays intact. The cms proof
+  // still runs as a second leg on mobile.
+  if (pageHost.endsWith('hentaihaven.xxx') || bareHost == 'hentaihaven.xxx') {
+    final bool realCookie = cookies.entries.any((entry) {
+      final String name = entry.key.toLowerCase();
+      return entry.value.isNotEmpty &&
+          !name.startsWith('cf_') &&
+          !name.startsWith('__cf') &&
+          !name.startsWith('_ga') &&
+          !name.startsWith('_gid') &&
+          !name.contains('csrf') &&
+          !name.contains('xsrf') &&
+          !name.contains('consent') &&
+          !name.contains('cookie') &&
+          !name.contains('locale') &&
+          !name.contains('theme') &&
+          !name.contains('language');
+    });
+    final bool loginForm =
+        html.contains('type="password"') || html.contains("type='password'");
+    final bool signOut = html.contains('sign out') || html.contains('logout');
+    // Terminal for this host, like Anikoto/Kick/AniPM:
+    // the generic scan below would light on a
+    // transport cookie + logout text alone. The cms
+    // user-status leg still runs after a false here.
+    return realCookie && !loginForm && signOut;
   }
   // §768: PawPalz false negative (Okami 2026-12-20
   // 00:33 CST: Create Story + composer with avatar +

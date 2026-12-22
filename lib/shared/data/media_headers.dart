@@ -321,6 +321,11 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
       : fallback;
   return {
     if (value != null) 'Referer': value,
+    // §896: settlar media is fetched by the embed page
+    // as a CORS request carrying its Origin (HAR
+    // anipm-open-episode); the native player sends the
+    // same Origin beside the Referer.
+    if (host == 'media.settlar.io') 'Origin': 'https://embed.settlar.io',
     ...?session,
     ...?apiKey,
     if (basicAuth != null) 'Authorization': basicAuth,

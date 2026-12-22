@@ -502,6 +502,8 @@ bool embeddedNavigationAllowed({
     // episode-and-controls); a main-frame hop to it
     // must not be refused as a popup.
     'settlar.io',
+    // §898: Anikoto's resolved player embed.
+    'megaplay.buzz',
     'vidcache.net',
     'bilibili.com',
     'tiktok.com',
@@ -552,6 +554,32 @@ String? episodePlayerIsolationJs(String url) {
 (function(){
   if (window.__fluffyIsolate) return;
   window.__fluffyIsolate = true;
+  // §898: a resolved player embed (Anikoto megaplay,
+  // AniPM settlar) is already only the player —
+  // isolating it hid its own surface and stranded a
+  // black window with the server picker floating
+  // (Okami 2026-12-21 21:14 CST). Nudge its play
+  // surface and kill ads, hide nothing.
+  if (/(^|\.)(megaplay\.buzz|settlar\.io)$/.test(location.hostname)) {
+    window.open = function(){ return null; };
+    var embedTries = 0;
+    var embedTimer = setInterval(function(){
+      embedTries++;
+      var v = document.querySelector('video');
+      if (v && !v.paused && v.currentTime > 0) {
+        clearInterval(embedTimer);
+        return;
+      }
+      var btn = document.querySelector(
+        'button[aria-label="Play video" i], ' +
+        '[class*="play-button"], [class*="playButton"], ' +
+        '.jw-icon-display, .vjs-big-play-button');
+      if (btn) btn.click();
+      else if (v) { var p = v.play(); if (p && p.catch) p.catch(function(){}); }
+      if (embedTries > 30) clearInterval(embedTimer);
+    }, 500);
+    return;
+  }
   var adHosts = ['stripchat.com','tsyndicate.com','adtng.com',
     'exoclick.com','juicyads.com','trafficjunky.net','popads.net',
     'propellerads.com','adsterra.com','clickadu.com',
@@ -668,18 +696,67 @@ String? episodePlayerIsolationJs(String url) {
       }
     });
     window.scrollTo(0,0);
-    // §784: nudge playback once isolated — a muted
-    // autoplay attempt plus the player's own play
-    // button, never an ad/popup click.
-    if (window.__fluffyNudged) return true;
-    window.__fluffyNudged = true;
-    try {
-      box.querySelectorAll('video').forEach(function(v){
-        v.play().catch(function(){});
-      });
+    // §897 (Okami 2026-12-21 21:02 CST, desktop
+    // Hanime: «se ve el thumbnail del video en
+    // pantalla completa pero no se reproduce, aunque
+    // el audio del video si suena de fondo»): the
+    // HTVPlayer poster is a full-stage button
+    // (aria-label "Play video", img alt "Video
+    // poster") that only its own click dismisses.
+    // The §784 nudge called v.play() first and then
+    // clicked the first play-labelled button in DOM
+    // order (the video.js control), so the video
+    // played *behind* the thumbnail: audio audible,
+    // poster fullscreen, no frames visible. Hanime
+    // has no honest direct-stream route for the
+    // integrated stage either — its player handshake
+    // (POST /api/v11/handshake) answers 401 without
+    // the site's wasm x-signature — so the episode
+    // page in the §852 window must start through
+    // its poster, like a hand tap.
+    function posterButton(){
       var btn = box.querySelector(
-        'button[aria-label*="play" i], [class*="play-button"], [class*="playButton"]');
-      if (btn) btn.click();
+        'button[aria-label="Play video" i]');
+      if (btn) return btn;
+      var img = box.querySelector('img[alt="Video poster" i]');
+      return img ? img.closest('button') : null;
+    }
+    // Watchdog on every isolate pass: a video that
+    // is already playing under a poster overlay
+    // (started by any path) never stays hidden
+    // behind the thumbnail.
+    try {
+      var playing = Array.prototype.some.call(
+        box.querySelectorAll('video'), function(v){
+          return !v.paused && v.currentTime > 0;
+        });
+      var poster = posterButton();
+      if (playing && poster) poster.style.display = 'none';
+    } catch (e) {}
+    // §784: nudge playback once isolated — the
+    // player's own play surface, never an ad/popup
+    // click. §897: a poster button goes first and
+    // alone (its click starts the site player and
+    // dismisses the thumbnail); v.play() behind a
+    // poster is exactly the audio-only stage.
+    try {
+      var posterBtn = posterButton();
+      if (posterBtn && !window.__fluffyPosterClicked) {
+        // The poster can mount late (HTVPlayer hydrates
+        // after the shell): click it whenever it
+        // appears, once, even if an earlier pass
+        // already nudged the bare video.
+        window.__fluffyPosterClicked = true;
+        posterBtn.click();
+      } else if (!posterBtn && !window.__fluffyNudged) {
+        window.__fluffyNudged = true;
+        box.querySelectorAll('video').forEach(function(v){
+          v.play().catch(function(){});
+        });
+        var btn = box.querySelector(
+          'button[aria-label*="play" i], [class*="play-button"], [class*="playButton"]');
+        if (btn) btn.click();
+      }
     } catch (e) {}
     return true;
   }
@@ -687,7 +764,20 @@ String? episodePlayerIsolationJs(String url) {
   var timer = setInterval(function(){
     tries++;
     killAds();
-    if ((isolate() && tries > 10) || tries > 120) clearInterval(timer);
+    var ok = isolate();
+    // §897: keep passing while a poster may still
+    // mount late or playback has not started (the
+    // Hanime desktop stage sat on its thumbnail
+    // with audio behind it); stop once the poster
+    // was clicked or a video is really playing.
+    var started = window.__fluffyPosterClicked ||
+      Array.prototype.some.call(
+        document.querySelectorAll('video'), function(v){
+          return !v.paused && v.currentTime > 0;
+        });
+    if ((ok && tries > 10 && started) || tries > 120) {
+      clearInterval(timer);
+    }
   }, 500);
   // §790: rotation/resize/fullscreen re-isolates so the
   // stage recenters at the new viewport instead of
@@ -962,6 +1052,87 @@ String desktopEmbedPlayerTitle(String url) {
   return host.isEmpty ? 'FluffyHoofs player' : 'FluffyHoofs • $host';
 }
 
+/// §896 (Okami 2026-12-21 20:49 CST, desktop Bilibili
+/// on §895: «cuando pauso un video … se abre la
+/// pagina dentro y me pide iniciar sesion en vez de
+/// solo pausarse»): the §852 fallback window loads an
+/// official embed player top-level, and that player's
+/// click surface navigates the whole window to the
+/// watch/channel page — guest, so a login modal over
+/// the page instead of a pause. An official embed
+/// launch therefore stays on its own player host in
+/// the player window (the same click-through exists
+/// on the YouTube/Twitch/Kick/Vimeo/Dailymotion/
+/// Picarto/Settlar embeds); episode pages and watch
+/// rooms keep the §710 family rule, their own player
+/// navigation included.
+bool desktopEmbedNavigationAllowed({
+  required String pageUrl,
+  required String launchUrl,
+  required String requestUrl,
+}) {
+  final Uri? launch = Uri.tryParse(launchUrl.trim());
+  final Uri? request = Uri.tryParse(requestUrl.trim());
+  if (launch == null || request == null || request.host.isEmpty) {
+    return embeddedNavigationAllowed(
+      pageUrl: pageUrl,
+      requestUrl: requestUrl,
+      isMainFrame: true,
+    );
+  }
+  final String launchHost = launch.host.toLowerCase();
+  final List<String> segments = launch.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  final bool officialEmbed =
+      launchHost == 'player.bilibili.com' ||
+      launchHost == 'player.twitch.tv' ||
+      launchHost == 'player.kick.com' ||
+      launchHost == 'player.vimeo.com' ||
+      launchHost == 'embed.settlar.io' ||
+      // §898: the resolved Anikoto megaplay embed is
+      // already only the player; its click surface
+      // must not navigate the window away from it.
+      launchHost == 'megaplay.buzz' ||
+      (launchHost == 'clips.twitch.tv' &&
+          segments.isNotEmpty &&
+          segments.first == 'embed') ||
+      ((launchHost == 'www.youtube.com' ||
+              launchHost == 'www.youtube-nocookie.com' ||
+              launchHost == 'youtube-nocookie.com') &&
+          segments.isNotEmpty &&
+          segments.first == 'embed') ||
+      ((launchHost == 'www.dailymotion.com' ||
+              launchHost == 'dailymotion.com') &&
+          segments.isNotEmpty &&
+          segments.first == 'embed') ||
+      ((launchHost == 'picarto.tv' || launchHost == 'www.picarto.tv') &&
+          segments.isNotEmpty &&
+          const {'streampopout', 'videopopout'}.contains(segments.first));
+  if (!officialEmbed) {
+    return embeddedNavigationAllowed(
+      pageUrl: pageUrl,
+      requestUrl: requestUrl,
+      isMainFrame: true,
+    );
+  }
+  if (isEmbeddedAdHost(request.host)) return false;
+  if (request.host.toLowerCase() != launchHost) return false;
+  // Same-host embeds (YouTube/Dailymotion /embed/,
+  // Picarto popouts) must also stay on the embed
+  // path: /embed/<id> -> /watch is the same
+  // click-through on the same host.
+  if (segments.isNotEmpty &&
+      const {'embed', 'streampopout', 'videopopout'}.contains(segments.first)) {
+    final List<String> requestSegments = request.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    return requestSegments.isNotEmpty &&
+        requestSegments.first == segments.first;
+  }
+  return true;
+}
+
 String embeddedPlayerUrlFor(String url) {
   final String trimmed = url.trim();
   final Uri? uri = Uri.tryParse(trimmed);
@@ -1013,17 +1184,29 @@ String embeddedPlayerUrlFor(String url) {
     return 'https://player.kick.com/'
         '${Uri.encodeComponent(segments.first)}';
   }
-  if (host.contains('picarto.tv') &&
-      segments.isNotEmpty &&
-      segments.first != 'streampopout' &&
-      !const {
-        'explore',
-        'videopopout',
-        'settings',
-        'login',
-      }.contains(segments.first)) {
-    return 'https://picarto.tv/streampopout/'
-        '${Uri.encodeComponent(segments.first)}/public';
+  if (host.contains('picarto.tv') && segments.isNotEmpty) {
+    // §899 (Okami 2026-12-21 21:23 CST: «Los streams
+    // de picarto se reproducen en escritorio, pero los
+    // videos no»): a recording /<channel>/videos/<id>
+    // was rewritten to the channel's live streampopout,
+    // so the video never played — offline it showed
+    // nothing, live it showed the stream instead. A
+    // recording opens its own videopopout player.
+    final picartoVideo = picartoVideoParts(trimmed);
+    if (picartoVideo != null) {
+      return 'https://picarto.tv/videopopout/'
+          '${Uri.encodeComponent(picartoVideo.id)}';
+    }
+    if (segments.first != 'streampopout' &&
+        !const {
+          'explore',
+          'videopopout',
+          'settings',
+          'login',
+        }.contains(segments.first)) {
+      return 'https://picarto.tv/streampopout/'
+          '${Uri.encodeComponent(segments.first)}/public';
+    }
   }
   // §791 (Okami 2026-12-20 09:46 CST: Bilibili videos
   // do not play): a watch page is HTML, never media for
@@ -1285,6 +1468,12 @@ DesktopIntegratedKind? desktopIntegratedKind(String url) {
   if (hostIs('dailymotion.com') || host == 'dai.ly') {
     return DesktopIntegratedKind.dailymotion;
   }
+  // §898: Anikoto's megaplay sources are encrypted
+  // (getSources `enc`), so the episode page names no
+  // honest stream — trying episodeHtml only delayed
+  // the §852 window, which now opens the resolved
+  // megaplay embed directly.
+  if (anikotoEpisodeParts(url) != null) return null;
   if (isEpisodePageUrl(url)) return DesktopIntegratedKind.episodeHtml;
   return null;
 }
@@ -1296,7 +1485,9 @@ bool desktopIntegratedIsLive(String url) {
     case DesktopIntegratedKind.kick:
       return kickPlaybackParts(url)?.kind == 'live';
     case DesktopIntegratedKind.picarto:
-      return true;
+      // §899: recordings seek/loop like any VOD; only
+      // the channel live is live.
+      return picartoVideoParts(url) == null;
     case DesktopIntegratedKind.twitch:
       return twitchPlaybackParts(url)?.kind == 'live';
     default:
@@ -1345,6 +1536,42 @@ String? bilibiliStreamFromPlayData(Object? data) {
     }
   }
   return null;
+}
+
+/// §896 (Okami 2026-12-21 20:49 CST, desktop Bilibili
+/// on §895: «El reproductor sigue abriendose fuera de
+/// la app y no embeded dentro»): the integrated route
+/// asked the view API bare, and Bilibili answers a
+/// cookieless view request HTTP 412 «request was
+/// banned» (verified live guest 2026-12-21: bare view
+/// 412, the same view with the buvid3/buvid4 guest
+/// cookies the site itself sets 200 with aid/cid, and
+/// playurl then 200 with the durl mp4). §895 therefore
+/// never resolved a stream on desktop and every video
+/// fell back to the §852 window. The guest buvid pair
+/// comes from the site's own finger/spi route — the
+/// same cookies a first visit sets, no account, no
+/// session — and rides the view/playurl legs (and the
+/// §843 embed id resolution, same bare-412 leg).
+const String bilibiliBuvidSpiUrl =
+    'https://api.bilibili.com/x/frontend/finger/spi';
+
+/// §896: Cookie header value from a finger/spi answer
+/// (`{code:0,data:{b_3,b_4}}`), null when it names no
+/// usable pair. Values are shape-checked so a changed
+/// answer can never smuggle extra cookies/headers.
+String? bilibiliBuvidCookieFromSpi(Object? data) {
+  final Object? inner = data is Map ? (data['data'] ?? data) : null;
+  if (inner is! Map) return null;
+  String clean(Object? value) {
+    final String text = '${value ?? ''}'.trim();
+    return RegExp(r'^[A-Za-z0-9._=+/-]+$').hasMatch(text) ? text : '';
+  }
+
+  final String b3 = clean(inner['b_3']);
+  final String b4 = clean(inner['b_4']);
+  if (b3.isEmpty) return null;
+  return 'buvid3=$b3${b4.isEmpty ? '' : '; buvid4=$b4'}';
 }
 
 /// §895: Kick live channel / VOD identity from a
@@ -1409,6 +1636,8 @@ String? kickStreamFromData(String url, Object? data) {
 /// route §677 resolves in Streaming; shared here so
 /// the desktop stage resolves it too).
 String? picartoChannelDetailApiUrl(String url) {
+  // §899: a recording is not the channel live.
+  if (picartoVideoParts(url) != null) return null;
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || !uri.host.toLowerCase().contains('picarto.tv')) {
     return null;
@@ -1454,6 +1683,55 @@ String? picartoStreamFromDetailData(Object? data) {
       '${Uri.encodeComponent(streamName)}/index.m3u8';
 }
 
+/// §899: Picarto recording parts from
+/// /<channel>/videos/<id> or /videopopout/<id>
+/// (channel unknown in the popout form).
+({String channel, String id})? picartoVideoParts(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || !uri.host.toLowerCase().contains('picarto.tv')) {
+    return null;
+  }
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length >= 2 && segments.first == 'videopopout') {
+    return (channel: '', id: segments[1]);
+  }
+  if (segments.length >= 3 && segments[1] == 'videos') {
+    return (channel: segments.first, id: segments[2]);
+  }
+  return null;
+}
+
+/// §899: official-API channel-videos route (guest,
+/// verified live): rows carry `file`, the recording's
+/// HLS playlist on the recording CDN.
+String? picartoChannelVideosApiUrl(String url) {
+  final parts = picartoVideoParts(url);
+  if (parts == null || parts.channel.isEmpty) return null;
+  return 'https://api.picarto.tv/api/v1/channel/name/'
+      '${Uri.encodeComponent(parts.channel)}/videos';
+}
+
+/// §899: recording HLS from a channel-videos answer,
+/// matched by the opened video id — never another
+/// recording of the same channel.
+String? picartoVideoStreamFromData(String url, Object? data) {
+  final parts = picartoVideoParts(url);
+  if (parts == null) return null;
+  final Object? rows = data is Map
+      ? (data['videos'] ?? data['data'] ?? data['results'])
+      : data;
+  if (rows is! List) return null;
+  for (final Object? row in rows) {
+    if (row is Map && '${row['id'] ?? ''}' == parts.id) {
+      final String file = '${row['file'] ?? ''}'.trim();
+      return file.startsWith('http') ? file : null;
+    }
+  }
+  return null;
+}
+
 /// §895: settlar embed-session route from a resolved
 /// embed URL (HAR anipm-open-episode: the embed page
 /// boots with GET /api/embed/session?t=…, whose
@@ -1495,6 +1773,151 @@ String? aniPmEmbedSessionApiUrl(String embedUrl) {
     }
   }
   return (stream: stream, subtitle: subtitle);
+}
+
+/// §898 (Okami 2026-12-21 21:14 CST, desktop §895:
+/// «Anikoto tambien tiene problemas en su reproductor
+/// de escritorio» — black stage in the app, then the
+/// whole watch page in the §852 window, then a black
+/// window with the server picker floating): the
+/// episode page names no stream; its player is a
+/// megaplay.buzz embed reached only through the
+/// site's own guest AJAX chain (verified live guest
+/// 2026-12-21 on the captured episode):
+/// watch page (#watch-main data-id/data-ep-name) →
+/// ajax/episode/list/<animeId> (data-ids per episode)
+/// → ajax/server/list?servers=<data-ids> (data-link-id
+/// per server) → ajax/server?get=<data-link-id>
+/// ({result:{url: megaplay embed}}). The embed's own
+/// getSources answer carries its sources encrypted
+/// (`enc`, key in obfuscated player JS), so there is
+/// no honest direct HLS for the integrated stage —
+/// like Hanime §897. Resolving the embed itself and
+/// opening only it (the AniPM/settlar §894 pattern)
+/// is the fix: player only, no watch page, no server
+/// panel for the isolation to strand on black.
+({String host, String episode, String type})? anikotoEpisodeParts(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = uri.host.toLowerCase();
+  bool hostIs(String domain) => host == domain || host.endsWith('.$domain');
+  if (!hostIs('anikoto.cz') &&
+      !hostIs('anikototv.bz') &&
+      !hostIs('anikoto.site')) {
+    return null;
+  }
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length < 3 || segments[0] != 'watch') return null;
+  final RegExpMatch? ep = RegExp(
+    r'^ep-(\d+(?:\.\d+)?)$',
+  ).firstMatch(segments[2]);
+  if (ep == null) return null;
+  final String type = (uri.queryParameters['type'] ?? '').toLowerCase();
+  return (
+    host: host,
+    episode: ep.group(1)!,
+    type: type == 'dub' ? 'dub' : 'sub',
+  );
+}
+
+/// §898: anime id + episode name the watch page
+/// itself carries (#watch-main data-id/data-ep-name).
+({String animeId, String episode})? anikotoWatchMainFromHtml(String html) {
+  final RegExpMatch? main = RegExp(r'id="watch-main"[^>]*>').firstMatch(html);
+  if (main == null) return null;
+  final String tag = main.group(0)!;
+  final String animeId =
+      RegExp(r'data-id="(\d+)"').firstMatch(tag)?.group(1) ?? '';
+  final String episode =
+      RegExp(r'data-ep-name="([^"]*)"').firstMatch(tag)?.group(1) ?? '';
+  if (animeId.isEmpty) return null;
+  return (animeId: animeId, episode: episode);
+}
+
+/// §898: ajax/episode/list route for an anime id.
+String anikotoEpisodeListApiUrl(String host, String animeId) =>
+    Uri.https(host, '/ajax/episode/list/$animeId').toString();
+
+/// §898: the opaque data-ids of one episode from the
+/// episode-list answer ({status, result: html}).
+String? anikotoEpisodeIdsFromListData(Object? data, String episode) {
+  if (data is! Map || data['status'] != 200) return null;
+  final String html = '${data['result'] ?? ''}';
+  for (final RegExpMatch anchor in RegExp(r'<a\b[^>]*>').allMatches(html)) {
+    final String tag = anchor.group(0)!;
+    final String num =
+        RegExp(r'data-num="([^"]*)"').firstMatch(tag)?.group(1) ?? '';
+    final String slug =
+        RegExp(r'data-slug="([^"]*)"').firstMatch(tag)?.group(1) ?? '';
+    if (num != episode && slug != episode) continue;
+    final String ids =
+        RegExp(r'data-ids="([^"]+)"').firstMatch(tag)?.group(1) ?? '';
+    return ids.isEmpty ? null : ids;
+  }
+  return null;
+}
+
+/// §898: ajax/server/list route for an episode's
+/// data-ids.
+String anikotoServerListApiUrl(String host, String ids) =>
+    Uri.https(host, '/ajax/server/list', {'servers': ids}).toString();
+
+/// §898: data-link-id of the server the site itself
+/// defaults to (Vidstream-1, the selected server in
+/// Okami's capture) in the wanted sub/dub type, from
+/// the server-list answer ({status, result: html}).
+/// Falls back to the first server of that type, then
+/// any type — never a server of the wrong type while
+/// the wanted type exists.
+String? anikotoServerLinkIdFromListData(Object? data, String type) {
+  if (data is! Map || data['status'] != 200) return null;
+  final String html = '${data['result'] ?? ''}';
+  final List<({String type, String linkId, String name})> servers = [];
+  String currentType = '';
+  for (final RegExpMatch match in RegExp(
+    r'data-type="([^"]*)"|<li\b[^>]*data-link-id="([^"]+)"[^>]*>([^<]*)</li>',
+  ).allMatches(html)) {
+    if (match.group(1) != null) {
+      currentType = match.group(1)!.toLowerCase();
+    } else {
+      servers.add((
+        type: currentType,
+        linkId: match.group(2)!,
+        name: match.group(3)!.trim(),
+      ));
+    }
+  }
+  if (servers.isEmpty) return null;
+  final List<({String type, String linkId, String name})> wanted = servers
+      .where((server) => server.type == type)
+      .toList();
+  final List<({String type, String linkId, String name})> pool = wanted.isEmpty
+      ? servers
+      : wanted;
+  for (final server in pool) {
+    if (server.name.toLowerCase() == 'vidstream-1') return server.linkId;
+  }
+  return pool.first.linkId;
+}
+
+/// §898: ajax/server route for a server data-link-id.
+String anikotoServerApiUrl(String host, String linkId) =>
+    Uri.https(host, '/ajax/server', {'get': linkId}).toString();
+
+/// §898: the megaplay embed URL from an ajax/server
+/// answer ({status, result:{url}}). Only an https
+/// player URL on a non-ad host is accepted.
+String? anikotoEmbedUrlFromServerData(Object? data) {
+  if (data is! Map || data['status'] != 200) return null;
+  final Object? result = data['result'];
+  if (result is! Map) return null;
+  final String embed = '${result['url'] ?? ''}'.trim();
+  final Uri? uri = Uri.tryParse(embed);
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
+  if (isEmbeddedAdHost(uri.host)) return null;
+  return embed;
 }
 
 /// §895: Twitch live/VOD/clip identity from a
@@ -1562,12 +1985,21 @@ Map<String, Object?>? twitchGqlBody(String url) {
           '{ quality sourceURL } } }',
     };
   }
-  final String target = parts.kind == 'vod'
-      ? 'vodID: "$id"'
-      : 'channelName: "$id"';
+  // §898 (Okami 2026-12-21 21:18 CST: «Twitch tampoco
+  // se reproduce en embeded pero al menos su
+  // reproductor en escritorio si es estable»): the
+  // GraphQL field was renamed — playbackAccessToken
+  // no longer exists on Query (verified live guest
+  // 2026-12-21), so every integrated resolution
+  // failed and fell back to the §852 window. Live is
+  // streamPlaybackAccessToken(channelName:), VOD is
+  // videoPlaybackAccessToken(id:).
+  final String field = parts.kind == 'vod'
+      ? 'videoPlaybackAccessToken(id: "$id"'
+      : 'streamPlaybackAccessToken(channelName: "$id"';
   return {
     'query':
-        '{ playbackAccessToken($target, params: '
+        '{ $field, params: '
         '{platform: "web", playerBackend: "mediaplayer", '
         'playerType: "site"}) { value signature } }',
   };
@@ -1591,7 +2023,10 @@ String? twitchStreamFromGql(String url, Object? data) {
     final String stream = '${first['sourceURL'] ?? ''}'.trim();
     return stream.startsWith('http') ? stream : null;
   }
-  final Object? token = inner['playbackAccessToken'];
+  final Object? token =
+      inner['streamPlaybackAccessToken'] ??
+      inner['videoPlaybackAccessToken'] ??
+      inner['playbackAccessToken'];
   if (token is! Map) return null;
   final String value = '${token['value'] ?? ''}'.trim();
   final String signature = '${token['signature'] ?? ''}'.trim();
@@ -1705,6 +2140,26 @@ String? embeddedStreamFromHtml(String html) {
     final String host = Uri.tryParse(stream)?.host.toLowerCase() ?? '';
     if (host.isEmpty || isEmbeddedAdHost(host)) return null;
     return stream;
+  }
+
+  // §897 (Okami 2026-12-21 21:07 CST, desktop
+  // HentaiLa: «se ve en blanco con los botones de el
+  // servidor a escoger, solo uno cargo pero carga en
+  // una pantalla como de mobil»): the episode page
+  // names no stream — its default player is an
+  // iframe to cdn.dotanborito.net/play/<32-hex>,
+  // whose own player JS builds the HLS as
+  // cdn.dotanborito.net/m3u8/<same hash> (verified
+  // live guest 2026-12-21: playlist and segments
+  // answer 200 with no session and no Referer).
+  // Resolving it plays HentaiLa integrated in the
+  // app instead of the blank server-picker window.
+  final RegExpMatch? dotan = RegExp(
+    r'cdn\.dotanborito\.net/play/([a-f0-9]{32})',
+    caseSensitive: false,
+  ).firstMatch(unescaped);
+  if (dotan != null) {
+    return 'https://cdn.dotanborito.net/m3u8/${dotan.group(1)}';
   }
 
   for (final RegExp pattern in [

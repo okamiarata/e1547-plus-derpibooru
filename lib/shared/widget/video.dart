@@ -918,6 +918,10 @@ class _DesktopIntegratedPlayer {
   int refs = 0;
   bool resolving = false;
   bool failed = false;
+
+  /// §896: load-error watch that falls back to the
+  /// §852 window when a resolved stream never plays.
+  StreamSubscription<String>? errorSub;
   final ValueNotifier<int> version = ValueNotifier<int>(0);
 
   void bump() => version.value++;
@@ -1082,6 +1086,10 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// §894: resolved AniPM settlar embeds by opened
   /// URL, same reason as [_bilibiliResolved].
   static final Map<String, String> _aniPmResolved = {};
+
+  /// §898: resolved Anikoto megaplay embeds by opened
+  /// URL, same reason as [_bilibiliResolved].
+  static final Map<String, String> _anikotoResolved = {};
   int _loadGeneration = 0;
 
   /// §894: one bounded guest JSON GET for embed
@@ -1090,6 +1098,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     String url,
     String referer, {
     Map<String, String> extraHeaders = const {},
+    String? userAgent,
   }) async {
     final HttpClient client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8);
@@ -1099,9 +1108,10 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           .timeout(const Duration(seconds: 8));
       request.headers.set(
         HttpHeaders.userAgentHeader,
-        'Mozilla/5.0 (Linux; Android 14) '
-        'AppleWebKit/537.36 (KHTML, like Gecko) '
-        'Chrome/131.0 Mobile Safari/537.36',
+        userAgent ??
+            'Mozilla/5.0 (Linux; Android 14) '
+                'AppleWebKit/537.36 (KHTML, like Gecko) '
+                'Chrome/131.0 Mobile Safari/537.36',
       );
       request.headers.set(HttpHeaders.refererHeader, referer);
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
@@ -1120,6 +1130,37 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     } finally {
       client.close(force: true);
     }
+  }
+
+  /// §896: the guest buvid pair Bilibili's view API
+  /// demands (bare view = HTTP 412, verified live
+  /// guest 2026-12-21), fetched once from the site's
+  /// own finger/spi route and shared by every
+  /// Bilibili leg. Null when spi fails — legs then go
+  /// bare and fall back exactly as before, never hang.
+  static Future<String?>? _bilibiliBuvid;
+
+  Future<String?> _bilibiliBuvidCookie() {
+    return _bilibiliBuvid ??= () async {
+      final String? cookie = bilibiliBuvidCookieFromSpi(
+        await _fetchEmbedJson(bilibiliBuvidSpiUrl, 'https://www.bilibili.com/'),
+      );
+      // A failed spi must not poison the session: the
+      // next video retries it.
+      if (cookie == null) _bilibiliBuvid = null;
+      return cookie;
+    }();
+  }
+
+  /// §896: one Bilibili API leg with the guest buvid
+  /// cookies; bounded like every embed leg.
+  Future<Object?> _fetchBilibiliJson(String url, String referer) async {
+    final String? cookie = await _bilibiliBuvidCookie();
+    return _fetchEmbedJson(
+      url,
+      referer,
+      extraHeaders: {if (cookie != null) 'Cookie': cookie},
+    );
   }
 
   /// §894 (HAR anipm-open-episode de Okami,
@@ -1148,6 +1189,61 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     final String? embed = aniPmEmbedUrlFromSession(session);
     if (embed == null) return null;
     _aniPmResolved[url] = embed;
+    return embed;
+  }
+
+  /// §898 (Okami 2026-12-21 21:14 CST, desktop Anikoto
+  /// player broken on §895): an Anikoto episode
+  /// resolves its megaplay embed through the site's
+  /// own guest AJAX chain (watch page → episode list
+  /// → server list → server) instead of loading the
+  /// whole watch page, whose isolation stranded a
+  /// black window with the server picker floating.
+  /// Its sources are encrypted, so no honest direct
+  /// stream exists for the integrated stage; the
+  /// embed alone is the player. Any failure returns
+  /// null and the caller falls back to the episode
+  /// page, never a black stage from the resolution.
+  Future<String?> _resolvedAnikotoEmbedUrl(String url) async {
+    final parts = anikotoEpisodeParts(url);
+    if (parts == null) return null;
+    final String? cached = _anikotoResolved[url];
+    if (cached != null) return cached;
+    const Map<String, String> ajax = {'X-Requested-With': 'XMLHttpRequest'};
+    final String? page = await _fetchEmbedText(url, url);
+    if (page == null) return null;
+    final main = anikotoWatchMainFromHtml(page);
+    if (main == null) return null;
+    final String episode = main.episode.isNotEmpty
+        ? main.episode
+        : parts.episode;
+    final String? ids = anikotoEpisodeIdsFromListData(
+      await _fetchEmbedJson(
+        anikotoEpisodeListApiUrl(parts.host, main.animeId),
+        url,
+        extraHeaders: ajax,
+      ),
+      episode,
+    );
+    if (ids == null) return null;
+    final String? linkId = anikotoServerLinkIdFromListData(
+      await _fetchEmbedJson(
+        anikotoServerListApiUrl(parts.host, ids),
+        url,
+        extraHeaders: ajax,
+      ),
+      parts.type,
+    );
+    if (linkId == null) return null;
+    final String? embed = anikotoEmbedUrlFromServerData(
+      await _fetchEmbedJson(
+        anikotoServerApiUrl(parts.host, linkId),
+        url,
+        extraHeaders: ajax,
+      ),
+    );
+    if (embed == null) return null;
+    _anikotoResolved[url] = embed;
     return embed;
   }
 
@@ -1229,13 +1325,15 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       case DesktopIntegratedKind.bilibili:
         final String? api = bilibiliViewApiUrl(url);
         if (api == null) return null;
-        final Object? view = await _fetchEmbedJson(
+        // §896: buvid guest cookies or the view leg is
+        // HTTP 412 and the stage falls back outside.
+        final Object? view = await _fetchBilibiliJson(
           api,
           canonicalExternalVideoUrl(url),
         );
         final ids = bilibiliIdsFromViewData(url, view);
         if (ids == null) return null;
-        final Object? play = await _fetchEmbedJson(
+        final Object? play = await _fetchBilibiliJson(
           bilibiliPlayUrlApiUrl(aid: ids.aid, cid: ids.cid),
           canonicalExternalVideoUrl(url),
         );
@@ -1248,6 +1346,20 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           await _fetchEmbedJson(api, 'https://kick.com/'),
         );
       case DesktopIntegratedKind.picarto:
+        // §899: recordings resolve their own HLS from
+        // the official channel-videos route; only the
+        // channel page resolves the live. A popout-only
+        // link (no channel) falls back to the §852
+        // videopopout window, never the live popout.
+        final String? videosApi = picartoChannelVideosApiUrl(url);
+        if (videosApi != null) {
+          stream = picartoVideoStreamFromData(
+            url,
+            await _fetchEmbedJson(videosApi, 'https://picarto.tv/'),
+          );
+          break;
+        }
+        if (picartoVideoParts(url) != null) return null;
         final String? api = picartoChannelDetailApiUrl(url);
         if (api == null) return null;
         stream = picartoStreamFromDetailData(
@@ -1258,8 +1370,34 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         if (embed == null) return null;
         final String? api = aniPmEmbedSessionApiUrl(embed);
         if (api == null) return null;
+        // §896 (Okami 2026-12-21 20:50 CST: «y anipm no
+        // reprodujo nada»): the settlar embed-session
+        // leg went out with the mobile agent and a bare
+        // origin referer, a shape the embed page never
+        // sends — its own fetch (HAR anipm-open-episode)
+        // is a desktop same-origin CORS fetch from the
+        // embed page. Send that shape: desktop agent,
+        // the embed page as referer, sec-fetch CORS
+        // headers, no-cache. (From the VM the whole
+        // embed host answers Cloudflare 403 either way;
+        // only Okami's desktop confirms the leg.)
         final resolved = aniPmStreamFromEmbedSession(
-          await _fetchEmbedJson(api, 'https://embed.settlar.io/'),
+          await _fetchEmbedJson(
+            api,
+            embed,
+            userAgent:
+                'Mozilla/5.0 (X11; Linux x86_64) '
+                'AppleWebKit/537.36 (KHTML, like Gecko) '
+                'Chrome/131.0 Safari/537.36',
+            extraHeaders: const {
+              'Accept-Language': 'es-MX,es;q=0.8,en;q=0.6',
+              'Cache-Control': 'no-cache',
+              'Pragma': 'no-cache',
+              'Sec-Fetch-Dest': 'empty',
+              'Sec-Fetch-Mode': 'cors',
+              'Sec-Fetch-Site': 'same-origin',
+            },
+          ),
         );
         stream = resolved?.stream;
         subtitle = resolved?.subtitle;
@@ -1308,45 +1446,26 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     // the episode page stays the fallback.
     final String? aniPm = await _resolvedAniPmEmbedUrl(url);
     if (aniPm != null) return aniPm;
+    // §898: Anikoto episode → megaplay embed direct;
+    // the watch page stays the fallback.
+    final String? anikoto = await _resolvedAnikotoEmbedUrl(url);
+    if (anikoto != null) return anikoto;
     if (!bilibiliEmbedNeedsIds(url)) return embed;
     final String? cached = _bilibiliResolved[url];
     if (cached != null) return cached;
     final String? api = bilibiliViewApiUrl(url);
     if (api == null) return embed;
-    final HttpClient client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8);
-    try {
-      final HttpClientRequest request = await client
-          .getUrl(Uri.parse(api))
-          .timeout(const Duration(seconds: 8));
-      request.headers.set(
-        HttpHeaders.userAgentHeader,
-        'Mozilla/5.0 (Linux; Android 14) '
-        'AppleWebKit/537.36 (KHTML, like Gecko) '
-        'Chrome/131.0 Mobile Safari/537.36',
-      );
-      request.headers.set(
-        HttpHeaders.refererHeader,
-        canonicalExternalVideoUrl(url),
-      );
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      final HttpClientResponse response = await request.close().timeout(
-        const Duration(seconds: 8),
-      );
-      if (response.statusCode != 200) return embed;
-      final String body = await response
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 8));
-      final String? resolved = bilibiliEmbedFromViewData(url, jsonDecode(body));
-      if (resolved == null) return embed;
-      _bilibiliResolved[url] = resolved;
-      return resolved;
-    } on Object {
-      return embed;
-    } finally {
-      client.close(force: true);
-    }
+    // §896: same bare-view 412 as the integrated
+    // route — the buvid guest cookies ride this leg
+    // too, so aid/cid actually resolve.
+    final Object? view = await _fetchBilibiliJson(
+      api,
+      canonicalExternalVideoUrl(url),
+    );
+    final String? resolved = bilibiliEmbedFromViewData(url, view);
+    if (resolved == null) return embed;
+    _bilibiliResolved[url] = resolved;
+    return resolved;
   }
 
   /// §833: official embed endpoints load inside an
@@ -1441,6 +1560,8 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     entry.refs--;
     if (entry.refs <= 0) {
       _desktopIntegratedPlayers.remove(widget.url);
+      entry.errorSub?.cancel();
+      entry.errorSub = null;
       final VideoPlayer? player = entry.player;
       entry.player = null;
       if (player != null) unawaited(player.unload());
@@ -1461,6 +1582,28 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       }
       final VideoPlayer player = VideoPlayer();
       entry.player = player;
+      // §896 (Okami 2026-12-21 20:50 CST: «y anipm no
+      // reprodujo nada»): a resolved stream whose load
+      // then fails (CDN refusal, dead HLS) left the
+      // integrated stage black forever — entry.failed
+      // only covered resolution, never playback. A
+      // load error before any frame/position now marks
+      // the entry failed and the §852 window plays it,
+      // the same honest fallback as a failed resolve;
+      // an error after real playback never yanks a
+      // playing video into a window.
+      entry.errorSub?.cancel();
+      entry.errorSub = player.loadErrors.listen((_) {
+        if (entry.failed ||
+            player.rendered ||
+            player.state.position > Duration.zero ||
+            (player.state.playing && player.state.duration > Duration.zero)) {
+          return;
+        }
+        entry.failed = true;
+        entry.bump();
+        if (mounted && entry.refs > 0) _acquireDesktopWindow();
+      });
       await player.load(
         resolved.stream,
         live: desktopIntegratedIsLive(widget.url),
@@ -1535,14 +1678,19 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       });
       // §710/§852: ad popups never take the player
       // window; player/episode hosts navigate freely.
+      // §896: an official embed launch stays on its
+      // player host — its click surface must not
+      // navigate the window to the watch page (login
+      // modal instead of pause, Okami 2026-12-21).
+      final String launchUrl = desktopEmbedPlayerLaunchUrl(widget.url, embed);
       await window.setOnUrlRequestCallback(
-        (String requestUrl) => embeddedNavigationAllowed(
+        (String requestUrl) => desktopEmbedNavigationAllowed(
           pageUrl: widget.url,
+          launchUrl: launchUrl,
           requestUrl: requestUrl,
-          isMainFrame: true,
         ),
       );
-      await window.launch(desktopEmbedPlayerLaunchUrl(widget.url, embed));
+      await window.launch(launchUrl);
       entry.open = true;
       // §700: an episode page shows only its player,
       // re-applied while the site mounts it late.

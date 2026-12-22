@@ -51,6 +51,22 @@ class WorkspaceTabsLayout extends StatefulWidget {
 class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
   final Map<int, GlobalKey<NavigatorState>> _keys = {};
   final Map<int, AnyRouteObserver> _observers = {};
+  // §899 (Okami 2026-12-21 21:22 CST: «El menu no esta
+  // marcando en que seccion estoy», Picarto Recommended
+  // in an extra desktop tab): extra tabs carry the one
+  // inline menu (§740) but their Navigator had no
+  // DrawerSelectionObserver — only the primary
+  // Navigator did (§397) — so the rail kept the primary
+  // tab's selection and marked nothing in the extra
+  // tab's sections. Each extra tab now observes its own
+  // destination routes; the shared selection follows
+  // the active tab, and the primary's selection is
+  // restored when its tab comes back. Split secondary
+  // keeps §393 (no inline menu, never steals).
+  final Map<int, DrawerSelectionObserver> _selectionObservers = {};
+  final Map<int, String> _tabRoutes = {};
+  int _lastActiveTab = 0;
+  String? _primarySelection;
   final Map<int, HeroController> _heroes = {};
   int _nextId = 1;
   final List<int> _ids = [];
@@ -59,6 +75,13 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
       _keys.putIfAbsent(id, GlobalKey<NavigatorState>.new);
   AnyRouteObserver _observerFor(int id) =>
       _observers.putIfAbsent(id, AnyRouteObserver.new);
+  DrawerSelectionObserver _selectionObserverFor(int id) =>
+      _selectionObservers.putIfAbsent(
+        id,
+        () => DrawerSelectionObserver(
+          onDestinationRoute: (route) => _tabRoutes[id] = route,
+        ),
+      );
   HeroController _heroFor(int id) =>
       _heroes.putIfAbsent(id, MaterialApp.createMaterialHeroController);
 
@@ -70,6 +93,8 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
       final int id = _ids.removeLast();
       _keys.remove(id);
       _observers.remove(id);
+      _selectionObservers.remove(id);
+      _tabRoutes.remove(id);
       _heroes.remove(id);
     }
   }
@@ -108,6 +133,8 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
       final int id = _ids.removeAt(index);
       _keys.remove(id);
       _observers.remove(id);
+      _selectionObservers.remove(id);
+      _tabRoutes.remove(id);
       _heroes.remove(id);
     }
     _save(settings, specs);
@@ -241,6 +268,9 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
                         ),
                     observers: [
                       _observerFor(id),
+                      // §899: the tab's own menu marks the
+                      // tab's own section.
+                      _selectionObserverFor(id),
                       RouteLoggerObserver(),
                       ModalMenuObserver(),
                     ],
@@ -549,6 +579,27 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
               0,
               specs.length,
             );
+            // §899: the shared menu selection belongs to
+            // the visible tab. Leaving the primary tab
+            // remembers its selection; entering a tab
+            // applies that tab's last destination route
+            // (its spec route until it navigates).
+            if (active != _lastActiveTab) {
+              final RouterDrawerController controller = context
+                  .read<RouterDrawerController>();
+              if (_lastActiveTab == 0) {
+                _primarySelection = controller.drawerSelection;
+              }
+              _lastActiveTab = active;
+              final String? target = active == 0
+                  ? _primarySelection
+                  : (_tabRoutes[_ids[active - 1]] ?? specs[active - 1].route);
+              if (target != null) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) controller.setDrawerSelectionPath(target);
+                });
+              }
+            }
             // §675: edge-to-edge puts this tab bar at y=0,
             // so on a tablet it painted under the status /
             // notification bar (tab label over the clock).
