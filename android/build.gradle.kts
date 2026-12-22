@@ -30,6 +30,26 @@ subprojects {
     project.evaluationDependsOn(":app")
 }
 
+// §914: flutter_avif_android declares Java 11 compileOptions but no
+// kotlinOptions, so its Kotlin tasks default to the JDK 17 target and
+// Gradle fails with inconsistent JVM target compatibility. Align every
+// subproject with the app module (Java/Kotlin 17).
+subprojects {
+    afterEvaluate {
+        extensions.findByType(com.android.build.gradle.BaseExtension::class.java)?.apply {
+            compileOptions {
+                sourceCompatibility = JavaVersion.VERSION_17
+                targetCompatibility = JavaVersion.VERSION_17
+            }
+        }
+        tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+            compilerOptions {
+                jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            }
+        }
+    }
+}
+
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }
