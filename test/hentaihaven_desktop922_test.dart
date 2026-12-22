@@ -25,7 +25,9 @@ void main() {
 
   test('§922 probe runs player-logic token route first', () {
     expect(hentaiHavenStreamProbeJs, contains('x-secure-token'));
-    expect(hentaiHavenStreamProbeJs, contains('player.php'));
+    // §924: token hunted in every player frame, not
+    // only the first player.php iframe.
+    expect(hentaiHavenStreamProbeJs, contains("indexOf('player')"));
     expect(hentaiHavenStreamProbeJs, contains('zarat_get_data_player_ajax'));
     expect(hentaiHavenStreamProbeJs, contains("new URL('api.php'"));
     expect(hentaiHavenStreamProbeJs, contains("post('stream-api:'"));

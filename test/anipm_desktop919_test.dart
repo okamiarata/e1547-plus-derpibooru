@@ -38,7 +38,10 @@ void main() {
     expect(video, contains('pageUrl: url,\n              url: bootstrapUrl'));
     expect(video, contains('pageUrl: url,\n                  url: sessionUrl'));
     expect(video, contains("'AniPmIntegrated embed leg'"));
-    expect(video, contains("'outcome': embed != null ? 'embed' : 'no-embed'"));
+    // §923 superseded the outcome expression: the
+    // page-probe stream is its own logged outcome.
+    expect(video, contains("'outcome': embed != null"));
+    expect(video, contains("? 'stream'"));
   });
 
   test('§919 hidden answers parse through the same helpers', () {

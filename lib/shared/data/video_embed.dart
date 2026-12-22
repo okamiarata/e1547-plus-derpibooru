@@ -575,7 +575,7 @@ bool embeddedNavigationAllowed({
   return playerHosts.any((known) => sameFamily(host, known));
 }
 
-String? episodePlayerIsolationJs(String url) {
+String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
   if (!isEpisodePageUrl(url)) return null;
   // §882 (Okami 2026-12-21 18:12 CST: «Anipm aun no
   // reproduce», black stage on §877): AniPM's settlar
@@ -586,9 +586,23 @@ String? episodePlayerIsolationJs(String url) {
   // ads/popups still die, the player iframe gets
   // autoplay permission and is scrolled into view,
   // and its own play button stays reachable.
+  // §923 (Okami 2026-12-22 11:01 CST, §922 desktop,
+  // Tougen Anki ep. 1: «Anipm no solo no abre en
+  // embeded, si no que abre la ventana completa en
+  // ves de solo el reproductor»): that keep-page
+  // rule is exactly what the desktop fallback
+  // window showed — the whole SPA (nav, episode
+  // list, «¿Seguir viendo?» overlay) because the
+  // embed resolution had failed and the window
+  // launched the episode page. The page demonstrably
+  // mounts and plays there now, so the desktop
+  // solo-player window isolates it like every
+  // sibling (clicking «Continuar» first, below);
+  // mobile keeps the §882 page, untouched.
   final Uri? uri = Uri.tryParse(url.trim());
   final String host = (uri?.host ?? '').toLowerCase();
-  if (host == 'anipm.pk' || host.endsWith('.anipm.pk')) {
+  final bool aniPm = host == 'anipm.pk' || host.endsWith('.anipm.pk');
+  if (aniPm && !soloPlayerWindow) {
     return r"""
 (function(){
   if (window.__fluffyAniPm) return;
@@ -614,7 +628,7 @@ String? episodePlayerIsolationJs(String url) {
 })();
 """;
   }
-  return r"""
+  const String generic = r"""
 (function(){
   if (window.__fluffyIsolate) return;
   window.__fluffyIsolate = true;
@@ -720,9 +734,16 @@ String? episodePlayerIsolationJs(String url) {
     // a bare synthetic click never started it on
     // desktop (§914 poster stuck). Send the full
     // pointer sequence a hand tap sends.
+    // §923: HTVPlayer's root reads the pointer
+    // position; a coordinate-less synthetic tap
+    // left the §922 poster dead even clicked by
+    // hand through the isolation box.
+    var rect = btn.getBoundingClientRect();
     var opts = {bubbles: true, cancelable: true,
       pointerId: 1, pointerType: 'mouse',
-      isPrimary: true};
+      isPrimary: true,
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2};
     try {
       btn.dispatchEvent(new PointerEvent('pointerdown', opts));
     } catch (e) {}
@@ -1065,7 +1086,18 @@ String? episodePlayerIsolationJs(String url) {
         return !isAd(v) && (v.currentSrc || v.src) &&
           v.readyState >= 1;
       });
+    // §923: a cross-origin player iframe (AniPM
+    // settlar in the desktop solo-player window,
+    // Haven player.php) plays where top-frame
+    // anyPlaying/sourcedReady can never see it —
+    // without this the §921 timeout unisolated the
+    // whole page back after 60 s around a playing
+    // player (the §922 full-window capture, delayed).
+    var iframePlayer = document.querySelector(
+      'iframe[src*="settlar"], iframe[src*="megaplay"], ' +
+      'iframe[src*="player.php"]');
     var started = anyPlaying(document) ||
+      (ok && !!iframePlayer) ||
       (window.__fluffyPosterClicked &&
         !posterVisible(posterNow) && sourcedReady);
     if ((ok && tries > 10 && started) || tries > 120) {
@@ -1090,6 +1122,51 @@ String? episodePlayerIsolationJs(String url) {
   isolate();
 })();
 """;
+  if (!aniPm) return generic;
+  // §923 desktop solo-player window only (mobile
+  // returned the §882 keep-page script above): the
+  // episode page pauses behind its «¿Seguir
+  // viendo?» resume overlay («Continuar desde
+  // 0:25» / «Empezar desde el principio», Okami
+  // capture 2026-12-22 11:01 CST) — isolating the
+  // player box alone would hide that choice around
+  // a paused iframe. Click Continuar (the resume
+  // the site itself offers; never Empezar, which
+  // would restart a half-watched episode) while
+  // the generic isolation below takes the stage,
+  // and grant the settlar iframe autoplay like
+  // §882 did. Visible window only: the hidden
+  // probe never clicks this, so nothing sounds
+  // unseen (§902).
+  return r"""
+(function(){
+  if (window.__fluffyAniPmResume) return;
+  window.__fluffyAniPmResume = true;
+  window.open = function(){ return null; };
+  var tries = 0;
+  var timer = setInterval(function(){
+    tries++;
+    var player = document.querySelector(
+      'iframe[src*="settlar"], iframe[src*="embed"]');
+    if (player) {
+      player.setAttribute('allow',
+        'autoplay; encrypted-media; picture-in-picture');
+      player.setAttribute('allowfullscreen', '');
+    }
+    var btns = document.querySelectorAll('button, a');
+    for (var i = 0; i < btns.length; i++) {
+      var text = (btns[i].textContent || '').trim();
+      if (/^(continuar|continue)\b/i.test(text)) {
+        btns[i].click();
+        clearInterval(timer);
+        return;
+      }
+    }
+    if (tries > 40) clearInterval(timer);
+  }, 500);
+})();
+""" +
+      generic;
 }
 
 /// §843 (Okami 2026-12-21 09:07 CST: «Hay muchos
@@ -1319,6 +1396,110 @@ String? aniPmEmbedUrlFromSession(Object? session) {
     return null;
   }
   return embed;
+}
+
+/// §923 (Okami 2026-12-22 11:01 CST, §922 desktop,
+/// Tougen Anki ep. 1 full anipm.pk window: «Anipm
+/// no solo no abre en embeded, si no que abre la
+/// ventana completa en ves de solo el
+/// reproductor»): the §919 hidden fetch leg still
+/// named no embed on Okami's desktop — the window
+/// launching the episode page proves resolution
+/// returned null again — yet that same page mounts
+/// its player and plays in the window (resume
+/// overlay over a subtitled frame). So the last
+/// resolution leg stands the hidden session on the
+/// episode page itself (§915–§922 transport) and
+/// reads what the page already loaded: the settlar
+/// iframe it framed (`embed:<url>`, then the §906
+/// embed-session leg names the stream) or, failing
+/// that, an https HLS the page requested
+/// (`stream:<url>`). It never clicks «Continuar»:
+/// that choice belongs to the visible window, and
+/// starting playback unseen would break §902
+/// silence (the cross-origin iframe is beyond the
+/// top-frame mute). Polls ~24 s (§920 250 ms).
+const String aniPmEmbedProbeJs = r"""
+const findEmbed = () => {
+  for (const frame of document.querySelectorAll('iframe[src]')) {
+    const src = frame.src || frame.getAttribute('src') || '';
+    if (src.indexOf('embed.settlar.io/embed/') !== -1) return src;
+  }
+  try {
+    const names = performance
+      .getEntriesByType('resource')
+      .map((entry) => entry.name);
+    const embed = names.find(
+      (name) => name.indexOf('embed.settlar.io/embed/') !== -1);
+    if (embed) return embed;
+  } catch (e) {}
+  return '';
+};
+const findStream = () => {
+  try {
+    const names = performance
+      .getEntriesByType('resource')
+      .map((entry) => entry.name)
+      .filter((name) => name.indexOf('.m3u8') !== -1);
+    if (names.length) {
+      const master = names.find(
+        (name) =>
+          name.indexOf('master') !== -1 ||
+          name.indexOf('index') !== -1,
+      );
+      return master || names[0];
+    }
+  } catch (e) {}
+  const video = document.querySelector('video');
+  const src = video && (video.currentSrc || video.src);
+  return src && src.indexOf('http') === 0 &&
+      src.indexOf('.m3u8') !== -1
+    ? src : '';
+};
+for (let i = 0; i < 96; i++) {
+  const embed = findEmbed();
+  if (embed) {
+    post('embed:' + embed);
+    return;
+  }
+  const stream = findStream();
+  if (stream) {
+    post('stream:' + stream);
+    return;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 250));
+}
+post('error:none');
+""";
+
+/// §923: the settlar embed an AniPM page-probe
+/// answer names — its own host/path only, like
+/// [aniPmEmbedUrlFromSession].
+String? aniPmEmbedFromProbe(String? answer) {
+  final String text = (answer ?? '').trim();
+  if (!text.startsWith('embed:')) return null;
+  final String embed = text.substring('embed:'.length).trim();
+  final Uri? uri = Uri.tryParse(embed);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host.toLowerCase() != 'embed.settlar.io' ||
+      !uri.path.startsWith('/embed/')) {
+    return null;
+  }
+  return embed;
+}
+
+/// §923: the stream an AniPM page-probe answer
+/// names — https HLS only, never a page/blob URL.
+String? aniPmStreamFromProbe(String? answer) {
+  final String text = (answer ?? '').trim();
+  if (!text.startsWith('stream:')) return null;
+  final String stream = text.substring('stream:'.length).trim();
+  final Uri? uri = Uri.tryParse(stream);
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+    return null;
+  }
+  return stream.contains('.m3u8') ? stream : null;
 }
 
 /// §685: the URL the embedded viewer actually loads for
@@ -2437,6 +2618,38 @@ List<EpisodeSubtitleTrack> aniPmSubtitleTracksFromEmbedSession(Object? data) {
   ];
 }
 
+/// §923: hidden-probe muted playback, shared by
+/// the Anikoto and Hanime probes. §902 silence
+/// neutralised play() and pauses on an interval,
+/// so a hidden player that gates its manifest on
+/// actually starting never names a stream (Anikoto
+/// §922 MegaPlay window, Hanime §922 poster window
+/// «sigue sin dejar reproducir»). Restore the
+/// native play for the probe and keep every media
+/// element muted at volume 0: the manifest loads,
+/// nothing sounds, and once the probe posts, the
+/// silence interval pauses the page again.
+const String hiddenProbeMutedPlayJs = r"""
+try {
+  if (Object.prototype.hasOwnProperty.call(
+      HTMLMediaElement.prototype, 'play')) {
+    delete HTMLMediaElement.prototype.play;
+  }
+} catch (e) {}
+const startMuted = () => {
+  document.querySelectorAll('video').forEach((v) => {
+    try {
+      v.muted = true;
+      v.volume = 0;
+      if (v.paused) {
+        const p = v.play();
+        if (p && p.catch) p.catch(() => {});
+      }
+    } catch (e) {}
+  });
+};
+""";
+
 /// §915: script run inside the hidden web session
 /// standing on the resolved megaplay embed; polls
 /// for the HLS playlist the player itself requested
@@ -2461,21 +2674,91 @@ List<EpisodeSubtitleTrack> aniPmSubtitleTracksFromEmbedSession(Object? data) {
 /// polling; the tap starts getSources/decrypt/
 /// manifest loading even though playback itself
 /// stays silenced.
-const String anikotoStreamProbeJs = r"""
+/// §923 (Okami 2026-12-22 11:04 CST, §922 desktop,
+/// MegaPlay window playing: «anikoto tampoco esta
+/// embeded, usa de referencia lo que hiciste con
+/// hentaila, picarto y twitch que si salen
+/// embeded»): those three resolve deterministically
+/// — HentaiLa's page names its HLS, Picarto's API
+/// and Twitch's token route hand Dart the stream —
+/// none depends on a hidden player actually
+/// starting under §902 silence. Anikoto now follows
+/// that shape first: a Dart getSources leg (plain
+/// sources when the answer carries them), then
+/// this probe's in-page getSources, page-state/DOM
+/// scan for the decrypted source, and only then
+/// muted playback (native play restored, volume
+/// 0) so the manifest is requested without sound.
+const String anikotoStreamProbeJs =
+    """
+// §923 deterministic in-page leg first (the
+// HentaiLa/Picarto/Twitch reference shape Okami
+// named 2026-12-22 11:04 CST): ask the player's
+// own getSources route from inside its page; a
+// plain sources answer names the stream with no
+// playback at all. An `enc` answer falls through
+// to the polling below.
+try {
+  const holder = document.querySelector('#megaplay-player');
+  const dataId = holder && holder.getAttribute('data-id');
+  if (dataId) {
+    for (const route of ['getSourcesNew', 'getSources']) {
+      try {
+        const answer = await fetch(
+          '/videojs/stream/' + route + '?id=' +
+            encodeURIComponent(dataId),
+          {credentials: 'include',
+           headers: {'X-Requested-With': 'XMLHttpRequest'}});
+        if (!answer.ok) continue;
+        const data = await answer.json();
+        const rows = Array.isArray(data.sources)
+          ? data.sources
+          : (data.sources ? [data.sources] : []);
+        for (const row of rows) {
+          const file = typeof row === 'string'
+            ? row
+            : (row && (row.file || row.url || row.src || ''));
+          if (file && file.indexOf('http') === 0 &&
+              (file.indexOf('.m3u8') !== -1 ||
+               file.indexOf('.mp4') !== -1)) {
+            post('stream-api:' + file);
+            return;
+          }
+        }
+        break;
+      } catch (e) {}
+    }
+  }
+} catch (e) {}
 const tapPlay = () => {
   const btn = document.querySelector(
-    'button[aria-label*="Play" i], .jw-icon-playback, ' +
-    '.vjs-big-play-button, [class*="play-button"], video');
-  if (!btn) return;
-  const r = btn.getBoundingClientRect();
+    'button[aria-label*="Play" i], .jw-icon-display, ' +
+    '.vjs-big-play-button, [class*="big-play"], ' +
+    '[class*="play-button"], [class*="playButton"], ' +
+    '[class*="e1-play"]');
+  const surface = btn ||
+    document.querySelector('#megaplay-player, video');
+  if (!surface) return;
+  const r = surface.getBoundingClientRect();
   if (!r.width || !r.height) return;
   const opts = {bubbles: true, cancelable: true, pointerId: 1,
-    pointerType: 'mouse', isPrimary: true};
-  try { btn.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch (e) {}
-  try { btn.dispatchEvent(new MouseEvent('mousedown', opts)); } catch (e) {}
-  try { btn.dispatchEvent(new PointerEvent('pointerup', opts)); } catch (e) {}
-  try { btn.dispatchEvent(new MouseEvent('mouseup', opts)); } catch (e) {}
-  try { btn.click(); } catch (e) {}
+    pointerType: 'mouse', isPrimary: true,
+    clientX: r.left + r.width / 2,
+    clientY: r.top + r.height / 2};
+  try { surface.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch (e) {}
+  try { surface.dispatchEvent(new MouseEvent('mousedown', opts)); } catch (e) {}
+  try { surface.dispatchEvent(new PointerEvent('pointerup', opts)); } catch (e) {}
+  try { surface.dispatchEvent(new MouseEvent('mouseup', opts)); } catch (e) {}
+  try { surface.click(); } catch (e) {}
+};
+$hiddenProbeMutedPlayJs
+const m3u8In = (text) => {
+  if (!text) return '';
+  const match = String(text).match(
+    /https?:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*/);
+  if (!match) return '';
+  const name = match[0];
+  return name.indexOf('preroll') === -1 ? name : '';
 };
 const findStream = () => {
   try {
@@ -2490,6 +2773,32 @@ const findStream = () => {
           name.indexOf('index') !== -1,
       );
       return master || names[0];
+    }
+  } catch (e) {}
+  // §923: the decrypted source often sits in page
+  // state (config/DOM attributes) before any
+  // manifest request — read it like HentaiLa's
+  // page-named stream instead of waiting on play.
+  try {
+    const fromDom = m3u8In(document.documentElement.innerHTML);
+    if (fromDom) return fromDom;
+  } catch (e) {}
+  try {
+    for (const key of Object.keys(window)) {
+      let value;
+      try { value = window[key]; } catch (e) { continue; }
+      if (typeof value === 'string') {
+        const found = m3u8In(value);
+        if (found) return found;
+      } else if (value && typeof value === 'object') {
+        try {
+          const text = JSON.stringify(value);
+          if (text && text.length < 200000) {
+            const found = m3u8In(text);
+            if (found) return found;
+          }
+        } catch (e) {}
+      }
     }
   } catch (e) {}
   try {
@@ -2509,10 +2818,11 @@ for (let i = 0; i < 96; i++) {
     post('stream:' + stream);
     return;
   }
-  // §919: tap play throttled until the manifest is
-  // requested; once it is, findStream answers above
-  // and no tap can pause a stream already named.
+  // §919/§923: tap play throttled and keep the
+  // muted player started against the silence
+  // interval until the manifest is requested.
   if (i % 6 === 0) tapPlay();
+  startMuted();
   await new Promise((resolve) => setTimeout(resolve, 250));
 }
 post('error:none');
@@ -2520,15 +2830,83 @@ post('error:none');
 
 /// §915: the stream a megaplay probe answer names —
 /// https HLS only, never a page/blob/data URL.
+/// §923: `stream-api:` (the in-page getSources leg)
+/// parses the same, mp4 included.
 String? anikotoStreamFromProbe(String? answer) {
   final String text = (answer ?? '').trim();
-  if (!text.startsWith('stream:')) return null;
-  final String stream = text.substring('stream:'.length).trim();
+  final String? stream = text.startsWith('stream-api:')
+      ? text.substring('stream-api:'.length).trim()
+      : text.startsWith('stream:')
+      ? text.substring('stream:'.length).trim()
+      : null;
+  if (stream == null) return null;
   final Uri? uri = Uri.tryParse(stream);
   if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
     return null;
   }
-  return stream.contains('.m3u8') ? stream : null;
+  return stream.contains('.m3u8') || stream.contains('.mp4') ? stream : null;
+}
+
+/// §923 (Okami 2026-12-22 11:05 CST: «Tambien
+/// bilibili sale embeded asi que igual se puede
+/// usar de referencia»): Bilibili's deterministic
+/// Dart route works because its guest cookies ride
+/// every API leg (§896 buvid). The AniPM/Anikoto
+/// Dart legs each opened a fresh HttpClient with
+/// no cookie jar, so any clearance/session cookie
+/// the episode or embed page set was dropped before
+/// the API leg that needed it. One shared jar now
+/// captures Set-Cookie pairs from embed-leg
+/// responses and replays them per host family;
+/// values never reach logs.
+String? embedCookiePair(String setCookie) {
+  final String pair = setCookie.split(';').first.trim();
+  final int eq = pair.indexOf('=');
+  if (eq <= 0) return null;
+  final String name = pair.substring(0, eq).trim();
+  final String value = pair.substring(eq + 1).trim();
+  if (name.isEmpty || value.isEmpty) return null;
+  return '$name=$value';
+}
+
+/// §923: Cookie header for [host] from the shared
+/// embed jar (host → name → value), exact host and
+/// parent-domain cookies included, null when empty.
+String? embedCookieHeader(Map<String, Map<String, String>> jar, String host) {
+  final String wanted = host.toLowerCase();
+  final Map<String, String> merged = {};
+  jar.forEach((storedHost, cookies) {
+    if (storedHost == wanted || wanted.endsWith('.$storedHost')) {
+      merged.addAll(cookies);
+    }
+  });
+  if (merged.isEmpty) return null;
+  return merged.entries.map((e) => '${e.key}=${e.value}').join('; ');
+}
+
+/// §923: plain stream a megaplay getSources answer
+/// carries when it is not `enc`-only (`sources[]`
+/// {file} / {url} / {src}, a bare map, or a string)
+/// — the deterministic Dart leg, Picarto/Twitch
+/// shaped. Null on the encrypted answer, so the
+/// hidden probe remains the fallback.
+String? anikotoStreamFromSources(Object? data) {
+  if (data is! Map) return null;
+  final Object? sources = data['sources'];
+  final List<Object?> rows = sources is List
+      ? sources
+      : sources == null
+      ? const []
+      : [sources];
+  for (final Object? row in rows) {
+    final String file = row is Map
+        ? '${row['file'] ?? row['url'] ?? row['src'] ?? ''}'.trim()
+        : '${row ?? ''}'.trim();
+    final Uri? uri = Uri.tryParse(file);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) continue;
+    if (file.contains('.m3u8') || file.contains('.mp4')) return file;
+  }
+  return null;
 }
 
 /// §917: script run inside the hidden web session
@@ -2546,7 +2924,8 @@ String? anikotoStreamFromProbe(String? answer) {
 /// is §902 silenced; manifest loading needs no
 /// sound, and a paused preroll never blocks the
 /// manifest the main player already requested.
-const String hanimeStreamProbeJs = r"""
+const String hanimeStreamProbeJs =
+    """
 const findStream = () => {
   try {
     const names = performance
@@ -2564,12 +2943,37 @@ const findStream = () => {
       return master || names[0];
     }
   } catch (e) {}
+  // §923: the handshake-minted source can sit in
+  // page state/DOM before any manifest request —
+  // read it like HentaiLa's page-named stream.
+  try {
+    const match = document.documentElement.innerHTML.match(
+      /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)[^\s"'<>\\]*/);
+    if (match && match[0].indexOf('preroll') === -1) return match[0];
+  } catch (e) {}
+  try {
+    for (const key of Object.keys(window)) {
+      let value;
+      try { value = window[key]; } catch (e) { continue; }
+      const text = typeof value === 'string'
+        ? value
+        : (value && typeof value === 'object'
+            ? (() => { try { return JSON.stringify(value); }
+                       catch (e) { return ''; } })()
+            : '');
+      if (!text || text.length >= 200000) continue;
+      const match = text.match(
+        /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)[^\s"'<>\\]*/);
+      if (match && match[0].indexOf('preroll') === -1) return match[0];
+    }
+  } catch (e) {}
   const video = document.querySelector('video');
   const src = video && (video.currentSrc || video.src);
   return src && src.indexOf('http') === 0 &&
       (src.indexOf('.m3u8') !== -1 || src.indexOf('.mp4') !== -1)
     ? src : '';
 };
+$hiddenProbeMutedPlayJs
 const tapPoster = () => {
   const btn = document.querySelector(
     'button[aria-label="Play video" i]');
@@ -2577,7 +2981,9 @@ const tapPoster = () => {
   const r = btn.getBoundingClientRect();
   if (!r.width || !r.height || btn.style.display === 'none') return;
   const opts = {bubbles: true, cancelable: true, pointerId: 1,
-    pointerType: 'mouse', isPrimary: true};
+    pointerType: 'mouse', isPrimary: true,
+    clientX: r.left + r.width / 2,
+    clientY: r.top + r.height / 2};
   try { btn.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch (e) {}
   try { btn.dispatchEvent(new MouseEvent('mousedown', opts)); } catch (e) {}
   try { btn.dispatchEvent(new PointerEvent('pointerup', opts)); } catch (e) {}
@@ -2618,6 +3024,10 @@ for (let i = 0; i < 120; i++) {
     tapPoster();
     skipPreroll();
   }
+  // §923: keep the muted player started against
+  // the §902 silence interval until it names its
+  // manifest (poster tap alone never did).
+  startMuted();
   await new Promise((resolve) => setTimeout(resolve, 250));
 }
 post('error:none');
@@ -2682,7 +3092,38 @@ String? hanimeStreamFromProbe(String? answer) {
 /// so the log names the leg, and only falls through
 /// to the §918 performance probe when the token
 /// route names nothing (R34's player may differ).
-const String hentaiHavenStreamProbeJs = r"""
+/// §924 (Okami 2026-12-22 11:08 CST, §922 desktop,
+/// Tsugou no Yoi Sexfriend ep. 1 playing in the
+/// §852 window: «Hentai Haven tampoco esta
+/// embeded»): the §922 token route named nothing
+/// on his desktop — it had only ever been verified
+/// against a synthetic token (the VM is
+/// Cloudflare-walled), it read the token from the
+/// first player.php iframe only, tried one decode
+/// order, and its failure detail was discarded, so
+/// the log could not say which leg died. Its
+/// performance fallback still ran under §902
+/// silence without the §923 muted-playback start
+/// Anikoto/Hanime got, and it named the largest
+/// iframe back at ~5 s even when readable in
+/// place. Now: token hunted in own meta, every
+/// readable frame and fetched player HTML; both
+/// decode orders at every depth; api.php answer
+/// scanned recursively for a manifest; token route
+/// retried while polling; muted playback restored
+/// in the main page and every readable player
+/// frame (volume 0, ad modal dismissed) so the
+/// manifest is actually requested; DOM/state scan
+/// like §923; only a cross-origin player iframe is
+/// named for the second leg; and the no-stream
+/// outcome carries the token-route detail
+/// (none-no-player/no-token/decode/api-*) into
+/// the log, so a still-outside desktop finally
+/// names the failing leg — the episode HAR §897
+/// asked for is only needed if that detail shows
+/// the route shape itself changed.
+const String hentaiHavenStreamProbeJs = """
+$hiddenProbeMutedPlayJs
 const rot13 = (text) => text.replace(/[a-zA-Z]/g, (c) => {
   const base = c <= 'Z' ? 65 : 97;
   return String.fromCharCode(base + (c.charCodeAt(0) - base + 13) % 26);
@@ -2701,102 +3142,199 @@ const tokenFromHtml = (html) => {
   const match = html.match(
     /name=["']x-secure-token["'][^>]*content=["']([^"']+)["']/i) ||
     html.match(
-      /content=["']([^"']+)["'][^>]*name=["']x-secure-token["']/i);
-  return match ? match[1] : '';
+      /content=["']([^"']+)["'][^>]*name=["']x-secure-token["']/i) ||
+    html.match(/sha512-[A-Za-z0-9+/=_-]+/);
+  return match ? (match[1] || match[0]) : '';
 };
-const playerApiStream = async () => {
-  // The player iframe mounts with the page; give it
-  // a few seconds, checking the same-origin frame
-  // document first (no extra request) and fetching
-  // player.php only when the frame is not readable.
-  for (let wait = 0; wait < 32; wait++) {
-    let playerUrl = '';
-    let token = '';
-    try {
-      const own = document.querySelector(
-        'meta[name="x-secure-token"]');
-      if (own) {
-        token = own.getAttribute('content') || '';
-        playerUrl = location.href;
-      }
-    } catch (e) {}
-    if (!token) {
-      for (const frame of document.querySelectorAll('iframe[src]')) {
-        const src = frame.src || '';
-        if (src.indexOf('player.php') === -1) continue;
-        playerUrl = src;
-        try {
-          const meta = frame.contentDocument &&
-            frame.contentDocument.querySelector(
-              'meta[name="x-secure-token"]');
-          if (meta) token = meta.getAttribute('content') || '';
-        } catch (e) {}
-        break;
-      }
-    }
-    if (playerUrl && !token) {
+// §924: §922 tried exactly one decode order
+// (3x rot13->base64) verified only on a synthetic
+// token; on Okami's desktop the route named
+// nothing. Try both orders at every depth: the
+// payload is whichever candidate parses as JSON
+// carrying en+iv, whichever way the site wrapped it.
+const payloadFromToken = (token) => {
+  const seed = token.replace(/^sha512-/, '');
+  let frontier = [seed];
+  const seen = new Set(frontier);
+  for (let depth = 0; depth < 8; depth++) {
+    const next = [];
+    for (const text of frontier) {
       try {
-        const answer = await fetch(playerUrl,
-          {credentials: 'include'});
-        if (answer.ok) token = tokenFromHtml(await answer.text());
+        const payload = JSON.parse(text);
+        if (payload && payload.en && payload.iv) return payload;
       } catch (e) {}
-    }
-    if (playerUrl && token) {
-      try {
-        let decoded = token.replace(/^sha512-/, '');
-        for (let round = 0; round < 3; round++) {
-          decoded = b64decode(rot13(decoded));
-        }
-        const payload = JSON.parse(decoded);
-        if (!payload.en || !payload.iv) return '';
-        const apiUrl = new URL('api.php', playerUrl).href;
-        const body = new URLSearchParams({
-          action: 'zarat_get_data_player_ajax',
-          a: payload.en,
-          b: payload.iv,
-        });
-        const answer = await fetch(apiUrl, {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type':
-              'application/x-www-form-urlencoded; charset=UTF-8',
-            'X-Requested-With': 'XMLHttpRequest',
-          },
-          body: body.toString(),
-        });
-        if (!answer.ok) return '';
-        const data = await answer.json();
-        const sources = data && data.data && data.data.sources;
-        if (!Array.isArray(sources)) return '';
-        for (const source of sources) {
-          const src = source && (source.src || source.file || '');
-          if (src && (src.indexOf('.m3u8') !== -1 ||
-              src.indexOf('.mp4') !== -1)) {
-            return new URL(src, location.href).href;
+      for (const step of [rot13, b64decode]) {
+        try {
+          const decoded = step(text);
+          if (decoded && !seen.has(decoded)) {
+            seen.add(decoded);
+            next.push(decoded);
           }
-        }
-        return '';
-      } catch (e) {
-        return '';
+        } catch (e) {}
       }
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    frontier = next;
+    if (!frontier.length) break;
   }
-  return '';
+  return null;
 };
-try {
-  const apiStream = await playerApiStream();
-  if (apiStream) {
-    post('stream-api:' + apiStream);
-    return;
-  }
-} catch (e) {}
 const adHosts = ['havenclick.com','stripchat.com','tsyndicate.com',
   'adtng.com','exoclick.com','juicyads.com','trafficjunky.net',
   'popads.net','propellerads.com','adsterra.com','clickadu.com',
   'hilltopads.net','doubleclick.net','googlesyndication.com'];
 const isAd = (name) => adHosts.some((h) => name.indexOf(h) !== -1);
+const streamInText = (text) => {
+  if (!text) return '';
+  const matches = String(text).match(
+    /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)[^\s"'<>\\]*/g) || [];
+  const clean = matches
+    .map((name) => name.replace(/&amp;/g, '&'))
+    .filter((name) => !isAd(name) &&
+      name.indexOf('preroll') === -1);
+  return clean.find((name) => name.indexOf('.m3u8') !== -1) ||
+    clean[0] || '';
+};
+const streamInValue = (value, depth) => {
+  if (!value || depth > 6) return '';
+  if (typeof value === 'string') return streamInText(value);
+  if (Array.isArray(value)) {
+    for (const row of value) {
+      const found = streamInValue(row, depth + 1);
+      if (found) return found;
+    }
+    return '';
+  }
+  if (typeof value === 'object') {
+    // Prefer the player's own source fields, then
+    // any nested string naming a manifest.
+    for (const key of ['src', 'file', 'url', 'source']) {
+      const found = streamInValue(value[key], depth + 1);
+      if (found) return found;
+    }
+    for (const key of Object.keys(value)) {
+      const found = streamInValue(value[key], depth + 1);
+      if (found) return found;
+    }
+  }
+  return '';
+};
+// §924: one token-route attempt, naming its own
+// failure detail for the log instead of §922's
+// bare empty string (no-player / no-token /
+// decode / api-status / api-empty).
+const playerApiStream = async () => {
+  const candidates = [];
+  try {
+    const own = document.querySelector(
+      'meta[name="x-secure-token"]');
+    if (own) {
+      candidates.push({
+        url: location.href,
+        token: own.getAttribute('content') || '',
+      });
+    }
+  } catch (e) {}
+  const frames = Array.from(
+    document.querySelectorAll('iframe[src]'))
+    .filter((frame) => frame.src &&
+      frame.src.indexOf('http') === 0 && !isAd(frame.src))
+    .sort((a, b) =>
+      (b.src.indexOf('player') !== -1 ? 1 : 0) -
+      (a.src.indexOf('player') !== -1 ? 1 : 0));
+  for (const frame of frames) {
+    let token = '';
+    try {
+      const meta = frame.contentDocument &&
+        frame.contentDocument.querySelector(
+          'meta[name="x-secure-token"]');
+      if (meta) token = meta.getAttribute('content') || '';
+      if (!token && frame.contentDocument) {
+        token = tokenFromHtml(
+          frame.contentDocument.documentElement.innerHTML);
+      }
+    } catch (e) {}
+    candidates.push({url: frame.src, token: token});
+  }
+  if (!candidates.length) {
+    try {
+      const token = tokenFromHtml(
+        document.documentElement.innerHTML);
+      if (token) {
+        candidates.push({url: location.href, token: token});
+      }
+    } catch (e) {}
+  }
+  if (!candidates.length) return {stream: '', detail: 'no-player'};
+  let detail = 'no-token';
+  for (const candidate of candidates.slice(0, 4)) {
+    let token = candidate.token;
+    if (!token) {
+      try {
+        const answer = await fetch(candidate.url,
+          {credentials: 'include'});
+        if (answer.ok) {
+          token = tokenFromHtml(await answer.text());
+        }
+      } catch (e) {}
+    }
+    if (!token) continue;
+    const payload = payloadFromToken(token);
+    if (!payload) { detail = 'decode'; continue; }
+    try {
+      const apiUrl = new URL('api.php', candidate.url).href;
+      const body = new URLSearchParams({
+        action: 'zarat_get_data_player_ajax',
+        a: payload.en,
+        b: payload.iv,
+      });
+      const answer = await fetch(apiUrl, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type':
+            'application/x-www-form-urlencoded; charset=UTF-8',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: body.toString(),
+      });
+      if (!answer.ok) {
+        detail = 'api-status-' + answer.status;
+        continue;
+      }
+      const text = await answer.text();
+      let stream = '';
+      try {
+        stream = streamInValue(JSON.parse(text), 0);
+      } catch (e) {}
+      if (!stream) stream = streamInText(text);
+      if (stream) {
+        return {
+          stream: new URL(stream, location.href).href,
+          detail: 'stream-api',
+        };
+      }
+      detail = 'api-empty';
+    } catch (e) {
+      detail = 'api-failed';
+    }
+  }
+  return {stream: '', detail: detail};
+};
+let apiDetail = 'no-player';
+try {
+  // The player iframe mounts with the page; give
+  // the token route a few seconds before polling.
+  for (let wait = 0; wait < 32; wait++) {
+    const attempt = await playerApiStream();
+    apiDetail = attempt.detail;
+    if (attempt.stream) {
+      post('stream-api:' + attempt.stream);
+      return;
+    }
+    if (apiDetail !== 'no-player' && apiDetail !== 'no-token') break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+} catch (e) {}
 const fromWindow = (win) => {
   try {
     const names = win.performance
@@ -2824,17 +3362,31 @@ const fromWindow = (win) => {
         (src.indexOf('.m3u8') !== -1 ||
           src.indexOf('.mp4') !== -1)) return src;
   } catch (e) {}
+  // §924: page state/DOM scan (§923 Anikoto shape):
+  // the manifest often sits in the player config
+  // before any request names it.
+  try {
+    return streamInText(win.document.documentElement.innerHTML);
+  } catch (e) {}
   return '';
+};
+const readableFrames = () => {
+  const wins = [];
+  for (const frame of document.querySelectorAll('iframe')) {
+    try {
+      if (frame.contentWindow && frame.contentDocument) {
+        wins.push(frame.contentWindow);
+      }
+    } catch (e) {}
+  }
+  return wins;
 };
 const findStream = () => {
   const own = fromWindow(window);
   if (own) return own;
-  for (const frame of document.querySelectorAll('iframe')) {
-    try {
-      const inner = frame.contentWindow &&
-        fromWindow(frame.contentWindow);
-      if (inner) return inner;
-    } catch (e) {}
+  for (const win of readableFrames()) {
+    const inner = fromWindow(win);
+    if (inner) return inner;
   }
   return '';
 };
@@ -2844,6 +3396,14 @@ const playerIframe = () => {
   for (const frame of document.querySelectorAll('iframe[src]')) {
     const src = frame.src || '';
     if (src.indexOf('http') !== 0 || isAd(src)) continue;
+    // §924: a readable frame is probed in place;
+    // only a cross-origin player is named back for
+    // the second leg (§922 named the largest frame
+    // even when this probe could read it, abandoning
+    // the main leg at ~5 s).
+    try {
+      if (frame.contentDocument) continue;
+    } catch (e) {}
     const r = frame.getBoundingClientRect();
     const area = r.width * r.height;
     if (area > bestArea) { bestArea = area; best = src; }
@@ -2860,15 +3420,47 @@ const tap = (el) => {
   try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch (e) {}
   try { el.click(); } catch (e) {}
 };
-const dismissAndPlay = () => {
-  for (const btn of document.querySelectorAll('button, a')) {
+const dismissAndPlayIn = (doc) => {
+  for (const btn of doc.querySelectorAll('button, a')) {
     const label = (btn.textContent || '').trim();
     if (/^(reanudar|resume|skip|saltar|omitir)/i.test(label)) tap(btn);
   }
-  const play = document.querySelector(
+  const play = doc.querySelector(
     'button[aria-label="Play video" i], .vjs-big-play-button, ' +
     '.jw-icon-display, [class*="play-button"], [class*="playButton"]');
   tap(play);
+};
+// §924: muted playback inside the player frame
+// too (§923 shape): §902 silence neutralised
+// play() in every frame it reached and pauses on
+// an interval, so the havenclick preroll never
+// finished and the manifest was never requested.
+// Restore native play per readable frame, keep
+// volume 0, dismiss the ad modal and start.
+const startMutedEverywhere = () => {
+  startMuted();
+  dismissAndPlayIn(document);
+  for (const win of readableFrames()) {
+    try {
+      if (Object.prototype.hasOwnProperty.call(
+          win.HTMLMediaElement.prototype, 'play')) {
+        delete win.HTMLMediaElement.prototype.play;
+      }
+    } catch (e) {}
+    try {
+      win.document.querySelectorAll('video').forEach((v) => {
+        try {
+          v.muted = true;
+          v.volume = 0;
+          if (v.paused) {
+            const p = v.play();
+            if (p && p.catch) p.catch(() => {});
+          }
+        } catch (e) {}
+      });
+      dismissAndPlayIn(win.document);
+    } catch (e) {}
+  }
 };
 let lastTap = 0;
 for (let i = 0; i < 120; i++) {
@@ -2884,13 +3476,26 @@ for (let i = 0; i < 120; i++) {
       return;
     }
   }
+  // §924: the player may mount after the first
+  // token-route wait; retry it while polling
+  // instead of §922's single 8 s shot.
+  if (i > 0 && i % 20 === 0) {
+    try {
+      const attempt = await playerApiStream();
+      apiDetail = attempt.detail;
+      if (attempt.stream) {
+        post('stream-api:' + attempt.stream);
+        return;
+      }
+    } catch (e) {}
+  }
   if (Date.now() - lastTap > 1800) {
     lastTap = Date.now();
-    dismissAndPlay();
+    startMutedEverywhere();
   }
   await new Promise((resolve) => setTimeout(resolve, 250));
 }
-post('error:none');
+post('error:none-' + apiDetail);
 """;
 
 /// §918: the stream a Hentai Haven probe answer

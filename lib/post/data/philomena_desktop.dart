@@ -357,7 +357,7 @@ class PhilomenaDesktopWebExecutor {
         );
       }
       final String result = await _runScript(entry, script, timeout);
-      _logger.debug('Hidden web session leg', {
+      _logger.info('Hidden web session leg', {
         'host': host,
         'ms': watch.elapsedMilliseconds,
         'freshWindow': true,
@@ -399,7 +399,7 @@ class PhilomenaDesktopWebExecutor {
       );
     }
     final String result = await _runScript(entry, script, timeout);
-    _logger.debug('Hidden web session leg', {
+    _logger.info('Hidden web session leg', {
       'host': host,
       'ms': watch.elapsedMilliseconds,
       'freshWindow': false,
