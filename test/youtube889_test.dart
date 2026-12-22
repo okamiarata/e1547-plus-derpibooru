@@ -129,6 +129,7 @@ void main() {
           required String url,
           required String body,
           bool csrfTokenFromPage = false,
+          Map<String, String> headers = const {},
         }) async => jsonEncode({
           'responseContext': {
             'mainAppWebResponseContext': {'loggedOut': true},

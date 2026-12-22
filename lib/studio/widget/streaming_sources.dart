@@ -2678,20 +2678,14 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
     super.dispose();
   }
 
-  List<String> get _origins {
-    final Uri? uri = Uri.tryParse(widget.url);
-    final String host = uri?.host ?? '';
-    return {
-      widget.url,
-      if (host.isNotEmpty) 'https://$host/',
-      if (host.isNotEmpty && !host.startsWith('www.')) 'https://www.$host/',
-      // §710 Hentai Haven session lives on the cms
-      // subdomain (HAR api/v1/user-status); read its
-      // cookies too or the bubble never lights.
-      if (host == 'hentaihaven.xxx') 'https://cms.hentaihaven.xxx/',
-      ...widget.extraOrigins,
-    }.toList();
-  }
+  // §892: origin order decides duplicate cookie
+  // names (first wins, §808); an identity-provider
+  // target (YouTube via accounts.google.com) must
+  // not outrank the session origins.
+  List<String> get _origins => streamingCaptureOrigins(
+    url: widget.url,
+    extraOrigins: widget.extraOrigins,
+  );
 
   Future<void> _refresh() async {
     if (_checking || !_pageFinished) return;
@@ -3129,14 +3123,20 @@ class _StreamingDesktopWebSessionPageState
         return;
       }
       final List<WebviewCookie> all = await webview.getAllCookies();
-      // §808: main host wins duplicate names.
+      // §808: main host wins duplicate names; §892:
+      // an identity-provider target (YouTube via
+      // accounts.google.com) yields to the session
+      // origins, same order as mobile capture.
+      final List<String> originHosts = {
+        for (final String origin in streamingCaptureOrigins(
+          url: widget.url,
+          extraOrigins: widget.extraOrigins,
+        ))
+          Uri.tryParse(origin)?.host ?? origin,
+      }.toList();
       final List<Map<String, String>> perOrigin = [
-        selectDesktopSessionCookies(all, identityHost: _host),
-        for (final String origin in widget.extraOrigins)
-          selectDesktopSessionCookies(
-            all,
-            identityHost: Uri.tryParse(origin)?.host ?? origin,
-          ),
+        for (final String originHost in originHosts)
+          selectDesktopSessionCookies(all, identityHost: originHost),
       ];
       final Map<String, String> cookies = mergeStreamingCaptureCookies(
         perOrigin,

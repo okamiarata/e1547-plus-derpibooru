@@ -87,6 +87,7 @@ void main() {
           required String url,
           required String body,
           bool csrfTokenFromPage = false,
+          Map<String, String> headers = const {},
         }) async {
           posterCalls++;
           // The §889 hang: a poster that never answers
@@ -111,6 +112,7 @@ void main() {
           required String url,
           required String body,
           bool csrfTokenFromPage = false,
+          Map<String, String> headers = const {},
         }) async {
           posterCalls++;
           return jsonEncode(_card('WebView'));

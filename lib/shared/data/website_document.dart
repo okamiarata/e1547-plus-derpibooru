@@ -52,6 +52,13 @@ typedef WebsiteJsonPoster =
       required String url,
       required String body,
       bool csrfTokenFromPage,
+      // §892: extra request headers the site's own
+      // XHR carries (YouTube Innertube sends
+      // x-goog-authuser / x-origin /
+      // x-youtube-bootstrap-logged-in on every call,
+      // HAR 2026-12-21; without them the poster read
+      // loggedOut on device even signed in).
+      Map<String, String> headers,
     });
 
 WebsiteJsonPoster? websiteJsonPoster;

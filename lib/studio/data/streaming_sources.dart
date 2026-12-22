@@ -3632,6 +3632,47 @@ Map<String, String> mergeStreamingCaptureCookies(
   return merged;
 }
 
+/// §892 (Okami 2026-12-21 19:43 CST, §891: YouTube
+/// Home Signed in still «answered without cards»;
+/// log: signed=true, Dio 200 loggedOut, poster
+/// loggedOut): the capture target for YouTube is
+/// accounts.google.com (§753), so its cookies were
+/// merged FIRST and won every duplicate name
+/// (§808 first-wins) over the youtube.com origins
+/// in extraOrigins. The browser never sends
+/// .google.com cookie values to youtube.com, and
+/// the same names (SAPISID, __Secure-*PSID…) carry
+/// different values per domain family, so the saved
+/// secret presented a mismatched session and
+/// Innertube answered loggedOut even signed and
+/// SAPISIDHASH-signed (§889). When the target is an
+/// identity-provider host, the session origins
+/// (extraOrigins) win duplicates and the provider
+/// only fills gaps. Other sources keep §808:
+/// sign-in host first.
+List<String> streamingCaptureOrigins({
+  required String url,
+  List<String> extraOrigins = const [],
+}) {
+  final Uri? uri = Uri.tryParse(url);
+  final String host = uri?.host ?? '';
+  final List<String> target = [
+    url,
+    if (host.isNotEmpty) 'https://$host/',
+    if (host.isNotEmpty && !host.startsWith('www.')) 'https://www.$host/',
+    // §710 Hentai Haven session lives on the cms
+    // subdomain (HAR api/v1/user-status); read its
+    // cookies too or the bubble never lights.
+    if (host == 'hentaihaven.xxx') 'https://cms.hentaihaven.xxx/',
+  ];
+  final bool identityProvider = host == 'accounts.google.com';
+  return {
+    if (identityProvider) ...extraOrigins,
+    ...target,
+    if (!identityProvider) ...extraOrigins,
+  }.toList();
+}
+
 Future<String> fetchAdultSiteHtml(
   StreamingSource source,
   String url, {
@@ -8925,6 +8966,35 @@ Future<Object?> youTubeInnertubePost(
   final WebsiteJsonPoster? poster = websiteJsonPoster;
   final Logger logger = Logger('YouTubeInnertube');
   final Stopwatch watch = Stopwatch()..start();
+  // §892: the HARs' own XHR shape (youtube_home.har
+  // browse): no Authorization header at all — the
+  // site authenticates on cookies plus
+  // x-goog-authuser, x-origin and
+  // x-youtube-bootstrap-logged-in, under a desktop
+  // agent matching the WEB/DESKTOP client context.
+  // §889–§891 sent a mobile agent, no bootstrap
+  // header, and the poster sent none of them; both
+  // legs answered loggedOut on device (log
+  // 2026-12-21 19:43 CST, signed=true). Both legs
+  // now carry the HAR shape; SAPISIDHASH stays.
+  const String youTubeDesktopUserAgent =
+      'Mozilla/5.0 (X11; Linux x86_64) '
+      'AppleWebKit/537.36 (KHTML, like Gecko) '
+      'Chrome/131.0.0.0 Safari/537.36';
+  final Map<String, String> siteHeaders = {
+    'X-Goog-AuthUser': '0',
+    'X-Origin': 'https://www.youtube.com',
+    if (auth.isNotEmpty) 'X-YouTube-Bootstrap-Logged-In': 'true',
+    'X-YouTube-Client-Name': '1',
+    'X-YouTube-Client-Version': '2.20261217.11.00',
+  };
+  // §892: cookie NAMES present in the saved secret
+  // (never values), so the next log proves whether
+  // the session family survived capture (§892
+  // origin merge) instead of guessing.
+  bool hasCookie(String name) => RegExp(
+    '(^|;\\s*)${RegExp.escape(name)}=',
+  ).hasMatch(source.secret);
 
   void leg(String name, String outcome, [int? status]) {
     logger.info('Innertube {path} {leg} {outcome}', {
@@ -8934,6 +9004,10 @@ Future<Object?> youTubeInnertubePost(
       'signed': auth.isNotEmpty,
       'status': status,
       'duration_ms': watch.elapsedMilliseconds,
+      'has_login_info': hasCookie('LOGIN_INFO'),
+      'has_sid': hasCookie('SID'),
+      'has_secure_3psid': hasCookie('__Secure-3PSID'),
+      'has_sapisid': hasCookie('SAPISID'),
     });
   }
 
@@ -8950,6 +9024,8 @@ Future<Object?> youTubeInnertubePost(
         url: url,
         body: jsonEncode(body),
         csrfTokenFromPage: false,
+        // §892: HAR XHR shape inside the WebView too.
+        headers: siteHeaders,
       ).timeout(const Duration(seconds: 25));
       final Object? decoded = _youTubeJsonBody(text);
       leg('poster', outcomeOf(decoded));
@@ -8973,12 +9049,14 @@ Future<Object?> youTubeInnertubePost(
               responseType: ResponseType.plain,
               contentType: Headers.jsonContentType,
               headers: {
-                'User-Agent': adultSiteUserAgent,
+                // §892: desktop agent matching the
+                // WEB/DESKTOP context + HAR site headers.
+                'User-Agent': youTubeDesktopUserAgent,
                 'Accept': 'application/json',
+                'Accept-Language': 'es-419,es;q=0.9',
                 'Origin': 'https://www.youtube.com',
                 'Referer': 'https://www.youtube.com/',
-                'X-YouTube-Client-Name': '1',
-                'X-YouTube-Client-Version': '2.20261217.11.00',
+                ...siteHeaders,
                 if (source.secret.contains('=')) 'Cookie': source.secret.trim(),
                 // §889: sign the saved session (see
                 // youTubeAuthHeaders); cookies alone read

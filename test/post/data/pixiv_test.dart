@@ -3827,6 +3827,7 @@ void main() {
             required url,
             required body,
             csrfTokenFromPage = false,
+            Map<String, String> headers = const {},
           }) async {
             posts.add((
               pageUrl: pageUrl,
@@ -3855,6 +3856,7 @@ void main() {
             required url,
             required body,
             csrfTokenFromPage = false,
+            Map<String, String> headers = const {},
           }) async => throw UnsupportedError('status:401');
       await expectLater(
         likeFanboxPost('13015662'),

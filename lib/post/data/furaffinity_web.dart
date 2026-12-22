@@ -304,6 +304,9 @@ abstract final class FurAffinityWebExecutor {
     required String url,
     required String body,
     bool csrfTokenFromPage = false,
+    // §892: site XHR headers (YouTube Innertube),
+    // merged over the defaults below.
+    Map<String, String> headers = const {},
   }) async {
     final Uri? page = Uri.tryParse(pageUrl);
     final Uri? target = Uri.tryParse(url);
@@ -321,6 +324,7 @@ abstract final class FurAffinityWebExecutor {
             const headers = {
               'accept': 'application/json, text/plain, */*',
               'content-type': 'application/json',
+              ...${jsonEncode(headers)},
             };
             if (${csrfTokenFromPage ? 'true' : 'false'}) {
               const html = document.documentElement.innerHTML;
