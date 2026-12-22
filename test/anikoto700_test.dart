@@ -364,13 +364,15 @@ void main() {
       'beastars-1544-oqiqjl',
     );
     expect(episodes.single.thumbnailUrl, contains('/art/still/107660/1'));
-    expect(episodes.single.url, contains('/episode-1'));
+    expect(episodes.single.url, contains('?ep=1'));
   });
 
   test('§700 episode page isolates only the player', () {
+    // §882: AniPM keeps its page (no isolation hiding
+    // the site play surface); §893 route is ?ep=<n>.
     expect(
-      episodePlayerIsolationJs('https://anipm.pk/anime/x/episode-1'),
-      contains('__fluffyIsolate'),
+      episodePlayerIsolationJs('https://anipm.pk/anime/x?ep=1'),
+      contains('__fluffyAniPm'),
     );
     expect(
       episodePlayerIsolationJs('https://player.twitch.tv/?channel=x'),

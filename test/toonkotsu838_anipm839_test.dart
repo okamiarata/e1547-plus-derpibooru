@@ -158,7 +158,9 @@ void main() {
       'https://anipm.pk/anime/beastars-1544-oqiqjl?ep=e1.token',
     );
     expect(isolate, isNotNull);
-    expect(isolate, contains('data-fluffy-hidden'));
-    expect(isolate, contains("src === 'about:blank'"));
+    // §882 supersedes isolation for AniPM: page kept,
+    // settlar iframe granted autoplay + scrolled to.
+    expect(isolate, contains('__fluffyAniPm'));
+    expect(isolate, isNot(contains('data-fluffy-hidden')));
   });
 }

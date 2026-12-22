@@ -50,8 +50,10 @@ void main() {
     final String js = episodePlayerIsolationJs(
       'https://anipm.pk/anime/beastars-1544-mncqeq?ep=abc',
     )!;
-    expect(js, contains('v.play()'));
-    expect(js, contains('play-button'));
+    // §882: AniPM keeps its page; no isolation nudge
+    // hides the site play surface.
+    expect(js, contains('__fluffyAniPm'));
+    expect(js, contains('scrollIntoView'));
     expect(js, contains('window.open = function(){ return null; }'));
   });
 }

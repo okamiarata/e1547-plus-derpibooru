@@ -178,7 +178,7 @@ void main() {
     );
     expect(entries, hasLength(2));
     expect(entries.first.title, contains('Episode 5'));
-    expect(entries.first.url, contains('?ep=e2.bbb'));
+    expect(entries.first.url, contains('?ep=5'));
     expect(entries.first.isFolder, isFalse);
     expect(entries.last.title, contains('Episode 2'));
   });

@@ -828,6 +828,112 @@ String? bilibiliEmbedFromViewData(String url, Object? view) {
   );
 }
 
+/// §894 dedicada AniPM (HAR anipm-open-episode de
+/// Okami, 2026-12-21 20:11 CST, tras pedírsele el HAR
+/// del episodio): opening an episode is API-driven,
+/// guest, no cookies in the capture. The site asks
+/// `GET /api/anime/playback-bootstrap/settlar/
+/// <routeId>?ep=<number>&lang=sub|dub&core=0`, gets
+/// {episode, effectiveLanguage, availability,
+/// settlarSelection}, then `GET /api/anime/settlar/
+/// session?selection=…&provider=anipm&ep=<number>
+/// &channel=dub|subhard&telemetry=1` and frames the
+/// returned embedUrl (embed.settlar.io/embed/v1?t=…),
+/// whose own session boot loads the HLS. The same
+/// capture also shows the series bootstrap form
+/// `playback-bootstrap/settlar/<id>?ep=<episode
+/// routeId token>`, so §893's «the token never
+/// appears as ep» was too strong — both forms exist;
+/// the number form is the one the app can build from
+/// its cards. Verified live guest from the VM:
+/// bootstrap + session answer 200 for sub and dub.
+/// Loading the full AniPM SPA page instead is what
+/// stayed black through §748/§784/§836/§839/§882, so
+/// the player resolves the settlar embed directly
+/// (shared helper, every surface: Streaming detail,
+/// Gallery/media viewer, playlist, bookmarks) and
+/// only falls back to the episode page when the
+/// resolution fails. A saved ?ep=<token> link has no
+/// number to resolve from, so it keeps loading the
+/// site page, which can resolve its own token.
+({String routeId, int episode, String lang})? aniPmEpisodeParts(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'anipm.pk' && !host.endsWith('.anipm.pk')) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length < 2 || segments[0] != 'anime') return null;
+  final String routeId = segments[1];
+  if (!RegExp(r'^[A-Za-z0-9-]+$').hasMatch(routeId)) return null;
+  String number = (uri.queryParameters['ep'] ?? '').trim();
+  if (!RegExp(r'^\d+$').hasMatch(number) &&
+      segments.length >= 3 &&
+      segments[2].startsWith('episode-')) {
+    number = segments[2].substring(8);
+  }
+  final int? episode = int.tryParse(number);
+  if (episode == null || episode <= 0) return null;
+  final String lang = (uri.queryParameters['lang'] ?? '').trim().toLowerCase();
+  return (
+    routeId: routeId,
+    episode: episode,
+    lang: lang == 'dub' ? 'dub' : 'sub',
+  );
+}
+
+/// §894: playback-bootstrap route for an AniPM
+/// episode card/link, null when the link names no
+/// episode number (series page, watch room, token).
+String? aniPmPlaybackBootstrapUrl(String url) {
+  final parts = aniPmEpisodeParts(url);
+  if (parts == null) return null;
+  return 'https://anipm.pk/api/anime/playback-bootstrap'
+      '/settlar/${parts.routeId}'
+      '?ep=${parts.episode}&lang=${parts.lang}&core=0';
+}
+
+/// §894: settlar session route from a bootstrap
+/// answer: the selection it handed back, the episode
+/// number and the channel of the language that is
+/// actually available (dub, or subhard for sub —
+/// the HAR's own switch to sub). Null when the
+/// bootstrap carries no selection.
+String? aniPmSettlarSessionUrl(String url, Object? bootstrap) {
+  final parts = aniPmEpisodeParts(url);
+  if (parts == null || bootstrap is! Map) return null;
+  final String selection = '${bootstrap['settlarSelection'] ?? ''}'.trim();
+  if (selection.isEmpty) return null;
+  final String effective = '${bootstrap['effectiveLanguage'] ?? parts.lang}'
+      .trim()
+      .toLowerCase();
+  final String channel = effective == 'dub' ? 'dub' : 'subhard';
+  return Uri.https('anipm.pk', '/api/anime/settlar/session', {
+    'selection': selection,
+    'provider': 'anipm',
+    'ep': '${parts.episode}',
+    'channel': channel,
+    'telemetry': '1',
+  }).toString();
+}
+
+/// §894: the settlar embed a session answer hands
+/// back, accepted only on its own host/path so a
+/// changed answer falls back to the episode page
+/// instead of loading somewhere unexpected.
+String? aniPmEmbedUrlFromSession(Object? session) {
+  if (session is! Map) return null;
+  final String embed = '${session['embedUrl'] ?? ''}'.trim();
+  final Uri? uri = Uri.tryParse(embed);
+  if (uri == null ||
+      uri.host.toLowerCase() != 'embed.settlar.io' ||
+      !uri.path.startsWith('/embed/')) {
+    return null;
+  }
+  return embed;
+}
+
 /// §685: the URL the embedded viewer actually loads for
 /// an embed/episode page: channel/watch pages become
 /// their official embed player, episode pages load as
@@ -879,6 +985,19 @@ String embeddedPlayerUrlFor(String url) {
   // clip/VOD is not a live embed.
   final String? twitchEmbed = twitchOfficialEmbedUrl(trimmed);
   if (twitchEmbed != null) return twitchEmbed;
+  // §893: a saved AniPM legacy /episode-<n> link
+  // mounts no player; the episode route is the anime
+  // page with ?ep=<number> (Watch2gether HARs:
+  // playback-bootstrap ?ep=<number>&lang=sub|dub).
+  if ((host == 'anipm.pk' || host.endsWith('.anipm.pk')) &&
+      segments.length >= 3 &&
+      segments[0] == 'anime' &&
+      segments[2].startsWith('episode-')) {
+    final String number = segments[2].substring(8);
+    if (RegExp(r'^\d+$').hasMatch(number)) {
+      return 'https://anipm.pk/anime/${segments[1]}?ep=$number';
+    }
+  }
   if ((host == 'kick.com' || host.endsWith('.kick.com')) &&
       host != 'player.kick.com' &&
       segments.isNotEmpty &&
@@ -1105,4 +1224,507 @@ class EmbedPlayerControls {
     _byKey.clear();
     _notify();
   }
+}
+
+/// §895 (Okami 2026-12-21 20:20-20:21 CST, desktop
+/// Bilibili capture: «si reproduce el video pero en
+/// una ventana a parte y no embeded» / «el chiste es
+/// que este integrado en la app» / «No solo
+/// bilibili»): Windows/Linux have no embedded
+/// webview_flutter widget (§852 separate window), and
+/// a bundled CEF/Chromium texture would still not
+/// play these sources — the official CEF distribution
+/// carries no proprietary H.264/AAC decoders, which
+/// Bilibili/Twitch/Kick/Hanime streams are. The
+/// integrated desktop stage therefore resolves the
+/// source's own direct stream (the same guest routes
+/// its web player uses) and plays it inside the app
+/// stage with the native media_kit/mpv player, which
+/// does decode H.264/AAC/HLS. One shared resolver
+/// for every embed surface; a source whose stream
+/// cannot be resolved honestly (YouTube/TikTok
+/// ciphered formats, watch rooms, a failed route)
+/// keeps the §852 separate window as fallback —
+/// never a black stage, never a faked stream.
+enum DesktopIntegratedKind {
+  bilibili,
+  kick,
+  picarto,
+  anipm,
+  twitch,
+  vimeo,
+  dailymotion,
+  episodeHtml,
+}
+
+/// §895: which integrated route an embed/episode URL
+/// takes on desktop, null when only the §852 window
+/// can play it (YouTube, TikTok, Odysee, watch rooms).
+DesktopIntegratedKind? desktopIntegratedKind(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = uri.host.toLowerCase();
+  bool hostIs(String domain) => host == domain || host.endsWith('.$domain');
+  if (isWatchRoomUrl(url)) return null;
+  if (hostIs('bilibili.com')) {
+    return bilibiliOfficialEmbedUrl(url) == null
+        ? null
+        : DesktopIntegratedKind.bilibili;
+  }
+  if (hostIs('kick.com')) return DesktopIntegratedKind.kick;
+  if (hostIs('picarto.tv')) return DesktopIntegratedKind.picarto;
+  if (hostIs('anipm.pk')) {
+    return aniPmEpisodeParts(url) == null ? null : DesktopIntegratedKind.anipm;
+  }
+  if (hostIs('twitch.tv')) {
+    return twitchPlaybackParts(url) == null
+        ? null
+        : DesktopIntegratedKind.twitch;
+  }
+  if (hostIs('vimeo.com')) return DesktopIntegratedKind.vimeo;
+  if (hostIs('dailymotion.com') || host == 'dai.ly') {
+    return DesktopIntegratedKind.dailymotion;
+  }
+  if (isEpisodePageUrl(url)) return DesktopIntegratedKind.episodeHtml;
+  return null;
+}
+
+/// §895: live integrated routes never loop/seek a
+/// buffered fragment (same rule as §438 live radio).
+bool desktopIntegratedIsLive(String url) {
+  switch (desktopIntegratedKind(url)) {
+    case DesktopIntegratedKind.kick:
+      return kickPlaybackParts(url)?.kind == 'live';
+    case DesktopIntegratedKind.picarto:
+      return true;
+    case DesktopIntegratedKind.twitch:
+      return twitchPlaybackParts(url)?.kind == 'live';
+    default:
+      return false;
+  }
+}
+
+/// §895: aid/cid/bvid of the opened part from a
+/// view-API answer, for the playurl route below.
+({String aid, String cid, String bvid})? bilibiliIdsFromViewData(
+  String url,
+  Object? view,
+) {
+  final String? embed = bilibiliEmbedFromViewData(url, view);
+  if (embed == null) return null;
+  final Map<String, String> query = Uri.parse(embed).queryParameters;
+  final String aid = query['aid'] ?? '';
+  final String cid = query['cid'] ?? '';
+  if (aid.isEmpty || cid.isEmpty) return null;
+  return (aid: aid, cid: cid, bvid: query['bvid'] ?? '');
+}
+
+/// §895: Bilibili playurl route (fnval=1: one muxed
+/// mp4 in durl, the form mpv plays directly; DASH
+/// fnval=16 splits audio/video into separate files).
+String bilibiliPlayUrlApiUrl({required String aid, required String cid}) =>
+    'https://api.bilibili.com/x/player/playurl'
+    '?avid=$aid&cid=$cid&qn=80&fnval=1&fnver=0&fourk=1';
+
+/// §895: direct mp4 from a playurl answer
+/// (`{code:0,data:{durl:[{url,backup_url:[…]}]}}`).
+String? bilibiliStreamFromPlayData(Object? data) {
+  final Object? inner = data is Map ? (data['data'] ?? data) : null;
+  if (inner is! Map) return null;
+  final Object? durl = inner['durl'];
+  if (durl is! List || durl.isEmpty) return null;
+  final Object? first = durl.first;
+  if (first is! Map) return null;
+  final String stream = '${first['url'] ?? ''}'.trim();
+  if (stream.startsWith('http')) return stream;
+  final Object? backups = first['backup_url'];
+  if (backups is List) {
+    for (final Object? backup in backups) {
+      final String candidate = '$backup'.trim();
+      if (candidate.startsWith('http')) return candidate;
+    }
+  }
+  return null;
+}
+
+/// §895: Kick live channel / VOD identity from a
+/// channel, player or videos URL.
+({String kind, String id})? kickPlaybackParts(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'kick.com' && !host.endsWith('.kick.com')) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.isEmpty) return null;
+  if (host == 'player.kick.com') {
+    return (kind: 'live', id: segments.first);
+  }
+  if (const {
+    'categories',
+    'following',
+    'settings',
+    'login',
+    'signup',
+    'search',
+    'browse',
+  }.contains(segments.first)) {
+    return null;
+  }
+  if (segments.length >= 3 && segments[1] == 'videos') {
+    return (kind: 'vod', id: segments[2]);
+  }
+  if (segments.length >= 2 && segments[1] == 'clips') return null;
+  return (kind: 'live', id: segments.first);
+}
+
+/// §895: Kick guest API route for a live channel
+/// (playback_url HLS) or a VOD (source mp4/HLS).
+String? kickApiUrl(String url) {
+  final parts = kickPlaybackParts(url);
+  if (parts == null) return null;
+  return parts.kind == 'vod'
+      ? 'https://kick.com/api/v1/video/${Uri.encodeComponent(parts.id)}'
+      : 'https://kick.com/api/v2/channels/${Uri.encodeComponent(parts.id)}';
+}
+
+/// §895: direct stream from a Kick channel/VOD
+/// answer. An offline channel (no livestream) is
+/// null, never a stale playback_url.
+String? kickStreamFromData(String url, Object? data) {
+  if (data is! Map) return null;
+  final parts = kickPlaybackParts(url);
+  if (parts == null) return null;
+  if (parts.kind == 'vod') {
+    final String stream = '${data['source'] ?? ''}'.trim();
+    return stream.startsWith('http') ? stream : null;
+  }
+  if (data['livestream'] == null) return null;
+  final String stream = '${data['playback_url'] ?? ''}'.trim();
+  return stream.startsWith('http') ? stream : null;
+}
+
+/// §895: Picarto channel-detail route (same guest
+/// route §677 resolves in Streaming; shared here so
+/// the desktop stage resolves it too).
+String? picartoChannelDetailApiUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || !uri.host.toLowerCase().contains('picarto.tv')) {
+    return null;
+  }
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.isEmpty) return null;
+  String channel = segments.first;
+  if (channel == 'streampopout' && segments.length > 1) {
+    channel = segments[1];
+  }
+  if (const {'explore', 'videopopout', 'settings', 'login'}.contains(channel)) {
+    return null;
+  }
+  return 'https://ptvintern.picarto.tv/api/channel/detail/'
+      '${Uri.encodeComponent(channel)}';
+}
+
+/// §895: live HLS from a Picarto channel-detail
+/// answer (load balancer host + stream_name, §677);
+/// private/offline channels are null.
+String? picartoStreamFromDetailData(Object? data) {
+  if (data is! Map) return null;
+  final Object? channel = data['channel'];
+  final Object? multi = data['getMultiStreams'];
+  final Object? balancer = data['getLoadBalancerUrl'];
+  if (channel is! Map || multi is! Map || balancer is! Map) return null;
+  if (channel['private'] == true || channel['private'] == 1) return null;
+  final Object? streams = multi['streams'];
+  if (streams is! List) return null;
+  String streamName = '';
+  for (final Object? row in streams) {
+    if (row is Map && row['channelId'] == channel['id']) {
+      streamName = '${row['stream_name'] ?? ''}'.trim();
+      break;
+    }
+  }
+  final String host =
+      Uri.tryParse('${balancer['url'] ?? ''}'.trim())?.host ?? '';
+  if (streamName.isEmpty || host.isEmpty) return null;
+  return 'https://$host/stream/hls/'
+      '${Uri.encodeComponent(streamName)}/index.m3u8';
+}
+
+/// §895: settlar embed-session route from a resolved
+/// embed URL (HAR anipm-open-episode: the embed page
+/// boots with GET /api/embed/session?t=…, whose
+/// answer carries the HLS `source` + subtitles).
+String? aniPmEmbedSessionApiUrl(String embedUrl) {
+  final Uri? uri = Uri.tryParse(embedUrl.trim());
+  if (uri == null || uri.host.toLowerCase() != 'embed.settlar.io') {
+    return null;
+  }
+  final String token = (uri.queryParameters['t'] ?? '').trim();
+  if (token.isEmpty) return null;
+  return Uri.https('embed.settlar.io', '/api/embed/session', {
+    't': token,
+  }).toString();
+}
+
+/// §895: HLS source + default subtitle from a
+/// settlar embed-session answer.
+({String stream, String? subtitle})? aniPmStreamFromEmbedSession(Object? data) {
+  if (data is! Map) return null;
+  final String stream = '${data['source'] ?? ''}'.trim();
+  if (!stream.startsWith('http')) return null;
+  String? subtitle;
+  final Object? subtitles = data['subtitles'];
+  if (subtitles is List) {
+    for (final Object? row in subtitles) {
+      if (row is Map && row['default'] == true) {
+        final String candidate = '${row['url'] ?? ''}'.trim();
+        if (candidate.startsWith('http')) subtitle = candidate;
+        break;
+      }
+    }
+    if (subtitle == null && subtitles.isNotEmpty) {
+      final Object? first = subtitles.first;
+      if (first is Map) {
+        final String candidate = '${first['url'] ?? ''}'.trim();
+        if (candidate.startsWith('http')) subtitle = candidate;
+      }
+    }
+  }
+  return (stream: stream, subtitle: subtitle);
+}
+
+/// §895: Twitch live/VOD/clip identity from a
+/// channel, videos, clips or player URL.
+({String kind, String id})? twitchPlaybackParts(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'twitch.tv' && !host.endsWith('.twitch.tv')) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (host == 'clips.twitch.tv') {
+    final String slug = segments.isNotEmpty && segments.first == 'embed'
+        ? (uri.queryParameters['clip'] ?? '')
+        : (segments.isEmpty ? '' : segments.first);
+    return slug.isEmpty ? null : (kind: 'clip', id: slug);
+  }
+  if (host == 'player.twitch.tv') {
+    final String clip = uri.queryParameters['clip'] ?? '';
+    if (clip.isNotEmpty) return (kind: 'clip', id: clip);
+    final String channel = uri.queryParameters['channel'] ?? '';
+    if (channel.isNotEmpty) return (kind: 'live', id: channel);
+    final String video = uri.queryParameters['video'] ?? '';
+    if (video.isNotEmpty) {
+      return (kind: 'vod', id: video.replaceFirst(RegExp(r'^v'), ''));
+    }
+    return null;
+  }
+  if (segments.length >= 2 && segments.first == 'videos') {
+    final String id = segments[1].replaceFirst(RegExp(r'^v'), '');
+    return RegExp(r'^\d+$').hasMatch(id) ? (kind: 'vod', id: id) : null;
+  }
+  if (segments.length >= 3 && segments[1] == 'clip') {
+    return (kind: 'clip', id: segments[2]);
+  }
+  if (segments.isEmpty ||
+      const {
+        'directory',
+        'following',
+        'settings',
+        'login',
+        'signup',
+        'search',
+        'videos',
+        'clips',
+      }.contains(segments.first)) {
+    return null;
+  }
+  return (kind: 'live', id: segments.first);
+}
+
+/// §895: Twitch guest GraphQL body for a playback
+/// access token (live/VOD) or a clip's mp4 qualities
+/// — the same public web route the site player uses.
+Map<String, Object?>? twitchGqlBody(String url) {
+  final parts = twitchPlaybackParts(url);
+  if (parts == null) return null;
+  final String id = parts.id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
+  if (id.isEmpty) return null;
+  if (parts.kind == 'clip') {
+    return {
+      'query':
+          '{ clip(slug: "$id") { videoQualities '
+          '{ quality sourceURL } } }',
+    };
+  }
+  final String target = parts.kind == 'vod'
+      ? 'vodID: "$id"'
+      : 'channelName: "$id"';
+  return {
+    'query':
+        '{ playbackAccessToken($target, params: '
+        '{platform: "web", playerBackend: "mediaplayer", '
+        'playerType: "site"}) { value signature } }',
+  };
+}
+
+/// §895: usher HLS (live/VOD, from the access token)
+/// or clip mp4 (highest quality first) from a Twitch
+/// GraphQL answer.
+String? twitchStreamFromGql(String url, Object? data) {
+  final parts = twitchPlaybackParts(url);
+  if (parts == null || data is! Map) return null;
+  final Object? inner = data['data'];
+  if (inner is! Map) return null;
+  if (parts.kind == 'clip') {
+    final Object? clip = inner['clip'];
+    if (clip is! Map) return null;
+    final Object? qualities = clip['videoQualities'];
+    if (qualities is! List || qualities.isEmpty) return null;
+    final Object? first = qualities.first;
+    if (first is! Map) return null;
+    final String stream = '${first['sourceURL'] ?? ''}'.trim();
+    return stream.startsWith('http') ? stream : null;
+  }
+  final Object? token = inner['playbackAccessToken'];
+  if (token is! Map) return null;
+  final String value = '${token['value'] ?? ''}'.trim();
+  final String signature = '${token['signature'] ?? ''}'.trim();
+  if (value.isEmpty || signature.isEmpty) return null;
+  final String path = parts.kind == 'vod'
+      ? 'vod/${parts.id}.m3u8'
+      : 'api/channel/hls/${Uri.encodeComponent(parts.id)}.m3u8';
+  return 'https://usher.ttvnw.net/$path'
+      '?token=${Uri.encodeQueryComponent(value)}'
+      '&sig=$signature&allow_source=true'
+      '&allow_audio_only=true&fast_bread=true';
+}
+
+/// §895: Vimeo player-config route for a video URL.
+String? vimeoConfigApiUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'vimeo.com' && !host.endsWith('.vimeo.com')) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  String id = '';
+  if (segments.isNotEmpty && RegExp(r'^\d+$').hasMatch(segments.first)) {
+    id = segments.first;
+  } else if (segments.length >= 2 &&
+      segments.first == 'video' &&
+      RegExp(r'^\d+$').hasMatch(segments[1])) {
+    id = segments[1];
+  }
+  return id.isEmpty ? null : 'https://player.vimeo.com/video/$id/config';
+}
+
+/// §895: HLS (or progressive mp4) from a Vimeo
+/// player-config answer.
+String? vimeoStreamFromConfig(Object? data) {
+  if (data is! Map) return null;
+  final Object? request = data['request'];
+  if (request is! Map) return null;
+  final Object? files = request['files'];
+  if (files is! Map) return null;
+  final Object? hls = files['hls'];
+  if (hls is Map) {
+    final Object? cdns = hls['cdns'];
+    if (cdns is Map) {
+      for (final Object? cdn in cdns.values) {
+        if (cdn is Map) {
+          final String stream = '${cdn['url'] ?? ''}'.trim();
+          if (stream.startsWith('http')) return stream;
+        }
+      }
+    }
+  }
+  final Object? progressive = files['progressive'];
+  if (progressive is List && progressive.isNotEmpty) {
+    final Object? first = progressive.first;
+    if (first is Map) {
+      final String stream = '${first['url'] ?? ''}'.trim();
+      if (stream.startsWith('http')) return stream;
+    }
+  }
+  return null;
+}
+
+/// §895: Dailymotion metadata route for a video URL.
+String? dailymotionMetadataApiUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null) return null;
+  final String host = uri.host.toLowerCase();
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  String id = '';
+  if (host == 'dai.ly' && segments.isNotEmpty) {
+    id = segments.first;
+  } else if ((host == 'dailymotion.com' || host.endsWith('.dailymotion.com')) &&
+      segments.length >= 2 &&
+      segments.first == 'video') {
+    id = segments[1];
+  }
+  if (!RegExp(r'^[A-Za-z0-9]+$').hasMatch(id)) return null;
+  return 'https://www.dailymotion.com/player/metadata/video/$id';
+}
+
+/// §895: HLS from a Dailymotion metadata answer
+/// (`qualities.auto[0].url`).
+String? dailymotionStreamFromMetadata(Object? data) {
+  if (data is! Map) return null;
+  final Object? qualities = data['qualities'];
+  if (qualities is! Map) return null;
+  final Object? auto = qualities['auto'];
+  if (auto is! List || auto.isEmpty) return null;
+  final Object? first = auto.first;
+  if (first is! Map) return null;
+  final String stream = '${first['url'] ?? ''}'.trim();
+  return stream.startsWith('http') ? stream : null;
+}
+
+/// §895: direct HLS/mp4 an episode page itself names
+/// (Hanime/HentaiLa/Hentai Haven/Anikoto/AnimeOnsen
+/// pages carry their player source in the HTML).
+/// Player-shaped patterns only — a bare .mp4 anywhere
+/// in the page is usually an ad/preview, so it is
+/// accepted only inside <source>/<video> or a
+/// file/src/source assignment. Ad hosts never win.
+String? embeddedStreamFromHtml(String html) {
+  final String unescaped = html.replaceAll(r'\/', '/');
+  String? accept(String? candidate) {
+    final String stream = (candidate ?? '').trim();
+    if (!stream.startsWith('http')) return null;
+    final String host = Uri.tryParse(stream)?.host.toLowerCase() ?? '';
+    if (host.isEmpty || isEmbeddedAdHost(host)) return null;
+    return stream;
+  }
+
+  for (final RegExp pattern in [
+    RegExp(
+      r'''["']?(?:file|source|hls|stream)["']?\s*[:=]\s*["'](https?://[^"']+\.m3u8[^"']*)["']''',
+      caseSensitive: false,
+    ),
+    RegExp(
+      r'''<(?:source|video)[^>]+src=["'](https?://[^"']+\.(?:m3u8|mp4)[^"']*)["']''',
+      caseSensitive: false,
+    ),
+    RegExp(
+      r'''["']?(?:file|source)["']?\s*[:=]\s*["'](https?://[^"']+\.mp4[^"']*)["']''',
+      caseSensitive: false,
+    ),
+  ]) {
+    for (final RegExpMatch match in pattern.allMatches(unescaped)) {
+      final String? stream = accept(match.group(1));
+      if (stream != null) return stream;
+    }
+  }
+  return null;
 }

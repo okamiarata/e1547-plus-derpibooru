@@ -13,7 +13,7 @@ void main() {
       baseUrl: 'https://anipm.pk',
     );
 
-    test('episode token builds the defined ?ep= route', () {
+    test('§893 episode number builds the ?ep= route (HAR)', () {
       final List<StreamingEntry> episodes = parseAniPmEpisodes(
         {
           'id': 1544,
@@ -28,9 +28,9 @@ void main() {
       );
       expect(
         episodes.first.url,
-        'https://anipm.pk/anime/beastars-1544-mncqeq?ep=abc123',
+        'https://anipm.pk/anime/beastars-1544-mncqeq?ep=1',
       );
-      expect(episodes.last.url, contains('?ep=def456'));
+      expect(episodes.last.url, contains('?ep=2'));
       expect(episodes.first.category, 'SUB');
       expect(isEpisodePageUrl(episodes.first.url), isTrue);
       expect(episodePlayerIsolationJs(episodes.first.url), isNotNull);
@@ -210,7 +210,7 @@ void main() {
         dio: dio,
       );
       expect(episodes.single.isFolder, isFalse);
-      expect(episodes.single.url, contains('?ep=tok1'));
+      expect(episodes.single.url, contains('?ep=1'));
     });
 
     test('History guest empty, never site assets', () async {
@@ -263,7 +263,7 @@ void main() {
       expect(folders.single.url, startsWith('fluffy-playlist://'));
     });
 
-    test('no token keeps legacy episode page fallback', () {
+    test('§893 no token still uses ?ep=<number>, never /episode-<n>', () {
       final List<StreamingEntry> episodes = parseAniPmEpisodes(
         {
           'title': 'Beastars',
@@ -276,7 +276,7 @@ void main() {
       );
       expect(
         episodes.single.url,
-        'https://anipm.pk/anime/beastars-1544-mncqeq/episode-3',
+        'https://anipm.pk/anime/beastars-1544-mncqeq?ep=3',
       );
       expect(isEpisodePageUrl(episodes.single.url), isTrue);
     });

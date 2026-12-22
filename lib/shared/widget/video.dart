@@ -906,6 +906,25 @@ class _DesktopEmbedWindow {
 
 final Map<String, _DesktopEmbedWindow> _desktopEmbedWindows = {};
 
+/// §895: one integrated native player per video URL
+/// on desktop, reference-counted like the §852
+/// window: detail under fullscreen shares the very
+/// player (no restart, no double audio), and the
+/// last surface leaving unloads it. A failed
+/// resolution marks [failed] and the surface falls
+/// back to the §852 separate window.
+class _DesktopIntegratedPlayer {
+  VideoPlayer? player;
+  int refs = 0;
+  bool resolving = false;
+  bool failed = false;
+  final ValueNotifier<int> version = ValueNotifier<int>(0);
+
+  void bump() => version.value++;
+}
+
+final Map<String, _DesktopIntegratedPlayer> _desktopIntegratedPlayers = {};
+
 class EmbeddedPagePlayer extends StatefulWidget {
   const EmbeddedPagePlayer({
     super.key,
@@ -1002,6 +1021,22 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   late final EmbedPlayerControl _control = ({bool? play, bool? muted}) async {
     final WebViewController? controller = _controller;
     if (controller == null) {
+      // §895: desktop bar play/pause/mute drives the
+      // integrated native player when it resolved.
+      final VideoPlayer? integrated = _desktopIntegrated?.player;
+      if (integrated != null) {
+        if (play != null) {
+          if (play) {
+            await integrated.play();
+          } else {
+            await integrated.pause();
+          }
+        }
+        if (muted != null) {
+          await integrated.setVolume(muted ? 0 : 100);
+        }
+        return;
+      }
       // §852: desktop bar play/pause/mute drives the
       // native player window's <video> elements.
       final Webview? window = _desktopWindow?.webview;
@@ -1043,7 +1078,221 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// from the view API) by opened URL, so detail ->
   /// fullscreen -> back does not refetch per surface.
   static final Map<String, String> _bilibiliResolved = {};
+
+  /// §894: resolved AniPM settlar embeds by opened
+  /// URL, same reason as [_bilibiliResolved].
+  static final Map<String, String> _aniPmResolved = {};
   int _loadGeneration = 0;
+
+  /// §894: one bounded guest JSON GET for embed
+  /// resolution; null on any failure, never a hang.
+  Future<Object?> _fetchEmbedJson(
+    String url,
+    String referer, {
+    Map<String, String> extraHeaders = const {},
+  }) async {
+    final HttpClient client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final HttpClientRequest request = await client
+          .getUrl(Uri.parse(url))
+          .timeout(const Duration(seconds: 8));
+      request.headers.set(
+        HttpHeaders.userAgentHeader,
+        'Mozilla/5.0 (Linux; Android 14) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/131.0 Mobile Safari/537.36',
+      );
+      request.headers.set(HttpHeaders.refererHeader, referer);
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      extraHeaders.forEach(request.headers.set);
+      final HttpClientResponse response = await request.close().timeout(
+        const Duration(seconds: 8),
+      );
+      if (response.statusCode != 200) return null;
+      final String body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 8));
+      return jsonDecode(body);
+    } on Object {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// §894 (HAR anipm-open-episode de Okami,
+  /// 2026-12-21): an AniPM episode resolves its
+  /// settlar embed through the site's own guest API
+  /// (playback-bootstrap → settlar/session) instead
+  /// of loading the full SPA page that stayed black.
+  /// Any failure returns null and the caller falls
+  /// back to the episode page, never a black stage
+  /// from the resolution itself.
+  Future<String?> _resolvedAniPmEmbedUrl(String url) async {
+    final String? bootstrapUrl = aniPmPlaybackBootstrapUrl(url);
+    if (bootstrapUrl == null) return null;
+    final String? cached = _aniPmResolved[url];
+    if (cached != null) return cached;
+    final Object? bootstrap = await _fetchEmbedJson(
+      bootstrapUrl,
+      'https://anipm.pk/',
+    );
+    final String? sessionUrl = aniPmSettlarSessionUrl(url, bootstrap);
+    if (sessionUrl == null) return null;
+    final Object? session = await _fetchEmbedJson(
+      sessionUrl,
+      'https://anipm.pk/',
+    );
+    final String? embed = aniPmEmbedUrlFromSession(session);
+    if (embed == null) return null;
+    _aniPmResolved[url] = embed;
+    return embed;
+  }
+
+  /// §895: bounded guest text GET (episode HTML for
+  /// the integrated desktop stage); null on failure.
+  Future<String?> _fetchEmbedText(String url, String referer) async {
+    final HttpClient client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final HttpClientRequest request = await client
+          .getUrl(Uri.parse(url))
+          .timeout(const Duration(seconds: 8));
+      request.headers.set(
+        HttpHeaders.userAgentHeader,
+        'Mozilla/5.0 (X11; Linux x86_64) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/131.0 Safari/537.36',
+      );
+      request.headers.set(HttpHeaders.refererHeader, referer);
+      final HttpClientResponse response = await request.close().timeout(
+        const Duration(seconds: 8),
+      );
+      if (response.statusCode != 200) return null;
+      return await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 8));
+    } on Object {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// §895: bounded guest JSON POST (Twitch GraphQL
+  /// playback token); null on any failure.
+  Future<Object?> _postEmbedJson(
+    String url,
+    Map<String, Object?> body,
+    Map<String, String> headers,
+  ) async {
+    final HttpClient client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final HttpClientRequest request = await client
+          .postUrl(Uri.parse(url))
+          .timeout(const Duration(seconds: 8));
+      request.headers.contentType = ContentType.json;
+      headers.forEach(request.headers.set);
+      request.write(jsonEncode(body));
+      final HttpClientResponse response = await request.close().timeout(
+        const Duration(seconds: 8),
+      );
+      if (response.statusCode != 200) return null;
+      final String text = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 8));
+      return jsonDecode(text);
+    } on Object {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// §895: resolve the direct stream the integrated
+  /// desktop stage plays, per source guest route.
+  /// Null = no honest stream; caller falls back to
+  /// the §852 separate window.
+  Future<({String stream, String? subtitle})?> _resolveIntegratedStream(
+    String url,
+  ) async {
+    final DesktopIntegratedKind? kind = desktopIntegratedKind(url);
+    if (kind == null) return null;
+    String? stream;
+    String? subtitle;
+    switch (kind) {
+      case DesktopIntegratedKind.bilibili:
+        final String? api = bilibiliViewApiUrl(url);
+        if (api == null) return null;
+        final Object? view = await _fetchEmbedJson(
+          api,
+          canonicalExternalVideoUrl(url),
+        );
+        final ids = bilibiliIdsFromViewData(url, view);
+        if (ids == null) return null;
+        final Object? play = await _fetchEmbedJson(
+          bilibiliPlayUrlApiUrl(aid: ids.aid, cid: ids.cid),
+          canonicalExternalVideoUrl(url),
+        );
+        stream = bilibiliStreamFromPlayData(play);
+      case DesktopIntegratedKind.kick:
+        final String? api = kickApiUrl(url);
+        if (api == null) return null;
+        stream = kickStreamFromData(
+          url,
+          await _fetchEmbedJson(api, 'https://kick.com/'),
+        );
+      case DesktopIntegratedKind.picarto:
+        final String? api = picartoChannelDetailApiUrl(url);
+        if (api == null) return null;
+        stream = picartoStreamFromDetailData(
+          await _fetchEmbedJson(api, 'https://picarto.tv/'),
+        );
+      case DesktopIntegratedKind.anipm:
+        final String? embed = await _resolvedAniPmEmbedUrl(url);
+        if (embed == null) return null;
+        final String? api = aniPmEmbedSessionApiUrl(embed);
+        if (api == null) return null;
+        final resolved = aniPmStreamFromEmbedSession(
+          await _fetchEmbedJson(api, 'https://embed.settlar.io/'),
+        );
+        stream = resolved?.stream;
+        subtitle = resolved?.subtitle;
+      case DesktopIntegratedKind.twitch:
+        final Map<String, Object?>? body = twitchGqlBody(url);
+        if (body == null) return null;
+        stream = twitchStreamFromGql(
+          url,
+          await _postEmbedJson('https://gql.twitch.tv/gql', body, const {
+            // Public web client id the site player sends.
+            'Client-Id': 'kimne78kx3ncx6brgo4mv6wki5h1ko',
+          }),
+        );
+      case DesktopIntegratedKind.vimeo:
+        final String? api = vimeoConfigApiUrl(url);
+        if (api == null) return null;
+        stream = vimeoStreamFromConfig(
+          await _fetchEmbedJson(api, 'https://vimeo.com/'),
+        );
+      case DesktopIntegratedKind.dailymotion:
+        final String? api = dailymotionMetadataApiUrl(url);
+        if (api == null) return null;
+        stream = dailymotionStreamFromMetadata(
+          await _fetchEmbedJson(api, 'https://www.dailymotion.com/'),
+        );
+      case DesktopIntegratedKind.episodeHtml:
+        final String? html = await _fetchEmbedText(url, url);
+        if (html == null) return null;
+        stream = embeddedStreamFromHtml(html);
+    }
+    if (stream == null) return null;
+    return (stream: stream, subtitle: subtitle);
+  }
 
   /// §843: a Bilibili card/bookmark/template link
   /// usually names only the bvid; the official
@@ -1055,6 +1304,10 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// back to the isOutside form, never a hang.
   Future<String> _resolvedEmbedUrl(String url) async {
     final String embed = embeddedPlayerUrlFor(url);
+    // §894: AniPM episode → settlar embed direct;
+    // the episode page stays the fallback.
+    final String? aniPm = await _resolvedAniPmEmbedUrl(url);
+    if (aniPm != null) return aniPm;
     if (!bilibiliEmbedNeedsIds(url)) return embed;
     final String? cached = _bilibiliResolved[url];
     if (cached != null) return cached;
@@ -1154,6 +1407,87 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       entry.open = false;
       if (window != null)
         unawaited(window.close().then((_) {}, onError: (Object _) {}));
+    }
+  }
+
+  _DesktopIntegratedPlayer? _desktopIntegrated;
+
+  /// §895: join (or create) this video's integrated
+  /// desktop player and resolve its direct stream.
+  /// Sources with no integrated route, and failed
+  /// resolutions, fall back to the §852 window.
+  void _acquireDesktopIntegrated() {
+    if (desktopIntegratedKind(widget.url) == null) {
+      _acquireDesktopWindow();
+      return;
+    }
+    final _DesktopIntegratedPlayer entry = _desktopIntegratedPlayers
+        .putIfAbsent(widget.url, _DesktopIntegratedPlayer.new);
+    _desktopIntegrated = entry;
+    entry.refs++;
+    entry.version.addListener(_onDesktopWindowChanged);
+    if (entry.failed) {
+      _acquireDesktopWindow();
+    } else if (entry.player == null && !entry.resolving) {
+      unawaited(_resolveDesktopIntegrated(entry));
+    }
+  }
+
+  void _releaseDesktopIntegrated() {
+    final _DesktopIntegratedPlayer? entry = _desktopIntegrated;
+    if (entry == null) return;
+    _desktopIntegrated = null;
+    entry.version.removeListener(_onDesktopWindowChanged);
+    entry.refs--;
+    if (entry.refs <= 0) {
+      _desktopIntegratedPlayers.remove(widget.url);
+      final VideoPlayer? player = entry.player;
+      entry.player = null;
+      if (player != null) unawaited(player.unload());
+    }
+  }
+
+  Future<void> _resolveDesktopIntegrated(_DesktopIntegratedPlayer entry) async {
+    entry.resolving = true;
+    entry.bump();
+    try {
+      final resolved = await _resolveIntegratedStream(widget.url);
+      if (resolved == null) {
+        entry.failed = true;
+        // Honest fallback: the §852 separate window
+        // plays what the integrated route could not.
+        if (mounted && entry.refs > 0) _acquireDesktopWindow();
+        return;
+      }
+      final VideoPlayer player = VideoPlayer();
+      entry.player = player;
+      await player.load(
+        resolved.stream,
+        live: desktopIntegratedIsLive(widget.url),
+      );
+      if (resolved.subtitle != null) {
+        try {
+          await player.setSubtitleTrack(SubtitleTrack.uri(resolved.subtitle!));
+        } on Object {
+          // Subtitles are an extra; video still plays.
+        }
+      }
+      if (entry.refs <= 0) {
+        entry.player = null;
+        await player.unload();
+        return;
+      }
+      final bool shouldPlay = widget.embedShouldPlay?.call() ?? true;
+      if (widget.embedMuted?.call() ?? false) {
+        await player.setVolume(0);
+      }
+      if (shouldPlay) await player.play();
+    } on Object {
+      entry.failed = true;
+      if (mounted && entry.refs > 0) _acquireDesktopWindow();
+    } finally {
+      entry.resolving = false;
+      entry.bump();
     }
   }
 
@@ -1268,7 +1602,9 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   void initState() {
     super.initState();
     if (philomenaDesktopWebView) {
-      _acquireDesktopWindow();
+      // §895: integrated stage first; the §852 window
+      // is only the fallback.
+      _acquireDesktopIntegrated();
       _register();
       return;
     }
@@ -1385,7 +1721,8 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             }
           }
         }
-        _acquireDesktopWindow();
+        _releaseDesktopIntegrated();
+        _acquireDesktopIntegrated();
       } else {
         _load(widget.url);
       }
@@ -1396,6 +1733,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   void dispose() {
     _loadGeneration++;
     _stallTimer?.cancel();
+    _releaseDesktopIntegrated();
     _releaseDesktopWindow();
     final EmbedPlayerControl? underneath = EmbedPlayerControls.unregister(
       scope: widget.controlScope,
@@ -1415,6 +1753,48 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// offers Play/retry when the native window was
   /// closed by hand or could not open.
   Widget _desktopStage(BuildContext context) {
+    // §895: integrated native stage — the video plays
+    // inside the app, tap toggles play/pause, the
+    // playback bar drives it through _control.
+    final _DesktopIntegratedPlayer? integrated = _desktopIntegrated;
+    if (integrated != null && !integrated.failed) {
+      final VideoPlayer? player = integrated.player;
+      if (player == null) {
+        return const ColoredBox(
+          color: Colors.black,
+          child: Center(child: HexagonalLoadingIndicator(size: 32)),
+        );
+      }
+      return ColoredBox(
+        color: Colors.black,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            LeasedVideo(player: player, controls: null),
+            StreamBuilder<bool>(
+              stream: player.stream.playing,
+              builder: (context, snapshot) {
+                final bool playing = snapshot.data ?? player.state.playing;
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () =>
+                      unawaited(playing ? player.pause() : player.play()),
+                  child: playing
+                      ? const SizedBox.expand()
+                      : const Center(
+                          child: Icon(
+                            Icons.play_circle_outline,
+                            color: Colors.white70,
+                            size: 56,
+                          ),
+                        ),
+                );
+              },
+            ),
+          ],
+        ),
+      );
+    }
     final _DesktopEmbedWindow? entry = _desktopWindow;
     final Widget body;
     if (entry == null || entry.opening) {

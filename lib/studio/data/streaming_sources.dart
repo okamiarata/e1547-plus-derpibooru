@@ -15670,34 +15670,24 @@ List<StreamingEntry> parseAniPmEpisodes(
                 '$title — Episode '
                 '${(item['number'] as num).round()}'
                 '${'${item['title'] ?? ''}'.trim().isEmpty ? '' : ' — ${item['title']}'}',
-            // §748 (Okami 2026-12-19 22:57 CST: player
-            // black): the defined episode route is the
-            // anime page with ?ep=<opaque token> from
-            // the episode list (definition 2026-12-19),
-            // not a constructed /episode-<n> page, which
-            // mounts no player. Token field names the
-            // API may carry; /episode-<n> stays only as
-            // the legacy fallback when none is sent.
-            url: () {
-              final String token =
-                  [
-                        '${item['token'] ?? ''}',
-                        '${item['ep'] ?? ''}',
-                        '${item['episodeToken'] ?? ''}',
-                        '${item['routeId'] ?? ''}',
-                        '${item['key'] ?? ''}',
-                      ]
-                      .map((t) => t.trim())
-                      .firstWhere(
-                        (t) => t.isNotEmpty && t != 'null',
-                        orElse: () => '',
-                      );
-              return token.isEmpty
-                  ? 'https://anipm.pk/anime/$routeId/'
-                        'episode-${(item['number'] as num).round()}'
-                  : 'https://anipm.pk/anime/$routeId'
-                        '?ep=${Uri.encodeQueryComponent(token)}';
-            }(),
+            // §893 dedicada AniPM (Okami 2026-12-21
+            // 20:04 CST «Vamos con AniPM», tras pausar
+            // YouTube): the card carries ?ep=<number>.
+            // §894 (HAR anipm-open-episode de Okami):
+            // both ep forms exist in the site's API —
+            // playback-bootstrap/settlar/<routeId>?ep=
+            // <number>&lang=sub|dub and the series
+            // bootstrap with ?ep=<episode routeId
+            // token> — and the number form is the one
+            // the player resolves to the settlar embed
+            // directly (aniPmEpisodeParts), instead of
+            // loading the SPA page that stayed black
+            // through every isolation fix. The
+            // constructed /episode-<n> page mounts no
+            // player either; it normalizes to ?ep=<n>.
+            url:
+                'https://anipm.pk/anime/$routeId'
+                '?ep=${(item['number'] as num).round()}',
             author: 'AniPM',
             thumbnailUrl: '${item['thumbnail'] ?? ''}'.trim().isEmpty
                 ? poster

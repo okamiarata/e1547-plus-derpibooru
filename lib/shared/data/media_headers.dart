@@ -276,14 +276,27 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // bare grid-burst app requests fail like §526/§710.
     // Referer + browser UA below.
     fallback = 'https://www.newgrounds.com/';
-  } else if (host == 'img.toonkotsu.com' ||
-      host.endsWith('.toonkotsu.com')) {
+  } else if (host == 'img.toonkotsu.com' || host.endsWith('.toonkotsu.com')) {
     // §823: ToonKotsu covers/pages on img.toonkotsu.com
     // came back empty in the Home grid; they are only
     // hotlinked from toonkotsu.com pages. Referer only,
     // no browser UA (a browser agent over the app TLS
     // stack trips its Cloudflare, §694).
     fallback = 'https://toonkotsu.com/';
+  } else if (host == 'bilivideo.com' ||
+      host.endsWith('.bilivideo.com') ||
+      host == 'hdslb.com' ||
+      host.endsWith('.hdslb.com')) {
+    // §895: Bilibili's direct mp4 (playurl durl) and
+    // covers are hotlinked from bilibili.com pages;
+    // the integrated desktop player sends that
+    // Referer, like the site player does.
+    fallback = 'https://www.bilibili.com/';
+  } else if (host == 'media.settlar.io' || host == 'embed.settlar.io') {
+    // §895: AniPM settlar HLS/subtitles are served to
+    // the embed page; the integrated desktop player
+    // sends its Referer.
+    fallback = 'https://embed.settlar.io/';
   } else if (host == 'preview.redd.it' ||
       host == 'i.redd.it' ||
       host == 'external-preview.redd.it' ||
