@@ -292,6 +292,11 @@ abstract final class FurAffinityWebExecutor {
           "'${PhilomenaDesktopWebExecutor.channelName}', value)",
         ),
         readyScript: desktopReadyScript,
+        // §920: the script polls past the challenge
+        // itself and the fetch only needs the page
+        // origin — waiting for the page's ad/tracker
+        // tail to finish loading was pure open latency.
+        waitForLoad: false,
       );
     } else {
       result = await PhilomenaWebExecutor.navigateAndRun(
@@ -347,6 +352,10 @@ abstract final class FurAffinityWebExecutor {
         ),
         readyScript: desktopReadyScript,
         timeout: const Duration(seconds: 40),
+        // §920: stream probes poll for the playlist
+        // themselves; start them as soon as the DOM is
+        // parsed instead of after the full page load.
+        waitForLoad: false,
       );
     } else {
       result = await PhilomenaWebExecutor.navigateAndRun(
@@ -355,11 +364,12 @@ abstract final class FurAffinityWebExecutor {
         timeout: const Duration(seconds: 40),
       );
     }
-    if (result.startsWith('error:')) {
-      throw UnsupportedError(
-        'Website page script failed (${result.substring(6)}).',
-      );
-    }
+    // §922: a probe's `error:<outcome>` post is its
+    // answer, not a transport failure — throwing it
+    // here turned every no-stream/session-modal
+    // outcome into «failed» in the integrated logs
+    // (§917/§918), hiding which leg actually ran.
+    // Callers parse stream:/error: themselves.
     return result;
   }
 

@@ -737,7 +737,66 @@ String? episodePlayerIsolationJs(String url) {
     } catch (e) {}
     btn.click();
   }
+  // §921 (Okami 2026-12-22 10:14 CST, §918 desktop
+  // PC: «Hanime aparece asi» — uniform grey window,
+  // no poster, no player, page title never set):
+  // isolation could strand that blank stage. A
+  // large early candidate (ad/preview iframe before
+  // HTVPlayer mounts) won the box, the real poster
+  // sat in a hidden sibling, posterVisible() then
+  // read false *because isolation hid it*, and the
+  // timer counted «poster clicked and gone» as
+  // started and stopped — grey/black forever, with
+  // the session dialog's backdrop the only thing
+  // left painting. Three guards below: a stage-
+  // sized poster outside the box blocks isolation
+  // (the page stays visible and clickable), only a
+  // *visible* dialog is exempt from hiding (a hidden
+  // dialog wrapper's backdrop must not cover the
+  // stage), and «started» needs a sourced, ready
+  // video — never just a missing poster. If the
+  // passes still time out unstarted, the page is
+  // restored whole instead of a blank stage.
+  function restoreHidden(){
+    document.querySelectorAll('[data-fluffy-hidden]').forEach(
+      function(el){
+        el.style.display = el.getAttribute('data-fluffy-hidden');
+        el.removeAttribute('data-fluffy-hidden');
+      });
+  }
+  function unisolate(){
+    window.__fluffyUnisolated = true;
+    restoreHidden();
+    if (window.__fluffyBoxEl) {
+      window.__fluffyBoxEl.style.cssText =
+        window.__fluffyBoxCss || '';
+    }
+    if (window.__fluffyPlayerEl) {
+      window.__fluffyPlayerEl.style.cssText =
+        window.__fluffyPlayerCss || '';
+    }
+    document.documentElement.style.background = '';
+    document.body.style.margin = '';
+    document.body.style.padding = '';
+    document.body.style.background = '';
+    document.body.style.overflow = '';
+  }
+  function visibleDialogIn(el){
+    if (!el.querySelectorAll) return false;
+    var dialogs = el.tagName === 'DIALOG'
+      ? [el]
+      : Array.prototype.slice.call(el.querySelectorAll(
+          'dialog[open], [role="dialog"], ' +
+          '[role="alertdialog"]'));
+    return dialogs.some(function(d){
+      var r = d.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 &&
+        window.getComputedStyle(d).display !== 'none' &&
+        window.getComputedStyle(d).visibility !== 'hidden';
+    });
+  }
   function isolate(){
+    if (window.__fluffyUnisolated) return false;
     killAds();
     var cands = Array.prototype.slice.call(
       document.querySelectorAll('video, iframe'));
@@ -807,6 +866,25 @@ String? episodePlayerIsolationJs(String url) {
       box = p;
       if (box === document.body) break;
     }
+    // §921: a stage-sized poster outside the chosen
+    // box means the box is not the player (early ad/
+    // preview candidate, HTVPlayer not mounted yet).
+    // Isolating it hides the real player and strands
+    // the grey blank window; keep the page visible,
+    // tap the poster, and let a later pass isolate
+    // once the player itself is the candidate.
+    var docPoster = posterIn(document);
+    if (docPoster && !box.contains(docPoster)) {
+      var pr = docPoster.getBoundingClientRect();
+      if (pr.width > 200 && pr.height > 100) {
+        restoreHidden();
+        if (posterVisible(docPoster) &&
+            !anyPlaying(document)) {
+          clickPoster(docPoster);
+        }
+        return false;
+      }
+    }
     // §710: never move the box in the DOM — reparenting
     // an iframe reloads it and some players (HentaiLa /
     // yourupload) come back black. Hide everything that
@@ -816,11 +894,7 @@ String? episodePlayerIsolationJs(String url) {
     // session), and a sibling hidden around an early
     // preview/banner candidate trapped that player
     // display:none inside a black stage forever.
-    document.querySelectorAll('[data-fluffy-hidden]').forEach(
-      function(el){
-        el.style.display = el.getAttribute('data-fluffy-hidden');
-        el.removeAttribute('data-fluffy-hidden');
-      });
+    restoreHidden();
     var node = box;
     while (node && node !== document.body){
       var parent = node.parentElement;
@@ -831,9 +905,11 @@ String? episodePlayerIsolationJs(String url) {
         // was isolated away with the page chrome, so
         // the window showed a dead poster with no
         // reason and no way to refresh the session.
-        var isDialog = el.tagName === 'DIALOG' ||
-          (el.querySelector &&
-            el.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]'));
+        // §921: only a *visible* dialog is exempt —
+        // a hidden dialog wrapper left visible paints
+        // its grey backdrop over the whole stage with
+        // no modal in it (the §918 grey window).
+        var isDialog = visibleDialogIn(el);
         if (el !== node && !isDialog) {
           if (!el.hasAttribute('data-fluffy-hidden')) {
             el.setAttribute('data-fluffy-hidden', el.style.display || '');
@@ -857,6 +933,16 @@ String? episodePlayerIsolationJs(String url) {
     // margined, so a portrait-sized player can never
     // stick to the top-left with black only on the
     // right/bottom in landscape.
+    // §921: remember the untouched styles so a
+    // timed-out isolation can restore the page.
+    if (window.__fluffyBoxEl !== box) {
+      window.__fluffyBoxEl = box;
+      window.__fluffyBoxCss = box.style.cssText;
+    }
+    if (window.__fluffyPlayerEl !== player) {
+      window.__fluffyPlayerEl = player;
+      window.__fluffyPlayerCss = player.style.cssText;
+    }
     box.style.cssText =
       'position:fixed;inset:0;width:100vw;height:100vh;' +
       'max-width:none;max-height:none;background:#000;z-index:99999;' +
@@ -971,11 +1057,23 @@ String? episodePlayerIsolationJs(String url) {
     // after being clicked (player mounted, possibly
     // buffering), ends the passes early.
     var posterNow = posterIn(document);
+    // §921: a missing poster is not «started» when
+    // isolation itself hid it or the player never
+    // mounted — require a sourced, ready video.
+    var sourcedReady = Array.prototype.some.call(
+      document.querySelectorAll('video'), function(v){
+        return !isAd(v) && (v.currentSrc || v.src) &&
+          v.readyState >= 1;
+      });
     var started = anyPlaying(document) ||
       (window.__fluffyPosterClicked &&
-        !posterVisible(posterNow));
+        !posterVisible(posterNow) && sourcedReady);
     if ((ok && tries > 10 && started) || tries > 120) {
       clearInterval(timer);
+      // §921: never strand a blank isolated stage —
+      // hand the whole page back (poster, dialog and
+      // chrome reachable) when nothing ever started.
+      if (!started && !anyPlaying(document)) unisolate();
     }
   }, 500);
   // §790: rotation/resize/fullscreen re-isolates so the
@@ -2345,9 +2443,40 @@ List<EpisodeSubtitleTrack> aniPmSubtitleTracksFromEmbedSession(Object? data) {
 /// (performance resources), its JW playlist file, or
 /// a direct http(s) video src — whichever names a
 /// stream first — and posts `stream:<url>`, else
-/// `error:none` after ~24 s. The page is §902
+/// `error:none` after ~24 s (§920: 250 ms polls). The page is §902
 /// silenced; manifest loading does not need sound.
+/// §919 (Okami 2026-12-22 09:52 CST, §918 desktop:
+/// «Anikoto tampoco esta embeded», MegaPlay window
+/// playing): this probe never tapped play, unlike
+/// its §917/§918 siblings. Megaplay's player is
+/// hls.js-based (e1-player, verified live guest
+/// 2026-12-22: getSources → decrypt → /master.m3u8,
+/// no window.jwplayer, video src is blob:), and
+/// with §902 silence neutralizing play() and
+/// pausing on an interval, nothing made the hidden
+/// player mint/request the manifest — performance
+/// resources stayed empty and every episode fell
+/// back to the window. The probe now taps the play
+/// surface throttled (pointer sequence, §917) while
+/// polling; the tap starts getSources/decrypt/
+/// manifest loading even though playback itself
+/// stays silenced.
 const String anikotoStreamProbeJs = r"""
+const tapPlay = () => {
+  const btn = document.querySelector(
+    'button[aria-label*="Play" i], .jw-icon-playback, ' +
+    '.vjs-big-play-button, [class*="play-button"], video');
+  if (!btn) return;
+  const r = btn.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const opts = {bubbles: true, cancelable: true, pointerId: 1,
+    pointerType: 'mouse', isPrimary: true};
+  try { btn.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch (e) {}
+  try { btn.dispatchEvent(new MouseEvent('mousedown', opts)); } catch (e) {}
+  try { btn.dispatchEvent(new PointerEvent('pointerup', opts)); } catch (e) {}
+  try { btn.dispatchEvent(new MouseEvent('mouseup', opts)); } catch (e) {}
+  try { btn.click(); } catch (e) {}
+};
 const findStream = () => {
   try {
     const names = performance
@@ -2374,13 +2503,17 @@ const findStream = () => {
   const src = video && (video.currentSrc || video.src);
   return src && src.indexOf('http') === 0 ? src : '';
 };
-for (let i = 0; i < 48; i++) {
+for (let i = 0; i < 96; i++) {
   const stream = findStream();
   if (stream) {
     post('stream:' + stream);
     return;
   }
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  // §919: tap play throttled until the manifest is
+  // requested; once it is, findStream answers above
+  // and no tap can pause a stream already named.
+  if (i % 6 === 0) tapPlay();
+  await new Promise((resolve) => setTimeout(resolve, 250));
 }
 post('error:none');
 """;
@@ -2458,15 +2591,25 @@ const skipPreroll = () => {
   }
 };
 let lastTap = 0;
-for (let i = 0; i < 60; i++) {
+for (let i = 0; i < 120; i++) {
   const stream = findStream();
   if (stream) {
     post('stream:' + stream);
     return;
   }
-  const modal = document.querySelector(
-    'dialog[open], [role="dialog"], [role="alertdialog"]');
-  if (modal && i > 10) {
+  // §921: only a *visible* dialog is the session
+  // modal — a hidden role=dialog in the DOM aborted
+  // the probe into the grey fallback window.
+  const modal = Array.prototype.find.call(
+    document.querySelectorAll(
+      'dialog[open], [role="dialog"], [role="alertdialog"]'),
+    (d) => {
+      const r = d.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 &&
+        getComputedStyle(d).display !== 'none' &&
+        getComputedStyle(d).visibility !== 'hidden';
+    });
+  if (modal && i > 20) {
     post('error:session-modal');
     return;
   }
@@ -2475,7 +2618,7 @@ for (let i = 0; i < 60; i++) {
     tapPoster();
     skipPreroll();
   }
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await new Promise((resolve) => setTimeout(resolve, 250));
 }
 post('error:none');
 """;
@@ -2503,11 +2646,152 @@ String? hanimeStreamFromProbe(String? answer) {
 /// same-origin iframes) or a direct http(s) video
 /// src — never an ad host (havenclick §911). Posts
 /// `stream:<url>`; after ~10 s with no stream it
-/// posts `iframe:<src>` for the largest non-ad
+/// posts `iframe:<src>` (§920: after ~5 s) for the largest non-ad
 /// player iframe so Dart can stand the session on
 /// it (cross-origin resources are invisible here);
 /// else `error:none` after ~30 s. §902-silenced.
+///
+/// §922 (Okami 2026-12-22 10:16 CST, §918 desktop,
+/// Idol Sister ep. 1 playing in the §852 window:
+/// «Hentai haven aun no esta embeded»): the §918
+/// probe depended on the hidden player actually
+/// requesting its playlist, but §902 silence
+/// neutralises play() and pauses every media
+/// element on an interval — the havenclick preroll
+/// never finishes and the main manifest is never
+/// requested, so performance resources stayed empty
+/// and every episode fell back outside (the same
+/// shape §919 fixed for Anikoto by tapping play;
+/// here the ad gate sits in front of play). The
+/// site player's own deterministic route needs no
+/// playback at all: episode page → iframe
+/// `wp-content/plugins/player-logic/player.php?data=…`
+/// → `<meta name="x-secure-token" content="sha512-…">`
+/// → decode (strip `sha512-`, 3× rot13→base64,
+/// JSON `{en, iv, …}`) → POST `player-logic/api.php`
+/// `action=zarat_get_data_player_ajax&a={en}&b={iv}`
+/// → `{status, data: {sources: [{src: …m3u8}]}}`
+/// (player-logic route verified against the site's
+/// player shape 2026-12-22; the VM itself is
+/// Cloudflare-walled, guest curl 403 «Just a
+/// moment», so this leg only proves on Okami's
+/// desktop). The probe now runs that route first,
+/// same-origin inside the hidden session (the
+/// browser's clearance and cookies ride it, token
+/// never leaves the page), posts `stream-api:<url>`
+/// so the log names the leg, and only falls through
+/// to the §918 performance probe when the token
+/// route names nothing (R34's player may differ).
 const String hentaiHavenStreamProbeJs = r"""
+const rot13 = (text) => text.replace(/[a-zA-Z]/g, (c) => {
+  const base = c <= 'Z' ? 65 : 97;
+  return String.fromCharCode(base + (c.charCodeAt(0) - base + 13) % 26);
+});
+const b64decode = (text) => {
+  let clean = text.replace(/-/g, '+').replace(/_/g, '/')
+    .replace(/[^A-Za-z0-9+/=]/g, '');
+  while (clean.length % 4) clean += '=';
+  const binary = atob(clean);
+  try {
+    return decodeURIComponent(binary.split('').map((c) =>
+      '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join(''));
+  } catch (e) { return binary; }
+};
+const tokenFromHtml = (html) => {
+  const match = html.match(
+    /name=["']x-secure-token["'][^>]*content=["']([^"']+)["']/i) ||
+    html.match(
+      /content=["']([^"']+)["'][^>]*name=["']x-secure-token["']/i);
+  return match ? match[1] : '';
+};
+const playerApiStream = async () => {
+  // The player iframe mounts with the page; give it
+  // a few seconds, checking the same-origin frame
+  // document first (no extra request) and fetching
+  // player.php only when the frame is not readable.
+  for (let wait = 0; wait < 32; wait++) {
+    let playerUrl = '';
+    let token = '';
+    try {
+      const own = document.querySelector(
+        'meta[name="x-secure-token"]');
+      if (own) {
+        token = own.getAttribute('content') || '';
+        playerUrl = location.href;
+      }
+    } catch (e) {}
+    if (!token) {
+      for (const frame of document.querySelectorAll('iframe[src]')) {
+        const src = frame.src || '';
+        if (src.indexOf('player.php') === -1) continue;
+        playerUrl = src;
+        try {
+          const meta = frame.contentDocument &&
+            frame.contentDocument.querySelector(
+              'meta[name="x-secure-token"]');
+          if (meta) token = meta.getAttribute('content') || '';
+        } catch (e) {}
+        break;
+      }
+    }
+    if (playerUrl && !token) {
+      try {
+        const answer = await fetch(playerUrl,
+          {credentials: 'include'});
+        if (answer.ok) token = tokenFromHtml(await answer.text());
+      } catch (e) {}
+    }
+    if (playerUrl && token) {
+      try {
+        let decoded = token.replace(/^sha512-/, '');
+        for (let round = 0; round < 3; round++) {
+          decoded = b64decode(rot13(decoded));
+        }
+        const payload = JSON.parse(decoded);
+        if (!payload.en || !payload.iv) return '';
+        const apiUrl = new URL('api.php', playerUrl).href;
+        const body = new URLSearchParams({
+          action: 'zarat_get_data_player_ajax',
+          a: payload.en,
+          b: payload.iv,
+        });
+        const answer = await fetch(apiUrl, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type':
+              'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: body.toString(),
+        });
+        if (!answer.ok) return '';
+        const data = await answer.json();
+        const sources = data && data.data && data.data.sources;
+        if (!Array.isArray(sources)) return '';
+        for (const source of sources) {
+          const src = source && (source.src || source.file || '');
+          if (src && (src.indexOf('.m3u8') !== -1 ||
+              src.indexOf('.mp4') !== -1)) {
+            return new URL(src, location.href).href;
+          }
+        }
+        return '';
+      } catch (e) {
+        return '';
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return '';
+};
+try {
+  const apiStream = await playerApiStream();
+  if (apiStream) {
+    post('stream-api:' + apiStream);
+    return;
+  }
+} catch (e) {}
 const adHosts = ['havenclick.com','stripchat.com','tsyndicate.com',
   'adtng.com','exoclick.com','juicyads.com','trafficjunky.net',
   'popads.net','propellerads.com','adsterra.com','clickadu.com',
@@ -2587,7 +2871,7 @@ const dismissAndPlay = () => {
   tap(play);
 };
 let lastTap = 0;
-for (let i = 0; i < 60; i++) {
+for (let i = 0; i < 120; i++) {
   const stream = findStream();
   if (stream) {
     post('stream:' + stream);
@@ -2604,7 +2888,7 @@ for (let i = 0; i < 60; i++) {
     lastTap = Date.now();
     dismissAndPlay();
   }
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await new Promise((resolve) => setTimeout(resolve, 250));
 }
 post('error:none');
 """;
@@ -2614,8 +2898,15 @@ post('error:none');
 /// page, blob or data URL.
 String? hentaiHavenStreamFromProbe(String? answer) {
   final String text = (answer ?? '').trim();
-  if (!text.startsWith('stream:')) return null;
-  final String stream = text.substring('stream:'.length).trim();
+  // §922: `stream-api:` is the player-logic token
+  // route; `stream:` the §918 performance probe.
+  final String prefix = text.startsWith('stream-api:')
+      ? 'stream-api:'
+      : text.startsWith('stream:')
+      ? 'stream:'
+      : '';
+  if (prefix.isEmpty) return null;
+  final String stream = text.substring(prefix.length).trim();
   final Uri? uri = Uri.tryParse(stream);
   if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
     return null;

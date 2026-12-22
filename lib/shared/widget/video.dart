@@ -1456,6 +1456,54 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     return choice == null ? url : episodeUrlWithLang(url, choice);
   }
 
+  /// §920 (Okami 2026-12-22 10:13 CST, §918 desktop:
+  /// «estan tardando mas en abrir los videos»): one
+  /// overall deadline per embed leg. Each leg used to
+  /// carry three stacked 8 s timeouts (connect, close,
+  /// body), so a slow-but-not-dead leg could burn ~24 s
+  /// before the next leg — or the §852 fallback — even
+  /// started, and resolution is a chain of these legs.
+  /// The whole request now answers or fails in 8 s.
+  Future<String?> _fetchEmbedBody(
+    String url, {
+    String? referer,
+    Map<String, String> extraHeaders = const {},
+    String? userAgent,
+    Map<String, Object?>? postBody,
+  }) async {
+    final HttpClient client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      return await () async {
+        final HttpClientRequest request = postBody == null
+            ? await client.getUrl(Uri.parse(url))
+            : await client.postUrl(Uri.parse(url));
+        request.headers.set(
+          HttpHeaders.userAgentHeader,
+          userAgent ??
+              'Mozilla/5.0 (Linux; Android 14) '
+                  'AppleWebKit/537.36 (KHTML, like Gecko) '
+                  'Chrome/131.0 Mobile Safari/537.36',
+        );
+        if (referer != null) {
+          request.headers.set(HttpHeaders.refererHeader, referer);
+        }
+        if (postBody != null) {
+          request.headers.contentType = ContentType.json;
+        }
+        extraHeaders.forEach(request.headers.set);
+        if (postBody != null) request.write(jsonEncode(postBody));
+        final HttpClientResponse response = await request.close();
+        if (response.statusCode != 200) return null;
+        return response.transform(utf8.decoder).join();
+      }().timeout(const Duration(seconds: 8));
+    } on Object {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// §894: one bounded guest JSON GET for embed
   /// resolution; null on any failure, never a hang.
   Future<Object?> _fetchEmbedJson(
@@ -1464,35 +1512,20 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     Map<String, String> extraHeaders = const {},
     String? userAgent,
   }) async {
-    final HttpClient client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8);
+    final String? body = await _fetchEmbedBody(
+      url,
+      referer: referer,
+      userAgent: userAgent,
+      extraHeaders: {
+        HttpHeaders.acceptHeader: 'application/json',
+        ...extraHeaders,
+      },
+    );
+    if (body == null) return null;
     try {
-      final HttpClientRequest request = await client
-          .getUrl(Uri.parse(url))
-          .timeout(const Duration(seconds: 8));
-      request.headers.set(
-        HttpHeaders.userAgentHeader,
-        userAgent ??
-            'Mozilla/5.0 (Linux; Android 14) '
-                'AppleWebKit/537.36 (KHTML, like Gecko) '
-                'Chrome/131.0 Mobile Safari/537.36',
-      );
-      request.headers.set(HttpHeaders.refererHeader, referer);
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      extraHeaders.forEach(request.headers.set);
-      final HttpClientResponse response = await request.close().timeout(
-        const Duration(seconds: 8),
-      );
-      if (response.statusCode != 200) return null;
-      final String body = await response
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 8));
       return jsonDecode(body);
     } on Object {
       return null;
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -1565,14 +1598,24 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// it at once instead of after the load watchdog;
   /// an inconclusive probe keeps the primary.
   Future<String?> _pickBilibiliStream(List<String> candidates) async {
+    // §920: probe the mirrors in parallel — sequential
+    // probing paid up to 4 s per refusing mirror before
+    // the backup that serves was even asked. The pick
+    // stays in playurl order: first candidate that
+    // answers wins, all-refused still falls back at
+    // once, inconclusive still keeps the primary.
+    final List<int?> statuses = await Future.wait([
+      for (final String candidate in candidates)
+        _probeBilibiliStream(candidate),
+    ]);
     bool refused = candidates.isNotEmpty;
-    for (final String candidate in candidates) {
-      final int? status = await _probeBilibiliStream(candidate);
+    for (int i = 0; i < candidates.length; i++) {
+      final int? status = statuses[i];
       _bilibiliLogger.debug('BilibiliIntegrated mirror probe', {
-        'host': Uri.tryParse(candidate)?.host ?? '',
+        'host': Uri.tryParse(candidates[i])?.host ?? '',
         'status': status ?? 'inconclusive',
       });
-      if (status == 200 || status == 206) return candidate;
+      if (status == 200 || status == 206) return candidates[i];
       if (status == null) refused = false;
     }
     return refused ? null : candidates.firstOrNull;
@@ -1586,31 +1629,110 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// Any failure returns null and the caller falls
   /// back to the episode page, never a black stage
   /// from the resolution itself.
-  Future<String?> _resolvedAniPmEmbedUrl(String url) async {
+  /// §919 (Okami 2026-12-22 09:51 CST, §918 desktop:
+  /// «Algo paso, ya no se reproduce anipm en
+  /// escritorio otra vez, y sigue sin estar embeded»,
+  /// black anipm.pk window): that window title is
+  /// the proof the embed resolution itself returned
+  /// null twice — integrated stage and §852 fallback
+  /// both — so the fallback launched the SPA episode
+  /// page, which never mounts in WebKitGTK (§896
+  /// sign-in black). In §914 the same fallback
+  /// launched the resolved settlar embed and played;
+  /// bootstrap/session still answer 200 guest live
+  /// from the VM (verified 2026-12-22), so on
+  /// Okami's desktop the plain Dart legs are the
+  /// ones being refused or timing out, with no
+  /// second route. Two fixes, shared by every
+  /// surface: the resolution is one in-flight leg
+  /// per episode (stage + subtitle probe used to
+  /// race duplicate bootstrap/session pairs at the
+  /// same moment, §915's session sharing one step
+  /// earlier), and a failed Dart pair retries from
+  /// the hidden web session standing on the episode
+  /// page (§906/§911 transport, §902-silenced),
+  /// whose browser fetch passes where Dart is
+  /// refused. The leg outcome is logged without
+  /// URLs/tokens.
+  static final Map<String, Future<String?>> _aniPmEmbedInFlight = {};
+
+  Future<String?> _resolvedAniPmEmbedUrl(String url) {
+    if (aniPmPlaybackBootstrapUrl(url) == null) {
+      return Future.value(null);
+    }
+    final String? cached = _aniPmResolved[url];
+    if (cached != null) return Future.value(cached);
+    return _aniPmEmbedInFlight.putIfAbsent(url, () async {
+      try {
+        return await _resolvedAniPmEmbedUrlOnce(url);
+      } finally {
+        _aniPmEmbedInFlight.remove(url);
+      }
+    });
+  }
+
+  Future<String?> _resolvedAniPmEmbedUrlOnce(String url) async {
     final String? bootstrapUrl = aniPmPlaybackBootstrapUrl(url);
     if (bootstrapUrl == null) return null;
-    final String? cached = _aniPmResolved[url];
-    if (cached != null) return cached;
-    final Object? bootstrap = await _fetchEmbedJson(
-      bootstrapUrl,
-      'https://anipm.pk/',
-    );
-    // §900: the bootstrap names which versions exist.
-    final availability = aniPmAvailabilityFromBootstrap(bootstrap);
-    final String? choiceKey = episodeLangChoiceKey(url);
-    if (availability != null && choiceKey != null) {
-      _langAvailability[choiceKey] = (
-        sub: availability.sub,
-        dub: availability.dub,
+
+    void recordAvailability(Object? bootstrap) {
+      // §900: the bootstrap names which versions exist.
+      final availability = aniPmAvailabilityFromBootstrap(bootstrap);
+      final String? choiceKey = episodeLangChoiceKey(url);
+      if (availability != null && choiceKey != null) {
+        _langAvailability[choiceKey] = (
+          sub: availability.sub,
+          dub: availability.dub,
+        );
+      }
+    }
+
+    Future<String?> fromBootstrap(Object? bootstrap) async {
+      recordAvailability(bootstrap);
+      final String? sessionUrl = aniPmSettlarSessionUrl(url, bootstrap);
+      if (sessionUrl == null) return null;
+      return aniPmEmbedUrlFromSession(
+        await _fetchEmbedJson(sessionUrl, 'https://anipm.pk/'),
       );
     }
-    final String? sessionUrl = aniPmSettlarSessionUrl(url, bootstrap);
-    if (sessionUrl == null) return null;
-    final Object? session = await _fetchEmbedJson(
-      sessionUrl,
-      'https://anipm.pk/',
+
+    String? embed = await fromBootstrap(
+      await _fetchEmbedJson(bootstrapUrl, 'https://anipm.pk/'),
     );
-    final String? embed = aniPmEmbedUrlFromSession(session);
+    String leg = 'direct';
+    if (embed == null) {
+      final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+      if (philomenaDesktopWebView && fetcher != null) {
+        leg = 'hidden-web-session';
+        try {
+          final Object? bootstrap = jsonDecode(
+            await fetcher(
+              pageUrl: url,
+              url: bootstrapUrl,
+            ).timeout(const Duration(seconds: 45)),
+          );
+          recordAvailability(bootstrap);
+          final String? sessionUrl = aniPmSettlarSessionUrl(url, bootstrap);
+          if (sessionUrl != null) {
+            embed = aniPmEmbedUrlFromSession(
+              jsonDecode(
+                await fetcher(
+                  pageUrl: url,
+                  url: sessionUrl,
+                ).timeout(const Duration(seconds: 45)),
+              ),
+            );
+          }
+        } on Object {
+          embed = null;
+          leg = 'hidden-web-session-failed';
+        }
+      }
+    }
+    _aniPmLogger.debug('AniPmIntegrated embed leg', {
+      'leg': leg,
+      'outcome': embed != null ? 'embed' : 'no-embed',
+    });
     if (embed == null) return null;
     _aniPmResolved[url] = embed;
     return embed;
@@ -1750,11 +1872,29 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// embed alone is the player. Any failure returns
   /// null and the caller falls back to the episode
   /// page, never a black stage from the resolution.
-  Future<String?> _resolvedAnikotoEmbedUrl(String url) async {
+  /// §919: one in-flight chain per episode, like
+  /// AniPM — stage + subtitle probe used to race
+  /// duplicate AJAX chains at the same moment.
+  static final Map<String, Future<String?>> _anikotoEmbedInFlight = {};
+
+  Future<String?> _resolvedAnikotoEmbedUrl(String url) {
+    if (anikotoEpisodeParts(url) == null) {
+      return Future.value(null);
+    }
+    final String? cached = _anikotoResolved[url];
+    if (cached != null) return Future.value(cached);
+    return _anikotoEmbedInFlight.putIfAbsent(url, () async {
+      try {
+        return await _resolvedAnikotoEmbedUrlOnce(url);
+      } finally {
+        _anikotoEmbedInFlight.remove(url);
+      }
+    });
+  }
+
+  Future<String?> _resolvedAnikotoEmbedUrlOnce(String url) async {
     final parts = anikotoEpisodeParts(url);
     if (parts == null) return null;
-    final String? cached = _anikotoResolved[url];
-    if (cached != null) return cached;
     const Map<String, String> ajax = {'X-Requested-With': 'XMLHttpRequest'};
     final String? page = await _fetchEmbedText(url, url);
     if (page == null) return null;
@@ -1805,34 +1945,15 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
 
   /// §895: bounded guest text GET (episode HTML for
   /// the integrated desktop stage); null on failure.
-  Future<String?> _fetchEmbedText(String url, String referer) async {
-    final HttpClient client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8);
-    try {
-      final HttpClientRequest request = await client
-          .getUrl(Uri.parse(url))
-          .timeout(const Duration(seconds: 8));
-      request.headers.set(
-        HttpHeaders.userAgentHeader,
-        'Mozilla/5.0 (X11; Linux x86_64) '
-        'AppleWebKit/537.36 (KHTML, like Gecko) '
-        'Chrome/131.0 Safari/537.36',
+  Future<String?> _fetchEmbedText(String url, String referer) =>
+      _fetchEmbedBody(
+        url,
+        referer: referer,
+        userAgent:
+            'Mozilla/5.0 (X11; Linux x86_64) '
+            'AppleWebKit/537.36 (KHTML, like Gecko) '
+            'Chrome/131.0 Safari/537.36',
       );
-      request.headers.set(HttpHeaders.refererHeader, referer);
-      final HttpClientResponse response = await request.close().timeout(
-        const Duration(seconds: 8),
-      );
-      if (response.statusCode != 200) return null;
-      return await response
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 8));
-    } on Object {
-      return null;
-    } finally {
-      client.close(force: true);
-    }
-  }
 
   /// §895: bounded guest JSON POST (Twitch GraphQL
   /// playback token); null on any failure.
@@ -1841,28 +1962,16 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     Map<String, Object?> body,
     Map<String, String> headers,
   ) async {
-    final HttpClient client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8);
+    final String? text = await _fetchEmbedBody(
+      url,
+      extraHeaders: headers,
+      postBody: body,
+    );
+    if (text == null) return null;
     try {
-      final HttpClientRequest request = await client
-          .postUrl(Uri.parse(url))
-          .timeout(const Duration(seconds: 8));
-      request.headers.contentType = ContentType.json;
-      headers.forEach(request.headers.set);
-      request.write(jsonEncode(body));
-      final HttpClientResponse response = await request.close().timeout(
-        const Duration(seconds: 8),
-      );
-      if (response.statusCode != 200) return null;
-      final String text = await response
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 8));
       return jsonDecode(text);
     } on Object {
       return null;
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -2021,6 +2130,17 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             script: hentaiHavenStreamProbeJs,
           ).timeout(const Duration(seconds: 45));
           stream = hentaiHavenStreamFromProbe(answer);
+          // §922: name the leg that named the stream
+          // (player-logic token route vs §918 probe)
+          // and the honest no-stream outcome the
+          // runner now returns instead of throwing.
+          if (stream != null) {
+            outcome = answer.trim().startsWith('stream-api:')
+                ? 'stream-api'
+                : 'stream';
+          } else if (answer.trim().startsWith('error:')) {
+            outcome = answer.trim().substring('error:'.length);
+          }
           if (stream == null) {
             final String? frame = hentaiHavenIframeFromProbe(answer, url);
             if (frame != null) {
@@ -2029,10 +2149,12 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                 script: hentaiHavenStreamProbeJs,
               ).timeout(const Duration(seconds: 45));
               stream = hentaiHavenStreamFromProbe(answer);
-              outcome = stream != null ? 'stream-iframe' : 'no-stream-iframe';
+              outcome = stream != null
+                  ? (answer.trim().startsWith('stream-api:')
+                        ? 'stream-api-iframe'
+                        : 'stream-iframe')
+                  : 'no-stream-iframe';
             }
-          } else {
-            outcome = 'stream';
           }
         } on Object {
           stream = null;
@@ -2246,12 +2368,30 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     }
   }
 
+  /// §920: open-video timing (kind/host/milliseconds,
+  /// never a URL or token) so the next «tarda mas»
+  /// verdict can tell app-side resolution from the
+  /// network/CDN in the exported log.
+  static final Logger _timingLogger = Logger('VideoOpenTiming');
+
   Future<void> _resolveDesktopIntegrated(_DesktopIntegratedPlayer entry) async {
     entry.resolving = true;
     entry.bump();
+    final Stopwatch watch = Stopwatch()..start();
+    void logTiming(String outcome, {int? resolveMs, int? openMs}) {
+      _timingLogger.debug('VideoOpenTiming integrated', {
+        'kind': desktopIntegratedKind(_url)?.name ?? 'none',
+        'host': Uri.tryParse(_url)?.host ?? '',
+        'outcome': outcome,
+        'resolveMs': resolveMs ?? watch.elapsedMilliseconds,
+        if (openMs != null) 'openMs': openMs,
+      });
+    }
+
     try {
       final resolved = await _resolveIntegratedStream(_url);
       if (resolved == null) {
+        logTiming('fallback-window');
         entry.failed = true;
         // Honest fallback: the §852 separate window
         // plays what the integrated route could not.
@@ -2282,7 +2422,13 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         entry.bump();
         if (mounted && entry.refs > 0) _acquireDesktopWindow();
       });
+      final int resolveMs = watch.elapsedMilliseconds;
       await player.load(resolved.stream, live: desktopIntegratedIsLive(_url));
+      logTiming(
+        'integrated',
+        resolveMs: resolveMs,
+        openMs: watch.elapsedMilliseconds - resolveMs,
+      );
       // §900: the chosen subtitle language (or off)
       // wins over the session default.
       try {

@@ -45,7 +45,23 @@ class PhilomenaDesktopWebExecutor {
   // Concurrent operations queue instead of failing, like the
   // mobile executor: rejecting the second one surfaced the
   // original challenge error on every racing section.
-  static final SequentialQueue _queue = SequentialQueue();
+  // §920 (Okami 2026-12-22 10:13 CST, §918 desktop: «Y en
+  // general siento que estan tardando mas en abrir los
+  // videos, no se si es la app o el internet»): the queue
+  // was one global line for every host, so opening a video
+  // whose integrated route stands in this hidden session
+  // (§915-§918 probes) waited behind whatever unrelated
+  // source load, subtitle probe or fav toggle was already
+  // navigating — each leg can take tens of seconds, and
+  // the stage showed nothing until its turn came. The
+  // window is already one per host with its own pending
+  // slot, so the queue is per host too: same-host work
+  // still serializes on its window, other hosts run in
+  // parallel in theirs.
+  static final Map<String, SequentialQueue> _queues = {};
+
+  static SequentialQueue _queueFor(String host) =>
+      _queues.putIfAbsent(host, SequentialQueue.new);
 
   static final Map<String, _DesktopWebview> _webviews = {};
 
@@ -69,6 +85,8 @@ class PhilomenaDesktopWebExecutor {
   static Future<_DesktopWebview> _ensureWebview(
     String host, {
     String? readyScript,
+    String? initialUrl,
+    bool waitForLoad = true,
   }) async {
     final _DesktopWebview? existing = _webviews[host];
     if (existing != null) return existing;
@@ -112,14 +130,24 @@ class PhilomenaDesktopWebExecutor {
       _webviews.remove(host);
       entry.failPending(StateError('Hidden Philomena browser window closed.'));
     });
-    await webview.launch(normalizeHostUrl(host));
+    // §920: a caller that is about to navigate anyway
+    // (navigateAndRun) creates the window straight on its
+    // target page — launching the host home first and
+    // waiting for it, only to navigate away at once, was
+    // a whole extra page load on the first video opened
+    // per host.
+    await webview.launch(initialUrl ?? normalizeHostUrl(host));
     // §902: hidden session never sounds (autoplay page).
     unawaited(
       webview
           .evaluateJavaScript(hiddenWebSessionSilenceJs)
           .then((_) {}, onError: (Object _) {}),
     );
-    entry.ready = await _waitForCsrf(webview, readyScript: readyScript);
+    entry.ready = await _waitForCsrf(
+      webview,
+      readyScript: readyScript,
+      waitForLoad: waitForLoad,
+    );
     return entry;
   }
 
@@ -135,20 +163,42 @@ class PhilomenaDesktopWebExecutor {
   static Future<bool> _waitForCsrf(
     Webview webview, {
     String? readyScript,
+    bool waitForLoad = true,
   }) async {
-    for (var i = 0; i < 60; i++) {
-      try {
-        if (!webview.navigationState.value.isLoading) break;
-      } on Object catch (_) {
-        break;
+    // §920: with waitForLoad false (the video stream
+    // probes and JSON fetches, whose scripts poll for
+    // their own content), probe while the page is still
+    // loading instead of waiting for navigationState to
+    // settle first. An episode page keeps «loading»
+    // through ads, trackers and the player itself —
+    // often the whole open-video wait — while the DOM
+    // the script needs (and the challenge verdict) is
+    // ready far earlier. The readyState guard keeps a
+    // blank just-committed document (which reads as
+    // «no challenge» = YES) from answering early.
+    // Callers whose script reads the finished page at
+    // once (document read, fav toggle) keep waiting for
+    // the load, as before. Either way the probe sleep
+    // drops from 2 s to 500 ms: a page that became
+    // ready just after a probe paid almost 2 s more.
+    if (waitForLoad) {
+      for (var i = 0; i < 60; i++) {
+        try {
+          if (!webview.navigationState.value.isLoading) break;
+        } on Object catch (_) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 500));
       }
-      await Future<void>.delayed(const Duration(milliseconds: 500));
     }
-    final String probe =
+    final String baseProbe =
         readyScript ??
         "document.querySelector('meta[name=\"csrf-token\"]') "
             "? 'YES' : 'NO'";
-    for (var i = 0; i < 15; i++) {
+    final String probe = waitForLoad
+        ? baseProbe
+        : "document.readyState === 'loading' ? 'NO' : ($baseProbe)";
+    for (var i = 0; i < 60; i++) {
       try {
         final Object? result = await webview.evaluateJavaScript(probe);
         if (result == 'YES') return true;
@@ -156,7 +206,7 @@ class PhilomenaDesktopWebExecutor {
         // The page is still loading (or the window closed): keep
         // waiting for the load to settle.
       }
-      await Future<void>.delayed(const Duration(seconds: 2));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
     }
     return false;
   }
@@ -196,7 +246,7 @@ class PhilomenaDesktopWebExecutor {
     required String script,
     String? readyScript,
     Duration timeout = const Duration(seconds: 30),
-  }) => _queue.run(
+  }) => _queueFor(host).run(
     () => _run(
       host: host,
       script: script,
@@ -251,13 +301,15 @@ class PhilomenaDesktopWebExecutor {
     required String script,
     String? readyScript,
     Duration timeout = const Duration(seconds: 30),
-  }) => _queue.run(
+    bool waitForLoad = true,
+  }) => _queueFor(host).run(
     () => _navigateAndRun(
       host: host,
       url: url,
       script: script,
       readyScript: readyScript,
       timeout: timeout,
+      waitForLoad: waitForLoad,
     ),
   );
 
@@ -267,18 +319,50 @@ class PhilomenaDesktopWebExecutor {
     required String script,
     String? readyScript,
     Duration timeout = const Duration(seconds: 30),
+    bool waitForLoad = true,
   }) async {
     if (!philomenaDesktopWebView) {
       throw UnsupportedError(
         'The desktop website helper only runs on Windows and Linux.',
       );
     }
+    // §920: time the hidden-session leg (queue wait is
+    // outside this — it starts when the leg runs) so an
+    // exported log can tell app-side waiting from the
+    // network: host + milliseconds only, never the URL.
+    final Stopwatch watch = Stopwatch()..start();
+    final bool existed = _webviews.containsKey(host);
     final _DesktopWebview entry = await _ensureWebview(
       host,
       readyScript: readyScript,
+      initialUrl: url,
+      waitForLoad: waitForLoad,
     );
     if (entry.pending != null) {
       throw StateError('A website write is already running.');
+    }
+    if (!existed) {
+      // §920: the window was just created on this very
+      // page and _ensureWebview already waited for the
+      // readiness probe there — navigating again would
+      // reload the episode page for nothing.
+      if (!entry.ready) {
+        throw UnsupportedError(
+          'The website helper could not load the site — the bot check '
+          'did not complete, so there is no page to run the action in. '
+          'Connect the website session: open this account, tap Edit, '
+          'then "Website session", and sign in on the website (tick '
+          '"Remember me"). If the check keeps failing, the action needs '
+          'the mobile app for now.',
+        );
+      }
+      final String result = await _runScript(entry, script, timeout);
+      _logger.debug('Hidden web session leg', {
+        'host': host,
+        'ms': watch.elapsedMilliseconds,
+        'freshWindow': true,
+      });
+      return result;
     }
     // The entry's readiness is for the home page it launched with:
     // navigating invalidates it, so it is re-waited below.
@@ -299,7 +383,11 @@ class PhilomenaDesktopWebExecutor {
     // Best-effort and bounded: a redirect (e.g. to www.) changes
     // the URL, and then the readiness probe below is the real gate.
     await _waitForUrl(entry.webview, url);
-    entry.ready = await _waitForCsrf(entry.webview, readyScript: readyScript);
+    entry.ready = await _waitForCsrf(
+      entry.webview,
+      readyScript: readyScript,
+      waitForLoad: waitForLoad,
+    );
     if (!entry.ready) {
       throw UnsupportedError(
         'The website helper could not load the site — the bot check '
@@ -310,7 +398,13 @@ class PhilomenaDesktopWebExecutor {
         'the mobile app for now.',
       );
     }
-    return _runScript(entry, script, timeout);
+    final String result = await _runScript(entry, script, timeout);
+    _logger.debug('Hidden web session leg', {
+      'host': host,
+      'ms': watch.elapsedMilliseconds,
+      'freshWindow': false,
+    });
+    return result;
   }
 
   /// Waits until the window's navigation settled on [url] (or the
@@ -336,12 +430,24 @@ class PhilomenaDesktopWebExecutor {
 
     final String wanted = normalize(url);
     final DateTime deadline = DateTime.now().add(timeout);
+    bool sawLoading = false;
     while (DateTime.now().isBefore(deadline)) {
       try {
         final WebviewNavigationState state = webview.navigationState.value;
-        if (!state.isLoading &&
-            state.url != null &&
-            normalize(state.url!) == wanted) {
+        if (state.isLoading) sawLoading = true;
+        // §920: the navigation committing to the target
+        // URL is enough — the readiness probe gates the
+        // script, and it now answers while the page is
+        // still loading. Waiting for isLoading to clear
+        // here paid the full ad/tracker tail of every
+        // episode page before the probe even ran. A
+        // redirect settles on a different URL: once a
+        // load was seen and finished, that page is the
+        // answer too instead of burning the whole 5 s.
+        if (state.url != null && normalize(state.url!) == wanted) {
+          return;
+        }
+        if (sawLoading && !state.isLoading && state.url != null) {
           return;
         }
       } on Object catch (_) {

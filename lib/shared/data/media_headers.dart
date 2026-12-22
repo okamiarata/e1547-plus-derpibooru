@@ -46,6 +46,33 @@ bool isBilibiliMediaHost(String host) {
       (name.startsWith('upos-') && name.endsWith('.akamaized.net'));
 }
 
+/// §922 (Okami 2026-12-22 10:16 CST, §918 desktop:
+/// «Hentai haven aun no esta embeded», Idol Sister
+/// ep. 1 playing in the §852 window): Haven's
+/// sources do not ride hentaihaven.xxx at all —
+/// player-logic/api.php answers m3u8 on
+/// octopusmanifest.org/{uuid}/playlist.m3u8 (newer)
+/// or master-lengs.org/api/v3/hh/{slug}/master.m3u8
+/// (older signed), hotlinked only from
+/// hentaihaven.xxx pages with Referer + Origin +
+/// a Firefox agent (player shape verified
+/// 2026-12-22). §918 only shaped hentaihaven.xxx,
+/// so even a probe that named the stream handed
+/// mpv a bare CDN URL; a refusal before the first
+/// frame fell back to the §852 window (§896) —
+/// indistinguishable in the capture from the probe
+/// never naming a stream. The whole Haven media
+/// family carries the site-player shape now.
+bool isHentaiHavenMediaHost(String host) {
+  final String name = host.trim().toLowerCase();
+  return name == 'hentaihaven.xxx' ||
+      name.endsWith('.hentaihaven.xxx') ||
+      name == 'octopusmanifest.org' ||
+      name.endsWith('.octopusmanifest.org') ||
+      name == 'master-lengs.org' ||
+      name.endsWith('.master-lengs.org');
+}
+
 final Map<String, Map<String, String>> _mediaSessionHeaders = {};
 
 /// §289 Komga cover/page media needs the user's API key.
@@ -332,15 +359,22 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // hanime.tv pages; the native player sends that
     // Referer + desktop agent, like the site player.
     fallback = 'https://hanime.tv/';
-  } else if (host == 'hentaihaven.xxx' || host.endsWith('.hentaihaven.xxx')) {
-    // §918: Haven media (covers and the HLS/mp4 the
-    // integrated stage resolves through its own
-    // player's probe) is only hotlinked from
-    // hentaihaven.xxx pages; the native player sends
-    // that Referer + desktop agent below, like the
-    // site player. An off-domain CDN host gets no
-    // invented headers; a refusal before the first
-    // frame falls back to the §852 window (§896).
+  } else if (host == 'megaplay.buzz' || host.endsWith('.megaplay.buzz')) {
+    // §919: Anikoto's integrated HLS is minted by the
+    // megaplay player (§915 probe); media on its own
+    // host family is only hotlinked from megaplay
+    // pages, so the native player sends that Referer
+    // + desktop agent below, like the site player.
+    // An off-domain CDN host gets no invented
+    // headers; a refusal before the first frame
+    // falls back to the §852 window (§896).
+    fallback = 'https://megaplay.buzz/';
+  } else if (isHentaiHavenMediaHost(host)) {
+    // §918/§922: Haven media (covers on the site
+    // host, HLS on octopusmanifest/master-lengs) is
+    // only hotlinked from hentaihaven.xxx pages; the
+    // native player sends that Referer + Origin +
+    // Firefox agent below, like the site player.
     fallback = 'https://hentaihaven.xxx/';
   } else if (host == 'preview.redd.it' ||
       host == 'i.redd.it' ||
@@ -390,12 +424,18 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
         host.endsWith('.hanime-cdn.com') ||
         host == 'hanime.tv' ||
         host.endsWith('.hanime.tv') ||
-        host == 'hentaihaven.xxx' ||
-        host.endsWith('.hentaihaven.xxx'))
+        host == 'megaplay.buzz' ||
+        host.endsWith('.megaplay.buzz'))
       'User-Agent':
           'Mozilla/5.0 (X11; Linux x86_64) '
           'AppleWebKit/537.36 (KHTML, like Gecko) '
           'Chrome/131.0 Safari/537.36',
+    if (isHentaiHavenMediaHost(host)) ...{
+      'Origin': 'https://hentaihaven.xxx',
+      'User-Agent':
+          'Mozilla/5.0 (X11; Linux x86_64; rv:131.0) '
+          'Gecko/20100101 Firefox/131.0',
+    },
     if (host == 'media.settlar.io') ...{
       'Origin': 'https://embed.settlar.io',
       'Cache-Control': 'no-cache',
