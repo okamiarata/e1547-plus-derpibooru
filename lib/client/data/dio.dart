@@ -390,6 +390,29 @@ Dio createDefaultDio(
       ),
     );
   }
+  if (isNewgroundsHost(identity.host)) {
+    // §901 (Okami 2026-12-21 23:11 CST): the Newgrounds
+    // website session only ever travels to newgrounds.com
+    // and its artist subdomains — never the ngfiles /
+    // ungrounded media CDNs or anywhere a page links.
+    // Unscoped, the base Cookie header rode the image
+    // cache to art/picon/aicon.ngfiles.com and every
+    // signed-in art/movie/music thumb warned, while
+    // games (direct cover load, no cookie) painted.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.remove(HttpHeaders.authorizationHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
+          final String host = options.uri.host.toLowerCase();
+          if (host != 'newgrounds.com' && !host.endsWith('.newgrounds.com')) {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
   if (isWildDreamHost(identity.host)) {
     // The WildDream website session only ever travels to
     // www.wilddream.net — never the static mirror, the login

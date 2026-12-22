@@ -441,6 +441,22 @@ bool captureHostNavigationAllowed(String targetHost, Uri uri) {
     // §753: YouTube sign-in starts on Google and
     // continues to m.youtube.com.
     'accounts.google.com': ['youtube.com'],
+    // §900 (Okami 2026-12-21 21:43 CST: «Y el sign in
+    // de anipm sigue en negro», probando §899): AniPM's
+    // SPA redirects on load to its auth bridge
+    // (/api/auth/bridge/start), which 302s to the
+    // sister domain ani.pm (verified live guest:
+    // bridge/start -> ani.pm/api/auth/bridge/issue,
+    // and its bundle names ani.nz/ani.vg as the other
+    // sister origins). None was an alias family, so
+    // the guard refused that main-frame hop and the
+    // capture sat on the black shell forever — the
+    // §896 blank recovery could never fix a refused
+    // navigation. The bridge family is AniPM's own.
+    'anipm.pk': ['ani.pm', 'ani.nz', 'ani.vg'],
+    'ani.pm': ['anipm.pk', 'ani.nz', 'ani.vg'],
+    'ani.nz': ['anipm.pk', 'ani.pm', 'ani.vg'],
+    'ani.vg': ['anipm.pk', 'ani.pm', 'ani.nz'],
   };
   for (final String alias in aliasFamilies[target] ?? const <String>[]) {
     if (host == alias || host.endsWith('.$alias')) return true;

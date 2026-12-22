@@ -1920,6 +1920,228 @@ String? anikotoEmbedUrlFromServerData(Object? data) {
   return embed;
 }
 
+/// §900 (Okami 2026-12-21 21:42 CST, AniPM episode
+/// playing on §899: «Ya carga anipm, ahora solo falta
+/// agregar a anikoto y anipm botones para elegir si se
+/// reproducira la version subtitulada o doblada, y el
+/// lenguaje de los subtitulos»): the sub/dub version
+/// and the subtitle language are episode choices the
+/// app owns, shared by every surface showing the
+/// episode (detail, fullscreen, playlist, bookmarks,
+/// desktop window/integrated stage). AniPM carries the
+/// version as ?lang=sub|dub (§894 bootstrap) and
+/// Anikoto as ?type=sub|dub (§898 server list), so the
+/// choice is a URL rewrite, never a second player.
+bool episodeLangChoiceSupported(String url) =>
+    aniPmEpisodeParts(url) != null || anikotoEpisodeParts(url) != null;
+
+/// §900: stable identity of an AniPM/Anikoto episode
+/// across its sub/dub URLs, so a choice made in the
+/// detail is the choice fullscreen/playlist open with.
+String? episodeLangChoiceKey(String url) {
+  final aniPm = aniPmEpisodeParts(url);
+  if (aniPm != null) return 'anipm:${aniPm.routeId}:${aniPm.episode}';
+  final anikoto = anikotoEpisodeParts(url);
+  if (anikoto != null) {
+    final Uri? uri = Uri.tryParse(url.trim());
+    final List<String> segments = (uri?.pathSegments ?? const <String>[])
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.length >= 3) {
+      return 'anikoto:${anikoto.host}:${segments[1]}:${anikoto.episode}';
+    }
+  }
+  return null;
+}
+
+/// §900: the version an episode link itself names
+/// ('sub' unless it says dub), null off AniPM/Anikoto.
+String? episodeLangOf(String url) {
+  final aniPm = aniPmEpisodeParts(url);
+  if (aniPm != null) return aniPm.lang;
+  return anikotoEpisodeParts(url)?.type;
+}
+
+/// §900: the same episode in the wanted version.
+/// Other query parameters ride along; a link that is
+/// not an AniPM/Anikoto episode passes through.
+String episodeUrlWithLang(String url, String lang) {
+  final String wanted = lang == 'dub' ? 'dub' : 'sub';
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null) return url;
+  if (aniPmEpisodeParts(url) != null) {
+    return uri
+        .replace(queryParameters: {...uri.queryParameters, 'lang': wanted})
+        .toString();
+  }
+  if (anikotoEpisodeParts(url) != null) {
+    return uri
+        .replace(queryParameters: {...uri.queryParameters, 'type': wanted})
+        .toString();
+  }
+  return url;
+}
+
+/// §900: which versions an AniPM episode really has,
+/// from its playback-bootstrap answer (HAR
+/// anipm-open-episode: availability {sub, dub} +
+/// effectiveLanguage, the version that will actually
+/// play when the wanted one is missing). Null when
+/// the answer carries no availability — the buttons
+/// then stay enabled and effectiveLanguage decides.
+({bool sub, bool dub, String effective})? aniPmAvailabilityFromBootstrap(
+  Object? data,
+) {
+  if (data is! Map) return null;
+  final Object? availability = data['availability'];
+  if (availability is! Map) return null;
+  final String effective = '${data['effectiveLanguage'] ?? ''}'
+      .trim()
+      .toLowerCase();
+  return (
+    sub: availability['sub'] == true,
+    dub: availability['dub'] == true,
+    effective: effective == 'dub' ? 'dub' : 'sub',
+  );
+}
+
+/// §900: which versions an Anikoto episode really has,
+/// from its server-list answer — the data-type groups
+/// present. Verified live guest 2026-12-21: an episode
+/// whose anchor claims data-dub="1" can still list
+/// only SUB servers, so the server list, never the
+/// anchor flags, is the availability truth.
+Set<String> anikotoServerTypesFromListData(Object? data) {
+  if (data is! Map || data['status'] != 200) return const {};
+  final String html = '${data['result'] ?? ''}';
+  return {
+    for (final RegExpMatch match in RegExp(
+      r'data-type="(sub|dub)"',
+    ).allMatches(html))
+      match.group(1)!,
+  };
+}
+
+/// §900: one selectable subtitle track of an episode.
+typedef EpisodeSubtitleTrack = ({String label, String url, bool isDefault});
+
+/// §900: subtitle tracks of an AniPM episode from its
+/// settlar embed-session answer (HAR: subtitles[]
+/// {url, label, srclang, default, pick}; a subhard
+/// episode answers an empty list — its subtitles are
+/// burned in and there is no language to choose).
+List<EpisodeSubtitleTrack> aniPmSubtitleTracksFromEmbedSession(Object? data) {
+  if (data is! Map) return const [];
+  final Object? subtitles = data['subtitles'];
+  if (subtitles is! List) return const [];
+  return [
+    for (final Object? row in subtitles)
+      if (row is Map && '${row['url'] ?? ''}'.trim().startsWith('http'))
+        (
+          label: () {
+            final String label = '${row['label'] ?? ''}'.trim();
+            if (label.isNotEmpty) return label;
+            final String lang = '${row['srclang'] ?? ''}'.trim();
+            return lang.isEmpty ? 'Subtitles' : lang;
+          }(),
+          url: '${row['url']}'.trim(),
+          isDefault: row['default'] == true,
+        ),
+  ];
+}
+
+/// §900: the megaplay file id an Anikoto embed page
+/// carries (#megaplay-player data-id); its player
+/// boots from stream/getSources?id=<that id>.
+String? anikotoEmbedDataIdFromHtml(String html) {
+  final RegExpMatch? player = RegExp(
+    r'id="megaplay-player"[^>]*>',
+  ).firstMatch(html);
+  if (player == null) return null;
+  final String id =
+      RegExp(r'data-id="(\d+)"').firstMatch(player.group(0)!)?.group(1) ?? '';
+  return id.isEmpty ? null : id;
+}
+
+/// §900: megaplay getSources route for an embed file
+/// id (the player JS rewrites getSources to
+/// getSourcesNew; both answer the same shape,
+/// verified live guest 2026-12-21).
+String anikotoSourcesApiUrl(String embedUrl, String dataId) {
+  final Uri? uri = Uri.tryParse(embedUrl.trim());
+  final String host = (uri == null || uri.host.isEmpty)
+      ? 'megaplay.buzz'
+      : uri.host.toLowerCase();
+  return Uri.https(host, '/videojs/stream/getSourcesNew', {
+    'id': dataId,
+  }).toString();
+}
+
+/// §900: subtitle tracks of an Anikoto episode from
+/// its megaplay getSources answer (tracks[]
+/// {file, label, kind: captions, default}; the video
+/// sources themselves stay encrypted, §898, but the
+/// caption list is plain).
+List<EpisodeSubtitleTrack> anikotoSubtitleTracksFromSources(Object? data) {
+  if (data is! Map) return const [];
+  final Object? tracks = data['tracks'];
+  if (tracks is! List) return const [];
+  return [
+    for (final Object? row in tracks)
+      if (row is Map &&
+          '${row['kind'] ?? 'captions'}'.toLowerCase() != 'thumbnails' &&
+          '${row['file'] ?? ''}'.trim().startsWith('http'))
+        (
+          label: () {
+            final String label = '${row['label'] ?? ''}'.trim();
+            return label.isEmpty ? 'Subtitles' : label;
+          }(),
+          url: '${row['file']}'.trim(),
+          isDefault: row['default'] == true,
+        ),
+  ];
+}
+
+/// §900: apply a subtitle-language choice inside a
+/// WebView player page (settlar embed on mobile,
+/// megaplay embed, desktop player window): the
+/// wanted track shows, every other hides; a null
+/// [label] turns subtitles off. The player mounts its
+/// tracks late, so the choice re-applies for a few
+/// seconds and stops once the wanted state holds.
+String subtitleTrackSelectionJs(String? label) {
+  final String wanted = label == null
+      ? 'null'
+      : "'${label.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'";
+  return '''
+(function(){
+  var wanted = $wanted;
+  var tries = 0;
+  var apply = function(){
+    tries++;
+    var done = false;
+    document.querySelectorAll('video').forEach(function(v){
+      var tracks = v.textTracks;
+      if (!tracks || !tracks.length) return;
+      for (var i = 0; i < tracks.length; i++) {
+        var t = tracks[i];
+        if (t.kind && t.kind !== 'subtitles' && t.kind !== 'captions') {
+          continue;
+        }
+        var match = wanted !== null &&
+          (t.label === wanted || t.language === wanted);
+        t.mode = match ? 'showing' : 'disabled';
+        if (match) done = true;
+      }
+      if (wanted === null) done = true;
+    });
+    if (!done && tries < 20) setTimeout(apply, 500);
+  };
+  apply();
+})();
+''';
+}
+
 /// §895: Twitch live/VOD/clip identity from a
 /// channel, videos, clips or player URL.
 ({String kind, String id})? twitchPlaybackParts(String url) {

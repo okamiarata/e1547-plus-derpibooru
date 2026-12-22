@@ -59,9 +59,28 @@ class DioFileService extends FileService {
   /// static CDN (a different host that only wants Referer +
   /// browser UA). Clone without them instead of sending
   /// empty Authorization/Cookie headers.
+  /// §901 (Okami 2026-12-21 23:11 CST): same for the
+  /// Newgrounds media CDNs (art/picon/aicon.ngfiles.com,
+  /// ungrounded.net). Signed in, every art/movie/music
+  /// thumb was a warning tile while games painted: games
+  /// are web content and their cover loads direct
+  /// (PostAudioCover, no cookie), the rest paint through
+  /// this cache with the identity Dio — whose base Cookie
+  /// header carried the newgrounds.com website session
+  /// (clearance included) to ngfiles, a host the browser
+  /// never sends it to (HAR image requests carry no
+  /// Cookie at all) and which answers that shape with a
+  /// challenge instead of the webp. The CDN only wants
+  /// Referer + browser UA (§816), like e621 static.
   Dio _dioFor(String url) {
     final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-    if (!RegExp(r'^static\d+\.(e621|e926)\.net$').hasMatch(host)) {
+    final bool sessionFreeCdn =
+        RegExp(r'^static\d+\.(e621|e926)\.net$').hasMatch(host) ||
+        host == 'ngfiles.com' ||
+        host.endsWith('.ngfiles.com') ||
+        host == 'ungrounded.net' ||
+        host.endsWith('.ungrounded.net');
+    if (!sessionFreeCdn) {
       return dio;
     }
     final Map<String, dynamic> headers = Map.of(dio.options.headers)

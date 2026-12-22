@@ -972,7 +972,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
 
   void _armStallProbe() {
     _stallTimer?.cancel();
-    if (!isEpisodePageUrl(widget.url)) return;
+    if (!isEpisodePageUrl(_url)) return;
     // §836 (Okami 2026-12-20 22:33-22:34 CST: AniPM
     // episode black, then «The player did not start»):
     // AniPM mounts its player only after playback
@@ -1092,6 +1092,32 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   static final Map<String, String> _anikotoResolved = {};
   int _loadGeneration = 0;
 
+  /// §900: sub/dub + subtitle-language choices, shared
+  /// by every surface of the same AniPM/Anikoto episode
+  /// (detail under fullscreen, playlist, bookmarks):
+  /// the choice made on one surface is the version the
+  /// others open/reload with. Subtitle choice is a
+  /// track label, '' for off, absent for the player's
+  /// own default.
+  static final Map<String, String> _langChoices = {};
+  static final Map<String, String> _subtitleChoices = {};
+  static final Map<String, ({bool sub, bool dub})> _langAvailability = {};
+  static final Map<String, List<EpisodeSubtitleTrack>> _subtitleTracks = {};
+  static final ValueNotifier<int> _choiceVersion = ValueNotifier<int>(0);
+
+  /// §900: the episode URL this surface actually plays
+  /// (widget.url rewritten to the chosen version).
+  late String _url;
+  int _resumeSeconds = 0;
+  String? _desktopWindowKey;
+  String? _desktopIntegratedKey;
+
+  String _chosenUrl(String url) {
+    final String? key = episodeLangChoiceKey(url);
+    final String? choice = key == null ? null : _langChoices[key];
+    return choice == null ? url : episodeUrlWithLang(url, choice);
+  }
+
   /// §894: one bounded guest JSON GET for embed
   /// resolution; null on any failure, never a hang.
   Future<Object?> _fetchEmbedJson(
@@ -1180,6 +1206,15 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       bootstrapUrl,
       'https://anipm.pk/',
     );
+    // §900: the bootstrap names which versions exist.
+    final availability = aniPmAvailabilityFromBootstrap(bootstrap);
+    final String? choiceKey = episodeLangChoiceKey(url);
+    if (availability != null && choiceKey != null) {
+      _langAvailability[choiceKey] = (
+        sub: availability.sub,
+        dub: availability.dub,
+      );
+    }
     final String? sessionUrl = aniPmSettlarSessionUrl(url, bootstrap);
     if (sessionUrl == null) return null;
     final Object? session = await _fetchEmbedJson(
@@ -1226,12 +1261,22 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       episode,
     );
     if (ids == null) return null;
+    final Object? serverList = await _fetchEmbedJson(
+      anikotoServerListApiUrl(parts.host, ids),
+      url,
+      extraHeaders: ajax,
+    );
+    // §900: the server list names which versions exist.
+    final Set<String> types = anikotoServerTypesFromListData(serverList);
+    final String? choiceKey = episodeLangChoiceKey(url);
+    if (types.isNotEmpty && choiceKey != null) {
+      _langAvailability[choiceKey] = (
+        sub: types.contains('sub'),
+        dub: types.contains('dub'),
+      );
+    }
     final String? linkId = anikotoServerLinkIdFromListData(
-      await _fetchEmbedJson(
-        anikotoServerListApiUrl(parts.host, ids),
-        url,
-        extraHeaders: ajax,
-      ),
+      serverList,
       parts.type,
     );
     if (linkId == null) return null;
@@ -1381,24 +1426,30 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         // headers, no-cache. (From the VM the whole
         // embed host answers Cloudflare 403 either way;
         // only Okami's desktop confirms the leg.)
-        final resolved = aniPmStreamFromEmbedSession(
-          await _fetchEmbedJson(
-            api,
-            embed,
-            userAgent:
-                'Mozilla/5.0 (X11; Linux x86_64) '
-                'AppleWebKit/537.36 (KHTML, like Gecko) '
-                'Chrome/131.0 Safari/537.36',
-            extraHeaders: const {
-              'Accept-Language': 'es-MX,es;q=0.8,en;q=0.6',
-              'Cache-Control': 'no-cache',
-              'Pragma': 'no-cache',
-              'Sec-Fetch-Dest': 'empty',
-              'Sec-Fetch-Mode': 'cors',
-              'Sec-Fetch-Site': 'same-origin',
-            },
-          ),
+        final Object? sessionData = await _fetchEmbedJson(
+          api,
+          embed,
+          userAgent:
+              'Mozilla/5.0 (X11; Linux x86_64) '
+              'AppleWebKit/537.36 (KHTML, like Gecko) '
+              'Chrome/131.0 Safari/537.36',
+          extraHeaders: const {
+            'Accept-Language': 'es-MX,es;q=0.8,en;q=0.6',
+            'Cache-Control': 'no-cache',
+            'Pragma': 'no-cache',
+            'Sec-Fetch-Dest': 'empty',
+            'Sec-Fetch-Mode': 'cors',
+            'Sec-Fetch-Site': 'same-origin',
+          },
         );
+        final resolved = aniPmStreamFromEmbedSession(sessionData);
+        // §900: every subtitle language the session
+        // offers, for the language button.
+        final String? choiceKey = episodeLangChoiceKey(url);
+        if (choiceKey != null) {
+          _subtitleTracks['$choiceKey:${episodeLangOf(url)}'] =
+              aniPmSubtitleTracksFromEmbedSession(sessionData);
+        }
         stream = resolved?.stream;
         subtitle = resolved?.subtitle;
       case DesktopIntegratedKind.twitch:
@@ -1501,10 +1552,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// the mobile embed autoplays in the stage.
   void _acquireDesktopWindow() {
     final _DesktopEmbedWindow entry = _desktopEmbedWindows.putIfAbsent(
-      widget.url,
+      _url,
       _DesktopEmbedWindow.new,
     );
     _desktopWindow = entry;
+    _desktopWindowKey = _url;
     entry.refs++;
     entry.version.addListener(_onDesktopWindowChanged);
     if (!entry.open && !entry.opening && !entry.userClosed) {
@@ -1519,7 +1571,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     entry.version.removeListener(_onDesktopWindowChanged);
     entry.refs--;
     if (entry.refs <= 0) {
-      _desktopEmbedWindows.remove(widget.url);
+      _desktopEmbedWindows.remove(_desktopWindowKey);
       entry.isolateTimer?.cancel();
       final Webview? window = entry.webview;
       entry.webview = null;
@@ -1536,13 +1588,14 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// Sources with no integrated route, and failed
   /// resolutions, fall back to the §852 window.
   void _acquireDesktopIntegrated() {
-    if (desktopIntegratedKind(widget.url) == null) {
+    if (desktopIntegratedKind(_url) == null) {
       _acquireDesktopWindow();
       return;
     }
     final _DesktopIntegratedPlayer entry = _desktopIntegratedPlayers
-        .putIfAbsent(widget.url, _DesktopIntegratedPlayer.new);
+        .putIfAbsent(_url, _DesktopIntegratedPlayer.new);
     _desktopIntegrated = entry;
+    _desktopIntegratedKey = _url;
     entry.refs++;
     entry.version.addListener(_onDesktopWindowChanged);
     if (entry.failed) {
@@ -1559,7 +1612,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     entry.version.removeListener(_onDesktopWindowChanged);
     entry.refs--;
     if (entry.refs <= 0) {
-      _desktopIntegratedPlayers.remove(widget.url);
+      _desktopIntegratedPlayers.remove(_desktopIntegratedKey);
       entry.errorSub?.cancel();
       entry.errorSub = null;
       final VideoPlayer? player = entry.player;
@@ -1572,7 +1625,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     entry.resolving = true;
     entry.bump();
     try {
-      final resolved = await _resolveIntegratedStream(widget.url);
+      final resolved = await _resolveIntegratedStream(_url);
       if (resolved == null) {
         entry.failed = true;
         // Honest fallback: the §852 separate window
@@ -1604,15 +1657,38 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         entry.bump();
         if (mounted && entry.refs > 0) _acquireDesktopWindow();
       });
-      await player.load(
-        resolved.stream,
-        live: desktopIntegratedIsLive(widget.url),
-      );
-      if (resolved.subtitle != null) {
-        try {
+      await player.load(resolved.stream, live: desktopIntegratedIsLive(_url));
+      // §900: the chosen subtitle language (or off)
+      // wins over the session default.
+      try {
+        final String? choiceKey = episodeLangChoiceKey(_url);
+        final String? choice = choiceKey == null
+            ? null
+            : _subtitleChoices[choiceKey];
+        if (choice == '') {
+          await player.setSubtitleTrack(SubtitleTrack.no());
+        } else if (choice != null) {
+          final List<EpisodeSubtitleTrack> tracks =
+              _subtitleTracks['$choiceKey:${episodeLangOf(_url)}'] ?? const [];
+          for (final EpisodeSubtitleTrack track in tracks) {
+            if (track.label == choice) {
+              await player.setSubtitleTrack(
+                SubtitleTrack.uri(track.url, title: track.label),
+              );
+              break;
+            }
+          }
+        } else if (resolved.subtitle != null) {
           await player.setSubtitleTrack(SubtitleTrack.uri(resolved.subtitle!));
+        }
+      } on Object {
+        // Subtitles are an extra; video still plays.
+      }
+      if (_resumeSeconds > 0) {
+        try {
+          await player.seek(Duration(seconds: _resumeSeconds));
         } on Object {
-          // Subtitles are an extra; video still plays.
+          // Resume is a nicety; playback still starts.
         }
       }
       if (entry.refs <= 0) {
@@ -1653,10 +1729,10 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           'from Microsoft and try again.',
         );
       }
-      final String embed = await _resolvedEmbedUrl(widget.url);
+      final String embed = await _resolvedEmbedUrl(_url);
       final Webview window = await WebviewWindow.create(
         configuration: CreateConfiguration(
-          title: desktopEmbedPlayerTitle(widget.url),
+          title: desktopEmbedPlayerTitle(_url),
           windowWidth: 1280,
           windowHeight: 760,
           windows: WindowsWebviewOptions(
@@ -1682,19 +1758,28 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       // player host — its click surface must not
       // navigate the window to the watch page (login
       // modal instead of pause, Okami 2026-12-21).
-      final String launchUrl = desktopEmbedPlayerLaunchUrl(widget.url, embed);
+      final String launchUrl = desktopEmbedPlayerLaunchUrl(_url, embed);
       await window.setOnUrlRequestCallback(
         (String requestUrl) => desktopEmbedNavigationAllowed(
-          pageUrl: widget.url,
+          pageUrl: _url,
           launchUrl: launchUrl,
           requestUrl: requestUrl,
         ),
       );
       await window.launch(launchUrl);
       entry.open = true;
+      // §900: resume + subtitle language in the window.
+      final String resumeJs = _resumeAndSubtitleJs;
+      if (resumeJs.isNotEmpty) {
+        unawaited(
+          window
+              .evaluateJavaScript(resumeJs)
+              .then((_) {}, onError: (Object _) {}),
+        );
+      }
       // §700: an episode page shows only its player,
       // re-applied while the site mounts it late.
-      final String? isolate = episodePlayerIsolationJs(widget.url);
+      final String? isolate = episodePlayerIsolationJs(_url);
       if (isolate != null) {
         int ticks = 0;
         entry.isolateTimer?.cancel();
@@ -1724,11 +1809,193 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     }
   }
 
+  /// §900: learn which versions/subtitle languages
+  /// this episode really offers (AniPM bootstrap
+  /// availability + settlar session tracks; Anikoto
+  /// server-list types + megaplay caption tracks), so
+  /// the buttons disable what does not exist instead
+  /// of offering a version that silently falls back.
+  Future<void> _probeEpisodeChoices() async {
+    final String? key = episodeLangChoiceKey(_url);
+    if (key == null) return;
+    final String tracksKey = '$key:${episodeLangOf(_url)}';
+    try {
+      if (aniPmEpisodeParts(_url) != null) {
+        final String? embed = await _resolvedAniPmEmbedUrl(_url);
+        if (embed != null && !_subtitleTracks.containsKey(tracksKey)) {
+          final String? api = aniPmEmbedSessionApiUrl(embed);
+          if (api != null) {
+            _subtitleTracks[tracksKey] = aniPmSubtitleTracksFromEmbedSession(
+              await _fetchEmbedJson(api, embed),
+            );
+          }
+        }
+      } else if (anikotoEpisodeParts(_url) != null) {
+        final String? embed = await _resolvedAnikotoEmbedUrl(_url);
+        if (embed != null && !_subtitleTracks.containsKey(tracksKey)) {
+          final String? html = await _fetchEmbedText(embed, _url);
+          final String? dataId = html == null
+              ? null
+              : anikotoEmbedDataIdFromHtml(html);
+          if (dataId != null) {
+            _subtitleTracks[tracksKey] = anikotoSubtitleTracksFromSources(
+              await _fetchEmbedJson(anikotoSourcesApiUrl(embed, dataId), embed),
+            );
+          }
+        }
+      }
+    } on Object {
+      // Buttons stay enabled; the player's own
+      // effective version decides, honestly.
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<int> _currentPositionSeconds() async {
+    final VideoPlayer? integrated = _desktopIntegrated?.player;
+    if (integrated != null) return integrated.state.position.inSeconds;
+    const String js =
+        '(function(){var v=document.querySelector("video");'
+        'return v ? Math.floor(v.currentTime || 0) : 0;})()';
+    try {
+      final WebViewController? controller = _controller;
+      if (controller != null) {
+        final Object result = await controller.runJavaScriptReturningResult(js);
+        return int.tryParse('$result') ?? 0;
+      }
+      final Webview? window = _desktopWindow?.webview;
+      if (window != null) {
+        final Object? result = await window.evaluateJavaScript(js);
+        return int.tryParse('$result') ?? 0;
+      }
+    } on Object {
+      // Position unknown: the switch restarts.
+    }
+    return 0;
+  }
+
+  /// §900: a choice changed on some surface of this
+  /// episode — reload this surface in the chosen
+  /// version (resuming where it was), or just re-apply
+  /// the subtitle language when only that changed.
+  void _onChoiceChanged() {
+    if (!mounted) return;
+    final String next = _chosenUrl(widget.url);
+    if (next == _url) {
+      unawaited(_applySubtitleChoice());
+      setState(() {});
+      return;
+    }
+    unawaited(() async {
+      _resumeSeconds = await _currentPositionSeconds();
+      if (!mounted) return;
+      EmbedPlayerControls.unregister(
+        scope: widget.controlScope,
+        url: _url,
+        control: _control,
+      );
+      _url = next;
+      _playerStalled = false;
+      _register();
+      if (philomenaDesktopWebView) {
+        _releaseDesktopIntegrated();
+        _releaseDesktopWindow();
+        _acquireDesktopIntegrated();
+      } else {
+        _load(_url);
+      }
+      unawaited(_probeEpisodeChoices());
+      if (mounted) setState(() {});
+    }());
+  }
+
+  void _chooseLang(String lang) {
+    final String? key = episodeLangChoiceKey(_url);
+    if (key == null || episodeLangOf(_url) == lang) return;
+    _langChoices[key] = lang;
+    _choiceVersion.value++;
+  }
+
+  void _chooseSubtitle(String? label) {
+    final String? key = episodeLangChoiceKey(_url);
+    if (key == null) return;
+    if (label == null) {
+      _subtitleChoices.remove(key);
+    } else {
+      _subtitleChoices[key] = label;
+    }
+    _choiceVersion.value++;
+  }
+
+  /// §900: push the subtitle choice into whichever
+  /// player this surface drives.
+  Future<void> _applySubtitleChoice() async {
+    final String? key = episodeLangChoiceKey(_url);
+    if (key == null) return;
+    final String? choice = _subtitleChoices[key];
+    final VideoPlayer? integrated = _desktopIntegrated?.player;
+    if (integrated != null) {
+      try {
+        if (choice == '') {
+          await integrated.setSubtitleTrack(SubtitleTrack.no());
+        } else if (choice != null) {
+          final List<EpisodeSubtitleTrack> tracks =
+              _subtitleTracks['$key:${episodeLangOf(_url)}'] ?? const [];
+          for (final EpisodeSubtitleTrack track in tracks) {
+            if (track.label == choice) {
+              await integrated.setSubtitleTrack(
+                SubtitleTrack.uri(track.url, title: track.label),
+              );
+              break;
+            }
+          }
+        }
+      } on Object {
+        // Subtitles are an extra; video still plays.
+      }
+      return;
+    }
+    if (choice == null) return;
+    final String js = subtitleTrackSelectionJs(choice.isEmpty ? null : choice);
+    try {
+      final WebViewController? controller = _controller;
+      if (controller != null) {
+        await controller.runJavaScript(js);
+        return;
+      }
+      await _desktopWindow?.webview?.evaluateJavaScript(js);
+    } on Object {
+      // Page still loading; onPageFinished re-applies.
+    }
+  }
+
+  /// §900: after a version switch loads, resume where
+  /// the other version was and re-apply the subtitle
+  /// language (the fresh player defaults otherwise).
+  String get _resumeAndSubtitleJs {
+    final String? key = episodeLangChoiceKey(_url);
+    final String? choice = key == null ? null : _subtitleChoices[key];
+    final StringBuffer js = StringBuffer();
+    if (_resumeSeconds > 0) {
+      js.write(
+        '(function(){var target=$_resumeSeconds;var tries=0;'
+        'var seek=function(){tries++;'
+        'var v=document.querySelector("video");'
+        'if(v && v.readyState>=1){try{v.currentTime=target;}catch(e){}}'
+        'else if(tries<20){setTimeout(seek,500);}};seek();})();',
+      );
+    }
+    if (choice != null) {
+      js.write(subtitleTrackSelectionJs(choice.isEmpty ? null : choice));
+    }
+    return js.toString();
+  }
+
   void _register() {
     if (_controller == null && !philomenaDesktopWebView) return;
     EmbedPlayerControls.register(
       scope: widget.controlScope,
-      url: widget.url,
+      url: _url,
       control: _control,
     );
   }
@@ -1749,6 +2016,10 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   @override
   void initState() {
     super.initState();
+    // §900: play the version chosen for this episode.
+    _url = _chosenUrl(widget.url);
+    _choiceVersion.addListener(_onChoiceChanged);
+    unawaited(_probeEpisodeChoices());
     if (philomenaDesktopWebView) {
       // §895: integrated stage first; the §852 window
       // is only the fallback.
@@ -1777,7 +2048,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           // the episode/player hosts navigate freely.
           onNavigationRequest: (request) =>
               embeddedNavigationAllowed(
-                pageUrl: widget.url,
+                pageUrl: _url,
                 requestUrl: request.url,
                 isMainFrame: request.isMainFrame,
               )
@@ -1798,10 +2069,18 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             );
             // §700: episode page shows only its player,
             // not the whole site around it.
-            final String? isolate = episodePlayerIsolationJs(widget.url);
+            final String? isolate = episodePlayerIsolationJs(_url);
             if (isolate != null) {
               unawaited(
                 _controller?.runJavaScript(isolate).catchError((Object _) {}),
+              );
+            }
+            // §900: resume + subtitle language after a
+            // version switch.
+            final String resumeJs = _resumeAndSubtitleJs;
+            if (resumeJs.isNotEmpty) {
+              unawaited(
+                _controller?.runJavaScript(resumeJs).catchError((Object _) {}),
               );
             }
           },
@@ -1831,7 +2110,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             .catchError((Object _) {}),
       );
     }
-    _load(widget.url);
+    _load(_url);
     _register();
   }
 
@@ -1842,9 +2121,13 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         !identical(oldWidget.controlScope, widget.controlScope)) {
       EmbedPlayerControls.unregister(
         scope: oldWidget.controlScope,
-        url: oldWidget.url,
+        url: _url,
         control: _control,
       );
+      if (oldWidget.url != widget.url) {
+        _resumeSeconds = 0;
+        _url = _chosenUrl(widget.url);
+      }
       _register();
     }
     if (oldWidget.url != widget.url) {
@@ -1852,40 +2135,26 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       if (philomenaDesktopWebView) {
         // §852: playlist advance — leave the old
         // video's window, join/open the new one's.
-        final String oldUrl = oldWidget.url;
-        final _DesktopEmbedWindow? entry = _desktopWindow;
-        if (entry != null) {
-          _desktopWindow = null;
-          entry.version.removeListener(_onDesktopWindowChanged);
-          entry.refs--;
-          if (entry.refs <= 0) {
-            _desktopEmbedWindows.remove(oldUrl);
-            entry.isolateTimer?.cancel();
-            final Webview? window = entry.webview;
-            entry.webview = null;
-            entry.open = false;
-            if (window != null) {
-              unawaited(window.close().then((_) {}, onError: (Object _) {}));
-            }
-          }
-        }
         _releaseDesktopIntegrated();
+        _releaseDesktopWindow();
         _acquireDesktopIntegrated();
       } else {
-        _load(widget.url);
+        _load(_url);
       }
+      unawaited(_probeEpisodeChoices());
     }
   }
 
   @override
   void dispose() {
+    _choiceVersion.removeListener(_onChoiceChanged);
     _loadGeneration++;
     _stallTimer?.cancel();
     _releaseDesktopIntegrated();
     _releaseDesktopWindow();
     final EmbedPlayerControl? underneath = EmbedPlayerControls.unregister(
       scope: widget.controlScope,
-      url: widget.url,
+      url: _url,
       control: _control,
     );
     // §698: closing fullscreen hands the stream back to
@@ -2019,6 +2288,82 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     );
   }
 
+  /// §900: Subtitled/Dubbed + subtitle-language
+  /// buttons for AniPM/Anikoto episodes (Okami
+  /// 2026-12-21 21:42 CST). A version the episode
+  /// does not have disables once availability is
+  /// known; the subtitle menu lists the languages
+  /// the player really offers, plus off/default.
+  Widget? _episodeChoiceControls(BuildContext context) {
+    final String? key = episodeLangChoiceKey(_url);
+    if (key == null) return null;
+    final String lang = episodeLangOf(_url) ?? 'sub';
+    final ({bool sub, bool dub})? availability = _langAvailability[key];
+    final List<EpisodeSubtitleTrack>? tracks = _subtitleTracks['$key:$lang'];
+    final String? subtitleChoice = _subtitleChoices[key];
+    final String subtitleLabel = subtitleChoice == null
+        ? context.tr('Default')
+        : subtitleChoice.isEmpty
+        ? context.tr('Subtitles off')
+        : subtitleChoice;
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        ChoiceChip(
+          label: Text(context.tr('Subtitled')),
+          selected: lang == 'sub',
+          onSelected: availability != null && !availability.sub
+              ? null
+              : (_) => _chooseLang('sub'),
+        ),
+        ChoiceChip(
+          label: Text(context.tr('Dubbed')),
+          selected: lang == 'dub',
+          onSelected: availability != null && !availability.dub
+              ? null
+              : (_) => _chooseLang('dub'),
+        ),
+        PopupMenuButton<String>(
+          tooltip: context.tr('Subtitle language'),
+          enabled: tracks == null || tracks.isNotEmpty,
+          onSelected: (String value) => _chooseSubtitle(
+            value == '__default__'
+                ? null
+                : value == '__off__'
+                ? ''
+                : value,
+          ),
+          itemBuilder: (context) => [
+            PopupMenuItem<String>(
+              value: '__default__',
+              child: Text(context.tr('Default')),
+            ),
+            PopupMenuItem<String>(
+              value: '__off__',
+              child: Text(context.tr('Subtitles off')),
+            ),
+            for (final EpisodeSubtitleTrack track in tracks ?? const [])
+              PopupMenuItem<String>(
+                value: track.label,
+                child: Text(track.label),
+              ),
+          ],
+          child: Chip(
+            avatar: const Icon(Icons.closed_caption_outlined, size: 18),
+            label: Text(
+              tracks != null && tracks.isEmpty
+                  ? context.tr('No subtitle tracks')
+                  : '${context.tr('Subtitles')}: $subtitleLabel',
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final WebViewController? controller = _controller;
@@ -2087,14 +2432,38 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             return SizedBox.expand(child: boxed);
           }
           final Size box = embeddedFullscreenBoxSize(constraints.biggest);
+          final Widget? choices = _episodeChoiceControls(context);
           return ColoredBox(
             color: Colors.black,
-            child: Center(
-              child: SizedBox(
-                width: box.width,
-                height: box.height,
-                child: boxed,
-              ),
+            child: Stack(
+              children: [
+                Center(
+                  child: SizedBox(
+                    width: box.width,
+                    height: box.height,
+                    child: boxed,
+                  ),
+                ),
+                if (choices != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 8,
+                    child: Center(
+                      child: Material(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(24),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          child: choices,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           );
         },
@@ -2111,7 +2480,8 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     // (mobile portrait) keeps the plain 16:9 band.
     return LayoutBuilder(
       builder: (context, constraints) {
-        const double buttonRowHeight = 52;
+        final Widget? choices = _episodeChoiceControls(context);
+        final double buttonRowHeight = choices == null ? 52 : 108;
         Widget stage = AspectRatio(aspectRatio: 16 / 9, child: boxed);
         if (constraints.maxHeight.isFinite &&
             constraints.maxWidth.isFinite &&
@@ -2127,12 +2497,13 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           mainAxisSize: MainAxisSize.min,
           children: [
             stage,
+            if (choices != null) ...[const SizedBox(height: 8), choices],
             const SizedBox(height: 8),
             TextButton.icon(
               icon: const Icon(Icons.open_in_new),
               label: Text(context.tr('Open externally')),
               onPressed: () => urls.launchUrl(
-                Uri.parse(canonicalExternalVideoUrl(widget.url)),
+                Uri.parse(canonicalExternalVideoUrl(_url)),
                 mode: urls.LaunchMode.externalApplication,
               ),
             ),

@@ -1146,6 +1146,83 @@ const String customHostWebStorageSessionHeader =
 bool streamingCapturePageBlank(String probePageText) =>
     probePageText.replaceAll(RegExp(r'\s+'), ' ').trim().length < 40;
 
+/// §900 (Okami 2026-12-21 21:43 CST: «Y el sign in de
+/// anipm sigue en negro» on §899, no banner): AniPM's
+/// SSR shell carries a clipped SEO block plus every
+/// nav href, so the §896 probe text is long even when
+/// the SPA never mounts and the page paints black —
+/// the blank guard never fired. Blank is a *visible*
+/// fact: text/elements actually rendered inside the
+/// viewport. The probe counts visible characters and
+/// visible elements; a black shell answers near zero
+/// however much hidden text it carries.
+const String streamingCaptureVisibleProbeScript = r'''
+JSON.stringify((() => {
+  let chars = 0;
+  let elements = 0;
+  const vw = window.innerWidth || 0;
+  const vh = window.innerHeight || 0;
+  const walker = document.createTreeWalker(
+    document.body || document.documentElement,
+    NodeFilter.SHOW_TEXT
+  );
+  let node;
+  while ((node = walker.nextNode())) {
+    const text = (node.nodeValue || '').trim();
+    if (!text) continue;
+    const parent = node.parentElement;
+    if (!parent) continue;
+    const rect = parent.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) continue;
+    if (rect.bottom < 0 || rect.top > vh ||
+        rect.right < 0 || rect.left > vw) continue;
+    const style = window.getComputedStyle(parent);
+    if (style.visibility === 'hidden' ||
+        style.display === 'none' ||
+        parseFloat(style.opacity || '1') === 0) continue;
+    chars += text.length;
+    elements++;
+    if (chars > 200) break;
+  }
+  return {chars: chars, elements: elements};
+})())
+''';
+
+/// §900: parse a [streamingCaptureVisibleProbeScript]
+/// result; anything unreadable proves nothing (null),
+/// never a false blank banner over a loading page.
+({int chars, int elements})? parseStreamingCaptureVisibleProbe(Object? result) {
+  Object? decoded = result;
+  if (result is String) {
+    String text = result.trim();
+    if (text.startsWith('"')) {
+      try {
+        final Object? unquoted = jsonDecode(text);
+        if (unquoted is String) text = unquoted;
+      } on Object {
+        return null;
+      }
+    }
+    try {
+      decoded = jsonDecode(text);
+    } on Object {
+      return null;
+    }
+  }
+  if (decoded is! Map) return null;
+  final int? chars = int.tryParse('${decoded['chars']}');
+  final int? elements = int.tryParse('${decoded['elements']}');
+  if (chars == null || elements == null) return null;
+  return (chars: chars, elements: elements);
+}
+
+/// §900: a capture page with almost nothing visible
+/// rendered is blank/black, whatever its hidden SSR
+/// text says. A real sign-in form or home paints
+/// hundreds of visible characters.
+bool streamingCaptureVisibleBlank(({int chars, int elements}) visible) =>
+    visible.chars < 40 && visible.elements < 4;
+
 /// §896: blank polls (2 s apart) before the capture
 /// recovers once, and before it banners honestly.
 const int streamingCaptureBlankRecoveryPolls = 5;

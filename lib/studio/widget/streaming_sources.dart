@@ -2807,7 +2807,22 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
       // mounted (AniPM black sign-in). Recover once
       // (service worker/app-shell drop + reload), then
       // banner with Reload instead of silent black.
-      if (streamingCapturePageBlank(probe.pageHtml)) {
+      // §900: blank is measured *visible* — AniPM's
+      // SSR shell carries clipped SEO text and every
+      // nav href, so probe text stayed long over a
+      // black page and the guard never fired.
+      bool pageBlank = streamingCapturePageBlank(probe.pageHtml);
+      try {
+        final Object visibleResult = await _controller
+            .runJavaScriptReturningResult(streamingCaptureVisibleProbeScript);
+        final visible = parseStreamingCaptureVisibleProbe(visibleResult);
+        if (visible != null) {
+          pageBlank = streamingCaptureVisibleBlank(visible);
+        }
+      } on Object {
+        // Keep the §896 text verdict.
+      }
+      if (pageBlank) {
         _blankPolls++;
         if (!_blankRecoveryTried &&
             _blankPolls >= streamingCaptureBlankRecoveryPolls) {
@@ -3294,7 +3309,27 @@ class _StreamingDesktopWebSessionPageState
         pageUrl = null;
       }
       // §896: blank-window guard, same polls as mobile.
-      if (streamingCapturePageBlank(probe.pageHtml)) {
+      // §900: visible blank, not probe text (AniPM's
+      // SSR shell defeats the text measure).
+      bool pageBlank = streamingCapturePageBlank(probe.pageHtml);
+      try {
+        final Object? visibleResult = await webview.evaluateJavaScript(
+          streamingCaptureVisibleProbeScript,
+        );
+        if (visibleResult != null) {
+          final visible = parseStreamingCaptureVisibleProbe(
+            visibleResult is String
+                ? decodeJavaScriptString(visibleResult)
+                : visibleResult,
+          );
+          if (visible != null) {
+            pageBlank = streamingCaptureVisibleBlank(visible);
+          }
+        }
+      } on Object {
+        // Keep the §896 text verdict.
+      }
+      if (pageBlank) {
         _blankPolls++;
         if (!_blankRecoveryTried &&
             _blankPolls >= streamingCaptureBlankRecoveryPolls) {
