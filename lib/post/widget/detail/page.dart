@@ -26,6 +26,8 @@ class MultimediaDetailScope extends InheritedWidget {
     required this.synthetic,
     this.originHost,
     this.onOpenArtist,
+    this.onToggleOriginLike,
+    this.originLiked,
     required super.child,
   });
 
@@ -43,6 +45,21 @@ class MultimediaDetailScope extends InheritedWidget {
   /// opening a Gallery tag search with No posts.
   final VoidCallback? onOpenArtist;
 
+  /// §879 (Okami 2026-12-21 18:01 CST: «El boton de
+  /// like no esta dentro del video, solo en las
+  /// listas» — Bilibili detail): the origin like
+  /// write (same callback the card/bar heart uses)
+  /// travelling into the synthetic detail, so the
+  /// heart shows inside the video too. Null where
+  /// the source has no account-synced like (§800:
+  /// no local like, Bookmarks instead).
+  final Future<void> Function(bool liked)? onToggleOriginLike;
+
+  /// §879: live liked state shared by detail heart,
+  /// bar heart and card (one notifier per opened
+  /// item; the origin write updates it on success).
+  final ValueNotifier<bool>? originLiked;
+
   static bool isSynthetic(BuildContext context) =>
       context
           .dependOnInheritedWidgetOfExactType<MultimediaDetailScope>()
@@ -57,11 +74,23 @@ class MultimediaDetailScope extends InheritedWidget {
       .dependOnInheritedWidgetOfExactType<MultimediaDetailScope>()
       ?.onOpenArtist;
 
+  static Future<void> Function(bool liked)? onToggleOriginLikeOf(
+    BuildContext context,
+  ) => context
+      .dependOnInheritedWidgetOfExactType<MultimediaDetailScope>()
+      ?.onToggleOriginLike;
+
+  static ValueNotifier<bool>? originLikedOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<MultimediaDetailScope>()
+      ?.originLiked;
+
   @override
   bool updateShouldNotify(MultimediaDetailScope oldWidget) =>
       synthetic != oldWidget.synthetic ||
       originHost != oldWidget.originHost ||
-      onOpenArtist != oldWidget.onOpenArtist;
+      onOpenArtist != oldWidget.onOpenArtist ||
+      onToggleOriginLike != oldWidget.onToggleOriginLike ||
+      originLiked != oldWidget.originLiked;
 }
 
 /// §409: a Creator element opened in the Gallery detail.

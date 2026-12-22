@@ -50,24 +50,83 @@ class FullscreenMenuHide {
 
   bool get held => _held;
 
+  /// §880 (Okami 2026-12-21: «Cuando salgo de la
+  /// pantalla completa el menu colapsado no vuelve»,
+  /// Twitch Home with no rail and no hamburger): the
+  /// count is derived from the live owners, never
+  /// incremented/decremented by hand. A reset used to
+  /// zero the count while owners still believed they
+  /// held it, so later set/release pairs drifted and
+  /// a hold could outlive fullscreen; deriving the
+  /// count (and clearing every owner on reset) makes
+  /// that drift impossible.
+  static final Set<FullscreenMenuHide> _owners = <FullscreenMenuHide>{};
+
+  static void _syncCount() {
+    fullscreenMenuHiddenCount.value = _owners
+        .where((owner) => owner._held)
+        .length;
+  }
+
   void set(bool hide) {
     if (hide == _held) return;
     _held = hide;
-    fullscreenMenuHiddenCount.value += hide ? 1 : -1;
-    if (fullscreenMenuHiddenCount.value < 0) {
-      fullscreenMenuHiddenCount.value = 0;
+    if (hide) {
+      _owners.add(this);
+    } else {
+      _owners.remove(this);
     }
+    _syncCount();
   }
 
   void release() => set(false);
+
+  static void resetAll() {
+    for (final FullscreenMenuHide owner in _owners) {
+      owner._held = false;
+    }
+    _owners.clear();
+    _syncCount();
+  }
 }
 
 /// §799 safety net: a normal page whose menu is hidden
 /// only by a stale fullscreen hold gets its hamburger
 /// back (see getLeadingConfiguration); tapping it
 /// clears the stale hold and unrolls the one menu.
+/// §880: clearing also releases every owner, so no
+/// owner can resurrect or strand the count afterwards.
 void resetFullscreenMenuHidden() {
-  fullscreenMenuHiddenCount.value = 0;
+  FullscreenMenuHide.resetAll();
+}
+
+/// §880: safety hamburger for plain-AppBar pages
+/// (Streaming browse, Multimedia gallery): in
+/// collapsed mode they get no drawer (the rail owns
+/// the menu, §459) and no DefaultAppBar safety
+/// leading, so a fullscreen hold that outlived
+/// fullscreen left them with no menu at all. While
+/// such a hold is active this shows the ☰; tapping
+/// it clears the hold and unrolls the one menu.
+/// Otherwise it renders nothing — wrap the AppBar in
+/// a ListenableBuilder over [drawerCollapsedSwitch]
+/// and [fullscreenMenuHiddenCount] and pass this as
+/// leading only while [fullscreenMenuSafetyActive].
+bool get fullscreenMenuSafetyActive =>
+    drawerCollapsedSwitch.value && fullscreenMenuHiddenCount.value > 0;
+
+class FullscreenMenuSafetyButton extends StatelessWidget {
+  const FullscreenMenuSafetyButton({super.key});
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    icon: const Icon(Icons.menu),
+    tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
+    onPressed: () {
+      resetFullscreenMenuHidden();
+      drawerExpandedSwitch.value = true;
+    },
+  );
 }
 
 /// §496 (Okami 2026-12-15): measured height of the

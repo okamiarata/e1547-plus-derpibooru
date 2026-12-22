@@ -5525,89 +5525,105 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   Widget build(BuildContext context) {
     final bool hideNsfw = nsfwHiddenSwitch.value;
     return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(widget.title ?? widget.channel ?? _source.name),
-            Text(
-              context.tr(streamingSessionLabel(_source)),
-              style: Theme.of(context).textTheme.labelSmall,
+      // §880: plain AppBar + collapsed rail: while a
+      // fullscreen hold is active the rail is gone and
+      // this page had no hamburger at all (Okami's
+      // Twitch Home after fullscreen). The safety ☰
+      // appears only then; tapping it restores the menu.
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(kToolbarHeight),
+        child: ListenableBuilder(
+          listenable: Listenable.merge([
+            drawerCollapsedSwitch,
+            fullscreenMenuHiddenCount,
+          ]),
+          builder: (context, _) => AppBar(
+            leading: fullscreenMenuSafetyActive
+                ? const FullscreenMenuSafetyButton()
+                : null,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(widget.title ?? widget.channel ?? _source.name),
+                Text(
+                  context.tr(streamingSessionLabel(_source)),
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+              ],
             ),
-          ],
-        ),
-        actions: [
-          if (_mode == StreamingBrowseMode.playlists)
-            IconButton(
-              icon: const Icon(Icons.create_new_folder_outlined),
-              tooltip: context.tr('New folder'),
-              onPressed: _createLocalPlaylist,
-            ),
-          // §709: search bubble below, no top magnifier.
-          IconButton(
-            icon: const Icon(Icons.login_outlined),
-            tooltip: context.tr('Sign in'),
-            onPressed: _signIn,
-          ),
-          // §671 Gallery parity: refresh, grid quilt and
-          // sort, same controls as Gallery where they apply.
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: context.tr('Refresh'),
-            onPressed: _retry,
-          ),
-          // §701: folder tree beside the tiles button
-          // for file sources (WebDAV/Nextcloud/IWIFTP),
-          // choosing a folder opens it directly.
-          if (_source.kind == StreamingSourceKind.webdav ||
-              _source.kind == StreamingSourceKind.nextcloud)
-            IconButton(
-              icon: const Icon(Icons.folder_outlined),
-              tooltip: context.tr('Choose folder'),
-              onPressed: () async {
-                final StreamingSource normalized = normalizedOwnServerSource(
-                  _source,
-                );
-                final String? chosen = await showFileFolderTreeSheet(
-                  context,
-                  title: '${_source.name} folders',
-                  rootUrl: normalized.baseUrl,
-                  username: normalized.username,
-                  secret: normalized.secret,
-                  currentUrl: widget.path,
-                );
-                if (chosen == null || !context.mounted) return;
-                await Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => StreamingSourceBrowsePage(
-                      source: _source,
-                      path: chosen == normalized.baseUrl ? null : chosen,
-                    ),
-                  ),
-                );
-              },
-            ),
-          const GalleryQuiltToggleButton(),
-          PopupMenuButton<bool>(
-            icon: const Icon(Icons.sort),
-            tooltip: context.tr('Sort by'),
-            initialValue: _sortByTitle,
-            onSelected: (value) => setState(() => _sortByTitle = value),
-            itemBuilder: (context) => [
-              PopupMenuItem(value: false, child: Text(context.tr('New'))),
-              PopupMenuItem(value: true, child: Text(context.tr('Title'))),
+            actions: [
+              if (_mode == StreamingBrowseMode.playlists)
+                IconButton(
+                  icon: const Icon(Icons.create_new_folder_outlined),
+                  tooltip: context.tr('New folder'),
+                  onPressed: _createLocalPlaylist,
+                ),
+              // §709: search bubble below, no top magnifier.
+              IconButton(
+                icon: const Icon(Icons.login_outlined),
+                tooltip: context.tr('Sign in'),
+                onPressed: _signIn,
+              ),
+              // §671 Gallery parity: refresh, grid quilt and
+              // sort, same controls as Gallery where they apply.
+              IconButton(
+                icon: const Icon(Icons.refresh),
+                tooltip: context.tr('Refresh'),
+                onPressed: _retry,
+              ),
+              // §701: folder tree beside the tiles button
+              // for file sources (WebDAV/Nextcloud/IWIFTP),
+              // choosing a folder opens it directly.
+              if (_source.kind == StreamingSourceKind.webdav ||
+                  _source.kind == StreamingSourceKind.nextcloud)
+                IconButton(
+                  icon: const Icon(Icons.folder_outlined),
+                  tooltip: context.tr('Choose folder'),
+                  onPressed: () async {
+                    final StreamingSource normalized =
+                        normalizedOwnServerSource(_source);
+                    final String? chosen = await showFileFolderTreeSheet(
+                      context,
+                      title: '${_source.name} folders',
+                      rootUrl: normalized.baseUrl,
+                      username: normalized.username,
+                      secret: normalized.secret,
+                      currentUrl: widget.path,
+                    );
+                    if (chosen == null || !context.mounted) return;
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => StreamingSourceBrowsePage(
+                          source: _source,
+                          path: chosen == normalized.baseUrl ? null : chosen,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              const GalleryQuiltToggleButton(),
+              PopupMenuButton<bool>(
+                icon: const Icon(Icons.sort),
+                tooltip: context.tr('Sort by'),
+                initialValue: _sortByTitle,
+                onSelected: (value) => setState(() => _sortByTitle = value),
+                itemBuilder: (context) => [
+                  PopupMenuItem(value: false, child: Text(context.tr('New'))),
+                  PopupMenuItem(value: true, child: Text(context.tr('Title'))),
+                ],
+              ),
+              // §622: change source from inside the opened
+              // source, filtered to its section, visible
+              // even when the load fails.
+              MultimediaSourcesButton(
+                category: _source.category,
+                replaceCurrent: true,
+                currentSource: _source,
+              ),
             ],
           ),
-          // §622: change source from inside the opened
-          // source, filtered to its section, visible
-          // even when the load fails.
-          MultimediaSourcesButton(
-            category: _source.category,
-            replaceCurrent: true,
-            currentSource: _source,
-          ),
-        ],
+        ),
       ),
       floatingActionButton: MultimediaSearchFab(
         active: _searchQuery.trim().isNotEmpty,
@@ -7149,33 +7165,47 @@ class _MultimediaGallerySourcePageState
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          '${linkToDisplay(_identity.host)} • ${widget.category.label}',
+      // §880: same plain-AppBar safety ☰ as Streaming
+      // browse while a fullscreen hold hides the rail.
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(kToolbarHeight),
+        child: ListenableBuilder(
+          listenable: Listenable.merge([
+            drawerCollapsedSwitch,
+            fullscreenMenuHiddenCount,
+          ]),
+          builder: (context, _) => AppBar(
+            leading: fullscreenMenuSafetyActive
+                ? const FullscreenMenuSafetyButton()
+                : null,
+            title: Text(
+              '${linkToDisplay(_identity.host)} • ${widget.category.label}',
+            ),
+            actions: [
+              // §709: search bubble below, no top magnifier.
+              // §671 Gallery parity: refresh, grid quilt and
+              // the filter drawer (blacklist/clean/tags),
+              // same controls as Gallery's post page.
+              IconButton(
+                icon: const Icon(Icons.refresh),
+                tooltip: context.tr('Refresh'),
+                onPressed: () => _load(reset: true),
+              ),
+              const GalleryQuiltToggleButton(),
+              const ContextDrawerButton(),
+              // §622: change source from inside the opened
+              // source (Okami: FurAffinity Music open, no way
+              // to switch), same Sources sheet as
+              // Feeds/Gallery — never chips — filtered to
+              // this section and visible on load failure too.
+              MultimediaSourcesButton(
+                category: widget.category,
+                identity: _identity,
+                replaceCurrent: true,
+              ),
+            ],
+          ),
         ),
-        actions: [
-          // §709: search bubble below, no top magnifier.
-          // §671 Gallery parity: refresh, grid quilt and
-          // the filter drawer (blacklist/clean/tags),
-          // same controls as Gallery's post page.
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: context.tr('Refresh'),
-            onPressed: () => _load(reset: true),
-          ),
-          const GalleryQuiltToggleButton(),
-          const ContextDrawerButton(),
-          // §622: change source from inside the opened
-          // source (Okami: FurAffinity Music open, no way
-          // to switch), same Sources sheet as
-          // Feeds/Gallery — never chips — filtered to
-          // this section and visible on load failure too.
-          MultimediaSourcesButton(
-            category: widget.category,
-            identity: _identity,
-            replaceCurrent: true,
-          ),
-        ],
       ),
       drawer: routerDrawerFor(context),
       endDrawer: ContextDrawer(

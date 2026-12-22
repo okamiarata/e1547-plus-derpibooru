@@ -67,6 +67,12 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
 /// Creator locals and read-only sources cannot be liked:
 /// no heart and no empty FAB circle either.
 bool canShowFavoriteButton(BuildContext context) {
+  // §879: a synthetic Streaming detail whose origin
+  // like syncs with the account shows its heart
+  // inside the video, not only on list cards.
+  if (MultimediaDetailScope.onToggleOriginLikeOf(context) != null) {
+    return true;
+  }
   if (MultimediaDetailScope.isSynthetic(context)) return false;
   final CreatorDetailData? creator = CreatorDetailScope.of(context);
   if (creator != null && (!creator.publishedLink || !creator.clientMatches)) {
@@ -170,6 +176,36 @@ class LikeDisplay extends StatelessWidget {
   }
 
   Widget _build(BuildContext context) {
+    // §879: synthetic with an origin like shows the
+    // heart state row (no invented count/vote).
+    final ValueNotifier<bool>? originLiked =
+        MultimediaDetailScope.originLikedOf(context);
+    if (MultimediaDetailScope.isSynthetic(context) &&
+        MultimediaDetailScope.onToggleOriginLikeOf(context) != null &&
+        originLiked != null) {
+      return Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              ValueListenableBuilder<bool>(
+                valueListenable: originLiked,
+                builder: (context, liked, _) => Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Icon(
+                    liked ? Icons.favorite : Icons.favorite_border,
+                    color: liked
+                        ? Colors.pinkAccent
+                        : IconTheme.of(context).color,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const Divider(),
+        ],
+      );
+    }
     // §405 synthetic Multimedia post: no server like/vote.
     if (MultimediaDetailScope.isSynthetic(context)) {
       return const SizedBox.shrink();
@@ -333,6 +369,70 @@ class LikeDisplay extends StatelessWidget {
   }
 }
 
+/// §879: heart inside a synthetic Streaming detail
+/// (Bilibili/YouTube/TikTok/Hentai Haven video) —
+/// same origin write and shared state as the list
+/// card and playback bar hearts. A refused write
+/// reverts and shows the origin error, never a
+/// faked local like (§800).
+class OriginLikeButton extends StatefulWidget {
+  const OriginLikeButton({super.key});
+
+  @override
+  State<OriginLikeButton> createState() => _OriginLikeButtonState();
+}
+
+class _OriginLikeButtonState extends State<OriginLikeButton> {
+  bool _busy = false;
+
+  Future<void> _tap() async {
+    if (_busy) return;
+    final Future<void> Function(bool liked)? toggle =
+        MultimediaDetailScope.onToggleOriginLikeOf(context);
+    final ValueNotifier<bool>? liked = MultimediaDetailScope.originLikedOf(
+      context,
+    );
+    if (toggle == null || liked == null) return;
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final bool next = !liked.value;
+    setState(() => _busy = true);
+    try {
+      await toggle(next);
+      liked.value = next;
+    } on Object catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ValueNotifier<bool>? liked = MultimediaDetailScope.originLikedOf(
+      context,
+    );
+    if (liked == null ||
+        MultimediaDetailScope.onToggleOriginLikeOf(context) == null) {
+      return const SizedBox.shrink();
+    }
+    return ValueListenableBuilder<bool>(
+      valueListenable: liked,
+      builder: (context, isLiked, _) => IconButton(
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 46, minHeight: 48),
+        iconSize: 27,
+        icon: Icon(
+          isLiked ? Icons.favorite : Icons.favorite_border,
+          color: isLiked ? Colors.pinkAccent : IconTheme.of(context).color,
+        ),
+        tooltip: isLiked ? 'Remove from favourites' : 'Add to favourites',
+        onPressed: _busy ? null : _tap,
+      ),
+    );
+  }
+}
+
 class FavoriteButton extends StatelessWidget {
   const FavoriteButton({super.key, required this.post});
 
@@ -340,6 +440,12 @@ class FavoriteButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §879: synthetic Streaming detail with an
+    // account-synced origin like gets its heart.
+    if (MultimediaDetailScope.isSynthetic(context) &&
+        MultimediaDetailScope.onToggleOriginLikeOf(context) != null) {
+      return const OriginLikeButton();
+    }
     // §405 synthetic Multimedia post: no server favorite.
     if (MultimediaDetailScope.isSynthetic(context)) {
       return const SizedBox.shrink();

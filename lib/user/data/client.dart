@@ -1415,6 +1415,10 @@ class UserClient {
           pawchiveErrorMessage(error.response?.statusCode),
         );
       }
+      // §888: same invalidation as post likes, so a
+      // creator favourited from the detail (not only
+      // Artists) appears in Follows on next open.
+      pawchiveMarkFavoritesDirty();
       return;
     }
     throw UnsupportedError(

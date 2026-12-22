@@ -63,7 +63,11 @@ class PoolClient {
   /// Danbooru route's 404.
   bool get _isYerfVcl => isYerfVclHost(identity.host);
 
-  /// §689 Pawchive: creators are browsed by search, no pools.
+  /// §689/§887 Pawchive: no site pools, so a post with
+  /// several images is its pool (Okami 2026-12-21:
+  /// «No muestra pools aunque hay post con varias
+  /// imagenes» — page() had no Pawchive branch and fell
+  /// through to the generic `/pools.json`).
   bool get _isPawchive => isPawchiveHost(identity.host);
 
   /// §679 IWIFTP folders are browsed with folder:<path>
@@ -155,16 +159,7 @@ class PoolClient {
       );
     }
     if (_isPawchive) {
-      throw UnsupportedError(
-        'Pools are not available on Pawchive; search by '
-        'words or creator:<service>:<id> instead.',
-      );
-    }
-    if (_isPawchive) {
-      throw UnsupportedError(
-        'Pools are not available on Pawchive; search by '
-        'words or creator:<service>:<id> instead.',
-      );
+      return _getPawchivePool(id: id, cancelToken: cancelToken);
     }
     if (_isIwiftp) {
       throw UnsupportedError(
@@ -271,6 +266,14 @@ class PoolClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
+    if (_isPawchive) {
+      return _pagePawchivePools(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isTwitter) {
       throw UnsupportedError('Pools are not available on Twitter / X.');
     }
@@ -527,7 +530,7 @@ class PoolClient {
     required List<int> ids,
     CancelToken? cancelToken,
   }) async {
-    if (_isKomga || _isMangaDex || _isToonkotsu) {
+    if (_isKomga || _isMangaDex || _isToonkotsu || _isPawchive) {
       final List<Pool> pools = [];
       for (final int id in ids) {
         try {
@@ -689,6 +692,159 @@ class PoolClient {
   /// (`comic:*<name>*`). The `updated_at` and `created_at` orders
   /// come from the pools' images instead (see
   /// `philomenaTagImageDate`): tags carry no dates.
+
+  /// §887 Pawchive read headers, same shape as the post
+  /// client: guest by default, the optional website
+  /// session cookie only to pawchive.pw.
+  Map<String, String> get _pawchiveHeaders {
+    final String? cookie = identity.headers?['cookie']?.trim();
+    return {
+      'User-Agent': pawchiveUserAgent,
+      'Accept': 'application/json',
+      if (cookie != null && cookie.isNotEmpty) 'cookie': cookie,
+    };
+  }
+
+  Future<Response> _pawchiveGet(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      return await dio.get(
+        '$pawchiveBaseUrl$path',
+        queryParameters: queryParameters,
+        options: Options(headers: _pawchiveHeaders),
+        cancelToken: cancelToken,
+      );
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      throw UnsupportedError(pawchiveErrorMessage(error.response?.statusCode));
+    }
+  }
+
+  /// §887 one multi-image Pawchive post as its pool:
+  /// the post is page 1 and its attachment children are
+  /// the rest, in order. Single-image posts are not
+  /// pools and answer null. Refs register so the tile
+  /// cover and every page resolve in the post client.
+  Pool? _pawchivePoolFromRow(Map<String, dynamic> row) {
+    final built = pawchivePostFromJson(row);
+    if (built.children.isEmpty) return null;
+    if (postIsProhibited(
+      host: identity.host,
+      post: built.post,
+      headers: identity.headers,
+    )) {
+      return null;
+    }
+    final PawchiveRef ref = PawchiveRef(
+      service: '${row['service'] ?? ''}',
+      creatorId: '${row['user'] ?? ''}',
+      postId: '${row['id'] ?? ''}',
+    );
+    pawchiveRegisterRef(ref);
+    pawchiveRegisterCreator(ref.service, ref.creatorId);
+    for (int i = 0; i < built.children.length; i++) {
+      pawchiveRegisterRef(ref, attachment: i + 1);
+    }
+    final List<int> postIds = [
+      built.post.id,
+      for (final Post child in built.children) child.id,
+    ];
+    final String title = '${row['title'] ?? ''}'.trim();
+    return Pool(
+      id: built.post.id,
+      name: title.isEmpty ? 'Pawchive post ${ref.postId}' : title,
+      createdAt: built.post.createdAt,
+      updatedAt: built.post.updatedAt ?? built.post.createdAt,
+      description: [
+        '${postIds.length} images',
+        'by ${built.post.uploaderName}',
+        ref.url,
+      ].join(' · '),
+      postIds: postIds,
+      postCount: postIds.length,
+      active: true,
+    );
+  }
+
+  /// §887 Pools page on Pawchive: recent (or name
+  /// searched) posts with several images, walking API
+  /// offsets until the page fills or the listing ends,
+  /// so a page of single-image posts never paints empty
+  /// while multi-image posts exist further down.
+  Future<List<Pool>> _pagePawchivePools({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final PoolParams params = PoolParams.fromQuery(query);
+    final String name = (params.name ?? '').trim();
+    final int perPage = (limit ?? 30).clamp(1, 50);
+    final int wanted = perPage * (page ?? 1);
+    int offset = 0;
+    final List<Pool> out = [];
+    // Walk from the start and slice, so page 2 never
+    // repeats page 1 pools (multi-image density varies).
+    for (
+      int fetch = 0;
+      fetch < 6 * (page ?? 1) && out.length < wanted;
+      fetch++
+    ) {
+      final Response response = await _pawchiveGet(
+        '/api/v1/posts',
+        queryParameters: {if (name.isNotEmpty) 'q': name, 'o': offset},
+        cancelToken: cancelToken,
+      );
+      final List<Map<String, dynamic>> rows = pawchivePostRows(response.data);
+      if (rows.isEmpty) break;
+      for (final Map<String, dynamic> row in rows) {
+        final Pool? pool = _pawchivePoolFromRow(row);
+        if (pool != null && !out.any((p) => p.id == pool.id)) out.add(pool);
+      }
+      offset += 50;
+      if (rows.length < 50) break;
+    }
+    return out.skip(wanted - perPage).take(perPage).toList();
+  }
+
+  /// §887 open one Pawchive pool: refetch the post
+  /// detail so every image page resolves in order.
+  Future<Pool> _getPawchivePool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final entry = pawchiveRefForAppId(id);
+    if (entry == null) {
+      throw UnsupportedError(
+        'That Pawchive pool is not loaded yet. Open it '
+        'from the Pools page or a post first.',
+      );
+    }
+    final PawchiveRef ref = entry.ref;
+    final Response response = await _pawchiveGet(
+      '/api/v1/${ref.service}/user/${ref.creatorId}'
+      '/post/${ref.postId}',
+      cancelToken: cancelToken,
+    );
+    final Object? data = response.data;
+    final Map<String, dynamic>? row = switch (data) {
+      Map() when data['post'] is Map =>
+        (data['post'] as Map).cast<String, dynamic>(),
+      Map() => data.cast<String, dynamic>(),
+      _ => null,
+    };
+    final Pool? pool = row == null ? null : _pawchivePoolFromRow(row);
+    if (pool == null) {
+      throw UnsupportedError(
+        'That Pawchive post has a single image, so it '
+        'is not a pool. Open it in the gallery instead.',
+      );
+    }
+    return pool;
+  }
 
   Pool _ehentaiPool(EhentaiGallery gallery) => Pool(
     id: gallery.gid,

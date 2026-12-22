@@ -1553,6 +1553,9 @@ Future<void> pushResolvedPostDetail(
   bool syntheticMultimedia = false,
   String? originHost,
   VoidCallback? onOpenArtist,
+  // §879: origin like inside the synthetic detail.
+  Future<void> Function(bool liked)? onToggleOriginLike,
+  ValueNotifier<bool>? originLiked,
 }) async {
   // A FurAffinity list partial resolved on the FurAffinity source
   // itself still needs its full submission fetch.
@@ -1632,6 +1635,8 @@ Future<void> pushResolvedPostDetail(
           child: MultimediaDetailScope(
             synthetic: syntheticMultimedia,
             onOpenArtist: onOpenArtist,
+            onToggleOriginLike: onToggleOriginLike,
+            originLiked: originLiked,
             originHost:
                 originHost ??
                 (client == null

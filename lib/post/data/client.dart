@@ -3045,6 +3045,11 @@ class PostClient {
         _isWildDream ||
         _isBooth ||
         _isItch ||
+        // §887: Pawchive had no byIds branch, so child
+        // previews fell through to a generic id search
+        // the parser drops — children detected, never
+        // shown. Detail fetch per id, like its siblings.
+        _isPawchive ||
         _isSoFurry) {
       // Neither source has a bulk lookup: one detail fetch per
       // id, skipping unavailable ones instead of failing the whole
@@ -6964,24 +6969,33 @@ class PostClient {
           body.contains('/manga/');
     }
 
+    // §885 (Okami 2026-12-21 18:16 CST: «Toonkotsu
+    // aun no carga», Home skeleton forever): no
+    // attempt here was time-bounded, so one hung
+    // request (or WebView pass below) left Latest
+    // loading indefinitely instead of falling
+    // through to the next route / honest error.
+    // Every attempt now times out.
     Future<Response> attempt(
       Map<String, String> headers, {
       bool documentShape = false,
-    }) => dio.get(
-      '$toonkotsuBaseUrl$path',
-      queryParameters: queryParameters,
-      options: Options(
-        headers: {
-          ...headers,
-          ...?extraHeaders,
-          // §715 Latest server component payload.
-          if (rsc && !documentShape) 'Accept': 'text/x-component',
-          if (rsc && !documentShape) 'RSC': '1',
-        },
-        responseType: rsc ? ResponseType.plain : null,
-      ),
-      cancelToken: cancelToken,
-    );
+    }) => dio
+        .get(
+          '$toonkotsuBaseUrl$path',
+          queryParameters: queryParameters,
+          options: Options(
+            headers: {
+              ...headers,
+              ...?extraHeaders,
+              // §715 Latest server component payload.
+              if (rsc && !documentShape) 'Accept': 'text/x-component',
+              if (rsc && !documentShape) 'RSC': '1',
+            },
+            responseType: rsc ? ResponseType.plain : null,
+          ),
+          cancelToken: cancelToken,
+        )
+        .timeout(const Duration(seconds: 20));
     int? refusalStatus;
     try {
       final Response first = await attempt(_toonkotsuHeaders);
@@ -6990,6 +7004,9 @@ class PostClient {
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
       refusalStatus = error.response?.statusCode;
+    } on TimeoutException {
+      // §885: bounded attempt; honest error below.
+      refusalStatus = null;
     }
     {
       final int? status = refusalStatus;
@@ -7024,6 +7041,8 @@ class PostClient {
         } on DioException catch (retryError) {
           if (CancelToken.isCancel(retryError)) rethrow;
           retryStatus = retryError.response?.statusCode;
+        } on TimeoutException {
+          retryStatus = null;
         }
         {
           // §811 (Okami 2026-12-20 14:11 CST: Home bot
@@ -7076,7 +7095,7 @@ class PostClient {
           final String html = await reader(
             host: '$toonkotsuBaseUrl/',
             url: uri.toString(),
-          );
+          ).timeout(const Duration(seconds: 25));
           final String lower = html.toLowerCase();
           // §838: a pass without the payload (and
           // without rendered cards) is the shell/
@@ -7111,7 +7130,7 @@ class PostClient {
         final String text = await fetcher(
           pageUrl: '$toonkotsuBaseUrl/',
           url: uri.toString(),
-        );
+        ).timeout(const Duration(seconds: 25));
         final Object? data = jsonDecode(text);
         return Response(
           requestOptions: RequestOptions(path: uri.toString()),
@@ -7173,7 +7192,13 @@ class PostClient {
   }) async {
     final List<Post> collected = [];
     final Set<int> seen = {};
-    for (int apiPage = 1; collected.length < start + size; apiPage++) {
+    // §885: bounded walk — duplicate/filtered pages
+    // must not page forever behind the skeleton.
+    for (
+      int apiPage = 1;
+      collected.length < start + size && apiPage <= 20;
+      apiPage++
+    ) {
       final List<Post> raw;
       try {
         raw = await _toonkotsuLatestApiPage(apiPage, cancelToken: cancelToken);
@@ -8264,7 +8289,12 @@ class PostClient {
     bool refresh = false,
     CancelToken? cancelToken,
   }) async {
-    if (!refresh && _pawchiveFavPostKeys != null) return;
+    // §888: a favourite write since the last load
+    // dirties the cache, so Favourites/Follows reload
+    // instead of hiding the like just made.
+    if (!refresh && !pawchiveFavoritesDirty && _pawchiveFavPostKeys != null) {
+      return;
+    }
     if (!_pawchiveSignedIn) {
       throw UnsupportedError(
         'Pawchive favorites need sign-in. Sign in on '
@@ -8293,10 +8323,21 @@ class PostClient {
       }
     }
 
-    final List<String> pages = await Future.wait([
-      page({'type': 'artist', 'sort': 'updated', 'order': 'desc'}),
-      page({'type': 'post', 'sort': 'faved_seq', 'order': 'desc'}),
-    ]);
+    final List<String> pages;
+    try {
+      pages = await Future.wait([
+        page({'type': 'artist', 'sort': 'updated', 'order': 'desc'}),
+        page({'type': 'post', 'sort': 'faved_seq', 'order': 'desc'}),
+      ]);
+    } on Object {
+      // A failed refresh keeps the loaded lists rather
+      // than blanking Favourites behind an error; the
+      // first load (no cache) still errors honestly.
+      if (_pawchiveFavPostKeys == null) rethrow;
+      pawchiveClearFavoritesDirty();
+      return;
+    }
+    pawchiveClearFavoritesDirty();
     _pawchiveFavCreators = pawchiveFavoriteCreatorsFromHtml(pages[0]);
     _pawchiveFavCards = pawchiveCardsFromHtml(pages[1]);
     _pawchiveFavCreatorKeys = {
@@ -8319,7 +8360,10 @@ class PostClient {
   /// Best-effort favourite state for grids/detail: an
   /// expired session never blocks guest-readable posts.
   Future<void> _pawchiveWarmFavorites({CancelToken? cancelToken}) async {
-    if (!_pawchiveSignedIn || _pawchiveFavPostKeys != null) return;
+    if (!_pawchiveSignedIn ||
+        (_pawchiveFavPostKeys != null && !pawchiveFavoritesDirty)) {
+      return;
+    }
     try {
       await _pawchiveLoadFavorites(cancelToken: cancelToken);
     } on Object {
@@ -8351,6 +8395,9 @@ class PostClient {
   /// Keep the cached heart state in step with a write
   /// the user just made in Artists/Follows.
   void pawchiveNoteCreatorFavorite(String key, {required bool favorite}) {
+    // §888: Follows reloads on next open, so a creator
+    // just favourited is listed, not only hearted.
+    pawchiveMarkFavoritesDirty();
     if (favorite) {
       _pawchiveFavCreatorKeys?.add(key);
     } else {
@@ -8413,6 +8460,17 @@ class PostClient {
       );
     }
     await _pawchiveWarmFavorites(cancelToken: cancelToken);
+    if (parsed.poolId != null || parsed.parentId != null) {
+      // §887: Pool page (`pool:<id> order:pool`) and
+      // detail Children (`parent:<id> order:id`) resolve
+      // the multi-image post itself, in order.
+      return _searchPawchivePool(
+        parsed,
+        page: page ?? 1,
+        perPage: perPage,
+        cancelToken: cancelToken,
+      );
+    }
     if (parsed.random) {
       // §873: one random post per page request; page 2+
       // is another random draw, never a repeated grid.
@@ -8420,6 +8478,17 @@ class PostClient {
     }
     if (parsed.tag != null && !parsed.isCreator) {
       return _searchPawchiveTag(
+        parsed,
+        page: page ?? 1,
+        perPage: perPage,
+        cancelToken: cancelToken,
+      );
+    }
+    if (parsed.hot && !parsed.isCreator) {
+      // §886 Hot is the site Popular page; before this
+      // `order:rank` was dropped and Hot repeated Home.
+      return _searchPawchiveCards(
+        '/posts/popular',
         parsed,
         page: page ?? 1,
         perPage: perPage,
@@ -8454,6 +8523,74 @@ class PostClient {
       if (rows.length < 50) break;
     }
     return out.take(perPage).toList();
+  }
+
+  /// §887 Pawchive pool/children search: refetch the
+  /// multi-image post detail and return its images in
+  /// order — whole post for `pool:`, children only for
+  /// `parent:`. An unloaded ref answers honestly
+  /// instead of the Home listing the dropped token
+  /// used to produce.
+  Future<List<Post>> _searchPawchivePool(
+    PawchiveQuery parsed, {
+    required int page,
+    required int perPage,
+    CancelToken? cancelToken,
+  }) async {
+    final int want = parsed.poolId ?? parsed.parentId!;
+    final entry = pawchiveRefForAppId(want);
+    if (entry == null) {
+      throw UnsupportedError(
+        'That Pawchive pool is not loaded yet. Open it '
+        'from the Pools page or a post first.',
+      );
+    }
+    final PawchiveRef ref = entry.ref;
+    final Response response = await _pawchiveGet(
+      '/api/v1/${ref.service}/user/${ref.creatorId}'
+      '/post/${ref.postId}',
+      cancelToken: cancelToken,
+    );
+    final Object? data = response.data;
+    final Map<String, dynamic>? row = switch (data) {
+      Map() when data['post'] is Map =>
+        (data['post'] as Map).cast<String, dynamic>(),
+      Map() => data.cast<String, dynamic>(),
+      _ => null,
+    };
+    if (row == null) {
+      throw UnsupportedError(
+        'Pawchive answered the post without its data. '
+        'Try again in a moment.',
+      );
+    }
+    await _pawchiveEnrichCreators([row], cancelToken: cancelToken);
+    final built = pawchivePostFromJson(
+      row,
+      creatorName: _pawchiveCreatorNames['${ref.service}/${ref.creatorId}'],
+    );
+    pawchiveRegisterRef(ref);
+    pawchiveRegisterCreator(ref.service, ref.creatorId);
+    for (int i = 0; i < built.children.length; i++) {
+      pawchiveRegisterRef(ref, attachment: i + 1);
+    }
+    if (postIsProhibited(
+      host: identity.host,
+      post: built.post,
+      headers: identity.headers,
+    )) {
+      throw UnsupportedError(prohibitedContentMessage);
+    }
+    final bool favourited = _pawchiveFavPostKeys?.contains(ref.key) ?? false;
+    Post mark(Post post) =>
+        favourited ? post.copyWith(isFavorited: true) : post;
+    final List<Post> all = parsed.parentId != null
+        ? [for (final Post child in built.children) mark(child)]
+        : [
+            mark(built.post),
+            for (final Post child in built.children) mark(child),
+          ];
+    return all.skip((page - 1) * perPage).take(perPage).toList();
   }
 
   /// §689 Pawchive detail: refetch the archived post so
@@ -8522,7 +8659,13 @@ class PostClient {
     int? limit,
     CancelToken? cancelToken,
   }) async {
-    await _pawchiveLoadFavorites(cancelToken: cancelToken);
+    // §888: opening Favourites (page 1) re-reads
+    // `/favorites`, so likes made in the app or on the
+    // site show; later pages slice the same load.
+    await _pawchiveLoadFavorites(
+      refresh: (page ?? 1) == 1,
+      cancelToken: cancelToken,
+    );
     final int perPage = (limit ?? 50).clamp(1, 50);
     final List<Post> posts =
         [
@@ -8578,6 +8721,10 @@ class PostClient {
           headers: _pawchiveHeaders,
         ),
       );
+      // §888: the cached card list does not gain the
+      // new like by itself; dirty it so Favourites
+      // reloads `/favorites` and lists it.
+      pawchiveMarkFavoritesDirty();
       if (favorite) {
         _pawchiveFavPostKeys?.add(entry.ref.key);
       } else {
@@ -8600,13 +8747,33 @@ class PostClient {
     required int page,
     required int perPage,
     CancelToken? cancelToken,
+  }) => _searchPawchiveCards(
+    '/posts',
+    parsed,
+    page: page,
+    perPage: perPage,
+    cancelToken: cancelToken,
+    queryParameters: {'tag': parsed.tag},
+  );
+
+  /// §872/§886 Pawchive web card pages (tag page and
+  /// Popular): same cards, same offset paging; opening
+  /// a card refetches the full detail. Native `q` text
+  /// beside the page filters the cards locally by title.
+  Future<List<Post>> _searchPawchiveCards(
+    String path,
+    PawchiveQuery parsed, {
+    required int page,
+    required int perPage,
+    CancelToken? cancelToken,
+    Map<String, dynamic> queryParameters = const {},
   }) async {
     final int offset = (page - 1) * 50;
     final Response response;
     try {
       response = await dio.get(
-        '$pawchiveBaseUrl/posts',
-        queryParameters: {'tag': parsed.tag, 'o': offset},
+        '$pawchiveBaseUrl$path',
+        queryParameters: {...queryParameters, 'o': offset},
         options: Options(
           headers: {..._pawchiveHeaders, 'Accept': 'text/html'},
           responseType: ResponseType.plain,

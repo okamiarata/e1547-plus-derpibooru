@@ -152,7 +152,28 @@ class _ScaffoldFrameSystemUIState extends State<ScaffoldFrameSystemUI>
   }
 
   @override
-  void didPop() => SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  void didPop() {
+    // §880: leaving fullscreen restores the collapsed
+    // menu at pop time, not only at dispose — the
+    // page underneath must never come back menu-less.
+    _syncMenuHidden(true);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+
+  @override
+  void didPushNext() {
+    // §880: another route covers this fullscreen page;
+    // its hold must not hide the menu on that route.
+    _syncMenuHidden(true);
+  }
+
+  @override
+  void didPopNext() {
+    // Back on top: re-apply the frame's own state.
+    if (mounted) {
+      _syncMenuHidden(ScaffoldFrame.of(context).visible);
+    }
+  }
 
   @override
   void dispose() {

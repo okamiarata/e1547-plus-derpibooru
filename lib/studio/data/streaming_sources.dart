@@ -1462,56 +1462,92 @@ bool streamingIsGroupPath(String path) => path.startsWith('fluffy-series://');
 Map<String, String> streamingGroupPathParams(String path) =>
     Uri.tryParse(path)?.queryParameters ?? const {};
 
+/// §878 (Okami 2026-12-21 17:57 CST probando §877:
+/// «Los animes si se reproducen pero los videos de
+/// r34 dan error en hentai haven»): a Hentai Haven
+/// R34 card (/rule34/video/<slug>/) is one standalone
+/// video, never a series. Grouping it by title made
+/// a «1 episode» folder whose group path regrouped
+/// from the anime Home listing (the R34 origin was
+/// never recorded), so opening it errored «answered
+/// without episodes for this series in that listing».
+bool hentaiHavenRule34VideoUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null) return false;
+  final String host = uri.host.toLowerCase();
+  if (host != 'hentaihaven.xxx' && !host.endsWith('.hentaihaven.xxx')) {
+    return false;
+  }
+  final List<String> seg = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  return seg.length >= 3 && seg[0] == 'rule34' && seg[1] == 'video';
+}
+
 /// Level 1: series cover folders. Real anime folders
 /// pass through (an episode of the same series in the
 /// same listing does not duplicate it); flat episodes
-/// group by series. [internalPathFor] builds the group
-/// path for a title-grouped series key.
+/// group by series. §878: standalone R34 videos pass
+/// through playable, in listing order, on every
+/// surface that groups (R34 root/tag/category/artist,
+/// Search, Favourites, Playlists). [internalPathFor]
+/// builds the group path for a title-grouped series
+/// key.
 List<StreamingEntry> streamingSeriesFolders(
   List<StreamingEntry> entries, {
   required StreamingSourceKind kind,
   required String Function(String key) internalPathFor,
 }) {
-  final List<StreamingEntry> folders = [];
+  final List<StreamingEntry?> folders = [];
   final Set<String> folderUrls = {};
   final Map<String, List<StreamingEntry>> grouped = {};
   final Map<String, String> groupUrl = {};
+  final Map<String, int> groupSlot = {};
   for (final StreamingEntry entry in entries) {
-    if (entry.isFolder) {
+    if (entry.isFolder ||
+        (kind == StreamingSourceKind.hentaiHaven &&
+            hentaiHavenRule34VideoUrl(entry.url))) {
       if (folderUrls.add(entry.url)) folders.add(entry);
       continue;
     }
     final String? seriesUrl = streamingSeriesUrlForEpisode(kind, entry.url);
     final String key = seriesUrl ?? streamingSeriesKey(entry);
     if (key.isEmpty) continue;
+    if (!grouped.containsKey(key)) {
+      groupSlot[key] = folders.length;
+      folders.add(null);
+    }
     grouped.putIfAbsent(key, () => []).add(entry);
     groupUrl[key] = seriesUrl ?? internalPathFor(key);
   }
   for (final MapEntry<String, List<StreamingEntry>> group in grouped.entries) {
     final String url = groupUrl[group.key]!;
-    if (folderUrls.contains(url)) continue;
+    final int slot = groupSlot[group.key]!;
+    if (folderUrls.contains(url)) {
+      folders[slot] = null;
+      continue;
+    }
+    folderUrls.add(url);
     final StreamingEntry first = group.value.first;
     final String thumb = group.value
         .map((entry) => entry.thumbnailUrl)
         .firstWhere((t) => t.isNotEmpty, orElse: () => '');
     final bool internal = streamingIsGroupPath(url);
-    folders.add(
-      StreamingEntry(
-        title: streamingSeriesTitle(first),
-        url: url,
-        isFolder: true,
-        isGroupFolder: internal,
-        author: first.author,
-        category:
-            '${group.value.length} '
-            '${group.value.length == 1 ? 'episode' : 'episodes'}',
-        thumbnailUrl: thumb,
-        nsfw: group.value.any((entry) => entry.nsfw),
-        originId: first.originId,
-      ),
+    folders[slot] = StreamingEntry(
+      title: streamingSeriesTitle(first),
+      url: url,
+      isFolder: true,
+      isGroupFolder: internal,
+      author: first.author,
+      category:
+          '${group.value.length} '
+          '${group.value.length == 1 ? 'episode' : 'episodes'}',
+      thumbnailUrl: thumb,
+      nsfw: group.value.any((entry) => entry.nsfw),
+      originId: first.originId,
     );
   }
-  return folders;
+  return folders.whereType<StreamingEntry>().toList();
 }
 
 /// Level 2: season folders of one series, numeric
@@ -2294,8 +2330,9 @@ List<StreamingEntry> parseAdultEpisodeCards(
   );
   final RegExp linkPattern = switch (source.kind) {
     StreamingSourceKind.hanime => RegExp(r'href="(/videos/hentai/[^"#?]+)"'),
+    // §878: R34 video pages are episode cards too.
     StreamingSourceKind.hentaiHaven => RegExp(
-      r'href="((?:https?://[^"/]+)?/(?:watch|episode|video)/[^"#?]+)"',
+      r'href="((?:https?://[^"/]+)?/(?:watch|episode|video|rule34/video)/[^"#?]+)"',
     ),
     // §688 HAR: HentaiLa episode is /media/<slug>/<ep>
     // (legacy /ver/<slug> kept).
@@ -2336,7 +2373,12 @@ List<StreamingEntry> parseAdultEpisodeCards(
     String title = forwardAttr('alt');
     if (title.isEmpty) title = forwardAttr('title');
     if (title.isEmpty) {
-      title = Uri.parse(url).pathSegments.last.replaceAll('-', ' ').trim();
+      // §878: trailing slash made .last empty, so a
+      // synthetic single-episode anchor never parsed.
+      title = Uri.parse(url).pathSegments
+          .lastWhere((s) => s.isNotEmpty, orElse: () => '')
+          .replaceAll('-', ' ')
+          .trim();
     }
     title = title.replaceAll('&amp;', '&').replaceAll('&#39;', "'").trim();
     if (title.isEmpty) continue;
@@ -3773,9 +3815,12 @@ List<StreamingEntry> parseHentaiHavenCards(
   // themselves; 20 per /watch/page/<n>/ in the HAR.
   final String flight = html.replaceAll(r'\"', '"').replaceAll(r'\/', '/');
   for (final RegExpMatch match in RegExp(
-    r'"slug":"([a-z0-9-]+)","link":"https://cms\.hentaihaven\.xxx/watch/([a-z0-9-]+)/"'
-    r'.{0,300}?"title":\{"rendered":"([^"]*)"\}'
-    r'(?:.{0,120}?"vraven_remote_thumbnail":"([^"]*)")?',
+    // §878: search rows can carry more fields between
+    // link and title than Home rows; the window is
+    // wide enough for both, slug==link still guards.
+    r'"slug":"([a-z0-9-]+)","link":"https://(?:cms\.)?hentaihaven\.xxx/watch/([a-z0-9-]+)/"'
+    r'.{0,1200}?"title":\{"rendered":"([^"]*)"\}'
+    r'(?:.{0,600}?"vraven_remote_thumbnail":"([^"]*)")?',
     dotAll: true,
   ).allMatches(flight)) {
     final String slug = match.group(1)!;
@@ -4058,6 +4103,56 @@ bool hentaiHavenSearchMatches(List<StreamingEntry> entries, String query) {
   );
 }
 
+/// §878: is [found] just the latest-uploads rail?
+/// True only when every card is also on the Home
+/// latest listing. Genre/tag search results need not
+/// carry the term in any title («futa» → futanari
+/// genre results), so title matching alone rejected
+/// real results as the rail (Okami 2026-12-21
+/// 17:58 CST, §877: «Da este error al buscar
+/// tambien»).
+bool hentaiHavenSearchIsLatestRail(
+  List<StreamingEntry> found,
+  List<StreamingEntry> latest,
+) {
+  if (found.isEmpty || latest.isEmpty) return false;
+  final Set<String> latestUrls = latest.map((e) => e.url).toSet();
+  return found.every((e) => latestUrls.contains(e.url));
+}
+
+/// §878: the genre a search term names, when it
+/// names one — exact slug/name, or the term as a
+/// prefix of one («futa» → futanari, genre 229 in
+/// the definition). Null for a plain text search.
+StreamingEntry? hentaiHavenGenreForQuery(
+  List<StreamingEntry> genres,
+  String query,
+) {
+  String norm(String s) =>
+      s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
+  final String q = norm(query);
+  if (q.length < 3) return null;
+  for (final StreamingEntry genre in genres) {
+    final String slug = norm(
+      Uri.tryParse(
+            genre.url,
+          )?.pathSegments.lastWhere((s) => s.isNotEmpty, orElse: () => '') ??
+          '',
+    );
+    if (slug == q || norm(genre.title) == q) return genre;
+  }
+  for (final StreamingEntry genre in genres) {
+    final String slug = norm(
+      Uri.tryParse(
+            genre.url,
+          )?.pathSegments.lastWhere((s) => s.isNotEmpty, orElse: () => '') ??
+          '',
+    );
+    if (slug.startsWith(q) || norm(genre.title).startsWith(q)) return genre;
+  }
+  return null;
+}
+
 /// §835: Hentai Haven search reads the defined
 /// /search/?q= route; its server HTML can carry only
 /// the latest-uploads rail (results load client-side),
@@ -4066,6 +4161,12 @@ bool hentaiHavenSearchMatches(List<StreamingEntry> entries, String query) {
 /// the hidden WebView and prefer its cards; if still
 /// nothing matches, fail honestly instead of showing
 /// the latest listing as results.
+/// §878: results for a genre/tag term need not carry
+/// the term in their titles, so a non-matching set
+/// is compared against the real Home latest listing
+/// before it is called the rail; and a term that
+/// names a genre falls back to that genre's listing
+/// (the Categories route that already works).
 Future<List<StreamingEntry>> searchHentaiHaven(
   StreamingSource source,
   String query, {
@@ -4075,8 +4176,29 @@ Future<List<StreamingEntry>> searchHentaiHaven(
   final String html = await fetchAdultSiteHtml(source, url, dio: dio);
   final List<StreamingEntry> found = parseHentaiHavenCards(html, source, url);
   if (hentaiHavenSearchMatches(found, query)) return found;
-  final String? rendered = await _adultHtmlViaWebView(url);
-  if (rendered != null) {
+  // §878: a different set than Home latest is the
+  // real result list, titles or not.
+  if (found.isNotEmpty) {
+    try {
+      const String homeUrl = 'https://hentaihaven.xxx/watch/?sort=latest';
+      final String homeHtml = await fetchAdultSiteHtml(
+        source,
+        homeUrl,
+        dio: dio,
+      );
+      final List<StreamingEntry> latest = parseHentaiHavenCards(
+        homeHtml,
+        source,
+        homeUrl,
+      );
+      if (!hentaiHavenSearchIsLatestRail(found, latest)) return found;
+    } on Object {
+      // Home unreadable: rendered/genre paths below.
+    }
+  }
+  for (int pass = 0; pass < 2; pass++) {
+    final String? rendered = await _adultHtmlViaWebView(url);
+    if (rendered == null) break;
     final List<StreamingEntry> renderedCards = parseHentaiHavenCards(
       rendered,
       source,
@@ -4093,6 +4215,28 @@ Future<List<StreamingEntry>> searchHentaiHaven(
         renderedCards.any((e) => !rail.contains(e.url))) {
       return renderedCards;
     }
+    // The reader snapshots on page-finished, before
+    // client-side results mount; one settled retry.
+    await Future<void>.delayed(const Duration(seconds: 2));
+  }
+  // §878: a term that names a genre («futa») reads
+  // that genre's listing — the same cards Categories
+  // opens — instead of erroring.
+  try {
+    final List<StreamingEntry> genres = await fetchHentaiHavenCategories(
+      source,
+      dio: dio,
+    );
+    final StreamingEntry? genre = hentaiHavenGenreForQuery(genres, query);
+    if (genre != null) {
+      final List<StreamingEntry> entries = await _browseAdultEpisodes(
+        source.copyWith(baseUrl: genre.url),
+        dio: dio,
+      );
+      if (entries.isNotEmpty) return entries;
+    }
+  } on Object {
+    // Honest error below.
   }
   throw StateError(
     'Hentai Haven answered search «$query» with its '
@@ -4648,10 +4792,13 @@ Future<List<StreamingEntry>> _browseAdultEpisodes(
       ).hasMatch(Uri.parse(home).path.replaceAll(RegExp(r'/+$'), ''))) {
     return fetchHentaiHavenSeriesEpisodes(source, home, dio: dio);
   }
-  // A single episode/video URL plays as itself.
+  // A single episode/video URL plays as itself
+  // (§878: an R34 video URL too, never a listing of
+  // its related videos).
   if (home.contains('/ver/') ||
       home.contains('/videos/hentai/') ||
-      home.contains('/watch/')) {
+      home.contains('/watch/') ||
+      hentaiHavenRule34VideoUrl(home)) {
     final List<StreamingEntry> single = parseAdultEpisodeCards(
       '<a href="$home">episode</a>',
       source,
@@ -7875,7 +8022,34 @@ Future<List<StreamingEntry>> browseTikTokSection(
   final String? url = streamingDefinedSectionUrl(source, mode);
   if (url == null) return const [];
   final String html = await fetchAdultSiteHtml(source, url, dio: dio);
-  return parseStreamingDefinedCards(html, source, url);
+  final List<StreamingEntry> embedded = parseStreamingDefinedCards(
+    html,
+    source,
+    url,
+  );
+  if (embedded.isNotEmpty) return embedded;
+  // §883 (Okami 2026-12-21 18:14 CST: TikTok Video
+  // Home «answered without cards» Signed in): page 1
+  // Home/Hot read only the embedded state and the
+  // HAR API ran only from page 2, so an empty SPA
+  // shell errored even though the API route exists.
+  // Empty embedded now falls through to that API.
+  return switch (mode) {
+    StreamingBrowseMode.newStreams => api('/api/recommend/item_list/', {
+      'count': '16',
+      'pullType': '1',
+    }),
+    StreamingBrowseMode.popular => api('/api/explore/item_list/', {
+      'count': '8',
+      'pullType': '1',
+    }, pageUrl: 'https://www.tiktok.com/explore'),
+    StreamingBrowseMode.follows => api('/api/following/item_list/', {
+      'count': '9',
+      'cursor': '0',
+      'pullType': '1',
+    }, pageUrl: 'https://www.tiktok.com/following'),
+    _ => embedded,
+  };
 }
 
 /// §856: search by tab (HAR search general/video/
@@ -8732,7 +8906,23 @@ Future<List<StreamingEntry>> browseYouTubeSection(
       source,
     );
     if (entries.isNotEmpty) return entries;
-    return parseYouTubeEmbeddedCards(html, source);
+    final List<StreamingEntry> embedded = parseYouTubeEmbeddedCards(
+      html,
+      source,
+    );
+    if (embedded.isNotEmpty) return embedded;
+    // §884 (Okami 2026-12-21 18:14 CST: YouTube Home
+    // «answered without cards» Signed in): the www
+    // document under the mobile agent is an SPA shell
+    // whose embedded state carried no cards, and Home
+    // had no Innertube route of its own. FEwhat_to_watch
+    // is Home's browseId; read it like every other
+    // section (WebView poster first, Dio fallback).
+    final Object? data = await youTubeInnertubePost(source, 'browse', {
+      'browseId': 'FEwhat_to_watch',
+    }, dio: dio);
+    _youTubeContinuations[key] = youTubeContinuationOf(data);
+    return parseYouTubeInnertubeCards(data, source);
   }
   final Object? data = await youTubeInnertubePost(source, 'browse', {
     'browseId': target.browseId,
@@ -14690,12 +14880,26 @@ Map<String, String> animeOnsenHeaders(
   if (bearer.isEmpty && session.isNotEmpty && !session.contains('=')) {
     bearer = session;
   }
+  // §881 (Okami 2026-12-21 18:08 CST: «Animeonsen
+  // sigue dando error», 401 signed in and guest on
+  // §877): the HAR's guest XHR carries the full
+  // browser shape — Accept json/text/plain, sec-fetch
+  // cors/same-site, sec-ch-ua — and the app sent none
+  // of it, so the API refused the app shape even
+  // though the same guest request answers 200 in the
+  // browser. Send the HAR shape (mobile values for
+  // the Android agent).
   return {
     'User-Agent': userAgent ?? adultSiteUserAgent,
-    'Accept': 'application/json',
+    'Accept': 'application/json, text/plain, */*',
     'Accept-Language': 'en-US,en;q=0.9,es;q=0.8',
     'Origin': 'https://www.animeonsen.xyz',
     'Referer': 'https://www.animeonsen.xyz/',
+    'sec-ch-ua-mobile': '?1',
+    'sec-ch-ua-platform': '"Android"',
+    'sec-fetch-dest': 'empty',
+    'sec-fetch-mode': 'cors',
+    'sec-fetch-site': 'same-site',
     if (withSession && cookies.isNotEmpty) 'Cookie': cookies.join('; '),
     if (withSession && bearer.isNotEmpty) 'Authorization': 'Bearer $bearer',
   };
@@ -14704,8 +14908,14 @@ Map<String, String> animeOnsenHeaders(
 Future<Response<Object?>> _animeOnsenRequest(
   StreamingSource source,
   Dio client,
-  Future<Response<Object?>> Function(Map<String, String> headers) send,
-) async {
+  Future<Response<Object?>> Function(Map<String, String> headers) send, {
+  // §881: the request URL (and JSON body for search)
+  // so a 401/403 that survives session+guest can be
+  // retried as the site's own XHR from the hidden
+  // WebView, like Kick §840 / Hentai Haven §841.
+  String? url,
+  Map<String, Object?>? postBody,
+}) async {
   try {
     return await send(animeOnsenHeaders(source));
   } on DioException catch (error) {
@@ -14733,7 +14943,47 @@ Future<Response<Object?>> _animeOnsenRequest(
       try {
         return await send(animeOnsenHeaders(source, withSession: false));
       } on DioException {
-        // fall through to the honest message below
+        // fall through to the WebView retry below
+      }
+    }
+    // §881: last try as the site's own XHR from the
+    // hidden WebView (live cookies + real browser
+    // shape), two passes like Kick §840; the saved
+    // Bearer rides as a header when there is one.
+    if (url != null) {
+      final Map<String, String> sessionHeaders = animeOnsenHeaders(source);
+      final Map<String, String> extra = {
+        if (sessionHeaders['Authorization'] != null)
+          'Authorization': sessionHeaders['Authorization']!,
+      };
+      for (int pass = 0; pass < 2; pass++) {
+        try {
+          final String? text = postBody == null
+              ? await websiteJsonFetcher
+                    ?.call(
+                      pageUrl: 'https://www.animeonsen.xyz/',
+                      url: url,
+                      headers: extra,
+                    )
+                    .timeout(const Duration(seconds: 25))
+              : await websiteJsonPoster
+                    ?.call(
+                      pageUrl: 'https://www.animeonsen.xyz/',
+                      url: url,
+                      body: jsonEncode(postBody),
+                    )
+                    .timeout(const Duration(seconds: 25));
+          final Object? data = text == null ? null : _jsonBody(text);
+          if (data != null) {
+            return Response<Object?>(
+              requestOptions: RequestOptions(path: url),
+              statusCode: 200,
+              data: data,
+            );
+          }
+        } on Object {
+          // Second pass; then the honest message below.
+        }
       }
     }
     throw StateError(
@@ -14767,6 +15017,7 @@ Future<List<StreamingEntry>> _browseAnimeOnsen(
         'https://api.animeonsen.xyz/v4/content/$detailId/video/1',
         options: Options(headers: headers),
       ),
+      url: 'https://api.animeonsen.xyz/v4/content/$detailId/video/1',
     );
     Object? data = response.data;
     if (data is String) data = jsonDecode(data);
@@ -14808,6 +15059,8 @@ Future<List<StreamingEntry>> _browseAnimeOnsen(
         data: {'q': q, 'limit': 40},
         options: Options(headers: headers),
       ),
+      url: 'https://search.animeonsen.xyz/indexes/content/search',
+      postBody: {'q': q, 'limit': 40},
     );
     Object? data = response.data;
     if (data is String) data = jsonDecode(data);
@@ -14837,6 +15090,10 @@ Future<List<StreamingEntry>> _browseAnimeOnsen(
       queryParameters: {'start': 0, 'limit': 60},
       options: Options(headers: headers),
     ),
+    url: genre == null
+        ? 'https://api.animeonsen.xyz/v4/content/index?start=0&limit=60'
+        : 'https://api.animeonsen.xyz/v4/content/index/genre/$genre'
+              '?start=0&limit=60',
   );
   Object? data = response.data;
   if (data is String) data = jsonDecode(data);
@@ -14875,6 +15132,9 @@ Future<List<StreamingEntry>> fetchAnimeOnsenHome(
         queryParameters: {'start': start, 'limit': 30},
         options: Options(headers: headers),
       ),
+      url:
+          'https://api.animeonsen.xyz/v4/content/index'
+          '?start=$start&limit=30',
     );
     Object? data = response.data;
     if (data is String) data = jsonDecode(data);
@@ -14893,6 +15153,9 @@ Future<List<StreamingEntry>> fetchAnimeOnsenHome(
         'recent/spotlight',
         options: Options(headers: headers),
       ),
+      url:
+          'https://api.animeonsen.xyz/v4/content/index/'
+          'recent/spotlight',
     );
     Object? data = response.data;
     if (data is String) data = jsonDecode(data);

@@ -118,7 +118,10 @@ class PostDetailActions extends StatelessWidget {
         ]
         // F-List's heart is the character bookmark; its identity
         // may carry only the website session, no username.
-        else if ((context.read<Client>().hasLogin ||
+        // §879: an origin-synced Streaming like shows
+        // inside the video without a Gallery login.
+        else if ((MultimediaDetailScope.onToggleOriginLikeOf(context) != null ||
+                context.read<Client>().hasLogin ||
                 hasFListSession(context.read<Client>().identity.headers)) &&
             canShowFavoriteButton(context)) ...[
           const SizedBox(height: 12),

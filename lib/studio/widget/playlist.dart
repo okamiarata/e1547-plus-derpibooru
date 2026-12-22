@@ -1220,6 +1220,27 @@ Future<void> openPlaylistItem(
 }) async {
   item = await resolveSavedRadioItem(context, item);
   if (!context.mounted) return;
+  // §879 (Okami 2026-12-21 18:01 CST: «El boton de
+  // like no esta dentro del video, solo en las
+  // listas»): one origin-like state shared by list
+  // card, playback bar and the detail heart inside
+  // the video, for every Streaming source whose
+  // like syncs (Bilibili/YouTube/TikTok/Hentai
+  // Haven). No callback / hideLike = no heart
+  // inside either (§800).
+  final bool originLike = onToggleLike != null && !hideLike;
+  final ValueNotifier<bool>? originLiked = originLike
+      ? ValueNotifier<bool>(item.liked)
+      : null;
+  if (originLike) {
+    final Future<void> Function(PlaylistItem, bool) originToggle = onToggleLike;
+    onToggleLike = (target, liked) async {
+      await originToggle(target, liked);
+      if (target.playableUrl == item.playableUrl) {
+        originLiked?.value = liked;
+      }
+    };
+  }
   if (!playlistItemDirectlyPlayable(item)) markPlayed?.call();
   if (startPlayback && playlistItemDirectlyPlayable(item)) {
     playPlaylistQueueItem(
@@ -1254,6 +1275,11 @@ Future<void> openPlaylistItem(
   }
   if (!context.mounted) return;
   final PlaylistPlayback session = PlaylistPlayback.of(context);
+  if (originLiked != null &&
+      session.item?.playableUrl == item.playableUrl &&
+      session.item != null) {
+    originLiked.value = session.item!.liked;
+  }
   await pushResolvedPostDetail(
     context,
     playlistItemPost(
@@ -1265,6 +1291,13 @@ Future<void> openPlaylistItem(
     ),
     syntheticMultimedia: true,
     onOpenArtist: onOpenArtist,
+    onToggleOriginLike: originLike
+        ? (liked) async {
+            await onToggleLike!(item, liked);
+            session.setItemLikedFor(item, liked);
+          }
+        : null,
+    originLiked: originLiked,
   );
 }
 
@@ -2002,13 +2035,13 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
   void dispose() {
     _hideTimer?.cancel();
     _flashTimer?.cancel();
+    // §880: release synchronously at dispose, not in a
+    // post-frame callback — exiting fullscreen must
+    // bring the collapsed menu back immediately, even
+    // when a newer fullscreen generation took over
+    // (the generation guard only owns playbackExpanded).
+    _menuHide.release();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      // §603/§799: leaving fullscreen always restores
-      // the interface (menu + bar) underneath — release
-      // this page's hold unconditionally, even when a
-      // newer fullscreen generation already took over
-      // (the generation guard only owns playbackExpanded).
-      _menuHide.release();
       if (_generation == _playbackExpandedGeneration) {
         playbackExpanded.value = false;
       }

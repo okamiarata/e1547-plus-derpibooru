@@ -157,6 +157,21 @@ String pawchiveFavoritePostPath(PawchiveRef ref) =>
 String pawchiveFavoriteCreatorPath(String service, String creatorId) =>
     '/api/v1/favorites/creator/$service/$creatorId';
 
+/// §888 favourite-write invalidation: the `/favorites`
+/// lists are cached for the run (§877), so a like made
+/// in the app never appeared in Favourites (the write
+/// only noted the heart key, never the card). Every
+/// successful post/creator favourite write marks the
+/// cache dirty; the next favourites read reloads
+/// `/favorites` instead of serving the stale list.
+bool _pawchiveFavoritesDirty = false;
+
+bool get pawchiveFavoritesDirty => _pawchiveFavoritesDirty;
+
+void pawchiveMarkFavoritesDirty() => _pawchiveFavoritesDirty = true;
+
+void pawchiveClearFavoritesDirty() => _pawchiveFavoritesDirty = false;
+
 /// Thumbnail URL for an API attachment path.
 String pawchiveThumbUrl(String path) =>
     'https://img.pawchive.pw/thumbnail/data$path';
@@ -325,7 +340,9 @@ List<_Attachment> _attachments(Map<String, dynamic> json) {
       commentCount: 0,
       description: description,
       sources: [ref.url],
-      pools: null,
+      // §887: a multi-image post is its own pool, so
+      // the detail links it like other pool sources.
+      pools: media.length > 1 ? [ref.appId()] : null,
       relationships: Relationships(
         parentId: index == 0 ? null : ref.appId(),
         hasChildren: children.isNotEmpty,
@@ -390,6 +407,12 @@ String? pawchiveCreatorName(Object? data) {
 /// nonexistent tag returned the home page), so tag
 /// search reads the web cards instead of faking it.
 /// `order:random` is the site random post (§873).
+/// `order:rank` (the app Hot section, also
+/// score/favcount/popular) is the site Popular page
+/// `/posts/popular?o=` (§886, live probe 2026-12-21:
+/// sidebar Popular, 50 cards a page, distinct from
+/// Home; there is no `/api/v1/posts/popular`, it 404s,
+/// so Hot reads the web cards like the tag page).
 /// App metatags with no Pawchive equivalent
 /// (rating:/score:/fav:/order:<other>) are dropped,
 /// never faked.
@@ -400,6 +423,9 @@ class PawchiveQuery {
     this.creatorId,
     this.tag,
     this.random = false,
+    this.hot = false,
+    this.poolId,
+    this.parentId,
     this.feed = false,
     this.serviceFilter,
     this.exclusions = const [],
@@ -413,6 +439,17 @@ class PawchiveQuery {
   /// Site tag name for `/posts?tag=`, when asked.
   final String? tag;
   final bool random;
+
+  /// §886 Hot: the site Popular page, not Home again.
+  final bool hot;
+
+  /// §887 `pool:<appId>`: the whole multi-image post
+  /// in order (the Pool page query). `parent:<appId>`:
+  /// its children only (the detail Children gallery).
+  /// Both were dropped before, so children were
+  /// detected in the detail but never shown.
+  final int? poolId;
+  final int? parentId;
 
   /// §877 Post Updates (`pawchive:feed`): newest posts
   /// from favourite creators.
@@ -442,6 +479,9 @@ PawchiveQuery pawchiveParseQuery(String tags) {
   String? creatorId;
   String? tag;
   bool random = false;
+  bool hot = false;
+  int? poolId;
+  int? parentId;
   bool feed = false;
   // Keep "quoted phrases" (and -"quoted") as one token.
   for (final RegExpMatch match in RegExp(
@@ -466,8 +506,30 @@ PawchiveQuery pawchiveParseQuery(String tags) {
       feed = true;
       continue;
     }
+    if (lower.startsWith('pool:')) {
+      poolId = int.tryParse(lower.substring(5));
+      continue;
+    }
+    if (lower.startsWith('parent:')) {
+      parentId = int.tryParse(lower.substring(7));
+      continue;
+    }
     if (lower == 'order:random' || lower == 'sort:random') {
       random = true;
+      continue;
+    }
+    if (const {
+      'order:rank',
+      'order:score',
+      'order:favcount',
+      'order:favs',
+      'order:popular',
+      'sort:rank',
+      'sort:score',
+      'sort:favcount',
+      'sort:popular',
+    }.contains(lower)) {
+      hot = true;
       continue;
     }
     if (_pawchiveNativePrefixes.any(lower.startsWith)) {
@@ -492,6 +554,9 @@ PawchiveQuery pawchiveParseQuery(String tags) {
     creatorId: creatorId,
     tag: tag,
     random: random,
+    hot: hot,
+    poolId: poolId,
+    parentId: parentId,
     feed: feed,
   );
 }

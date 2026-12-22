@@ -420,8 +420,16 @@ bool isEpisodePageUrl(String url) {
         const {'watch', 'details', 'anime'}.contains(segments[0]);
   }
   if (hostIs('hentaihaven.xxx')) {
-    return segments.length >= 2 &&
-        const {'watch', 'episode', 'video'}.contains(segments[0]);
+    // §878: an R34 video page (/rule34/video/<slug>/)
+    // is an episode page with the site's own player,
+    // like /watch/<slug>/ — segments[0] is 'rule34',
+    // so it never matched and R34 videos could not
+    // play embedded (Okami 2026-12-21 17:57 CST).
+    return (segments.length >= 2 &&
+            const {'watch', 'episode', 'video'}.contains(segments[0])) ||
+        (segments.length >= 3 &&
+            segments[0] == 'rule34' &&
+            segments[1] == 'video');
   }
   return false;
 }
@@ -503,6 +511,43 @@ bool embeddedNavigationAllowed({
 
 String? episodePlayerIsolationJs(String url) {
   if (!isEpisodePageUrl(url)) return null;
+  // §882 (Okami 2026-12-21 18:12 CST: «Anipm aun no
+  // reproduce», black stage on §877): AniPM's settlar
+  // player stayed black through §748/§784/§836/§839
+  // isolation fixes. Isolating it hides the site's
+  // own play surface around a cross-origin iframe
+  // the app cannot nudge, so AniPM keeps its page:
+  // ads/popups still die, the player iframe gets
+  // autoplay permission and is scrolled into view,
+  // and its own play button stays reachable.
+  final Uri? uri = Uri.tryParse(url.trim());
+  final String host = (uri?.host ?? '').toLowerCase();
+  if (host == 'anipm.pk' || host.endsWith('.anipm.pk')) {
+    return r"""
+(function(){
+  if (window.__fluffyAniPm) return;
+  window.__fluffyAniPm = true;
+  window.open = function(){ return null; };
+  var tries = 0;
+  var timer = setInterval(function(){
+    tries++;
+    var player = document.querySelector(
+      'iframe[src*="settlar"], video, iframe[src*="embed"]');
+    if (player) {
+      if (player.tagName === 'IFRAME') {
+        player.setAttribute('allow',
+          'autoplay; encrypted-media; picture-in-picture');
+        player.setAttribute('allowfullscreen', '');
+      }
+      player.scrollIntoView({block: 'center'});
+      if (tries > 10) clearInterval(timer);
+    } else if (tries > 60) {
+      clearInterval(timer);
+    }
+  }, 500);
+})();
+""";
+  }
   return r"""
 (function(){
   if (window.__fluffyIsolate) return;

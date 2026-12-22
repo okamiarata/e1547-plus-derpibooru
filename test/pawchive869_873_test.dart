@@ -241,7 +241,9 @@ void main() {
       ).readAsStringSync();
       expect(client, contains("'\$pawchiveBaseUrl/posts/random'"));
       expect(client, contains("'\$pawchiveBaseUrl/artists/random'"));
-      expect(client, contains("'\$pawchiveBaseUrl/posts'"));
+      // §886: tag page and Popular share the cards reader.
+      expect(client, contains("'/posts'"));
+      expect(client, contains("'/posts/popular'"));
       expect(client, contains("'tag': parsed.tag"));
     });
   });
