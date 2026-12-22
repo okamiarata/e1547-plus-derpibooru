@@ -585,6 +585,21 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
             // applies that tab's last destination route
             // (its spec route until it navigates).
             if (active != _lastActiveTab) {
+              // §910 (Okami 2026-12-22: «Aun se
+              // desaparece el menu colapsado al usar
+              // pantalla completa»): the fullscreen
+              // menu hold is global, but tabs stay
+              // alive in the IndexedStack — a
+              // fullscreen page left hidden in the
+              // tab being left hid the collapsed menu
+              // (and the bar) in the tab being
+              // entered, with nothing there to bring
+              // it back. The hold belongs to the
+              // visible tab: switching tabs clears
+              // it, and returning to that fullscreen
+              // keeps the menu until its frame
+              // toggles again — the menu wins.
+              resetFullscreenMenuHidden();
               final RouterDrawerController controller = context
                   .read<RouterDrawerController>();
               if (_lastActiveTab == 0) {

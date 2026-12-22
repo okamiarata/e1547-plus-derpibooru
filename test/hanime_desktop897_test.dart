@@ -20,9 +20,11 @@ void main() {
     expect(js, contains('button[aria-label="Play video" i]'));
     expect(js, contains('img[alt="Video poster" i]'));
     expect(js, contains('__fluffyPosterClicked'));
-    // Poster click precedes any bare v.play() nudge.
+    // Poster click precedes any bare v.play() nudge
+    // (§909: the click goes through clickPoster,
+    // throttled and retried while the poster is up).
     expect(
-      js.indexOf('posterBtn.click()'),
+      js.indexOf('clickPoster(posterBtn)'),
       lessThan(js.indexOf('v.play().catch')),
     );
     // Watchdog: playing under a poster hides it.

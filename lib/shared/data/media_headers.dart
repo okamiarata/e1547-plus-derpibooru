@@ -292,10 +292,9 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // the integrated desktop player sends that
     // Referer, like the site player does.
     fallback = 'https://www.bilibili.com/';
-  } else if (host == 'media.settlar.io' || host == 'embed.settlar.io') {
-    // §895: AniPM settlar HLS/subtitles are served to
-    // the embed page; the integrated desktop player
-    // sends its Referer.
+  } else if (host == 'embed.settlar.io') {
+    // §895: AniPM settlar embed documents are served
+    // to the embed page itself.
     fallback = 'https://embed.settlar.io/';
   } else if (host == 'preview.redd.it' ||
       host == 'i.redd.it' ||
@@ -311,6 +310,7 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
   final Map<String, String>? apiKey = _mediaApiKeyFor(uri);
   final String? basicAuth = _basicAuthHeaderFor(uri);
   if (fallback == null &&
+      host != 'media.settlar.io' &&
       session == null &&
       apiKey == null &&
       basicAuth == null) {
@@ -321,11 +321,41 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
       : fallback;
   return {
     if (value != null) 'Referer': value,
-    // §896: settlar media is fetched by the embed page
-    // as a CORS request carrying its Origin (HAR
-    // anipm-open-episode); the native player sends the
-    // same Origin beside the Referer.
-    if (host == 'media.settlar.io') 'Origin': 'https://embed.settlar.io',
+    // §906 (Okami 2026-12-22 00:35 CST, §901 desktop:
+    // «Se sigue reproduciendo por fuera y no embeded»):
+    // settlar media is fetched by the embed page as a
+    // CORS request carrying its Origin and NO Referer
+    // (HAR anipm-open-episode, media legs); the native
+    // player sends that exact shape — Origin, desktop
+    // agent, no-cache — instead of the invented
+    // Referer + mobile agent §895/§896 sent.
+    // §908 (Okami 2026-12-22 00:41 CST, §901 desktop:
+    // «Bilibili ya no reproduce en escritorio», black
+    // stage with play button): the bilivideo CDN
+    // answers the durl mp4 403 to the generic mobile
+    // agent VideoPlayer.load adds and 206 to a desktop
+    // agent (verified live guest 2026-12-22 on
+    // BV1GzhF6vE4F: bare 403, Referer+mobile 403,
+    // Referer+desktop 206) — the site player is a
+    // desktop browser, so its media legs carry that
+    // agent. Same host-specific-agent-wins rule §906.
+    if (host == 'bilivideo.com' ||
+        host.endsWith('.bilivideo.com') ||
+        host == 'hdslb.com' ||
+        host.endsWith('.hdslb.com'))
+      'User-Agent':
+          'Mozilla/5.0 (X11; Linux x86_64) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) '
+          'Chrome/131.0 Safari/537.36',
+    if (host == 'media.settlar.io') ...{
+      'Origin': 'https://embed.settlar.io',
+      'Cache-Control': 'no-cache',
+      'Pragma': 'no-cache',
+      'User-Agent':
+          'Mozilla/5.0 (X11; Linux x86_64) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) '
+          'Chrome/131.0 Safari/537.36',
+    },
     ...?session,
     ...?apiKey,
     if (basicAuth != null) 'Authorization': basicAuth,

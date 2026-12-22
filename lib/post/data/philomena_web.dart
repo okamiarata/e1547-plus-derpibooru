@@ -98,6 +98,17 @@ class PhilomenaWebExecutor {
   /// Called by the hidden WebView widget when its page finished
   /// loading.
   static void markReady() {
+    // §902: hidden session never sounds — the standing
+    // page (TikTok /foryou, YouTube/Kick homes)
+    // autoplays with sound offstage otherwise.
+    final WebViewController? controller = _controller;
+    if (controller != null) {
+      unawaited(
+        controller
+            .runJavaScript(hiddenWebSessionSilenceJs)
+            .catchError((Object _) {}),
+      );
+    }
     _ready = true;
     _readyWaiter?.complete();
     _readyWaiter = null;
@@ -177,7 +188,7 @@ class PhilomenaWebExecutor {
     try {
       await controller.loadRequest(Uri.parse(url));
       await _waitReady(timeout: timeout);
-      await controller.runJavaScript(script);
+      await controller.runJavaScript('$hiddenWebSessionSilenceJs\n$script');
       return await pending.future.timeout(timeout);
     } finally {
       if (_pending == pending) _pending = null;
@@ -216,7 +227,7 @@ class PhilomenaWebExecutor {
     final Completer<String> pending = Completer<String>();
     _pending = pending;
     try {
-      await controller.runJavaScript(script);
+      await controller.runJavaScript('$hiddenWebSessionSilenceJs\n$script');
       return await pending.future.timeout(timeout);
     } finally {
       if (_pending == pending) _pending = null;

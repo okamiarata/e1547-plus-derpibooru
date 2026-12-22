@@ -113,6 +113,12 @@ class PhilomenaDesktopWebExecutor {
       entry.failPending(StateError('Hidden Philomena browser window closed.'));
     });
     await webview.launch(normalizeHostUrl(host));
+    // §902: hidden session never sounds (autoplay page).
+    unawaited(
+      webview
+          .evaluateJavaScript(hiddenWebSessionSilenceJs)
+          .then((_) {}, onError: (Object _) {}),
+    );
     entry.ready = await _waitForCsrf(webview, readyScript: readyScript);
     return entry;
   }
@@ -278,6 +284,15 @@ class PhilomenaDesktopWebExecutor {
     // navigating invalidates it, so it is re-waited below.
     entry.ready = false;
     await entry.webview.launch(url);
+    // §902: silence the standing page at once — TikTok
+    // /foryou (and YouTube/Kick/Twitch homes) autoplay
+    // with sound in this hidden window and it stays
+    // alive idle after the fetch (ghost audio).
+    unawaited(
+      entry.webview
+          .evaluateJavaScript(hiddenWebSessionSilenceJs)
+          .then((_) {}, onError: (Object _) {}),
+    );
     // Wait for the navigation to settle on the target URL: launch()
     // returns before the window reports loading, so the settled-state
     // check in _waitForCsrf would otherwise read the old page.
@@ -356,7 +371,11 @@ class PhilomenaDesktopWebExecutor {
     entry.pending = pending;
     try {
       try {
-        await entry.webview.evaluateJavaScript(script);
+        // §902: re-assert silence inside the page the
+        // script runs on (navigation replaced it).
+        await entry.webview.evaluateJavaScript(
+          '$hiddenWebSessionSilenceJs\n$script',
+        );
       } on PlatformException catch (e) {
         if (e.code != 'javascript_error' ||
             !(e.message ?? '').contains('Unsupported result type')) {

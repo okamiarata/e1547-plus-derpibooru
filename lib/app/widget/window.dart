@@ -236,8 +236,21 @@ class WindowShortcuts extends StatelessWidget {
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            navigatorKey.currentState!.maybePop(),
+        // §912: Esc leaves the WINDOW fullscreen
+        // (F11) before it navigates back — the title
+        // bar (and its buttons) is hidden while the
+        // window is fullscreen, so Esc is the exit
+        // every desktop user reaches for. Fullscreen
+        // pages handle their own Esc first
+        // (FullscreenExitScope, innermost focus).
+        const SingleActivator(LogicalKeyboardKey.escape): () async {
+          WindowManager? manager = context.read<WindowManager?>();
+          if (manager != null && await manager.isFullScreen()) {
+            await manager.setFullScreen(false);
+            return;
+          }
+          navigatorKey.currentState!.maybePop();
+        },
         const SingleActivator(LogicalKeyboardKey.f11): () async {
           WindowManager? manager = context.read<WindowManager?>();
           if (manager == null) return;

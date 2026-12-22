@@ -20,6 +20,11 @@ dependencies:
   # widgets
   animations: ^2.0.7
   cached_network_image: ^3.4.1
+  # §914: ToonKotsu covers/pages are always AVIF bytes
+  # behind .jpg URLs and Flutter's codec cannot decode
+  # AVIF (every tile warned); libavif transcodes them to
+  # PNG inside the image cache service.
+  flutter_avif: ^3.1.0
   expandable: ^5.0.1
   media_kit: ^1.1.6
   media_kit_video: ^2.0.1

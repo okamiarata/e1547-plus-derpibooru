@@ -1427,6 +1427,11 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Subtitles off': 'Sin subtítulos',
   'No subtitle tracks': 'Sin pistas de subtítulos',
   'Default': 'Por defecto',
+  // §907: subtitle sync adjustment (- earlier, + later).
+  'Subtitle sync': 'Sincronía de subtítulos',
+  'Subtitles earlier': 'Subtítulos antes',
+  'Subtitles later': 'Subtítulos después',
+  'Reset subtitle sync': 'Restablecer sincronía de subtítulos',
   'Open gallery': 'Abrir galería',
   'Open in Gallery': 'Abrir en Galería',
   'Open in browser': 'Abrir en el navegador',

@@ -138,7 +138,9 @@ void main() {
       'https://media.settlar.io/v1/object/x',
     );
     expect(headers?['Origin'], 'https://embed.settlar.io');
-    expect(headers?['Referer'], 'https://embed.settlar.io/');
+    // §906 supersedes the Referer: HAR media legs
+    // carry Origin and no Referer.
+    expect(headers?.containsKey('Referer'), isFalse);
   });
 
   test('§896 wiring: buvid legs, load-error fallback, capture guard', () {

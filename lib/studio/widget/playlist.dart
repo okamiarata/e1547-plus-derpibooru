@@ -408,6 +408,15 @@ class PlaylistPlayback extends ChangeNotifier {
     if (isEmbed && this.playerKey != playerKey) {
       unawaited(_embedControl?.call(play: false));
     }
+    // §902: replacing a native session pauses the
+    // player it leaves — releasing its lease alone
+    // left the old item sounding under the new one
+    // (ghost audio with nothing open, Okami desktop
+    // 2026-12-21 23:58 CST). Same key keeps playing.
+    if (!isEmbed && this.playerKey != null && this.playerKey != playerKey) {
+      final VideoPlayer? previous = _leasedPlayer;
+      if (previous != null) unawaited(previous.pause());
+    }
     // §711: an explicit start is a fresh play, never
     // blocked by an earlier bar dismissal. Adoption
     // paths check [dismissedEmbedKey] before starting.
@@ -445,6 +454,16 @@ class PlaylistPlayback extends ChangeNotifier {
       unawaited(_embedControl?.call(play: false));
     }
     if (userStopped && isEmbed) dismissedEmbedKey = playerKey;
+    // §902: clearing a native session stops its
+    // player here, in the shared session — not only
+    // in the bar X handler. Error-bar Stop, shell
+    // dispose and media stop all land in clear();
+    // releasing the lease alone left audio sounding
+    // with no bar and nothing open.
+    if (!isEmbed) {
+      final VideoPlayer? held = _leasedPlayer;
+      if (held != null) unawaited(held.pause());
+    }
     embedPaused = false;
     embedMuted = false;
     _leasePlayer(null);
@@ -2008,7 +2027,8 @@ class _PlaybackFullscreenPage extends StatefulWidget {
       _PlaybackFullscreenPageState();
 }
 
-class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
+class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
+    with DefaultRouteAware<_PlaybackFullscreenPage> {
   late final int _generation = ++_playbackExpandedGeneration;
   double _dragDy = 0;
   bool? _flashPlaying;
@@ -2019,6 +2039,43 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
   final FullscreenMenuHide _menuHide = FullscreenMenuHide();
   Timer? _hideTimer;
   Timer? _flashTimer;
+  // §910 (Okami 2026-12-22: «Aun se desaparece el menu
+  // colapsado al usar pantalla completa»): this page
+  // was the one fullscreen owner §880 left without
+  // route awareness — the detail frame released its
+  // hold when covered, this page kept (or took, via
+  // its 3 s timer) the hold while another route sat
+  // on top, so that route came up with no collapsed
+  // menu and no bar to minimize back with. Covered
+  // releases and cancels; uncovered reschedules.
+  bool _covered = false;
+  // §910: a fullscreen page in the split secondary
+  // panel must not hide the primary panel's menu.
+  bool _hideApplies = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _hideApplies = fullscreenMenuHideApplies(context);
+  }
+
+  @override
+  void didPushNext() {
+    _covered = true;
+    _hideTimer?.cancel();
+    _menuHide.release();
+  }
+
+  @override
+  void didPopNext() {
+    _covered = false;
+    _scheduleHide();
+  }
+
+  @override
+  void didPop() {
+    _menuHide.release();
+  }
 
   @override
   void initState() {
@@ -2055,10 +2112,13 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
     // owns taps (its own controls), so a hidden bar could
     // not be brought back by tapping the media.
     if (isEmbedPlayerUrl(widget.playerKey)) return;
+    // §910: never hide while covered by another route,
+    // and never from the split secondary panel.
+    if (_covered || !_hideApplies) return;
     // §603: while playing, the interface (bar + menu)
     // auto-hides; tap on the media brings it back.
     _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (!mounted) return;
+      if (!mounted || _covered || !_hideApplies) return;
       final VideoPlayer? player = _player();
       if (player?.state.playing ?? false) {
         _menuHide.set(true);
@@ -2100,94 +2160,113 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
     // wraps it: the embed's own controls stay reachable
     // and the bar arrow minimizes.
     if (isEmbedPlayerUrl(widget.playerKey)) {
-      return Scaffold(
-        backgroundColor: Colors.black,
-        body: EmbeddedPagePlayer(
-          url: widget.playerKey,
-          controlScope: session,
-          embedShouldPlay: () =>
-              session.dismissedEmbedKey == widget.playerKey ||
-              (session.item != null && !session.embedPaused),
-          embedMuted: () => session.embedMuted,
-          fill: true,
+      // §912: Esc exits this page's own navigator
+      // even for an embed (the bar arrow was the only
+      // way out, and only while it stayed visible).
+      return FullscreenExitScope(
+        onExit: _minimize,
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: EmbeddedPagePlayer(
+            url: widget.playerKey,
+            controlScope: session,
+            embedShouldPlay: () =>
+                session.dismissedEmbedKey == widget.playerKey ||
+                (session.item != null && !session.embedPaused),
+            embedMuted: () => session.embedMuted,
+            fill: true,
+          ),
         ),
       );
     }
     final VideoPlayer? player = _player();
     final bool isVideo =
         item.mediaKind == PlaylistMediaKind.video && player != null;
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        // §626: tap media = pause/resume + show controls.
-        onTap: () {
-          if (player == null) return;
-          final bool playing = player.state.playing;
-          if (playing) {
-            player.pause();
-          } else {
-            player.play();
-          }
-          _menuHide.release();
-          setState(() => _flashPlaying = !playing);
-          _flashTimer?.cancel();
-          _flashTimer = Timer(const Duration(milliseconds: 700), () {
-            if (mounted) setState(() => _flashPlaying = null);
-          });
-          if (!playing) _scheduleHide();
-        },
-        // §626: drag up or down on the media minimizes.
-        onVerticalDragStart: (_) => _dragDy = 0,
-        onVerticalDragUpdate: (details) => _dragDy += details.delta.dy,
-        onVerticalDragEnd: (details) {
-          final double velocity = details.primaryVelocity ?? 0;
-          if (_dragDy.abs() > 80 || velocity.abs() > 300) {
-            _minimize();
-          }
-        },
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // §653: expanding unrolls the player to the
-            // top of the screen: the media fills the main
-            // area above the integrated bar controls
-            // (full width, never the thumbnail's intrinsic
-            // size floating in a black void). When the
-            // interface auto-hides, the media takes the
-            // whole screen. §648: the surface must not
-            // absorb tap-pause / drag-minimize.
-            // §665: media fills the whole screen; the
-            // playback bar overlays its bottom as the
-            // integrated controls. Reserving bar height
-            // and centering an aspect box left the bar
-            // below, video above and black in between
-            // (Okami phone 2026-12-17).
-            Positioned.fill(
-              child: IgnorePointer(
-                child: isVideo
-                    ? _FullscreenVideo(player: player)
-                    : _FullscreenCover(item: item),
+    // §912: mouse move / wheel reveal the bar (its
+    // minimize arrow is the exit button) and Esc
+    // minimizes through this page's own navigator —
+    // desktop had neither (HentaiLa integrado,
+    // Okami 2026-12-22 00:52 CST). Tap pause and
+    // drag-minimize below are untouched.
+    return FullscreenExitScope(
+      onReveal: () {
+        _menuHide.release();
+        _scheduleHide();
+      },
+      onExit: _minimize,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          // §626: tap media = pause/resume + show controls.
+          onTap: () {
+            if (player == null) return;
+            final bool playing = player.state.playing;
+            if (playing) {
+              player.pause();
+            } else {
+              player.play();
+            }
+            _menuHide.release();
+            setState(() => _flashPlaying = !playing);
+            _flashTimer?.cancel();
+            _flashTimer = Timer(const Duration(milliseconds: 700), () {
+              if (mounted) setState(() => _flashPlaying = null);
+            });
+            if (!playing) _scheduleHide();
+          },
+          // §626: drag up or down on the media minimizes.
+          onVerticalDragStart: (_) => _dragDy = 0,
+          onVerticalDragUpdate: (details) => _dragDy += details.delta.dy,
+          onVerticalDragEnd: (details) {
+            final double velocity = details.primaryVelocity ?? 0;
+            if (_dragDy.abs() > 80 || velocity.abs() > 300) {
+              _minimize();
+            }
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // §653: expanding unrolls the player to the
+              // top of the screen: the media fills the main
+              // area above the integrated bar controls
+              // (full width, never the thumbnail's intrinsic
+              // size floating in a black void). When the
+              // interface auto-hides, the media takes the
+              // whole screen. §648: the surface must not
+              // absorb tap-pause / drag-minimize.
+              // §665: media fills the whole screen; the
+              // playback bar overlays its bottom as the
+              // integrated controls. Reserving bar height
+              // and centering an aspect box left the bar
+              // below, video above and black in between
+              // (Okami phone 2026-12-17).
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: isVideo
+                      ? _FullscreenVideo(player: player)
+                      : _FullscreenCover(item: item),
+                ),
               ),
-            ),
-            if (_flashPlaying != null)
-              Center(
-                child: DecoratedBox(
-                  decoration: const BoxDecoration(
-                    color: Colors.black45,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(18),
-                    child: Icon(
-                      _flashPlaying! ? Icons.play_arrow : Icons.pause,
-                      color: Colors.white,
-                      size: 56,
+              if (_flashPlaying != null)
+                Center(
+                  child: DecoratedBox(
+                    decoration: const BoxDecoration(
+                      color: Colors.black45,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Icon(
+                        _flashPlaying! ? Icons.play_arrow : Icons.pause,
+                        color: Colors.white,
+                        size: 56,
+                      ),
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -3192,7 +3271,6 @@ class PlaylistPlaybackBar extends StatelessWidget {
                             child: VideoBar(
                               player: player!,
                               showFullscreen: false,
-                              frameBound: false,
                             ),
                           ),
                       ],

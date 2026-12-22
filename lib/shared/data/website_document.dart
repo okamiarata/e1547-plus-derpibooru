@@ -62,3 +62,43 @@ typedef WebsiteJsonPoster =
     });
 
 WebsiteJsonPoster? websiteJsonPoster;
+
+/// §902 (Okami 2026-12-21 23:58-00:00 CST, desktop:
+/// «tiktok reproduce audio sin que nada este abierto»
+/// / «Creo que es la websesion de fondo»): the hidden
+/// web session stands on real site pages (TikTok
+/// /foryou for its API XHR, YouTube/Kick/Twitch
+/// likewise) and those pages autoplay video WITH
+/// SOUND in a window nobody sees, which then stays
+/// alive idle — ghost audio on Home, Linux media
+/// controls naming the page. The hidden session is a
+/// transport, never a player: every media element in
+/// it is muted and paused, new ones included, and
+/// play() is neutralised for the life of the page.
+/// Fetch/XHR/session behaviour is untouched.
+const String hiddenWebSessionSilenceJs = r"""
+(function(){
+  if (window.__fluffyHiddenSilence) return;
+  window.__fluffyHiddenSilence = true;
+  var silence = function(){
+    try {
+      document.querySelectorAll('video, audio').forEach(function(v){
+        try { v.muted = true; v.volume = 0; v.pause(); } catch(e) {}
+      });
+    } catch(e) {}
+  };
+  try {
+    HTMLMediaElement.prototype.play = function(){
+      try { this.muted = true; this.volume = 0; this.pause(); } catch(e) {}
+      return Promise.resolve();
+    };
+  } catch(e) {}
+  silence();
+  try {
+    new MutationObserver(silence).observe(
+      document.documentElement,
+      {childList: true, subtree: true});
+  } catch(e) {}
+  setInterval(silence, 500);
+})();
+""";

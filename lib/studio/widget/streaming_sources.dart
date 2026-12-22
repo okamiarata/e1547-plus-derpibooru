@@ -5142,6 +5142,17 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       final String? channel = kickChannelFromUrl(entry.url);
       if (channel != null) playUrl = kickEmbedUrl(channel);
     }
+    // §902 (Okami 2026-12-21 23:58 CST: «tiktok
+    // reproduce audio sin que nada este abierto»):
+    // a TikTok video opens its official player/v1
+    // embed (detail WebView on mobile, §852 player
+    // window on desktop, bar session ends with the
+    // detail) — the watch page itself was handed to
+    // mpv as a web stream and kept sounding on Home.
+    // A live keeps its live page, embed HTML too.
+    if (_source.kind == StreamingSourceKind.tiktok) {
+      playUrl = tiktokOfficialEmbedUrl(entry.url) ?? playUrl;
+    }
     if (!mounted) return;
     final PlaylistItem item = PlaylistItem(
       title: entry.title,

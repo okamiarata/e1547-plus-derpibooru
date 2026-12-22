@@ -94,98 +94,117 @@ class PostFullscreenFrame extends StatelessWidget {
                   });
                 }
                 return PlaybackExpandedMarker(
-                  child: AdaptiveScaffold(
-                    backgroundColor: Colors.transparent,
-                    extendBodyBehindAppBar: true,
-                    extendBody: true,
-                    appBar: ScaffoldFrameAppBar(
-                      child: PostFullscreenAppBar(post: post),
-                    ),
-                    drawer: drawer,
-                    endDrawer: endDrawer,
-                    // §603: no bottom VideoBar — the shared
-                    // playback bar overlays fullscreen.
-                    bottomNavigationBar: null,
-                    body: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      // §626: drag up/down on the media
-                      // minimizes (video already dismisses
-                      // via DragToDismiss); controls and
-                      // progress overlay above, so their
-                      // taps/drags never reach this.
-                      onVerticalDragEnd: (details) {
-                        if (player != null && post.type == PostType.video) {
-                          return;
-                        }
-                        if ((details.primaryVelocity ?? 0).abs() > 300) {
-                          Navigator.of(context).maybePop();
-                        }
-                      },
-                      onTap: () {
-                        ScaffoldFrameController controller = ScaffoldFrame.of(
-                          context,
+                  // §912: mouse move / wheel reveal the
+                  // frame (app-bar back + playback bar
+                  // minimize) and Esc exits this page's
+                  // own navigator — desktop fullscreen
+                  // had neither (HentaiLa integrado,
+                  // Okami 2026-12-22 00:52 CST). Tap
+                  // pause/toggle below is untouched.
+                  child: FullscreenExitScope(
+                    onReveal: () {
+                      final ScaffoldFrameController controller =
+                          ScaffoldFrame.of(context);
+                      controller.showFrame();
+                      if (player?.state.playing ?? true) {
+                        controller.hideFrame(
+                          duration: const Duration(seconds: 3),
                         );
-                        // §626: tap on song/video pauses,
-                        // tap again resumes, always showing
-                        // the controls/state; §603 auto-hide
-                        // only while playing. Images keep
-                        // the plain frame toggle.
-                        if (player != null &&
-                            (post.type == PostType.audio ||
-                                post.type == PostType.video)) {
-                          final bool playing = player.state.playing;
-                          if (playing) {
-                            player.pause();
-                          } else {
-                            player.play();
+                      }
+                    },
+                    child: AdaptiveScaffold(
+                      backgroundColor: Colors.transparent,
+                      extendBodyBehindAppBar: true,
+                      extendBody: true,
+                      appBar: ScaffoldFrameAppBar(
+                        child: PostFullscreenAppBar(post: post),
+                      ),
+                      drawer: drawer,
+                      endDrawer: endDrawer,
+                      // §603: no bottom VideoBar — the shared
+                      // playback bar overlays fullscreen.
+                      bottomNavigationBar: null,
+                      body: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        // §626: drag up/down on the media
+                        // minimizes (video already dismisses
+                        // via DragToDismiss); controls and
+                        // progress overlay above, so their
+                        // taps/drags never reach this.
+                        onVerticalDragEnd: (details) {
+                          if (player != null && post.type == PostType.video) {
+                            return;
                           }
-                          if (!controller.visible) {
-                            controller.toggleFrame();
+                          if ((details.primaryVelocity ?? 0).abs() > 300) {
+                            Navigator.of(context).maybePop();
                           }
-                          if (!playing) {
+                        },
+                        onTap: () {
+                          ScaffoldFrameController controller = ScaffoldFrame.of(
+                            context,
+                          );
+                          // §626: tap on song/video pauses,
+                          // tap again resumes, always showing
+                          // the controls/state; §603 auto-hide
+                          // only while playing. Images keep
+                          // the plain frame toggle.
+                          if (player != null &&
+                              (post.type == PostType.audio ||
+                                  post.type == PostType.video)) {
+                            final bool playing = player.state.playing;
+                            if (playing) {
+                              player.pause();
+                            } else {
+                              player.play();
+                            }
+                            if (!controller.visible) {
+                              controller.toggleFrame();
+                            }
+                            if (!playing) {
+                              controller.hideFrame(
+                                duration: const Duration(seconds: 2),
+                              );
+                            }
+                            return;
+                          }
+                          controller.toggleFrame();
+                          if ((player?.state.playing ?? false) &&
+                              controller.visible) {
                             controller.hideFrame(
                               duration: const Duration(seconds: 2),
                             );
                           }
-                          return;
-                        }
-                        controller.toggleFrame();
-                        if ((player?.state.playing ?? false) &&
-                            controller.visible) {
-                          controller.hideFrame(
-                            duration: const Duration(seconds: 2),
-                          );
-                        }
-                      },
-                      child: Stack(
-                        fit: StackFit.passthrough,
-                        alignment: Alignment.center,
-                        children: [
-                          Positioned.fill(
-                            child: DismissFade(
-                              child: ColoredBox(
-                                color: Theme.of(
-                                  context,
-                                ).scaffoldBackgroundColor,
+                        },
+                        child: Stack(
+                          fit: StackFit.passthrough,
+                          alignment: Alignment.center,
+                          children: [
+                            Positioned.fill(
+                              child: DismissFade(
+                                child: ColoredBox(
+                                  color: Theme.of(
+                                    context,
+                                  ).scaffoldBackgroundColor,
+                                ),
                               ),
                             ),
-                          ),
-                          if (player != null && post.type != PostType.audio)
-                            DragToDismiss(
-                              child: Stack(
-                                fit: StackFit.passthrough,
-                                alignment: Alignment.center,
-                                children: [
-                                  child,
-                                  DismissFade(
-                                    child: VideoButton(player: player),
-                                  ),
-                                ],
-                              ),
-                            )
-                          else
-                            child,
-                        ],
+                            if (player != null && post.type != PostType.audio)
+                              DragToDismiss(
+                                child: Stack(
+                                  fit: StackFit.passthrough,
+                                  alignment: Alignment.center,
+                                  children: [
+                                    child,
+                                    DismissFade(
+                                      child: VideoButton(player: player),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              child,
+                          ],
+                        ),
                       ),
                     ),
                   ),

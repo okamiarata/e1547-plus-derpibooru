@@ -388,18 +388,21 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
             cacheManager: cacheManager,
           ),
         );
-      if (mediaSpriteCrop(url) == null)
-        unawaited(
-          Future<void>(() async {
-            try {
-              await cacheManager.removeFile(
-                mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
-              );
-            } on Object {
-              // A cache that cannot evict still gets the retry.
-            }
-          }),
-        );
+      if (mediaSpriteCrop(url) == null) {
+        // §903: await the eviction. Fire-and-forget let the
+        // retry re-read the same poisoned cached file
+        // before the delete landed, burn all attempts on
+        // it, and warn again on every visit (Newgrounds
+        // tiles unchanged across §901).
+        try {
+          await cacheManager.removeFile(
+            mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
+          );
+        } on Object {
+          // A cache that cannot evict still gets the retry.
+        }
+        if (!mounted || _url != url) return;
+      }
       _stream?.removeListener(_listener);
       _stream = null;
       _held = null;
@@ -423,7 +426,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     _fallbackTried.addAll([url, fallback]);
     _retryUrl = fallback;
     _retryTimer?.cancel();
-    _retryTimer = Timer(const Duration(milliseconds: 300), () {
+    _retryTimer = Timer(const Duration(milliseconds: 300), () async {
       _retryTimer = null;
       if (!mounted || _url == fallback) return;
       // Drop the failed entry from both caches so the fallback
@@ -439,18 +442,17 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
             cacheManager: cacheManager,
           ),
         );
-      if (mediaSpriteCrop(url) == null)
-        unawaited(
-          Future<void>(() async {
-            try {
-              await cacheManager.removeFile(
-                mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
-              );
-            } on Object {
-              // A cache that cannot evict still gets the fallback.
-            }
-          }),
-        );
+      if (mediaSpriteCrop(url) == null) {
+        // §903: await the eviction, as in _scheduleRetry.
+        try {
+          await cacheManager.removeFile(
+            mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
+          );
+        } on Object {
+          // A cache that cannot evict still gets the fallback.
+        }
+        if (!mounted || _url != url) return;
+      }
       _stream?.removeListener(_listener);
       _stream = null;
       _held = null;
@@ -1096,21 +1098,18 @@ class PostMasonryAspect extends StatefulWidget {
 
 class _PostMasonryAspectState extends State<PostMasonryAspect> {
   ImageStream? _stream;
-  late final ImageStreamListener _listener = ImageStreamListener(
-    (info, _) {
-      final String? url = _url;
-      if (url == null) return;
-      final double? learned = learnedTileAspect(
-        widget.post.gridAspectRatio,
-        info.image.width,
-        info.image.height,
-      );
-      if (learned == null) return;
-      _learnedTileAspects[url] = learned;
-      if (mounted) setState(() {});
-    },
-    onError: (_, _) {},
-  );
+  late final ImageStreamListener _listener = ImageStreamListener((info, _) {
+    final String? url = _url;
+    if (url == null) return;
+    final double? learned = learnedTileAspect(
+      widget.post.gridAspectRatio,
+      info.image.width,
+      info.image.height,
+    );
+    if (learned == null) return;
+    _learnedTileAspects[url] = learned;
+    if (mounted) setState(() {});
+  }, onError: (_, _) {});
 
   String? get _url {
     final Post post = widget.post;
@@ -1151,14 +1150,12 @@ class _PostMasonryAspectState extends State<PostMasonryAspect> {
         break;
       }
     }
-    _stream =
-        CachedNetworkImageProvider(
-          resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
-          cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
-          headers: mediaHttpHeaders(url, referer: referer),
-          cacheManager: context.read<BaseCacheManager>(),
-        ).resolve(createLocalImageConfiguration(context))
-          ..addListener(_listener);
+    _stream = CachedNetworkImageProvider(
+      resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
+      cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
+      headers: mediaHttpHeaders(url, referer: referer),
+      cacheManager: context.read<BaseCacheManager>(),
+    ).resolve(createLocalImageConfiguration(context))..addListener(_listener);
   }
 
   @override

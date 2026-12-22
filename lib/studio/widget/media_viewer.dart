@@ -571,9 +571,19 @@ class _EmbedVideoPlayer extends StatelessWidget {
               child: InkWell(
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => Scaffold(
-                      backgroundColor: Colors.black,
-                      body: EmbeddedPagePlayer(url: url, fill: true),
+                    // §912: this bare fullscreen carried
+                    // no frame, no bar and no exit at
+                    // all — only Esc/back could leave,
+                    // and Esc never reached it. The
+                    // shared scope paints the exit
+                    // button and handles Esc on this
+                    // page's own navigator.
+                    builder: (_) => FullscreenExitScope(
+                      showExitButton: true,
+                      child: Scaffold(
+                        backgroundColor: Colors.black,
+                        body: EmbeddedPagePlayer(url: url, fill: true),
+                      ),
                     ),
                   ),
                 ),

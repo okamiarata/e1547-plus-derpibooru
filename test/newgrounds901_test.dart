@@ -152,15 +152,25 @@ void main() {
     )..httpClientAdapter = adapter;
     final DioFileService service = DioFileService(dio);
 
-    await service.get(
+    // §903: ngfiles media no longer rides this Dio at all
+    // (direct dart:io path, like the games cover); the
+    // headers it carries are the HAR/games shape with no
+    // session material, and the adapter never sees it.
+    final Map<String, String> sent = DioFileService.newgroundsMediaHeaders(
       'https://picon.ngfiles.com/1069000/flash_1069442_card.webp'
       '?f1797884339',
       headers: {'Referer': 'https://www.newgrounds.com/'},
     );
-    final Map<String, dynamic> sent = adapter.requests.last.headers;
-    expect(sent[HttpHeaders.cookieHeader], isNull);
-    expect(sent[HttpHeaders.authorizationHeader], isNull);
+    expect(
+      sent.keys.map((name) => name.toLowerCase()),
+      isNot(contains(HttpHeaders.cookieHeader)),
+    );
+    expect(
+      sent.keys.map((name) => name.toLowerCase()),
+      isNot(contains(HttpHeaders.authorizationHeader)),
+    );
     expect(sent['Referer'], 'https://www.newgrounds.com/');
+    expect(adapter.requests, isEmpty);
 
     // A non-CDN URL through the same service is untouched.
     await service.get('https://www.newgrounds.com/art/browse');

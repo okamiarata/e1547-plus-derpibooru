@@ -11855,6 +11855,42 @@ List<StreamingEntry> parsePicartoVideoRows(
   ];
 }
 
+/// §905: names the saved Picarto account may be
+/// addressed by — username first, then the display
+/// name and its spaceless channel form. The preset
+/// label alone never addresses an account.
+List<String> picartoAccountNameCandidates(StreamingSource source) {
+  final List<String> out = [];
+  for (final String raw in [
+    source.username,
+    source.name,
+    source.name.replaceAll(RegExp(r'\s+'), ''),
+  ]) {
+    final String name = raw.trim();
+    if (name.isEmpty || name.toLowerCase() == 'picarto') continue;
+    if (!out.any((e) => e.toLowerCase() == name.toLowerCase())) {
+      out.add(name);
+    }
+  }
+  return out;
+}
+
+String _picartoNameKey(String name) =>
+    name.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+
+/// §905: following/recommended authenticate with the
+/// Bearer §899 captures on Reconnect; without it the
+/// endpoints answer 500 guest (verified live), so the
+/// error names that one Reconnect instead of a bare
+/// HTTP code.
+String picartoReconnectHint(StreamingSource source) =>
+    picartoSessionHasBearer(source)
+    ? 'Reconnect the website session in Edit account '
+          'or try again.'
+    : 'Reconnect the website session once in Edit '
+          'account so FluffyHoofs captures the Picarto '
+          'sign-in token, then try again.';
+
 /// §865: the signed-in user's numeric id, from the
 /// site's GraphQL `me` (HAR GetUserDetails) with the
 /// saved session. Never logged or persisted.
@@ -11890,8 +11926,17 @@ Future<String> fetchPicartoUserId(StreamingSource source, {Dio? dio}) async {
   // still address the account when `me` refuses the
   // session shape; those endpoints still authenticate
   // on their own and error honestly without it.
-  final String name = source.name.trim();
-  if (name.isNotEmpty && !name.contains(' ')) {
+  // §905 (Okami 2026-12-22 00:28 CST, Manage follows
+  // on §901: «Picarto did not name your account» while
+  // Signed in): the saved source name is the display
+  // name «Okami Arata» — with a space — so the §899
+  // fallback skipped itself entirely, and the spaced
+  // detail route answers no channel (verified live:
+  // detail/okamiarata names the account, the spaced
+  // form does not). Try the username, the name, and
+  // the name without spaces; a detail only counts
+  // when it names the same account, spaces aside.
+  for (final String name in picartoAccountNameCandidates(source)) {
     try {
       final Response<Object?> detail = await client.get<Object?>(
         'https://ptvintern.picarto.tv/api/channel/detail/'
@@ -11906,17 +11951,15 @@ Future<String> fetchPicartoUserId(StreamingSource source, {Dio? dio}) async {
       final String channelId = channel is Map
           ? _pick(channel, const ['id'])
           : '';
-      // The detail only counts when it names the same
-      // account the source was saved for.
       final String channelName = channel is Map
           ? _pick(channel, const ['name'])
           : '';
       if (channelId.isNotEmpty &&
-          channelName.toLowerCase() == name.toLowerCase()) {
+          _picartoNameKey(channelName) == _picartoNameKey(name)) {
         return channelId;
       }
     } on Object {
-      // Fall through to the honest error below.
+      // Try the next candidate, then the honest error.
     }
   }
   throw StateError(
@@ -11942,8 +11985,8 @@ Future<List<StreamingEntry>> fetchPicartoFollowingList(
   if ((response.statusCode ?? 500) >= 400) {
     throw StateError(
       'Picarto following answered HTTP '
-      '${response.statusCode}. Reconnect the website '
-      'session in Edit account or try again.',
+      '${response.statusCode}. '
+      '${picartoReconnectHint(source)}',
     );
   }
   return parsePicartoOnline(response.data, source);
@@ -12065,8 +12108,8 @@ Future<List<StreamingEntry>> browsePicartoSection(
       if ((response.statusCode ?? 500) >= 400) {
         throw StateError(
           'Picarto Recommended answered HTTP '
-          '${response.statusCode}. Reconnect the '
-          'website session in Edit account or try again.',
+          '${response.statusCode}. '
+          '${picartoReconnectHint(source)}',
         );
       }
       final List<StreamingEntry> entries = parsePicartoOnline(

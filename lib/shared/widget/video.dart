@@ -6,6 +6,8 @@ import 'package:e1547/logs/logs.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:desktop_webview_window/desktop_webview_window.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_sub/flutter_sub.dart';
 import 'package:media_kit/media_kit.dart';
@@ -209,6 +211,16 @@ class VideoPlayer extends Player {
     if (platform case NativePlayer native) {
       unawaited(native.setProperty('loop-file', 'no'));
       unawaited(native.setProperty('force-seekable', 'no'));
+    }
+  }
+
+  /// §907: subtitle sync offset on the native stage
+  /// (mpv sub-delay: positive shows subtitles later,
+  /// negative earlier — the same sign the WebView cue
+  /// shift uses).
+  Future<void> setSubtitleDelay(double seconds) async {
+    if (platform case NativePlayer native) {
+      await native.setProperty('sub-delay', '$seconds');
     }
   }
 
@@ -518,13 +530,18 @@ class VideoPlayer extends Player {
       final String resolved = _useUserinfoTransport
           ? media.trim()
           : resolveMediaUrl(media);
+      final Map<String, String> mediaHeaders =
+          mediaHttpHeaders(media) ?? const {};
       final Map<String, String> headers = {
         // §701: headers come from the ORIGINAL url —
         // resolveMediaUrl strips WebDAV userinfo, and
         // mediaHttpHeaders turns it into the Basic
         // Authorization header mpv actually sends.
-        ...?mediaHttpHeaders(media),
-        if (web)
+        ...mediaHeaders,
+        // §906: a host-specific agent from
+        // mediaHttpHeaders (settlar desktop shape) wins
+        // over the generic mobile one below.
+        if (web && !mediaHeaders.containsKey('User-Agent'))
           'User-Agent':
               'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
               '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
@@ -742,6 +759,296 @@ class VideoServiceVolumeControl extends StatelessWidget {
   }
 }
 
+/// §913: the one playback timeline (volume, position,
+/// seek slider with buffer, duration or LIVE) shared by
+/// the audio player, the playlist bar and — since
+/// §913 — the desktop integrated embed stage, which
+/// painted the native stream with `controls: null` and
+/// tap-to-pause only: no línea de reproducción at all
+/// (Okami 2026-12-22 00:56 CST, Picarto integrated).
+/// It lived in post/widget/shared, unreachable from
+/// the shared embed player without an import cycle;
+/// the frame fade it used to do itself is the caller's
+/// concern now (both old callers already opted out).
+class VideoBar extends StatefulWidget {
+  const VideoBar({
+    super.key,
+    required this.player,
+    this.showFullscreen = true,
+    this.showValueIndicator = true,
+    this.showPlayPause = false,
+    this.foregroundColor,
+    this.safeArea = true,
+    this.onSeekStart,
+    this.onSeekEnd,
+  });
+
+  final VideoPlayer player;
+  final bool showFullscreen;
+
+  /// §426: false where the bar has no Overlay ancestor
+  /// (the app-shell playback bar): the Slider value
+  /// indicator needs an Overlay and error-boxed there.
+  final bool showValueIndicator;
+
+  /// §913: play/pause inside the bar, for stages with
+  /// no other transport (desktop integrated embed).
+  /// The audio/playlist bars keep their own buttons.
+  final bool showPlayPause;
+
+  /// §913: times/icons on a black stage (integrated
+  /// embed) instead of the surface foreground.
+  final Color? foregroundColor;
+
+  /// §913: false inside a stage box that is not at
+  /// the screen edge (detail embed band).
+  final bool safeArea;
+
+  /// §913: seek drag hooks (fullscreen frame reveal).
+  final VoidCallback? onSeekStart;
+  final VoidCallback? onSeekEnd;
+
+  @override
+  State<VideoBar> createState() => _VideoBarState();
+}
+
+class _VideoBarState extends State<VideoBar> {
+  bool playing = false;
+  bool seeking = false;
+  Duration position = Duration.zero;
+  Duration duration = Duration.zero;
+  Duration buffer = Duration.zero;
+
+  List<StreamSubscription> subscriptions = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _subscribe();
+  }
+
+  @override
+  void didUpdateWidget(covariant VideoBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.player == widget.player) return;
+    for (final s in subscriptions) {
+      s.cancel();
+    }
+    subscriptions.clear();
+    _subscribe();
+  }
+
+  void _subscribe() {
+    playing = widget.player.state.playing;
+    position = widget.player.state.position;
+    duration = widget.player.state.duration;
+    buffer = widget.player.state.buffer;
+    subscriptions.addAll([
+      widget.player.stream.playing.listen((event) {
+        if (!mounted) return;
+        setState(() {
+          playing = event;
+        });
+      }),
+      widget.player.stream.completed.listen((event) {
+        if (!mounted) return;
+        setState(() {
+          position = Duration.zero;
+        });
+      }),
+      widget.player.stream.position.listen((event) {
+        if (!mounted) return;
+        setState(() {
+          if (!seeking) position = event;
+        });
+      }),
+      widget.player.stream.duration.listen((event) {
+        if (!mounted) return;
+        setState(() {
+          duration = event;
+        });
+      }),
+      widget.player.stream.buffer.listen((event) {
+        if (!mounted) return;
+        setState(() {
+          buffer = event;
+        });
+      }),
+    ]);
+  }
+
+  @override
+  void dispose() {
+    for (final s in subscriptions) {
+      s.cancel();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // The audio bar rides inside the ContentHero flight,
+    // whose shuttle sits in the Navigator overlay outside
+    // any Material: unstyled times inherited the fallback
+    // text style there and flashed huge and red while
+    // entering/leaving fullscreen (phone video
+    // 2026-12-09). Fixed size/scale keeps the layout from
+    // jumping through the transition and rotation.
+    final TextStyle timeStyle = TextStyle(
+      fontSize: 14,
+      height: 1,
+      color: widget.foregroundColor ?? Theme.of(context).colorScheme.onSurface,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    // §438: a live stream has no seekable duration — the
+    // short buffered length mpv reports (0:17, 0:34) is
+    // not the station's end. The bar shows elapsed time
+    // and LIVE, with no seek into the fragment.
+    final bool live = widget.player.isLive;
+    final double timeWidth = live || duration.inHours > 0 ? 56 : 40;
+    Widget time(Duration value) => SizedBox(
+      width: timeWidth,
+      child: Text(
+        videoTime(value),
+        style: timeStyle,
+        textScaler: TextScaler.noScaling,
+        textAlign: TextAlign.center,
+        maxLines: 1,
+        softWrap: false,
+      ),
+    );
+    final Widget bar = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (widget.showPlayPause)
+                IconButton(
+                  icon: Icon(
+                    playing ? Icons.pause : Icons.play_arrow,
+                    color: widget.foregroundColor ?? Colors.white,
+                  ),
+                  tooltip: playing ? 'Pause' : 'Play',
+                  onPressed: () =>
+                      playing ? widget.player.pause() : widget.player.play(),
+                ),
+              const VideoServiceVolumeControl(),
+              const SizedBox(width: 4),
+              time(position),
+              Flexible(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    showValueIndicator: widget.showValueIndicator
+                        ? null
+                        : ShowValueIndicator.never,
+                  ),
+                  child: Slider(
+                    // §386: duration is zero until the stream
+                    // loads; a zero max grey-screened the
+                    // player bar over the whole app.
+                    max: live || duration.inMilliseconds <= 0
+                        ? 1.0
+                        : duration.inMilliseconds.toDouble(),
+                    value: live
+                        ? 1.0
+                        : position.inMilliseconds.toDouble().clamp(
+                            0.0,
+                            duration.inMilliseconds > 0
+                                ? duration.inMilliseconds.toDouble()
+                                : 1.0,
+                          ),
+                    secondaryTrackValue: live
+                        ? 1.0
+                        : buffer.inMilliseconds.toDouble().clamp(
+                            0.0,
+                            duration.inMilliseconds > 0
+                                ? duration.inMilliseconds.toDouble()
+                                : 1.0,
+                          ),
+                    onChangeStart: (e) {
+                      seeking = true;
+                      widget.onSeekStart?.call();
+                    },
+                    onChanged: !live && duration.inMilliseconds > 0
+                        ? (e) {
+                            setState(() {
+                              position = Duration(milliseconds: e ~/ 1);
+                            });
+                          }
+                        : null,
+                    onChangeEnd: (e) {
+                      seeking = false;
+                      if (!live) {
+                        widget.player.seek(Duration(milliseconds: e ~/ 1));
+                      }
+                      widget.onSeekEnd?.call();
+                    },
+                  ),
+                ),
+              ),
+              if (live)
+                // §726: same accent LiveBadge as cards/bar.
+                SizedBox(
+                  width: timeWidth,
+                  child: const Center(child: LiveBadge()),
+                )
+              else
+                time(duration),
+              if (widget.showFullscreen) ...[
+                const SizedBox(width: 4),
+                InkWell(
+                  onTap: Navigator.of(context).maybePop,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.fullscreen_exit,
+                      size: 24,
+                      color:
+                          widget.foregroundColor ??
+                          Theme.of(context).iconTheme.color,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+    return widget.safeArea ? SafeArea(child: bar) : bar;
+  }
+}
+
+const Duration videoSeekStep = Duration(seconds: 10);
+
+Duration videoSeekTarget({
+  required Duration position,
+  required Duration duration,
+  required Duration offset,
+}) {
+  final target = position + offset;
+  if (target < Duration.zero) return Duration.zero;
+  if (duration > Duration.zero && target > duration) return duration;
+  return target;
+}
+
+String videoTime(Duration duration) {
+  final String minutes = duration.inMinutes
+      .remainder(60)
+      .toString()
+      .padLeft(2, '0');
+  final String seconds = duration.inSeconds
+      .remainder(60)
+      .toString()
+      .padLeft(2, '0');
+  if (duration.inHours > 0) return '${duration.inHours}:$minutes:$seconds';
+  return '$minutes:$seconds';
+}
+
 enum VideoResolution {
   standard,
   high,
@@ -929,6 +1236,30 @@ class _DesktopIntegratedPlayer {
 
 final Map<String, _DesktopIntegratedPlayer> _desktopIntegratedPlayers = {};
 
+/// §904 (Okami 2026-12-22 00:23 CST probando §901,
+/// Anikoto Beastars ep. 1: «No me deja arrastrar la
+/// opcion de subtitulos para elegir el idioma», menú
+/// Captions del player abierto con la lista de
+/// idiomas): el WebView del player no declaraba
+/// gesture recognizers, así que el arrastre vertical
+/// lo ganaba la página de detalle que lo contiene y
+/// la lista de idiomas del player nunca se movía
+/// (igual la barra de seek y cualquier menú
+/// arrastrable del player, en detalle, playlist y
+/// bookmarks). El player reclama sus arrastres
+/// vertical y horizontal; la página se sigue
+/// desplazando desde fuera del escenario del video,
+/// como en cualquier player incrustado.
+Set<Factory<OneSequenceGestureRecognizer>> embeddedPlayerGestureRecognizers() =>
+    {
+      Factory<VerticalDragGestureRecognizer>(
+        () => VerticalDragGestureRecognizer(),
+      ),
+      Factory<HorizontalDragGestureRecognizer>(
+        () => HorizontalDragGestureRecognizer(),
+      ),
+    };
+
 class EmbeddedPagePlayer extends StatefulWidget {
   const EmbeddedPagePlayer({
     super.key,
@@ -1101,6 +1432,13 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// own default.
   static final Map<String, String> _langChoices = {};
   static final Map<String, String> _subtitleChoices = {};
+
+  /// §907: subtitle sync offset in seconds by
+  /// episode choice key + version («key:sub» /
+  /// «key:dub») — the dub cut that desyncs Anikoto
+  /// captions is per version, so sub keeps its own
+  /// (usually zero) offset. Absent means no shift.
+  static final Map<String, double> _subtitleOffsets = {};
   static final Map<String, ({bool sub, bool dub})> _langAvailability = {};
   static final Map<String, List<EpisodeSubtitleTrack>> _subtitleTracks = {};
   static final ValueNotifier<int> _choiceVersion = ValueNotifier<int>(0);
@@ -1226,6 +1564,92 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     _aniPmResolved[url] = embed;
     return embed;
   }
+
+  /// §906 (Okami 2026-12-22 00:35 CST, §901 desktop:
+  /// «Se sigue reproduciendo por fuera y no embeded»,
+  /// settlar player window playing fine): the
+  /// embed-session leg is the one integrated step
+  /// that never landed — bootstrap + settlar/session
+  /// on anipm.pk answer the plain Dart client (the
+  /// window opened the resolved embed), but
+  /// embed.settlar.io answers that same client with
+  /// a Cloudflare 403 (verified live guest
+  /// 2026-12-22: bootstrap/session 200, embed-session
+  /// 403 challenge HTML in the §896 HAR shape), while
+  /// the real browser window passes. So on desktop a
+  /// failed Dart leg retries from inside the hidden
+  /// web session standing on the embed page itself
+  /// (the TikTok/Kick §840/§856 transport): top-level
+  /// navigation completes the challenge, the fetch is
+  /// the embed page's own same-origin session boot,
+  /// and §902 silence keeps that hidden page from
+  /// sounding. Null on any failure — the §852 window
+  /// stays the honest fallback, never a black stage.
+  /// The outcome leg is logged without URLs/tokens so
+  /// a still-failing desktop names its leg in the
+  /// exported log.
+  Future<Object?> _fetchAniPmEmbedSession(String embed) async {
+    final String? api = aniPmEmbedSessionApiUrl(embed);
+    if (api == null) return null;
+    final Object? direct = await _fetchEmbedJson(
+      api,
+      embed,
+      userAgent:
+          'Mozilla/5.0 (X11; Linux x86_64) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) '
+          'Chrome/131.0 Safari/537.36',
+      extraHeaders: const {
+        'Accept-Language': 'es-MX,es;q=0.8,en;q=0.6',
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache',
+        'Sec-Fetch-Dest': 'empty',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+    );
+    if (aniPmStreamFromEmbedSession(direct) != null) {
+      _aniPmLogger.debug('AniPmIntegrated embed-session leg', {
+        'leg': 'direct',
+        'outcome': 'stream',
+      });
+      return direct;
+    }
+    final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+    if (!philomenaDesktopWebView || fetcher == null) {
+      _aniPmLogger.debug('AniPmIntegrated embed-session leg', {
+        'leg': 'direct',
+        'outcome': 'no-stream',
+      });
+      return direct;
+    }
+    try {
+      final String text = await fetcher(
+        pageUrl: embed,
+        url: api,
+        headers: const {'cache-control': 'no-cache', 'pragma': 'no-cache'},
+      ).timeout(const Duration(seconds: 25));
+      final Object? decoded = jsonDecode(text);
+      _aniPmLogger.debug('AniPmIntegrated embed-session leg', {
+        'leg': 'hidden-web-session',
+        'outcome': aniPmStreamFromEmbedSession(decoded) != null
+            ? 'stream'
+            : 'no-stream',
+      });
+      return decoded;
+    } on Object {
+      _aniPmLogger.debug('AniPmIntegrated embed-session leg', {
+        'leg': 'hidden-web-session',
+        'outcome': 'failed',
+      });
+      return direct;
+    }
+  }
+
+  static final Logger _aniPmLogger = Logger('AniPmIntegrated');
+
+  /// §911: episode-HTML integrated leg outcomes
+  /// (direct vs hidden web session), no URLs.
+  static final Logger _episodeHtmlLogger = Logger('EpisodeHtmlIntegrated');
 
   /// §898 (Okami 2026-12-21 21:14 CST, desktop Anikoto
   /// player broken on §895): an Anikoto episode
@@ -1413,40 +1837,18 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       case DesktopIntegratedKind.anipm:
         final String? embed = await _resolvedAniPmEmbedUrl(url);
         if (embed == null) return null;
-        final String? api = aniPmEmbedSessionApiUrl(embed);
-        if (api == null) return null;
-        // §896 (Okami 2026-12-21 20:50 CST: «y anipm no
-        // reprodujo nada»): the settlar embed-session
-        // leg went out with the mobile agent and a bare
-        // origin referer, a shape the embed page never
-        // sends — its own fetch (HAR anipm-open-episode)
-        // is a desktop same-origin CORS fetch from the
-        // embed page. Send that shape: desktop agent,
-        // the embed page as referer, sec-fetch CORS
-        // headers, no-cache. (From the VM the whole
-        // embed host answers Cloudflare 403 either way;
-        // only Okami's desktop confirms the leg.)
-        final Object? sessionData = await _fetchEmbedJson(
-          api,
-          embed,
-          userAgent:
-              'Mozilla/5.0 (X11; Linux x86_64) '
-              'AppleWebKit/537.36 (KHTML, like Gecko) '
-              'Chrome/131.0 Safari/537.36',
-          extraHeaders: const {
-            'Accept-Language': 'es-MX,es;q=0.8,en;q=0.6',
-            'Cache-Control': 'no-cache',
-            'Pragma': 'no-cache',
-            'Sec-Fetch-Dest': 'empty',
-            'Sec-Fetch-Mode': 'cors',
-            'Sec-Fetch-Site': 'same-origin',
-          },
-        );
+        // §906: embed-session via the shared leg —
+        // direct Dart first, hidden web session on
+        // desktop when Cloudflare refuses it (the
+        // §901 «por fuera y no embeded» cause).
+        final Object? sessionData = await _fetchAniPmEmbedSession(embed);
         final resolved = aniPmStreamFromEmbedSession(sessionData);
         // §900: every subtitle language the session
-        // offers, for the language button.
+        // offers, for the language button. §906: a
+        // failed leg is not «no tracks» (§904 rule) —
+        // only a real answer caches.
         final String? choiceKey = episodeLangChoiceKey(url);
-        if (choiceKey != null) {
+        if (choiceKey != null && sessionData != null) {
           _subtitleTracks['$choiceKey:${episodeLangOf(url)}'] =
               aniPmSubtitleTracksFromEmbedSession(sessionData);
         }
@@ -1475,9 +1877,44 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           await _fetchEmbedJson(api, 'https://www.dailymotion.com/'),
         );
       case DesktopIntegratedKind.episodeHtml:
-        final String? html = await _fetchEmbedText(url, url);
-        if (html == null) return null;
-        stream = embeddedStreamFromHtml(html);
+        // §911 (Okami 2026-12-22 00:49 CST, desktop
+        // §901: Hentai Haven «no estan embeded»): the
+        // direct Dart fetch of the episode page is
+        // Cloudflare-walled (403 challenge, verified
+        // live guest), so this leg never even saw the
+        // HTML and every episode fell to the §852
+        // window. Same §906 transport as AniPM: retry
+        // from the hidden web session standing on the
+        // episode page itself (top-level navigation
+        // completes the challenge, §902 silence keeps
+        // it from sounding), then read the stream the
+        // page names. A page naming no stream (player
+        // iframe + obfuscated token) still falls back
+        // to the window honestly — the leg outcome is
+        // logged without URLs so a still-outside
+        // desktop names its leg in the exported log.
+        String? html = await _fetchEmbedText(url, url);
+        String leg = 'direct';
+        if (html == null || embeddedStreamFromHtml(html) == null) {
+          final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+          if (philomenaDesktopWebView && fetcher != null) {
+            try {
+              html = await fetcher(
+                pageUrl: url,
+                url: url,
+              ).timeout(const Duration(seconds: 20));
+              leg = 'hidden-web-session';
+            } on Object {
+              leg = 'hidden-web-session-failed';
+            }
+          }
+        }
+        stream = html == null ? null : embeddedStreamFromHtml(html);
+        _episodeHtmlLogger.debug('EpisodeHtmlIntegrated leg', {
+          'leg': leg,
+          'outcome': stream != null ? 'stream' : 'no-stream',
+          'host': Uri.tryParse(url)?.host ?? '',
+        });
     }
     if (stream == null) return null;
     return (stream: stream, subtitle: subtitle);
@@ -1681,6 +2118,9 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         } else if (resolved.subtitle != null) {
           await player.setSubtitleTrack(SubtitleTrack.uri(resolved.subtitle!));
         }
+        // §907: this version's sync offset (0 resets a
+        // delay a previous episode left on the stage).
+        await player.setSubtitleDelay(_subtitleOffset);
       } on Object {
         // Subtitles are an extra; video still plays.
       }
@@ -1825,9 +2265,22 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         if (embed != null && !_subtitleTracks.containsKey(tracksKey)) {
           final String? api = aniPmEmbedSessionApiUrl(embed);
           if (api != null) {
-            _subtitleTracks[tracksKey] = aniPmSubtitleTracksFromEmbedSession(
-              await _fetchEmbedJson(api, embed),
-            );
+            // §906: same shared embed-session leg as
+            // the integrated stage — on desktop the
+            // hidden web session answers where the
+            // plain client gets Cloudflare 403, so
+            // subtitle tracks load there too.
+            final Object? session = await _fetchAniPmEmbedSession(embed);
+            // §904: a failed probe is not «no tracks» —
+            // only a real answer caches (an empty real
+            // answer is the burned-in subhard case);
+            // failure leaves the chip enabled and the
+            // next surface retries.
+            if (session != null) {
+              _subtitleTracks[tracksKey] = aniPmSubtitleTracksFromEmbedSession(
+                session,
+              );
+            }
           }
         }
       } else if (anikotoEpisodeParts(_url) != null) {
@@ -1838,9 +2291,26 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
               ? null
               : anikotoEmbedDataIdFromHtml(html);
           if (dataId != null) {
-            _subtitleTracks[tracksKey] = anikotoSubtitleTracksFromSources(
-              await _fetchEmbedJson(anikotoSourcesApiUrl(embed, dataId), embed),
-            );
+            // §904: getSourcesNew demands the
+            // X-Requested-With header the player JS
+            // sends (403 without it, verified live
+            // guest 2026-12-22 on Beastars ep. 1 sub
+            // and dub); the plain getSources route is
+            // the fallback. A failed probe never caches
+            // as «No subtitle tracks».
+            for (final String api in anikotoSourcesApiUrls(embed, dataId)) {
+              final Object? sources = await _fetchEmbedJson(
+                api,
+                embed,
+                extraHeaders: const {'X-Requested-With': 'XMLHttpRequest'},
+              );
+              if (sources != null) {
+                _subtitleTracks[tracksKey] = anikotoSubtitleTracksFromSources(
+                  sources,
+                );
+                break;
+              }
+            }
           }
         }
       }
@@ -1883,6 +2353,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     final String next = _chosenUrl(widget.url);
     if (next == _url) {
       unawaited(_applySubtitleChoice());
+      unawaited(_applySubtitleOffset());
       setState(() {});
       return;
     }
@@ -1923,6 +2394,29 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       _subtitleChoices.remove(key);
     } else {
       _subtitleChoices[key] = label;
+    }
+    _choiceVersion.value++;
+  }
+
+  /// §907: sync offset of the version this surface
+  /// plays (0 = captions as the site timed them).
+  double get _subtitleOffset {
+    final String? key = episodeLangChoiceKey(_url);
+    if (key == null) return 0;
+    return _subtitleOffsets['$key:${episodeLangOf(_url)}'] ?? 0;
+  }
+
+  void _chooseSubtitleOffset(double delta) {
+    final String? key = episodeLangChoiceKey(_url);
+    if (key == null) return;
+    final String offsetKey = '$key:${episodeLangOf(_url)}';
+    final double next = delta == 0
+        ? 0
+        : subtitleOffsetAfter(_subtitleOffsets[offsetKey] ?? 0, delta);
+    if (next == 0) {
+      _subtitleOffsets.remove(offsetKey);
+    } else {
+      _subtitleOffsets[offsetKey] = next;
     }
     _choiceVersion.value++;
   }
@@ -1969,6 +2463,34 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     }
   }
 
+  /// §907: push the sync offset into whichever player
+  /// this surface drives (native sub-delay on the
+  /// integrated stage, cue shift in WebView/window).
+  Future<void> _applySubtitleOffset() async {
+    if (episodeLangChoiceKey(_url) == null) return;
+    final double offset = _subtitleOffset;
+    final VideoPlayer? integrated = _desktopIntegrated?.player;
+    if (integrated != null) {
+      try {
+        await integrated.setSubtitleDelay(offset);
+      } on Object {
+        // Subtitles are an extra; video still plays.
+      }
+      return;
+    }
+    final String js = subtitleOffsetJs(offset);
+    try {
+      final WebViewController? controller = _controller;
+      if (controller != null) {
+        await controller.runJavaScript(js);
+        return;
+      }
+      await _desktopWindow?.webview?.evaluateJavaScript(js);
+    } on Object {
+      // Page still loading; onPageFinished re-applies.
+    }
+  }
+
   /// §900: after a version switch loads, resume where
   /// the other version was and re-apply the subtitle
   /// language (the fresh player defaults otherwise).
@@ -1988,6 +2510,10 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     if (choice != null) {
       js.write(subtitleTrackSelectionJs(choice.isEmpty ? null : choice));
     }
+    // §907: the version's sync offset rides along —
+    // a fresh player page has unshifted cues.
+    final double offset = _subtitleOffset;
+    if (offset != 0) js.write(subtitleOffsetJs(offset));
     return js.toString();
   }
 
@@ -2171,8 +2697,8 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// closed by hand or could not open.
   Widget _desktopStage(BuildContext context) {
     // §895: integrated native stage — the video plays
-    // inside the app, tap toggles play/pause, the
-    // playback bar drives it through _control.
+    // inside the app, tap toggles play/pause, and
+    // §913 gives it the shared timeline row.
     final _DesktopIntegratedPlayer? integrated = _desktopIntegrated;
     if (integrated != null && !integrated.failed) {
       final VideoPlayer? player = integrated.player;
@@ -2182,31 +2708,65 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           child: Center(child: HexagonalLoadingIndicator(size: 32)),
         );
       }
+      // §913 (Okami 2026-12-22 00:56 CST probando
+      // §901 desktop, Picarto integrado: «Los videos
+      // embeded tienen un problema, no tienen linea
+      // de reproducciòn»): the integrated stage was
+      // the native stream with controls: null and
+      // tap-to-pause only — no timeline, no times,
+      // no seek (the §899 checklist even promised
+      // Picarto recordings «con seek»). The shared
+      // VideoBar now sits in its own row BELOW the
+      // video area, inside the stage box, so detail,
+      // fullscreen, playlist and media viewer all
+      // get it without layout reserves changing and
+      // it never overlays subtitles (§904). VODs
+      // (Bilibili, HentaiLa, AniPM, Twitch VOD/clips,
+      // Picarto recordings) seek; a live stream
+      // shows elapsed + LIVE with no seek into the
+      // fragment (§438). Mobile WebView and the
+      // §852 window keep the site player's own
+      // timeline, untouched. One fullscreen only
+      // (§834): no fullscreen button in this bar.
       return ColoredBox(
         color: Colors.black,
-        child: Stack(
-          fit: StackFit.expand,
+        child: Column(
           children: [
-            LeasedVideo(player: player, controls: null),
-            StreamBuilder<bool>(
-              stream: player.stream.playing,
-              builder: (context, snapshot) {
-                final bool playing = snapshot.data ?? player.state.playing;
-                return GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () =>
-                      unawaited(playing ? player.pause() : player.play()),
-                  child: playing
-                      ? const SizedBox.expand()
-                      : const Center(
-                          child: Icon(
-                            Icons.play_circle_outline,
-                            color: Colors.white70,
-                            size: 56,
-                          ),
-                        ),
-                );
-              },
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  LeasedVideo(player: player, controls: null),
+                  StreamBuilder<bool>(
+                    stream: player.stream.playing,
+                    builder: (context, snapshot) {
+                      final bool playing =
+                          snapshot.data ?? player.state.playing;
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () =>
+                            unawaited(playing ? player.pause() : player.play()),
+                        child: playing
+                            ? const SizedBox.expand()
+                            : const Center(
+                                child: Icon(
+                                  Icons.play_circle_outline,
+                                  color: Colors.white70,
+                                  size: 56,
+                                ),
+                              ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+            VideoBar(
+              player: player,
+              showFullscreen: false,
+              showPlayPause: true,
+              foregroundColor: Colors.white,
+              safeArea: false,
             ),
           ],
         ),
@@ -2326,9 +2886,22 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
               ? null
               : (_) => _chooseLang('dub'),
         ),
+        // §904 (Okami 2026-12-22 00:26 CST: «Es
+        // posible que en esos botones que agregamos
+        // venga un bogon desplegable con los idiomas
+        // de los subtitulos?»): yes — this chip is
+        // that dropdown: it lists every subtitle
+        // language the episode really offers (plus
+        // off/default), with a visible arrow so it
+        // reads as desplegable, and opening it
+        // re-probes when the tracks are not known yet
+        // instead of showing an empty menu forever.
         PopupMenuButton<String>(
           tooltip: context.tr('Subtitle language'),
           enabled: tracks == null || tracks.isNotEmpty,
+          onOpened: () {
+            if (tracks == null) unawaited(_probeEpisodeChoices());
+          },
           onSelected: (String value) => _chooseSubtitle(
             value == '__default__'
                 ? null
@@ -2353,13 +2926,56 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           ],
           child: Chip(
             avatar: const Icon(Icons.closed_caption_outlined, size: 18),
-            label: Text(
-              tracks != null && tracks.isEmpty
-                  ? context.tr('No subtitle tracks')
-                  : '${context.tr('Subtitles')}: $subtitleLabel',
+            label: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  tracks != null && tracks.isEmpty
+                      ? context.tr('No subtitle tracks')
+                      : '${context.tr('Subtitles')}: $subtitleLabel',
+                ),
+                if (tracks == null || tracks.isNotEmpty)
+                  const Icon(Icons.arrow_drop_down, size: 18),
+              ],
             ),
           ),
         ),
+        // §907 (Okami 2026-12-22 00:39 CST: «Los
+        // subtitulos de anikoto estan
+        // desincronizados»): sub and dub share one
+        // caption file timed to the sub cut, so the
+        // shorter dub runs its captions late. Sync
+        // adjustment per episode and version: minus
+        // brings subtitles earlier, plus delays them;
+        // the offset chip resets to the site timing.
+        // Hidden only when the episode is known to
+        // have no tracks (burned-in subtitles cannot
+        // shift).
+        if (tracks == null || tracks.isNotEmpty) ...[
+          for (final double step in const [-5, -0.5, 0.5, 5])
+            Tooltip(
+              message:
+                  '${context.tr('Subtitle sync')}: '
+                  '${context.tr(step < 0 ? 'Subtitles earlier' : 'Subtitles later')} '
+                  '(${subtitleOffsetLabel(step)})',
+              child: ActionChip(
+                label: Text(subtitleOffsetLabel(step)),
+                onPressed: () => _chooseSubtitleOffset(step),
+              ),
+            ),
+          if (_subtitleOffset != 0)
+            Tooltip(
+              message: context.tr('Reset subtitle sync'),
+              child: ActionChip(
+                avatar: const Icon(Icons.sync, size: 18),
+                label: Text(
+                  '${context.tr('Subtitle sync')}: '
+                  '${subtitleOffsetLabel(_subtitleOffset)}',
+                ),
+                onPressed: () => _chooseSubtitleOffset(0),
+              ),
+            ),
+        ],
       ],
     );
   }
@@ -2375,7 +2991,13 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     final bool landscape = screen.width >= screen.height;
     final Widget surface = controller == null
         ? _desktopStage(context)
-        : WebViewWidget(key: ValueKey<bool>(landscape), controller: controller);
+        : WebViewWidget(
+            key: ValueKey<bool>(landscape),
+            controller: controller,
+            // §904: drags belong to the player (captions
+            // list, seek bar), not the detail page.
+            gestureRecognizers: embeddedPlayerGestureRecognizers(),
+          );
     final Widget boxed = _playerStalled
         ? Stack(
             fit: StackFit.expand,
@@ -2431,37 +3053,44 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
               !constraints.maxHeight.isFinite) {
             return SizedBox.expand(child: boxed);
           }
-          final Size box = embeddedFullscreenBoxSize(constraints.biggest);
           final Widget? choices = _episodeChoiceControls(context);
+          // §904 (Okami 2026-12-22 00:25 CST probando
+          // §901, pantalla completa Anikoto: «En
+          // pantalla completa los controles se enciman
+          // al video y tapan los suptitulo»): the
+          // §900 choice buttons were a bottom overlay
+          // ON the stage, exactly where subtitles
+          // render. They now live in their own row
+          // BELOW the contained stage (the stage
+          // shrinks to the height left, still 16:9
+          // centered, §834), so no control ever covers
+          // the video or its subtitles, either
+          // orientation. Without choices the stage
+          // keeps the whole area, unchanged.
           return ColoredBox(
             color: Colors.black,
-            child: Stack(
+            child: Column(
               children: [
-                Center(
-                  child: SizedBox(
-                    width: box.width,
-                    height: box.height,
-                    child: boxed,
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, stageConstraints) {
+                      final Size box = embeddedFullscreenBoxSize(
+                        stageConstraints.biggest,
+                      );
+                      return Center(
+                        child: SizedBox(
+                          width: box.width,
+                          height: box.height,
+                          child: boxed,
+                        ),
+                      );
+                    },
                   ),
                 ),
                 if (choices != null)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 8,
-                    child: Center(
-                      child: Material(
-                        color: Colors.black54,
-                        borderRadius: BorderRadius.circular(24),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          child: choices,
-                        ),
-                      ),
-                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                    child: choices,
                   ),
               ],
             ),

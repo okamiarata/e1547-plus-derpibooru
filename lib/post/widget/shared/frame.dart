@@ -130,7 +130,19 @@ class _ScaffoldFrameSystemUIState extends State<ScaffoldFrameSystemUI>
   // fullscreen page; never write the counter absolutely.
   final FullscreenMenuHide _menuHide = FullscreenMenuHide();
 
-  void _syncMenuHidden(bool frameVisible) => _menuHide.set(!frameVisible);
+  // §910: captured in didChangeDependencies — a
+  // fullscreen page in the split secondary panel must
+  // not hide the primary panel's collapsed menu.
+  bool _hideApplies = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _hideApplies = fullscreenMenuHideApplies(context);
+  }
+
+  void _syncMenuHidden(bool frameVisible) =>
+      _menuHide.set(!frameVisible && _hideApplies);
 
   Future<void> toggleFrame(bool shown) async {
     if (shown) {

@@ -108,6 +108,54 @@ String? twitchOfficialEmbedUrl(String url) {
   return null;
 }
 
+/// §902 (Okami 2026-12-21 23:58 CST, desktop video +
+/// Linux media controls «TikTok - Make Your Day»):
+/// TikTok was the one Streaming video source never
+/// recognised as an embed, so its watch page fell to
+/// the native bar as a web stream (§683 guard missed
+/// it) and mpv resolved the page itself — audio kept
+/// sounding on Home with the bar paused/frozen and
+/// nothing open. A TikTok video is its official
+/// player/v1 embed; a live keeps its live page (no
+/// official live embed form), still embed HTML for
+/// the viewer/window, never mpv media.
+String? tiktokOfficialEmbedUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'tiktok.com' && !host.endsWith('.tiktok.com')) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length >= 3 &&
+      segments[0] == 'player' &&
+      segments[1] == 'v1' &&
+      RegExp(r'^\d+$').hasMatch(segments[2])) {
+    return 'https://www.tiktok.com/player/v1/${segments[2]}';
+  }
+  if (segments.length >= 3 &&
+      segments[1] == 'video' &&
+      RegExp(r'^\d+$').hasMatch(segments[2])) {
+    return 'https://www.tiktok.com/player/v1/${segments[2]}';
+  }
+  return null;
+}
+
+/// §902: TikTok live page (@user/live) — embed HTML
+/// like a Kick channel page, never native media.
+bool tiktokLivePageUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return false;
+  final String host = uri.host.toLowerCase();
+  if (host != 'tiktok.com' && !host.endsWith('.tiktok.com')) return false;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  return segments.length >= 2 &&
+      segments[0].startsWith('@') &&
+      segments[1] == 'live';
+}
+
 /// §833: official embed endpoints (Twitch player/clips,
 /// YouTube/Vimeo/Bilibili/Kick players) are iframe
 /// players: loaded top-level they have no embedding
@@ -126,6 +174,12 @@ bool embeddedPlayerNeedsIframeWrapper(String url) {
     'player.bilibili.com',
     'player.vimeo.com',
   }.contains(host)) {
+    return true;
+  }
+  // §902: TikTok player/v1 is an official iframe
+  // embed like the player.* endpoints above.
+  if ((host == 'tiktok.com' || host.endsWith('.tiktok.com')) &&
+      uri.path.startsWith('/player/v1/')) {
     return true;
   }
   return uri.path.contains('/embed');
@@ -447,6 +501,16 @@ bool isEpisodePageUrl(String url) {
 /// HAR player iframe is yourupload.com while ads ride
 /// adtng/tsyndicate).
 const Set<String> embeddedAdHosts = {
+  // §911 (Okami 2026-12-22 00:49 CST, desktop §901:
+  // «R34 en hentaihaven se reproduce asi» — pre-roll
+  // ad video small in the corner, title/metadata/
+  // About panel all visible, no player stage):
+  // Hentai Haven's ad network is havenclick (HAR
+  // hentaihaven-home already served: js/cdn/t
+  // .havenclick.com + /api/ads), and it was missing
+  // here, so its pre-roll <video> counted as the
+  // player. Suffix match covers every subdomain.
+  'havenclick.com',
   'stripchat.com',
   'tsyndicate.com',
   'adtng.com',
@@ -580,12 +644,25 @@ String? episodePlayerIsolationJs(String url) {
     }, 500);
     return;
   }
-  var adHosts = ['stripchat.com','tsyndicate.com','adtng.com',
-    'exoclick.com','juicyads.com','trafficjunky.net','popads.net',
-    'propellerads.com','adsterra.com','clickadu.com',
+  var adHosts = ['havenclick.com','stripchat.com','tsyndicate.com',
+    'adtng.com','exoclick.com','juicyads.com','trafficjunky.net',
+    'popads.net','propellerads.com','adsterra.com','clickadu.com',
     'hilltopads.net','doubleclick.net','googlesyndication.com'];
   function isAd(el){
-    var src = (el.getAttribute && (el.getAttribute('src')||'')) || '';
+    // §911: a pre-roll ad is a <video> whose source
+    // often lives in currentSrc/<source>, not the
+    // src attribute — check every place it can name
+    // its host, poster included.
+    var src = '';
+    if (el.getAttribute) {
+      src = (el.getAttribute('src') || '') + ' ' +
+        (el.getAttribute('poster') || '');
+    }
+    if (el.currentSrc) src += ' ' + el.currentSrc;
+    if (el.querySelector) {
+      var inner = el.querySelector('source[src]');
+      if (inner) src += ' ' + (inner.getAttribute('src') || '');
+    }
     return adHosts.some(function(h){ return src.indexOf(h) >= 0; });
   }
   function killAds(){
@@ -594,6 +671,53 @@ String? episodePlayerIsolationJs(String url) {
   }
   // Popups never open; the player keeps its own controls.
   window.open = function(){ return null; };
+  // §909 (Okami 2026-12-22 00:43 CST, desktop §901:
+  // «Hanime sigue trabado al abrir video en
+  // escritorio», poster fullscreen with its play
+  // circle, nothing starting): the §897 poster click
+  // was one-shot — a click landing before HTVPlayer
+  // hydrated (no handler attached yet) was lost, the
+  // __fluffyPosterClicked flag blocked every retry,
+  // and the timer counted that click as «started» and
+  // stopped after ~5s, stranding the poster forever.
+  // The poster is now clicked again (throttled) for
+  // as long as it stays visible and nothing plays,
+  // and only real playback — never a click — ends
+  // the passes early.
+  function posterIn(root){
+    var btn = root.querySelector(
+      'button[aria-label="Play video" i]');
+    if (btn) return btn;
+    var img = root.querySelector('img[alt="Video poster" i]');
+    return img ? img.closest('button') : null;
+  }
+  function posterVisible(btn){
+    if (!btn) return false;
+    var r = btn.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 &&
+      btn.style.display !== 'none';
+  }
+  function anyPlaying(root){
+    // §911: a playing pre-roll ad is not playback —
+    // counting it ended the isolation passes after
+    // ~5s (17s ad still up, real player not yet
+    // mounted) and blocked the poster click.
+    return Array.prototype.some.call(
+      root.querySelectorAll('video'), function(v){
+        return !isAd(v) && !v.paused && v.currentTime > 0;
+      });
+  }
+  function clickPoster(btn){
+    var now = Date.now();
+    if (window.__fluffyPosterClickAt &&
+        now - window.__fluffyPosterClickAt < 1800) return;
+    if ((window.__fluffyPosterClicks || 0) >= 20) return;
+    window.__fluffyPosterClickAt = now;
+    window.__fluffyPosterClicks =
+      (window.__fluffyPosterClicks || 0) + 1;
+    window.__fluffyPosterClicked = true;
+    btn.click();
+  }
   function isolate(){
     killAds();
     var cands = Array.prototype.slice.call(
@@ -610,22 +734,57 @@ String? episodePlayerIsolationJs(String url) {
       var r = el.getBoundingClientRect();
       return r.width > 200 && r.height > 100;
     });
-    if (!cands.length) return false;
-    // A real <video> wins; then the largest player iframe.
-    cands.sort(function(a,b){
-      var av = a.tagName === 'VIDEO' ? 1 : 0;
-      var bv = b.tagName === 'VIDEO' ? 1 : 0;
-      if (av !== bv) return bv - av;
-      var ra=a.getBoundingClientRect(), rb=b.getBoundingClientRect();
-      return rb.width*rb.height - ra.width*ra.height;
-    });
+    if (!cands.length) {
+      // §909: HTVPlayer can show only its poster
+      // before any <video> mounts — the poster click
+      // is what mounts it, so it must not wait behind
+      // a player candidate that does not exist yet.
+      try {
+        var earlyPoster = posterIn(document);
+        if (posterVisible(earlyPoster) &&
+            !anyPlaying(document)) {
+          clickPoster(earlyPoster);
+        }
+      } catch (e) {}
+      return false;
+    }
+    // §911: the largest stage wins. «A real <video>
+    // wins» let a small pre-roll/preview video beat
+    // the big player iframe (Hentai Haven R34: ad
+    // video isolated, page metadata left visible,
+    // no stage). A video still wins over an iframe
+    // of comparable size — same stage, the video is
+    // the player inside its wrapper.
+    function candArea(el){
+      var r = el.getBoundingClientRect();
+      return r.width * r.height;
+    }
+    cands.sort(function(a,b){ return candArea(b) - candArea(a); });
     var player = cands[0];
+    if (player.tagName !== 'VIDEO') {
+      var bigVideo = cands.filter(function(el){
+        return el.tagName === 'VIDEO' &&
+          candArea(el) >= candArea(player) * 0.6;
+      })[0];
+      if (bigVideo) player = bigVideo;
+    }
     var box = player;
+    var playerArea = candArea(player) || 1;
     for (var i=0;i<4 && box.parentElement;i++){
       var p = box.parentElement;
       var r = p.getBoundingClientRect();
       if (r.width > window.innerWidth*1.05 ||
           r.height > window.innerHeight*1.4) break;
+      // §911: never climb into page chrome — a
+      // parent holding the title heading, or dwarfing
+      // the player, is the article layout (title,
+      // metadata, About panel), and isolating it
+      // leaves all of that visible around a corner
+      // ad. The player wrapper itself is stage-sized
+      // and heading-free, poster overlay included.
+      if (r.width * r.height > playerArea * 3) break;
+      var heading = p.querySelector('h1, h2');
+      if (heading && !box.contains(heading)) break;
       box = p;
       if (box === document.body) break;
     }
@@ -714,13 +873,7 @@ String? episodePlayerIsolationJs(String url) {
     // the site's wasm x-signature — so the episode
     // page in the §852 window must start through
     // its poster, like a hand tap.
-    function posterButton(){
-      var btn = box.querySelector(
-        'button[aria-label="Play video" i]');
-      if (btn) return btn;
-      var img = box.querySelector('img[alt="Video poster" i]');
-      return img ? img.closest('button') : null;
-    }
+    function posterButton(){ return posterIn(box); }
     // Watchdog on every isolate pass: a video that
     // is already playing under a poster overlay
     // (started by any path) never stays hidden
@@ -728,7 +881,7 @@ String? episodePlayerIsolationJs(String url) {
     try {
       var playing = Array.prototype.some.call(
         box.querySelectorAll('video'), function(v){
-          return !v.paused && v.currentTime > 0;
+          return !isAd(v) && !v.paused && v.currentTime > 0;
         });
       var poster = posterButton();
       if (playing && poster) poster.style.display = 'none';
@@ -741,17 +894,34 @@ String? episodePlayerIsolationJs(String url) {
     // poster is exactly the audio-only stage.
     try {
       var posterBtn = posterButton();
-      if (posterBtn && !window.__fluffyPosterClicked) {
-        // The poster can mount late (HTVPlayer hydrates
-        // after the shell): click it whenever it
-        // appears, once, even if an earlier pass
-        // already nudged the bare video.
-        window.__fluffyPosterClicked = true;
-        posterBtn.click();
+      if (posterVisible(posterBtn) && !playing) {
+        // §909: not once — the poster can mount before
+        // HTVPlayer hydrates and swallow the first
+        // click, and its handshake can need a second
+        // tap. Re-click (throttled in clickPoster)
+        // while it stays up and nothing plays; the
+        // watchdog above hides it the moment a video
+        // really plays, so this never toggles a
+        // playing video back to pause.
+        clickPoster(posterBtn);
+        // §909 fallback: several poster clicks and the
+        // thumbnail still up, but a sourced <video>
+        // sits paused under it — the handshake landed
+        // and only the poster never dismissed. Play it;
+        // the watchdog hides the poster once frames
+        // move, so this is not the §897 audio-behind-
+        // thumbnail stage.
+        if ((window.__fluffyPosterClicks || 0) >= 3) {
+          box.querySelectorAll('video').forEach(function(v){
+            if (!isAd(v) && v.paused && (v.currentSrc || v.src)) {
+              v.play().catch(function(){});
+            }
+          });
+        }
       } else if (!posterBtn && !window.__fluffyNudged) {
         window.__fluffyNudged = true;
         box.querySelectorAll('video').forEach(function(v){
-          v.play().catch(function(){});
+          if (!isAd(v)) v.play().catch(function(){});
         });
         var btn = box.querySelector(
           'button[aria-label*="play" i], [class*="play-button"], [class*="playButton"]');
@@ -765,16 +935,18 @@ String? episodePlayerIsolationJs(String url) {
     tries++;
     killAds();
     var ok = isolate();
-    // §897: keep passing while a poster may still
-    // mount late or playback has not started (the
-    // Hanime desktop stage sat on its thumbnail
-    // with audio behind it); stop once the poster
-    // was clicked or a video is really playing.
-    var started = window.__fluffyPosterClicked ||
-      Array.prototype.some.call(
-        document.querySelectorAll('video'), function(v){
-          return !v.paused && v.currentTime > 0;
-        });
+    // §897/§909: keep passing while a poster may
+    // still mount late or playback has not started.
+    // A poster *click* is not «started» (§909: the
+    // one-shot click could land pre-hydration and
+    // the passes stopped on a stuck poster) — only
+    // a video really playing, or the poster gone
+    // after being clicked (player mounted, possibly
+    // buffering), ends the passes early.
+    var posterNow = posterIn(document);
+    var started = anyPlaying(document) ||
+      (window.__fluffyPosterClicked &&
+        !posterVisible(posterNow));
     if ((ok && tries > 10 && started) || tries > 120) {
       clearInterval(timer);
     }
@@ -1108,7 +1280,13 @@ bool desktopEmbedNavigationAllowed({
           segments.first == 'embed') ||
       ((launchHost == 'picarto.tv' || launchHost == 'www.picarto.tv') &&
           segments.isNotEmpty &&
-          const {'streampopout', 'videopopout'}.contains(segments.first));
+          const {'streampopout', 'videopopout'}.contains(segments.first)) ||
+      // §902: TikTok player/v1 click-through must not
+      // navigate the window to the watch page either.
+      ((launchHost == 'tiktok.com' || launchHost.endsWith('.tiktok.com')) &&
+          segments.length >= 2 &&
+          segments[0] == 'player' &&
+          segments[1] == 'v1');
   if (!officialEmbed) {
     return embeddedNavigationAllowed(
       pageUrl: pageUrl,
@@ -1123,7 +1301,13 @@ bool desktopEmbedNavigationAllowed({
   // path: /embed/<id> -> /watch is the same
   // click-through on the same host.
   if (segments.isNotEmpty &&
-      const {'embed', 'streampopout', 'videopopout'}.contains(segments.first)) {
+      const {
+        'embed',
+        'streampopout',
+        'videopopout',
+        // §902: same-host player/v1 stays on player/.
+        'player',
+      }.contains(segments.first)) {
     final List<String> requestSegments = request.pathSegments
         .where((segment) => segment.isNotEmpty)
         .toList();
@@ -1156,6 +1340,9 @@ String embeddedPlayerUrlFor(String url) {
   // clip/VOD is not a live embed.
   final String? twitchEmbed = twitchOfficialEmbedUrl(trimmed);
   if (twitchEmbed != null) return twitchEmbed;
+  // §902: TikTok watch page -> official player/v1.
+  final String? tiktokEmbed = tiktokOfficialEmbedUrl(trimmed);
+  if (tiktokEmbed != null) return tiktokEmbed;
   // §893: a saved AniPM legacy /episode-<n> link
   // mounts no player; the episode route is the anime
   // page with ?ep=<number> (Watch2gether HARs:
@@ -1298,6 +1485,14 @@ bool isEmbedPlayerUrl(String url) {
     'player.vimeo.com',
   }.contains(host)) {
     return true;
+  }
+  // §902: TikTok video/player/live pages are embed
+  // HTML; without this the watch page was handed to
+  // mpv as a web stream and sounded with nothing open
+  // (Okami 2026-12-21 23:58 CST). Home/profile/search
+  // pages are not players and stay non-embed.
+  if (host == 'tiktok.com' || host.endsWith('.tiktok.com')) {
+    return tiktokOfficialEmbedUrl(url) != null || tiktokLivePageUrl(url);
   }
   // §791: Bilibili watch/player pages are embed HTML;
   // without this they fell to the native player and
@@ -2067,15 +2262,37 @@ String? anikotoEmbedDataIdFromHtml(String html) {
 /// id (the player JS rewrites getSources to
 /// getSourcesNew; both answer the same shape,
 /// verified live guest 2026-12-21).
-String anikotoSourcesApiUrl(String embedUrl, String dataId) {
+/// §904 (Okami 2026-12-22 00:23 CST probando §901,
+/// Anikoto Beastars ep. 1 Doblado: «No me deja
+/// arrastrar la opcion de subtitulos para elegir el
+/// idioma», con el chip de la app en «No subtitle
+/// tracks» deshabilitado y el menú Captions del
+/// player listando Dutch/English/Finnish/French…):
+/// getSourcesNew sin el header X-Requested-With que
+/// manda el propio player JS responde 403 guest
+/// (verificado en vivo 2026-12-22: sin header 403,
+/// con header 200 y tracks[] completos en sub y
+/// dub), así que la sonda §900 recibía null, lo
+/// parseaba a lista vacía y la cacheaba — el chip
+/// quedaba deshabilitado para siempre y solo quedaba
+/// el menú del player. Las rutas van en orden de
+/// intento: primero la que usa el player, después
+/// la plana getSources (200 guest sin header,
+/// misma forma), y un fallo ya no se cachea como
+/// «sin pistas» (ver _probeEpisodeChoices).
+List<String> anikotoSourcesApiUrls(String embedUrl, String dataId) {
   final Uri? uri = Uri.tryParse(embedUrl.trim());
   final String host = (uri == null || uri.host.isEmpty)
       ? 'megaplay.buzz'
       : uri.host.toLowerCase();
-  return Uri.https(host, '/videojs/stream/getSourcesNew', {
-    'id': dataId,
-  }).toString();
+  return [
+    Uri.https(host, '/videojs/stream/getSourcesNew', {'id': dataId}).toString(),
+    Uri.https(host, '/videojs/stream/getSources', {'id': dataId}).toString(),
+  ];
 }
+
+String anikotoSourcesApiUrl(String embedUrl, String dataId) =>
+    anikotoSourcesApiUrls(embedUrl, dataId).first;
 
 /// §900: subtitle tracks of an Anikoto episode from
 /// its megaplay getSources answer (tracks[]
@@ -2138,6 +2355,81 @@ String subtitleTrackSelectionJs(String? label) {
     if (!done && tries < 20) setTimeout(apply, 500);
   };
   apply();
+})();
+''';
+}
+
+/// §907 (Okami 2026-12-22 00:39 CST probando §901:
+/// «Los subtitulos de anikoto estan
+/// desincronizados»): verified live guest on the
+/// captured episode (Beastars ep. 1) — sub and dub
+/// serve the *same* caption file (identical eng-2.vtt,
+/// last cue ends 1295.87 s, exactly the sub outro
+/// start 1296), but the dub timeline is shorter
+/// (outro 1280–1360 vs sub 1296–1385), so in Dubbed
+/// the captions run late against the audio. Where
+/// the dub cut sits is not in any answer the site
+/// gives, so no honest constant offset can be
+/// derived — the episode player gets a subtitle
+/// sync adjustment instead, per episode and version:
+/// negative brings subtitles earlier, positive
+/// delays them (mpv sub-delay sign). Steps of
+/// 0.5 s for fine sync and 5 s for a cut like this
+/// one, clamped to ±60 s.
+double subtitleOffsetAfter(double current, double delta) {
+  final double next = ((current + delta) * 2).round() / 2;
+  return next.clamp(-60, 60).toDouble();
+}
+
+/// §907: «-16.0 s» / «+0.5 s» / «0 s» for the sync
+/// chip; the sign is the direction (earlier/later).
+String subtitleOffsetLabel(double seconds) {
+  if (seconds == 0) return '0 s';
+  final String sign = seconds < 0 ? '-' : '+';
+  return '$sign${seconds.abs().toStringAsFixed(1)} s';
+}
+
+/// §907: apply a subtitle sync offset inside a
+/// WebView player page (megaplay embed, settlar
+/// embed, desktop player window): every caption
+/// cue shifts by the delta from the offset already
+/// applied to its track, so repeated adjustments
+/// never compound. A light watcher keeps applying
+/// it to tracks that mount or reload late (language
+/// switch in the player's own menu loads fresh,
+/// unshifted cues).
+String subtitleOffsetJs(double seconds) {
+  return '''
+(function(){
+  window.__fluffySubtitleOffset = $seconds;
+  var apply = function(){
+    var wanted = window.__fluffySubtitleOffset || 0;
+    document.querySelectorAll('video').forEach(function(v){
+      var tracks = v.textTracks;
+      if (!tracks) return;
+      for (var i = 0; i < tracks.length; i++) {
+        var t = tracks[i];
+        if (t.kind && t.kind !== 'subtitles' &&
+            t.kind !== 'captions') {
+          continue;
+        }
+        var applied = t.__fluffyOffset || 0;
+        var delta = wanted - applied;
+        if (!delta || !t.cues || !t.cues.length) continue;
+        for (var j = 0; j < t.cues.length; j++) {
+          var cue = t.cues[j];
+          cue.startTime = Math.max(0, cue.startTime + delta);
+          cue.endTime = Math.max(cue.startTime, cue.endTime + delta);
+        }
+        t.__fluffyOffset = wanted;
+      }
+    });
+  };
+  apply();
+  if (!window.__fluffySubtitleOffsetTimer) {
+    window.__fluffySubtitleOffsetTimer =
+      setInterval(apply, 1000);
+  }
 })();
 ''';
 }

@@ -7,8 +7,10 @@ import 'package:e1547/shared/data/desktop.dart';
 import 'package:e1547/shared/data/l10n.dart';
 import 'package:e1547/shared/data/nsfw_switch.dart';
 import 'package:e1547/shared/widget/skeletons.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 /// §441 (Okami 2026-12-15): menus always take preference
@@ -90,6 +92,23 @@ class FullscreenMenuHide {
   }
 }
 
+/// §910 (Okami 2026-12-22: «Aun se desaparece el menu
+/// colapsado al usar pantalla completa»): whether a
+/// fullscreen surface in this panel may hide the one
+/// collapsed menu. The count is global, so a fullscreen
+/// page in the split-view secondary panel — which owns
+/// its overlay drawer and never carried the rail —
+/// hid the PRIMARY panel's rail (and every tab's bar)
+/// while its own panel stayed put. Only the panel that
+/// carries the inline menu (primary, or a workspace tab
+/// §740) may hide it; the secondary panel's fullscreen
+/// stays inside its panel.
+bool fullscreenMenuHideApplies(BuildContext context) {
+  final DrawerModeScope? scope = DrawerModeScope.maybeOf(context);
+  return !((scope?.isSecondaryPanel ?? false) &&
+      !(scope?.hasInlineMenu ?? false));
+}
+
 /// §799 safety net: a normal page whose menu is hidden
 /// only by a stale fullscreen hold gets its hamburger
 /// back (see getLeadingConfiguration); tapping it
@@ -127,6 +146,144 @@ class FullscreenMenuSafetyButton extends StatelessWidget {
       drawerExpandedSwitch.value = true;
     },
   );
+}
+
+/// §912 (Okami 2026-12-22 00:52 CST probando §901
+/// desktop, HentaiLa ya integrado: «al ponerlo en
+/// pantall completa no hay boton para salir de
+/// pantalla completa, ni usando esc. Si sirve usar
+/// el scroll»): the one exit every app-fullscreen
+/// surface shares. The frame/bar start hidden
+/// (immersive, §453) and only a tap brought them
+/// back — on desktop moving the mouse, the gesture
+/// every player answers, revealed nothing, so no
+/// exit button ever painted; and Esc lived only in
+/// the shell's WindowShortcuts, which pops the
+/// ROOT navigator and needs a focused descendant:
+/// a fullscreen page in a workspace tab / split
+/// panel, or with focus lost to the hidden frame,
+/// never heard it. This scope wraps the fullscreen
+/// page itself: mouse move and wheel reveal the
+/// controls through [onReveal] (the surface's own
+/// frame/bar show + auto-hide), Esc exits through
+/// [onExit] — by default popping THIS page's
+/// navigator, whichever panel/tab owns it — and
+/// [showExitButton] paints the exit button for the
+/// bare fullscreen surfaces that carry no frame or
+/// bar of their own. Tap behaviour is untouched:
+/// the listener never consumes pointers, so
+/// tap-pause, drag-dismiss and the embed's own
+/// controls keep working exactly as before.
+class FullscreenExitScope extends StatefulWidget {
+  const FullscreenExitScope({
+    super.key,
+    required this.child,
+    this.onReveal,
+    this.onExit,
+    this.showExitButton = false,
+  });
+
+  final Widget child;
+
+  /// Mouse move / wheel over the fullscreen page:
+  /// show the frame/bar again (and let the surface
+  /// reschedule its own auto-hide).
+  final VoidCallback? onReveal;
+
+  /// Esc (and the exit button): leave fullscreen.
+  /// Defaults to popping this page's own navigator.
+  final VoidCallback? onExit;
+
+  /// Paint a visible fullscreen-exit button in the
+  /// top-left corner, for fullscreen surfaces with
+  /// no frame app bar or playback bar to reveal.
+  final bool showExitButton;
+
+  @override
+  State<FullscreenExitScope> createState() => _FullscreenExitScopeState();
+}
+
+class _FullscreenExitScopeState extends State<FullscreenExitScope> {
+  final FocusNode _focusNode = FocusNode(debugLabel: 'fullscreen-exit');
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _exit() {
+    final VoidCallback? onExit = widget.onExit;
+    if (onExit != null) {
+      onExit();
+    } else {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): _exit},
+      child: Focus(
+        focusNode: _focusNode,
+        autofocus: true,
+        child: MouseRegion(
+          // §912: desktop reveal — moving the mouse
+          // over the fullscreen video brings the
+          // frame/bar (and their exit buttons) back,
+          // like every desktop player. Touch never
+          // hovers, so mobile immersive is unchanged.
+          onHover: (_) => widget.onReveal?.call(),
+          child: Listener(
+            // §912: the wheel reveals too («Si sirve
+            // usar el scroll») without consuming it.
+            onPointerSignal: (event) {
+              if (event is PointerScrollEvent) {
+                widget.onReveal?.call();
+              }
+            },
+            // §912: clicking the fullscreen content
+            // reclaims keyboard focus, so Esc keeps
+            // working after the bar/frame controls
+            // (outside this route) took it. The
+            // pointer itself is never consumed.
+            onPointerDown: (_) {
+              if (!_focusNode.hasFocus) {
+                _focusNode.requestFocus();
+              }
+            },
+            child: widget.showExitButton
+                ? Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      widget.child,
+                      Positioned(
+                        left: 8,
+                        top: 8,
+                        child: SafeArea(
+                          child: Card(
+                            elevation: 0,
+                            color: Colors.black26,
+                            child: IconButton(
+                              icon: const Icon(
+                                Icons.fullscreen_exit,
+                                color: Colors.white,
+                              ),
+                              tooltip: 'Exit fullscreen',
+                              onPressed: _exit,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : widget.child,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// §496 (Okami 2026-12-15): measured height of the
