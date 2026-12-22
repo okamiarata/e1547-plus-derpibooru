@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/logs/logs.dart' show Logger;
 import 'package:e1547/post/data/post.dart' show Rating;
 import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/shared/data/file_listing.dart';
@@ -8886,61 +8887,153 @@ bool youTubeInnertubeLoggedOut(Object? data) {
 /// but cannot sign SAPISIDHASH (HttpOnly), so a
 /// loggedOut/error answer falls through to the
 /// signed Dio route instead of returning cardless.
-/// Never logs cookie/header values.
+/// §890 (Okami 2026-12-21 19:23 CST, §889: Home
+/// «Se queda cargando»): that fall-through still
+/// paid the poster first on EVERY call — a full
+/// hidden navigation to the heavy youtube.com SPA
+/// (up to its 20 s timeout) whose unsigned answer
+/// §889 then discarded — and Home paid it twice
+/// plus the document fallback, so the hexagon spun
+/// for minutes instead of landing in cards or the
+/// honest error. When the saved session can sign,
+/// the signed Dio route goes FIRST and the poster
+/// is only the fallback if Dio throws or answers
+/// loggedOut/error; without a signature the poster
+/// keeps its §855 first place (live WebView session
+/// is the only chance then). Every leg is bounded:
+/// Dio overall [timeout], poster 25 s.
+/// §891 (log de Okami 2026-12-21 19:28 CST): that
+/// log carried no YouTube line at all — only
+/// Pawchive availability 404s — because this route
+/// logged nothing, so a hanging/empty Home left no
+/// evidence to diagnose from. Each leg now logs
+/// path, signed-or-not, outcome and duration (and
+/// the Dio status), never cookie/header values, so
+/// the next exported log names the failing leg.
 Future<Object?> youTubeInnertubePost(
   StreamingSource source,
   String path,
   Map<String, Object?> extra, {
   Dio? dio,
+  Duration timeout = const Duration(seconds: 30),
 }) async {
   final String url =
       'https://www.youtube.com/youtubei/v1/$path'
       '?prettyPrint=false';
   final Map<String, Object?> body = _youTubeInnertubeBody(extra);
+  final Map<String, String> auth = youTubeAuthHeaders(source.secret);
   final WebsiteJsonPoster? poster = websiteJsonPoster;
-  if (poster != null) {
+  final Logger logger = Logger('YouTubeInnertube');
+  final Stopwatch watch = Stopwatch()..start();
+
+  void leg(String name, String outcome, [int? status]) {
+    logger.info('Innertube {path} {leg} {outcome}', {
+      'path': path,
+      'leg': name,
+      'outcome': outcome,
+      'signed': auth.isNotEmpty,
+      'status': status,
+      'duration_ms': watch.elapsedMilliseconds,
+    });
+  }
+
+  String outcomeOf(Object? data) => data == null
+      ? 'empty'
+      : youTubeInnertubeLoggedOut(data)
+      ? 'loggedOut'
+      : 'ok';
+
+  Future<Object?> viaPoster() async {
     try {
-      final String text = await poster(
+      final String text = await poster!(
         pageUrl: 'https://www.youtube.com/',
         url: url,
         body: jsonEncode(body),
         csrfTokenFromPage: false,
       ).timeout(const Duration(seconds: 25));
       final Object? decoded = _youTubeJsonBody(text);
-      if (decoded != null &&
-          !(youTubeInnertubeLoggedOut(decoded) &&
-              youTubeAuthHeaders(source.secret).isNotEmpty)) {
-        return decoded;
-      }
+      leg('poster', outcomeOf(decoded));
+      return decoded;
     } on Object {
-      // Dio fallback below.
+      leg('poster', 'error');
+      rethrow;
     }
   }
-  final Response<String> response = await (dio ?? streamingDio()).post<String>(
-    url,
-    data: body,
-    options: Options(
-      validateStatus: (_) => true,
-      // §855: plain, Dio's JSON transformer chokes
-      // on the )]}' anti-XSSI prefix.
-      responseType: ResponseType.plain,
-      contentType: Headers.jsonContentType,
-      headers: {
-        'User-Agent': adultSiteUserAgent,
-        'Accept': 'application/json',
-        'Origin': 'https://www.youtube.com',
-        'Referer': 'https://www.youtube.com/',
-        'X-YouTube-Client-Name': '1',
-        'X-YouTube-Client-Version': '2.20261217.11.00',
-        if (source.secret.contains('=')) 'Cookie': source.secret.trim(),
-        // §889: sign the saved session (see
-        // youTubeAuthHeaders); cookies alone read
-        // loggedOut and Home answered cardless.
-        ...youTubeAuthHeaders(source.secret),
-      },
-    ),
-  );
-  return _youTubeJsonBody(response.data);
+
+  Future<Object?> viaDio() async {
+    try {
+      final Response<String> response = await (dio ?? streamingDio())
+          .post<String>(
+            url,
+            data: body,
+            options: Options(
+              validateStatus: (_) => true,
+              // §855: plain, Dio's JSON transformer chokes
+              // on the )]}' anti-XSSI prefix.
+              responseType: ResponseType.plain,
+              contentType: Headers.jsonContentType,
+              headers: {
+                'User-Agent': adultSiteUserAgent,
+                'Accept': 'application/json',
+                'Origin': 'https://www.youtube.com',
+                'Referer': 'https://www.youtube.com/',
+                'X-YouTube-Client-Name': '1',
+                'X-YouTube-Client-Version': '2.20261217.11.00',
+                if (source.secret.contains('=')) 'Cookie': source.secret.trim(),
+                // §889: sign the saved session (see
+                // youTubeAuthHeaders); cookies alone read
+                // loggedOut and Home answered cardless.
+                ...auth,
+              },
+            ),
+          )
+          .timeout(timeout);
+      final Object? decoded = _youTubeJsonBody(response.data);
+      leg('dio', outcomeOf(decoded), response.statusCode);
+      return decoded;
+    } on Object {
+      leg('dio', 'error');
+      rethrow;
+    }
+  }
+
+  bool usable(Object? data) => data != null && !youTubeInnertubeLoggedOut(data);
+
+  if (auth.isEmpty) {
+    // §855 order: no signature to present, so the
+    // live WebView session tries first.
+    if (poster != null) {
+      try {
+        final Object? decoded = await viaPoster();
+        if (decoded != null) return decoded;
+      } on Object {
+        // Dio fallback below.
+      }
+    }
+    return viaDio();
+  }
+  Object? signed;
+  Object? signedError;
+  StackTrace? signedStack;
+  try {
+    signed = await viaDio();
+    if (usable(signed)) return signed;
+  } on Object catch (error, stack) {
+    signedError = error;
+    signedStack = stack;
+  }
+  if (poster != null) {
+    try {
+      final Object? decoded = await viaPoster();
+      if (usable(decoded)) return decoded;
+    } on Object {
+      // Keep the signed answer/error below.
+    }
+  }
+  if (signedError != null) {
+    Error.throwWithStackTrace(signedError, signedStack ?? StackTrace.current);
+  }
+  return signed;
 }
 
 /// §855: scroll continuations earned by the last
@@ -8992,11 +9085,19 @@ Future<List<StreamingEntry>> browseYouTubeSection(
     } on Object {
       // Document fallback below.
     }
+    // §890: the document leg is bounded too (its
+    // WebView fallback alone can burn 2×25 s), and
+    // the old final leg re-asked the exact
+    // FEwhat_to_watch request that just answered
+    // empty — Home paid the whole chain twice and
+    // «se queda cargando» (§889 report). One signed
+    // ask, one bounded document, then the honest
+    // empty the caller turns into its error screen.
     final String html = await fetchAdultSiteHtml(
       source,
       'https://www.youtube.com/',
       dio: dio,
-    );
+    ).timeout(const Duration(seconds: 30));
     final Object? state = youTubeEmbeddedData(html);
     _youTubeContinuations[key] = youTubeContinuationOf(state);
     final List<StreamingEntry> entries = parseYouTubeInnertubeCards(
@@ -9004,16 +9105,7 @@ Future<List<StreamingEntry>> browseYouTubeSection(
       source,
     );
     if (entries.isNotEmpty) return entries;
-    final List<StreamingEntry> embedded = parseYouTubeEmbeddedCards(
-      html,
-      source,
-    );
-    if (embedded.isNotEmpty) return embedded;
-    final Object? data = await youTubeInnertubePost(source, 'browse', {
-      'browseId': 'FEwhat_to_watch',
-    }, dio: dio);
-    _youTubeContinuations[key] = youTubeContinuationOf(data);
-    return parseYouTubeInnertubeCards(data, source);
+    return parseYouTubeEmbeddedCards(html, source);
   }
   final Object? data = await youTubeInnertubePost(source, 'browse', {
     'browseId': target.browseId,
