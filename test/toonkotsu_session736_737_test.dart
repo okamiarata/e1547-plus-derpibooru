@@ -115,7 +115,31 @@ void main() {
     test('retry + Latest fallback wired', () {
       final String client = read('lib/post/data/client.dart');
       expect(client, contains('§737 guest bot check'));
-      expect(client, contains('latestFellBack'));
+      // §925: latestFellBack left with §846 (/api/latest
+      // is the Latest route now); assert the live route.
+      expect(client, contains('_toonkotsuLatestApiPage'));
+    });
+  });
+
+  group('§925 Gallery bot check', () {
+    test('sign-in only when no saved session', () {
+      final String guest = toonkotsuErrorMessage(403);
+      expect(guest, contains('sign in'));
+      final String saved = toonkotsuErrorMessage(403, hasSession: true);
+      expect(saved, contains('saved session'));
+      expect(saved, contains('Reconnect'));
+      expect(saved, isNot(contains('Guest browsing')));
+    });
+
+    test('hidden WebView mounts for ToonKotsu in any mode', () {
+      final String host = read('lib/post/widget/philomena_webview.dart');
+      expect(host, contains('isToonkotsuHost(host)'));
+      final String client = read('lib/post/data/client.dart');
+      expect(client, contains('ToonKotsuRead leg'));
+      expect(
+        client,
+        contains('hasSession: hasCustomHostSession(identity.headers)'),
+      );
     });
   });
 }

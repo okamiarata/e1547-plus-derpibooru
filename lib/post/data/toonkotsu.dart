@@ -49,12 +49,24 @@ class ToonkotsuException implements Exception {
 }
 
 /// Honest message for a failed ToonKotsu read.
-String toonkotsuErrorMessage(int? status) {
+/// §925 (Okami 2026-12-22 11:49 CST, §923–§924
+/// phone, Gallery All: «Toonkotsu no me carga» +
+/// log 403 /api/latest, /latest, /api/browse): only
+/// ask for sign-in when there is really no saved
+/// session; with one saved the refusal is the bot
+/// check/session, and the fix is Reconnect, not a
+/// first sign-in.
+String toonkotsuErrorMessage(int? status, {bool hasSession = false}) {
   if (status == 403 || status == 401) {
     // §737: guest can hit the bot check for real
     // (Okami 2026-12-19 20:34 CST); never promise guest
     // browsing that then fails — push to the website
     // session, which the reads then carry (§736).
+    if (hasSession) {
+      return 'ToonKotsu refused the request (bot check) '
+          'even with your saved session. Reconnect the '
+          'website session (Edit account) and try again.';
+    }
     return 'ToonKotsu refused the request (bot check). '
         'Guest browsing is being challenged right now: '
         'sign in on toonkotsu.com inside the app (Edit '

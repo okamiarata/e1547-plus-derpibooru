@@ -505,10 +505,12 @@ class _SliverPostListState extends State<SliverPostList> {
           // would be dropped by the local filter.
           isNewgroundsHost(host) ||
           isItchHost(host);
+      final GalleryContentType chip =
+          context.watch<GalleryContentTypeController?>()?.value ??
+          GalleryContentType.all;
       final GalleryContentType filter = serverFiltered
           ? GalleryContentType.all
-          : context.watch<GalleryContentTypeController?>()?.value ??
-                GalleryContentType.all;
+          : chip;
       final PagingState<int, Post> paging = serverFiltered
           ? state.paging
           : PagingState(
@@ -558,6 +560,13 @@ class _SliverPostListState extends State<SliverPostList> {
           !paging.isLoading &&
           !paging.hasNextPage &&
           paging.error == null) {
+        // §925 (Okami 2026-12-22 11:43 CST): a
+        // category the source does not have in
+        // Gallery (Newgrounds Reading — comics live
+        // in Pools) is just «No Posts», no Retry;
+        // a filtered empty keeps its Retry (§672).
+        final bool categoryAbsent =
+            isNewgroundsHost(host) && chip == GalleryContentType.reading;
         return SliverFillRemaining(
           hasScrollBody: false,
           child: Center(
@@ -565,11 +574,13 @@ class _SliverPostListState extends State<SliverPostList> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(context.tr('No posts')),
-                const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: () => query.invalidate(),
-                  child: Text(context.tr('Retry')),
-                ),
+                if (!categoryAbsent) ...[
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: () => query.invalidate(),
+                    child: Text(context.tr('Retry')),
+                  ),
+                ],
               ],
             ),
           ),

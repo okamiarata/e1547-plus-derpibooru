@@ -102,6 +102,14 @@ extension PostQuerying on PostClient {
                   !isDeviantArtPartialPost(existing)
               ? existing
               : incoming
+        // §925: a Newgrounds cover-only card must
+        // never overwrite the resolved movie/audio.
+        : isNewgroundsHost(identity.host)
+        ? (existing, incoming) =>
+              isNewgroundsPartialPost(incoming) &&
+                  !isNewgroundsPartialPost(existing)
+              ? existing
+              : incoming
         // §672: EH/EX pool thumbs must never overwrite the
         // full page detail already cached.
         : isEhentaiFamilyHost(identity.host)
@@ -162,6 +170,9 @@ extension PostQuerying on PostClient {
       // tags/author, Okami 2026-12-17). Direct get() fetches
       // gallery metadata + full page or surfaces Retry.
       isEhentaiFamilyHost(identity.host) ||
+      // §925: Newgrounds movie/audio detail resolves
+      // its media file on open, never the seeded card.
+      isNewgroundsHost(identity.host) ||
       isYerfHost(identity.host) ||
       isRedditHost(identity.host);
 

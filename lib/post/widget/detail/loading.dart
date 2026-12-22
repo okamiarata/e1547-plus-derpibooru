@@ -45,7 +45,9 @@ class PostLoadingPage extends StatelessWidget {
                 (isPixivHost(client.identity.host) &&
                     isPixivPartialPost(data)) ||
                 (isAnthroArtHost(client.identity.host) &&
-                    isAnthroArtPartialPost(data)));
+                    isAnthroArtPartialPost(data)) ||
+                (isNewgroundsHost(client.identity.host) &&
+                    isNewgroundsPartialPost(data)));
         final Object? error = state.error;
         // Hard prohibited category (Okami, 2026-12-12): a
         // direct link is denied soberly, with no image and
@@ -155,7 +157,9 @@ class PostFullscreenLoadingPage extends StatelessWidget {
                 (isPixivHost(client.identity.host) &&
                     isPixivPartialPost(data)) ||
                 (isAnthroArtHost(client.identity.host) &&
-                    isAnthroArtPartialPost(data)));
+                    isAnthroArtPartialPost(data)) ||
+                (isNewgroundsHost(client.identity.host) &&
+                    isNewgroundsPartialPost(data)));
         if (data != null &&
             postIsProhibited(host: client.identity.host, post: data)) {
           return const Scaffold(

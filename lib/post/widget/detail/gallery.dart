@@ -42,6 +42,9 @@ bool postNeedsDetailFetch(Client? client, Post post) {
       (isTailspaceHost(host) && isTailspacePartialPost(post)) ||
       (isCustomHostGalleryHost(host) && isCustomHostPartialPost(post)) ||
       (isWildDreamHost(host) && isWildDreamPartialPost(post)) ||
+      // §925: a Newgrounds movie/audio card is its
+      // cover only; detail resolves the media file.
+      (isNewgroundsHost(host) && isNewgroundsPartialPost(post)) ||
       (isSoFurryHost(host) && isSoFurryPartialPost(post)) ||
       // §671: EH/EX list/pool posts are thumbs only;
       // detail must fetch the full page, not paint the

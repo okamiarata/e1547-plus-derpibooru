@@ -293,6 +293,15 @@ class PostClient {
 
   static final Map<int, Post> _iwiftpPosts = {};
 
+  /// §925: Newgrounds list cards by synthetic id, so
+  /// the detail fetch can resolve a movie/audio
+  /// partial from its canonical source link. Static
+  /// like IWIFTP: Home, search, feed and Pools are
+  /// different clients over the same cards.
+  static final Map<int, Post> _newgroundsPosts = {};
+  static final Logger _newgroundsLogger = Logger('NewgroundsMedia');
+  static final Logger _toonkotsuLogger = Logger('ToonKotsuRead');
+
   final Map<int, Post> _boothPosts = {};
   final Map<String, Set<int>> _boothSeenIds = {};
   final Map<int, Post> _itchPosts = {};
@@ -1836,6 +1845,9 @@ class PostClient {
     }
     if (_isYerfVcl) {
       return _getYerfVcl(id, cancelToken: cancelToken);
+    }
+    if (_isNewgrounds) {
+      return _getNewgrounds(id, cancelToken: cancelToken);
     }
     if (_isPawchive) {
       return _getPawchive(id, cancelToken: cancelToken);
@@ -7058,11 +7070,31 @@ class PostClient {
             rsc: rsc,
             rscMarker: rscMarker,
           );
+          // §925: name the leg in the exported log
+          // (info, §924) — path/status/session only,
+          // never cookie values.
+          _toonkotsuLogger.info('ToonKotsuRead leg', {
+            'path': path,
+            'leg': 'hidden-webview',
+            'outcome': viaWebView != null ? 'ok' : 'refused',
+            'hasSession': hasCustomHostSession(identity.headers),
+            if (retryStatus != null) 'status': retryStatus,
+          });
           if (viaWebView != null) return viaWebView;
-          throw UnsupportedError(toonkotsuErrorMessage(retryStatus));
+          throw UnsupportedError(
+            toonkotsuErrorMessage(
+              retryStatus,
+              hasSession: hasCustomHostSession(identity.headers),
+            ),
+          );
         }
       }
-      throw UnsupportedError(toonkotsuErrorMessage(status));
+      throw UnsupportedError(
+        toonkotsuErrorMessage(
+          status,
+          hasSession: hasCustomHostSession(identity.headers),
+        ),
+      );
     }
   }
 
@@ -7896,7 +7928,12 @@ class PostClient {
       );
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
-      throw UnsupportedError(toonkotsuErrorMessage(error.response?.statusCode));
+      throw UnsupportedError(
+        toonkotsuErrorMessage(
+          error.response?.statusCode,
+          hasSession: hasCustomHostSession(identity.headers),
+        ),
+      );
     }
     final List<int> bytes = toonkotsuDecryptPage(
       response.data ?? const [],
@@ -9391,6 +9428,11 @@ class PostClient {
     }
 
     List<Post> typed(List<Post> posts) {
+      // §925: remember every card so its detail can
+      // resolve a movie/audio partial by synthetic id.
+      for (final Post post in posts) {
+        _newgroundsPosts[post.id] = post;
+      }
       if (type == null) return posts;
       return posts.where((post) {
         final String link = post.sources.firstOrNull ?? '';
@@ -9418,7 +9460,7 @@ class PostClient {
 
     // Signed-in feed pages chain through the embedded
     // continuation URL (social/feeds/lflw/.../last/<id>).
-    Future<List<Post>> feedChain(String firstUrl) async {
+    Future<List<Post>> feedChain(String firstUrl, {String? section}) async {
       String html = await fetchHtml(firstUrl);
       for (int i = 1; i < pageNumber; i++) {
         final String? next = RegExp(
@@ -9427,7 +9469,7 @@ class PostClient {
         if (next == null) return const [];
         html = await fetchHtml('$next?___ng_design=2015&isAjaxRequest=1');
       }
-      return typed(newgroundsPostsFromSocialHtml(html));
+      return typed(newgroundsPostsFromSocialHtml(html, section: section));
     }
 
     // §874: one section listing page, or the combined
@@ -9440,11 +9482,16 @@ class PostClient {
         category,
       );
       if (sections.isEmpty) {
-        throw UnsupportedError(
-          'Newgrounds Comics live in Pools, not in a '
-          'Gallery category. Open Pools for the newest '
-          'and hottest comics.',
-        );
+        // §925 (Okami 2026-12-22 11:43 CST, Reading
+        // chip): «No debe salir error en reading, por
+        // que no tiene, deberia salir No Posts nada
+        // mas». Comics live in Pools (§874), so the
+        // Gallery Reading category is honestly empty
+        // — an empty page (No posts, no Retry), never
+        // a Failed-to-load error card. Real network
+        // failures on sections that exist still throw
+        // below.
+        return const [];
       }
       final List<Object> errors = [];
       final List<List<Post>> listings = await Future.wait([
@@ -9465,32 +9512,80 @@ class PostClient {
           }(),
       ]);
       final List<Post> combined = newgroundsInterleave(listings);
+      for (final Post post in combined) {
+        _newgroundsPosts[post.id] = post;
+      }
       if (combined.isEmpty && errors.isNotEmpty) throw errors.first;
       return combined;
     }
 
     try {
       if (terms.isNotEmpty) {
-        final String q = Uri.encodeQueryComponent(terms.join(' '));
-        final String offset = pageNumber > 1
-            ? '&offset=${(pageNumber - 1) * 20}&inner=1'
-            : '';
-        final List<Post> posts = typed(
-          newgroundsPostsFromSocialHtml(
-            unwrapListing(
-              await fetchHtml(
-                'https://www.newgrounds.com/search/summary?terms=$q$offset',
-              ),
-            ),
-          ),
-        );
-        if (posts.isEmpty && pageNumber == 1) {
-          throw UnsupportedError(
-            'Newgrounds search found nothing for '
-            '"${terms.join(' ')}".',
-          );
+        // §925 (Okami 2026-12-22 11:46 CST, search
+        // «furry» All: ~9 results then «No more
+        // posts»): search read /search/summary, the
+        // site's per-category highlights page — a
+        // handful of cards, no real pagination. The
+        // site's own search is per conduct
+        // (/search/conduct/<art|movies|games|audio>
+        // ?terms=&sort=&page=&inner=1, JSON content
+        // like the §874 listings). All combines the
+        // conducts interleaved like Home; a chip
+        // reads only its conduct; Reading has no
+        // conduct in Gallery (comics are Pools), so
+        // it is honestly empty. No results is an
+        // empty page (No Posts), never an error; a
+        // conduct that fails does not empty All while
+        // others answer, all failing rethrows.
+        if (type == 'reading' || type == 'comics' || type == 'comic') {
+          return const [];
         }
-        return posts;
+        final String q = Uri.encodeQueryComponent(terms.join(' '));
+        final String sort = hot ? 'views-desc' : 'relevance';
+        final List<({String conduct, String? section})> conducts =
+            switch (type) {
+              'image' || 'art' => [(conduct: 'art', section: 'art')],
+              'video' ||
+              'movies' ||
+              'movie' => [(conduct: 'movies', section: 'movies')],
+              'web' ||
+              'games' ||
+              'game' => [(conduct: 'games', section: 'games')],
+              'music' ||
+              'audio' ||
+              'voice' ||
+              'podcasts' ||
+              'podcast' => [(conduct: 'audio', section: null)],
+              _ => [
+                (conduct: 'art', section: 'art'),
+                (conduct: 'movies', section: 'movies'),
+                (conduct: 'games', section: 'games'),
+                (conduct: 'audio', section: null),
+              ],
+            };
+        final List<Object> errors = [];
+        final List<List<Post>> listings = await Future.wait([
+          for (final ({String conduct, String? section}) entry in conducts)
+            () async {
+              try {
+                final String body = await fetchHtml(
+                  'https://www.newgrounds.com/search/conduct/'
+                  '${entry.conduct}?terms=$q&sort=$sort'
+                  '&page=$pageNumber&inner=1',
+                );
+                return newgroundsPostsFromSocialHtml(
+                  unwrapListing(body),
+                  section: entry.section,
+                );
+              } catch (e) {
+                errors.add(e);
+                return const <Post>[];
+              }
+            }(),
+        ]);
+        final List<Post> combined = newgroundsInterleave(listings);
+        if (combined.isEmpty && errors.isNotEmpty) throw errors.first;
+        return typed(combined);
       }
       if (artist != null && artist.isNotEmpty) {
         if (pageNumber > 1) return const [];
@@ -9510,11 +9605,14 @@ class PostClient {
         }
         // §874 HARs: /social is the following feed;
         // favorite-artists-movies is its movies variant.
+        final bool moviesFeed =
+            type == 'video' || type == 'movies' || type == 'movie';
         return feedChain(
-          type == 'video' || type == 'movies' || type == 'movie'
+          moviesFeed
               ? 'https://www.newgrounds.com/social/feeds/show/'
                     'favorite-artists-movies'
               : 'https://www.newgrounds.com/social',
+          section: moviesFeed ? 'movies' : null,
         );
       }
       if (favourites) {
@@ -9602,6 +9700,126 @@ class PostClient {
     }
   }
 
+  /// §925 (Okami 2026-12-22 11:41/11:43 CST, §923–
+  /// §924 on the phone: movie «Taillou and Coris 2»
+  /// and podcast «The Oceanview Podcast #347» opened
+  /// as their cover webp, no player): a portal/audio
+  /// card is a cover-only partial; opening it
+  /// resolves the media file deterministically, the
+  /// reference pattern (Bilibili/HentaiLa name their
+  /// stream in Dart) — first the portal's own video
+  /// JSON for a movie, then the media file the
+  /// portal/audio page's embed_controller names.
+  /// Art/comics/games cards are already complete and
+  /// return as listed. A page naming no media (bot
+  /// wall, removed submission, Flash-era shape the
+  /// parser misses) errors honestly with Retry and
+  /// an info log naming the leg, never the cover
+  /// dressed as the work.
+  Future<Post> _getNewgrounds(int id, {CancelToken? cancelToken}) async {
+    final Post? cached = _newgroundsPosts[id];
+    if (cached == null) {
+      throw UnsupportedError(
+        'That Newgrounds post is not loaded yet. Open '
+        'it from a Gallery search first.',
+      );
+    }
+    if (!isNewgroundsPartialPost(cached)) return cached;
+    final String link = cached.sources.first;
+    final bool audio = link.contains('/audio/listen/');
+    final String kind = audio ? 'audio' : 'portal';
+    ({String url, String ext, Map<String, String?>? variants})? media;
+    String leg = 'none';
+    int? status;
+
+    if (!audio) {
+      final String? portalId = RegExp(
+        r'/portal/view/(\d+)',
+      ).firstMatch(link)?.group(1);
+      if (portalId != null) {
+        try {
+          final Response response = await dio.get(
+            'https://www.newgrounds.com/portal/video/$portalId',
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: {'Accept': 'application/json'},
+            ),
+            cancelToken: cancelToken,
+          );
+          Object? decoded;
+          try {
+            decoded = jsonDecode(response.data.toString());
+          } catch (_) {
+            decoded = null;
+          }
+          media = newgroundsMediaFromVideoJson(decoded);
+          if (media != null) leg = 'portal-video-json';
+        } on DioException catch (e) {
+          if (CancelToken.isCancel(e)) rethrow;
+          status = e.response?.statusCode;
+        }
+      }
+    }
+    if (media == null) {
+      try {
+        final Response response = await dio.get(
+          link,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {'Accept': 'text/html,application/xhtml+xml'},
+          ),
+          cancelToken: cancelToken,
+        );
+        final ({String url, String ext})? fromPage =
+            newgroundsMediaFromPageHtml(response.data.toString(), audio: audio);
+        if (fromPage != null) {
+          media = (url: fromPage.url, ext: fromPage.ext, variants: null);
+          leg = 'page-embed';
+        }
+      } on DioException catch (e) {
+        if (CancelToken.isCancel(e)) rethrow;
+        status = e.response?.statusCode ?? status;
+      }
+    }
+    _newgroundsLogger.info('NewgroundsMedia detail leg', {
+      'kind': kind,
+      'leg': leg,
+      'outcome': media != null ? 'media' : 'no-media',
+      if (status != null) 'status': status,
+    });
+    if (media == null) {
+      throw UnsupportedError(
+        'Newgrounds did not name a playable file for '
+        'this ${audio ? 'audio' : 'movie'}'
+        '${status == null ? '' : ' (HTTP $status)'}. '
+        'Try again, or open it on Newgrounds.',
+      );
+    }
+    final bool game = media.ext == 'swf' || media.ext == 'zip';
+    final List<String> general = [
+      ...?cached.tags['general'],
+      if (game &&
+          !(cached.tags['general'] ?? const []).contains('newgrounds:games'))
+        'newgrounds:games',
+      if (!audio &&
+          !game &&
+          !(cached.tags['general'] ?? const []).contains('video'))
+        'video',
+      if (audio && !(cached.tags['general'] ?? const []).contains('audio'))
+        'audio',
+    ];
+    final Post resolved = cached.copyWith(
+      // A game opens its portal page (web content);
+      // movie/audio play the resolved file in-app.
+      file: game ? link : media.url,
+      ext: media.ext,
+      variants: media.variants,
+      tags: {...cached.tags, 'general': general},
+    );
+    _newgroundsPosts[id] = resolved;
+    return resolved;
+  }
+
   /// §874: Newgrounds Comics for the Pools page
   /// (Okami 2026-12-21: «comics se va a pools») — the
   /// art browse/popular listing filtered type=comics,
@@ -9633,7 +9851,14 @@ class PostClient {
         // Parse as HTML below.
       }
     }
-    return newgroundsPostsFromSocialHtml(body, section: 'comics');
+    final List<Post> posts = newgroundsPostsFromSocialHtml(
+      body,
+      section: 'comics',
+    );
+    for (final Post post in posts) {
+      _newgroundsPosts[post.id] = post;
+    }
+    return posts;
   }
 
   /// F-List image search (HAR 2026-12-10): one Gallery page is

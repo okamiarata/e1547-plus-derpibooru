@@ -1424,7 +1424,12 @@ class PoolClient {
       refusalStatus = error.response?.statusCode;
     }
     if (refusalStatus != 401 && refusalStatus != 403) {
-      throw UnsupportedError(toonkotsuErrorMessage(refusalStatus));
+      throw UnsupportedError(
+        toonkotsuErrorMessage(
+          refusalStatus,
+          hasSession: hasCustomHostSession(identity.headers),
+        ),
+      );
     }
     final Map<String, String> headers = Map.of(_toonkotsuHeaders)
       ..remove('cookie');
@@ -1487,7 +1492,12 @@ class PoolClient {
         continue;
       }
     }
-    throw UnsupportedError(toonkotsuErrorMessage(retryStatus));
+    throw UnsupportedError(
+      toonkotsuErrorMessage(
+        retryStatus,
+        hasSession: hasCustomHostSession(identity.headers),
+      ),
+    );
   }
 
   bool _toonkotsuVisible(Post post) =>

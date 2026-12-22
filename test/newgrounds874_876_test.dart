@@ -196,10 +196,9 @@ void main() {
     test('§874 Reading points at Pools, Comics loader reads comics', () async {
       final _FakeAdapter adapter = sectionsAdapter();
       final PostClient client = clientFor(adapter);
-      await expectLater(
-        client.page(query: {'tags': 'type:reading'}),
-        throwsA(isA<UnsupportedError>()),
-      );
+      // §925: Reading is honestly empty (No Posts),
+      // never a Failed-to-load error.
+      expect(await client.page(query: {'tags': 'type:reading'}), isEmpty);
       final List<Post> comics = await client.newgroundsComics(hot: true);
       expect(comics.single.description, 'comic-one');
       expect(adapter.requests.last.uri.path, '/art/popular');

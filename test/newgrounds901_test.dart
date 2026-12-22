@@ -60,7 +60,9 @@ void main() {
       'https://picon.ngfiles.com/1069000/'
       'flash_1069442_card.webp?f1797884339',
     );
-    expect(movie.single.ext, 'webp');
+    // §925: movie card is a cover-only partial.
+    expect(movie.single.ext, 'mp4');
+    expect(movie.single.file, isNull);
 
     final List<Post> music = newgroundsPostsFromSocialHtml(
       '<li><a href="https://www.newgrounds.com/audio/listen/1660639" '

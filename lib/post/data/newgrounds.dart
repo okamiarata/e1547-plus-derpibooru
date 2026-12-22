@@ -55,15 +55,22 @@ List<Post> newgroundsPostsFromRss(String xml) {
     final String author = _text(body, 'author').isNotEmpty
         ? _text(body, 'author')
         : _text(body, 'dc:creator');
+    // §925: an RSS portal/audio item is a cover-only
+    // partial like the listings below — its detail
+    // fetch resolves the real media file.
+    final bool rssPortal = link.contains('/portal/view/');
+    final bool rssAudio = link.contains('/audio/listen/');
     posts.add(
       Post(
         id: link.hashCode.abs() % 900000000 + 100000000,
-        file: image,
+        file: rssPortal || rssAudio ? null : image,
         sample: image,
         preview: image,
         width: 1000,
         height: 1000,
-        ext: image == null
+        ext: rssAudio
+            ? 'mp3'
+            : image == null
             ? 'txt'
             : (Uri.tryParse(image)?.path.split('.').last ?? 'jpg'),
         size: 0,
@@ -329,21 +336,39 @@ List<Post> newgroundsPostsFromSocialHtml(String html, {String? section}) {
         break;
       }
     }
+    // §925 (Okami 2026-12-22 11:41/11:43 CST, §923–
+    // §924 on the phone): a movie/podcast card kept
+    // its cover webp as file+ext (§874: no player
+    // route was captured), so the detail painted the
+    // thumbnail/avatar as an image — no player, no
+    // audio bar. Movie/audio cards are cover-only
+    // partials now (file null, real ext, cover in
+    // sample/preview) and the detail fetch resolves
+    // the media file the portal/audio page names,
+    // the FurAffinity partial pattern. A game card
+    // is web content: file is the portal page itself
+    // so Open launches the game, never its cover.
+    final bool portal = uri.path.startsWith('/portal/view/');
+    final bool audio = uri.path.startsWith('/audio/listen/');
+    final bool game = section == 'games';
     posts.add(
       Post(
         id: link.hashCode.abs() % 900000000 + 100000000,
-        file: newgroundsTierUrls(image, window).file,
+        file: game
+            ? link
+            : portal || audio
+            ? null
+            : newgroundsTierUrls(image, window).file,
         sample: newgroundsTierUrls(image, window).preview,
         preview: newgroundsTierUrls(image, window).preview,
         width: imgWidth ?? 1000,
         height: imgHeight ?? 1000,
-        // §874: a game card is web content (swf/HTML5),
-        // never an image; movie/audio cards keep their
-        // cover ext so the detail paints the cover and
-        // the source link, with the section tag naming
-        // the real kind (no player route was captured).
-        ext: section == 'games'
+        ext: game
             ? 'swf'
+            : section == 'movies'
+            ? 'mp4'
+            : audio
+            ? 'mp3'
             : image == null
             ? 'txt'
             : (Uri.tryParse(image)?.path.split('.').last ?? 'jpg'),
@@ -355,7 +380,8 @@ List<Post> newgroundsPostsFromSocialHtml(String html, {String? section}) {
             if (section == 'movies') 'video',
             if (section == 'music' ||
                 section == 'voice' ||
-                section == 'podcasts')
+                section == 'podcasts' ||
+                uri.path.startsWith('/audio/listen/'))
               'audio',
             if (section == 'comics') 'comic',
           ],
@@ -536,4 +562,145 @@ List<Post> newgroundsInterleave(List<List<Post>> listings) {
     }
   }
   return out;
+}
+
+/// §925: a Newgrounds portal/audio list card is a
+/// cover-only partial until its detail fetch resolves
+/// the media file (movie mp4, podcast/music mp3, or
+/// a game swf/zip from an unsectioned search/feed
+/// card). Art/comics cards carry their file already
+/// and games carry the portal page, so neither is
+/// partial.
+bool isNewgroundsPartialPost(Post post) {
+  if (post.file != null || post.sources.isEmpty) return false;
+  final Uri? uri = Uri.tryParse(post.sources.first);
+  if (uri == null) return false;
+  final String host = uri.host.toLowerCase();
+  if (host != 'newgrounds.com' && !host.endsWith('.newgrounds.com')) {
+    return false;
+  }
+  return uri.path.startsWith('/portal/view/') ||
+      uri.path.startsWith('/audio/listen/');
+}
+
+/// §925: the media file a portal/audio page itself
+/// names. The site's player is fed by an
+/// embed_controller JSON in the page whose `url` is
+/// the uploads.ungrounded.net (movie/game) or
+/// audio.ngfiles.com (audio) file; <source> and
+/// og:video name the same file on some layouts.
+/// Ranked so a sampled .1080p.mp4 beats the .mov
+/// original the native player cannot type, and an
+/// mp3 on the audio CDN beats any stray audio.
+/// Null when the page names no media (bot wall,
+/// removed submission) — the caller errors honestly
+/// with Retry instead of painting the cover.
+({String url, String ext})? newgroundsMediaFromPageHtml(
+  String html, {
+  required bool audio,
+}) {
+  final String unescaped = html
+      .replaceAll(r'\/', '/')
+      .replaceAll(r'\"', '"')
+      .replaceAll('&amp;', '&');
+  final List<({String url, String ext, int rank})> candidates = [];
+  for (final RegExpMatch match in RegExp(
+    r'''https?://[^\s"'<>\\]+?\.(mp4|webm|mov|m4v|mp3|ogg|swf|zip)(?:\?[^\s"'<>\\]*)?''',
+    caseSensitive: false,
+  ).allMatches(unescaped)) {
+    final String url = match.group(0)!;
+    final String ext = match.group(1)!.toLowerCase();
+    final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    final bool siteCdn =
+        host == 'ungrounded.net' ||
+        host.endsWith('.ungrounded.net') ||
+        host == 'ngfiles.com' ||
+        host.endsWith('.ngfiles.com');
+    if (!siteCdn) continue;
+    final int rank = audio
+        ? switch (ext) {
+            'mp3' => host.startsWith('audio.') ? 0 : 1,
+            'ogg' => 2,
+            _ => 9,
+          }
+        : switch (ext) {
+            'mp4' =>
+              url.contains('.1080p.')
+                  ? 0
+                  : url.contains('.720p.')
+                  ? 1
+                  : 2,
+            'webm' => 3,
+            'mov' || 'm4v' => 4,
+            'swf' => 5,
+            'zip' => 6,
+            _ => 9,
+          };
+    if (rank < 9) candidates.add((url: url, ext: ext, rank: rank));
+  }
+  if (candidates.isEmpty) return null;
+  candidates.sort((a, b) => a.rank.compareTo(b.rank));
+  final ({String url, String ext, int rank}) best = candidates.first;
+  return (url: best.url, ext: best.ext);
+}
+
+/// §925: the portal's own video JSON
+/// (`/portal/video/<id>`, the route its player and
+/// every extractor read) names the sampled mp4
+/// sources by resolution. Pick the highest mp4;
+/// keep every source as a variant. Null when the
+/// answer names none (Flash-era movie, game, or a
+/// shape change) so the page leg still runs.
+({String url, String ext, Map<String, String?>? variants})?
+newgroundsMediaFromVideoJson(Object? data) {
+  if (data is! Map) return null;
+  final Object? sources = data['sources'];
+  final List<({String label, String url, int height})> found = [];
+  void note(String label, Object? value) {
+    // The site's shape is sources: {"1080p":
+    // [{"type": "video/mp4", "src": …}, …]}.
+    if (value is List) {
+      for (final Object? entry in value) {
+        note(label, entry);
+      }
+      return;
+    }
+    final String url = switch (value) {
+      final String s => s.trim(),
+      final Map m => '${m['url'] ?? m['src'] ?? m['file'] ?? ''}'.trim(),
+      _ => '',
+    };
+    if (!url.startsWith('http')) return;
+    final String path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+    if (!path.endsWith('.mp4') && !path.endsWith('.webm')) return;
+    final int height =
+        int.tryParse(RegExp(r'(\d+)').firstMatch(label)?.group(1) ?? '') ??
+        int.tryParse(RegExp(r'\.(\d+)p\.').firstMatch(path)?.group(1) ?? '') ??
+        0;
+    found.add((label: label, url: url, height: height));
+  }
+
+  if (sources is Map) {
+    for (final MapEntry entry in sources.entries) {
+      note('${entry.key}', entry.value);
+    }
+  } else if (sources is List) {
+    for (final Object? entry in sources) {
+      note('', entry);
+    }
+  }
+  if (found.isEmpty) return null;
+  found.sort((a, b) => b.height.compareTo(a.height));
+  final ({String label, String url, int height}) best = found.first;
+  return (
+    url: best.url,
+    ext: best.url.toLowerCase().contains('.webm') ? 'webm' : 'mp4',
+    variants: found.length < 2
+        ? null
+        : {
+            for (final ({String label, String url, int height}) source in found)
+              (source.height > 0 ? '${source.height}p' : source.label):
+                  source.url,
+          },
+  );
 }

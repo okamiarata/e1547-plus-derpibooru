@@ -54,6 +54,14 @@ class PhilomenaWebViewHost extends StatelessWidget {
         isFurAffinityHost(host) ||
         isFursuitDbHost(host) ||
         isRedditHost(host) ||
+        // §925 (Okami 2026-12-22 11:49 CST, Gallery
+        // All on the phone: «Toonkotsu no me carga»,
+        // 403 bot check): the hidden WebView only
+        // mounted in Manga mode (§811), so in Gallery
+        // the ToonKotsu fallback leg never existed.
+        // Mount whenever ToonKotsu is the active
+        // source, any mode.
+        isToonkotsuHost(host) ||
         isPixivFamilyHost(host);
     return ValueListenableBuilder<DrawerMode>(
       valueListenable: context.read<Settings>().drawerMode,
