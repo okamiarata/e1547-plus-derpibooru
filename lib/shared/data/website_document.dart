@@ -35,6 +35,21 @@ typedef WebsiteJsonFetcher =
 
 WebsiteJsonFetcher? websiteJsonFetcher;
 
+/// §915: runs a caller script inside the hidden web
+/// session standing on [pageUrl]; the script answers
+/// through `post(value)`. For players whose stream
+/// only their own page can name (Anikoto megaplay:
+/// getSources answers `enc` only, §898) — the page
+/// loads its player exactly as in the §852 window,
+/// and the script reads the HLS the player itself
+/// requested, so the integrated stage can play it.
+/// §902 silence still applies: the hidden page never
+/// sounds. Throws on failure.
+typedef WebsitePageScriptRunner =
+    Future<String> Function({required String pageUrl, required String script});
+
+WebsitePageScriptRunner? websitePageScriptRunner;
+
 /// Posts [body] as JSON to [url] from inside the hidden
 /// WebView, standing on [pageUrl] (§312 FANBOX like/follow).
 /// This is the write twin of [WebsiteJsonFetcher]: the

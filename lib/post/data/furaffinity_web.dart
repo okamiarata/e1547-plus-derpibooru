@@ -31,14 +31,39 @@ import 'package:e1547/shared/shared.dart';
 abstract final class FurAffinityWebExecutor {
   static final Logger _logger = Logger('FurAffinityWeb');
 
+  /// §915 (Okami 2026-12-22 01:57 CST, §914 desktop:
+  /// «Anipm sigue sin estar embeded»): Cloudflare's
+  /// JavaScript-detection script
+  /// (`/cdn-cgi/challenge-platform/scripts/jsd/main.js`,
+  /// `__CF$cv$params`) is injected into *solved* pages
+  /// too — the settlar embed page body in Okami's HAR
+  /// carries it while playing fine — so a bare
+  /// `challenge-platform` marker reads every solved
+  /// page as still challenged. The §906 hidden-session
+  /// leg then burned the full readiness wait twice
+  /// (window creation + navigation, 30 s each) past
+  /// its 25 s budget and always fell back to the §852
+  /// window. This shared probe strips the JSD script
+  /// path before looking for real interstitial
+  /// markers; every hidden-session surface (desktop
+  /// readiness, fav toggle, document read, JSON fetch)
+  /// uses it, never a bare marker copy.
+  static const String cloudflareChallengeJs =
+      "(function(){var h=document.documentElement.innerHTML"
+      ".toLowerCase().split('challenge-platform/scripts/jsd')"
+      ".join('');return h.indexOf('challenge-platform')!==-1"
+      "||h.indexOf('cf-challenge')!==-1"
+      "||h.indexOf('_cf_chl')!==-1"
+      "||document.title.toLowerCase()"
+      ".indexOf('just a moment')!==-1;})()";
+
   /// Readiness probe for the desktop hidden window: the page is
   /// usable when it is not a Cloudflare challenge page. The
   /// challenge title is localized (`Just a moment...` in English,
   /// `Un instant…` in French), so the probe looks for the
-  /// `challenge-platform` marker in the page instead.
+  /// interstitial markers instead (§915: JSD script excluded).
   static const String desktopReadyScript =
-      "document.documentElement.innerHTML.indexOf('challenge-platform') "
-      "=== -1 ? 'YES' : 'NO'";
+      "$cloudflareChallengeJs ? 'NO' : 'YES'";
 
   /// Navigates the hidden WebView to [favUrl], performing the
   /// toggle like the site's own button. Throws a readable error
@@ -56,7 +81,7 @@ abstract final class FurAffinityWebExecutor {
         const html = document.documentElement.innerHTML;
         if (location.pathname.startsWith('/login')) {
           post('error:login');
-        } else if (html.indexOf('challenge-platform') !== -1) {
+        } else if ($cloudflareChallengeJs) {
           post('error:challenge');
         } else {
           post('status:200');
@@ -166,10 +191,7 @@ abstract final class FurAffinityWebExecutor {
                 html.indexOf('/manga/') !== -1) {
               return false;
             }
-            return html.indexOf('challenge-platform') !== -1 ||
-              html.indexOf('cf-challenge') !== -1 ||
-              html.indexOf('_cf_chl') !== -1 ||
-              document.title.toLowerCase().indexOf('just a moment') !== -1;
+            return $cloudflareChallengeJs;
           };
           try {
             for (let i = 0; i < 24 && challenged(); i++) {
@@ -241,10 +263,7 @@ abstract final class FurAffinityWebExecutor {
                   html.indexOf('__next_data__') !== -1) {
                 return false;
               }
-              return html.indexOf('challenge-platform') !== -1 ||
-                html.indexOf('cf-challenge') !== -1 ||
-                html.indexOf('_cf_chl') !== -1 ||
-                document.title.toLowerCase().indexOf('just a moment') !== -1;
+              return $cloudflareChallengeJs;
             };
             for (let i = 0; i < 24 && challenged(); i++) {
               await new Promise((resolve) => setTimeout(resolve, 500));
@@ -290,6 +309,58 @@ abstract final class FurAffinityWebExecutor {
       'Website JSON fetch failed for $url '
       '(${result.startsWith('error:') ? result.substring(6) : result}).',
     );
+  }
+
+  /// §915: runs [script] inside the hidden session
+  /// standing on [pageUrl] (top-level navigation, so
+  /// a Cloudflare challenge completes like the visible
+  /// window's); the script answers via `post(value)`.
+  /// Desktop readiness is the §915 probe — a solved
+  /// page carrying Cloudflare's JSD script is ready.
+  static Future<String> runPageScript({
+    required String pageUrl,
+    required String script,
+  }) async {
+    final Uri? page = Uri.tryParse(pageUrl);
+    if (page == null || page.scheme != 'https') {
+      throw UnsupportedError('Website page script needs an https URL.');
+    }
+    String wrap(String post) =>
+        '''
+        (async () => {
+          const post = (value) => $post;
+          try {
+            $script
+          } catch (e) {
+            post('error:' + e);
+          }
+        })();
+      ''';
+    final String result;
+    if (philomenaDesktopWebView) {
+      result = await PhilomenaDesktopWebExecutor.navigateAndRun(
+        host: page.host,
+        url: pageUrl,
+        script: wrap(
+          "window.desktopWebview.postMessage("
+          "'${PhilomenaDesktopWebExecutor.channelName}', value)",
+        ),
+        readyScript: desktopReadyScript,
+        timeout: const Duration(seconds: 40),
+      );
+    } else {
+      result = await PhilomenaWebExecutor.navigateAndRun(
+        pageUrl,
+        wrap('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
+        timeout: const Duration(seconds: 40),
+      );
+    }
+    if (result.startsWith('error:')) {
+      throw UnsupportedError(
+        'Website page script failed (${result.substring(6)}).',
+      );
+    }
+    return result;
   }
 
   /// Posts [body] as JSON to [url] from inside the hidden

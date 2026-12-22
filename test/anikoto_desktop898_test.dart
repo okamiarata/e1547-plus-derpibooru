@@ -105,8 +105,10 @@ void main() {
 
   test('§898 no fake integrated stream, window stays on player', () {
     // Encrypted megaplay sources: no episodeHtml
-    // detour delaying the §852 window.
-    expect(desktopIntegratedKind(episode), isNull);
+    // detour. §915 supersedes the null kind: the
+    // episode integrates via its own player's probe,
+    // window stays the fallback.
+    expect(desktopIntegratedKind(episode), DesktopIntegratedKind.anikoto);
     // The resolved embed is already only the player;
     // clicks never navigate the window away from it.
     const String embed = 'https://megaplay.buzz/videojs/stream/s-2/522581/sub';

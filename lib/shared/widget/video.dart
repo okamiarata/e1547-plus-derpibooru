@@ -1527,6 +1527,57 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     );
   }
 
+  /// §916 (Okami 2026-12-22 02:02 CST, §914 desktop:
+  /// «Bilibili ya no reproduce en escritorio», black
+  /// stage 00:00/00:00): probe one durl mirror with
+  /// the exact header shape mpv will send
+  /// (mediaHttpHeaders) and a one-byte range. Returns
+  /// the HTTP status, or null when the probe itself
+  /// could not run (timeout/network — inconclusive,
+  /// never treated as a refusal).
+  Future<int?> _probeBilibiliStream(String stream) async {
+    final HttpClient client = HttpClient();
+    try {
+      final HttpClientRequest request = await client
+          .getUrl(Uri.parse(stream))
+          .timeout(const Duration(seconds: 4));
+      (mediaHttpHeaders(stream) ?? const <String, String>{}).forEach(
+        request.headers.set,
+      );
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+      final HttpClientResponse response = await request.close().timeout(
+        const Duration(seconds: 4),
+      );
+      await response.drain<void>().timeout(const Duration(seconds: 4));
+      return response.statusCode;
+    } on Object {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// §916: first durl mirror that answers the probe;
+  /// a mirror family refusing this viewer (403) no
+  /// longer strands a black stage while playurl's
+  /// backup mirror serves. Every mirror explicitly
+  /// refusing returns null, so the §852 window plays
+  /// it at once instead of after the load watchdog;
+  /// an inconclusive probe keeps the primary.
+  Future<String?> _pickBilibiliStream(List<String> candidates) async {
+    bool refused = candidates.isNotEmpty;
+    for (final String candidate in candidates) {
+      final int? status = await _probeBilibiliStream(candidate);
+      _bilibiliLogger.debug('BilibiliIntegrated mirror probe', {
+        'host': Uri.tryParse(candidate)?.host ?? '',
+        'status': status ?? 'inconclusive',
+      });
+      if (status == 200 || status == 206) return candidate;
+      if (status == null) refused = false;
+    }
+    return refused ? null : candidates.firstOrNull;
+  }
+
   /// §894 (HAR anipm-open-episode de Okami,
   /// 2026-12-21): an AniPM episode resolves its
   /// settlar embed through the site's own guest API
@@ -1587,8 +1638,30 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// stays the honest fallback, never a black stage.
   /// The outcome leg is logged without URLs/tokens so
   /// a still-failing desktop names its leg in the
-  /// exported log.
-  Future<Object?> _fetchAniPmEmbedSession(String embed) async {
+  /// exported log. §915: the readiness probe read
+  /// Cloudflare's JSD script on the solved embed page
+  /// as an unsolved challenge, so this leg always
+  /// timed out before fetching; the shared probe in
+  /// furaffinity_web.dart excludes it now.
+  /// §915: in-flight embed-session legs by embed URL.
+  /// The integrated stage and the subtitle probe ask
+  /// for the same session at the same moment; without
+  /// sharing, both queued a hidden-session navigation
+  /// behind each other and the second reload could
+  /// outlive the budget even after §915's probe fix.
+  static final Map<String, Future<Object?>> _aniPmSessionInFlight = {};
+
+  Future<Object?> _fetchAniPmEmbedSession(String embed) {
+    return _aniPmSessionInFlight.putIfAbsent(embed, () async {
+      try {
+        return await _fetchAniPmEmbedSessionOnce(embed);
+      } finally {
+        _aniPmSessionInFlight.remove(embed);
+      }
+    });
+  }
+
+  Future<Object?> _fetchAniPmEmbedSessionOnce(String embed) async {
     final String? api = aniPmEmbedSessionApiUrl(embed);
     if (api == null) return null;
     final Object? direct = await _fetchEmbedJson(
@@ -1627,7 +1700,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         pageUrl: embed,
         url: api,
         headers: const {'cache-control': 'no-cache', 'pragma': 'no-cache'},
-      ).timeout(const Duration(seconds: 25));
+        // §915: first hidden-window creation plus a real
+        // challenge pass can outlive 25 s; the budget
+        // covers creation + navigation + fetch, and a
+        // timeout is logged as its own outcome.
+      ).timeout(const Duration(seconds: 45));
       final Object? decoded = jsonDecode(text);
       _aniPmLogger.debug('AniPmIntegrated embed-session leg', {
         'leg': 'hidden-web-session',
@@ -1636,6 +1713,12 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             : 'no-stream',
       });
       return decoded;
+    } on TimeoutException {
+      _aniPmLogger.debug('AniPmIntegrated embed-session leg', {
+        'leg': 'hidden-web-session',
+        'outcome': 'timeout',
+      });
+      return direct;
     } on Object {
       _aniPmLogger.debug('AniPmIntegrated embed-session leg', {
         'leg': 'hidden-web-session',
@@ -1646,6 +1729,10 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   }
 
   static final Logger _aniPmLogger = Logger('AniPmIntegrated');
+
+  /// §916: Bilibili mirror probe outcomes (host +
+  /// status only, never the signed stream URL).
+  static final Logger _bilibiliLogger = Logger('BilibiliIntegrated');
 
   /// §911: episode-HTML integrated leg outcomes
   /// (direct vs hidden web session), no URLs.
@@ -1806,7 +1893,10 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           bilibiliPlayUrlApiUrl(aid: ids.aid, cid: ids.cid),
           canonicalExternalVideoUrl(url),
         );
-        stream = bilibiliStreamFromPlayData(play);
+        // §916: probe the mirror candidates and play
+        // the first that answers; all-refused falls
+        // back to the §852 window immediately.
+        stream = await _pickBilibiliStream(bilibiliStreamsFromPlayData(play));
       case DesktopIntegratedKind.kick:
         final String? api = kickApiUrl(url);
         if (api == null) return null;
@@ -1854,6 +1944,104 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         }
         stream = resolved?.stream;
         subtitle = resolved?.subtitle;
+      case DesktopIntegratedKind.anikoto:
+        // §915: megaplay names no stream to Dart
+        // (getSources `enc` only); its own player loads
+        // the HLS in the browser, so the hidden web
+        // session stands on the resolved embed and the
+        // probe reads the playlist the player itself
+        // requested (§902 silence: it never sounds).
+        // Any failure falls back to the §852
+        // solo-player window (§898), never black.
+        final String? embed = await _resolvedAnikotoEmbedUrl(url);
+        final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+        if (embed == null || runner == null) return null;
+        try {
+          final String answer = await runner(
+            pageUrl: embed,
+            script: anikotoStreamProbeJs,
+          ).timeout(const Duration(seconds: 45));
+          stream = anikotoStreamFromProbe(answer);
+        } on Object {
+          stream = null;
+        }
+        _aniPmLogger.debug('AnikotoIntegrated probe leg', {
+          'leg': 'hidden-web-session',
+          'outcome': stream != null ? 'stream' : 'no-stream',
+        });
+      case DesktopIntegratedKind.hanime:
+        // §917: HTVPlayer names no stream to Dart (its
+        // sources ride the signed handshake x-token);
+        // its own player mints them in the browser, so
+        // the hidden web session stands on the episode
+        // page, taps the poster and the probe reads
+        // the playlist the player itself requested
+        // (§902 silence: it never sounds). Any failure
+        // falls back to the §852 window, where the
+        // session-refresh dialog now stays visible
+        // instead of a dead poster (§917 isolation).
+        final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+        if (runner == null) return null;
+        String outcome = 'no-stream';
+        try {
+          final String answer = await runner(
+            pageUrl: url,
+            script: hanimeStreamProbeJs,
+          ).timeout(const Duration(seconds: 45));
+          stream = hanimeStreamFromProbe(answer);
+          outcome = stream != null
+              ? 'stream'
+              : answer.trim().replaceFirst('error:', '');
+        } on Object {
+          stream = null;
+          outcome = 'failed';
+        }
+        _aniPmLogger.debug('HanimeIntegrated probe leg', {
+          'leg': 'hidden-web-session',
+          'outcome': outcome,
+        });
+      case DesktopIntegratedKind.hentaiHaven:
+        // §918: Haven's page names no stream (player
+        // iframe + obfuscated token, §897), so the
+        // §911 episodeHtml leg always fell to the
+        // §852 window even after it played well. Same
+        // §915/§917 transport: hidden web session on
+        // the episode page, probe dismisses the ad
+        // modal and reads the playlist its own player
+        // requested; a cross-origin player iframe is
+        // named back and the session stands on it for
+        // a second probe. Failure falls back to the
+        // §852 solo-player window, never black.
+        final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+        if (runner == null) return null;
+        String outcome = 'no-stream';
+        try {
+          String answer = await runner(
+            pageUrl: url,
+            script: hentaiHavenStreamProbeJs,
+          ).timeout(const Duration(seconds: 45));
+          stream = hentaiHavenStreamFromProbe(answer);
+          if (stream == null) {
+            final String? frame = hentaiHavenIframeFromProbe(answer, url);
+            if (frame != null) {
+              answer = await runner(
+                pageUrl: frame,
+                script: hentaiHavenStreamProbeJs,
+              ).timeout(const Duration(seconds: 45));
+              stream = hentaiHavenStreamFromProbe(answer);
+              outcome = stream != null ? 'stream-iframe' : 'no-stream-iframe';
+            }
+          } else {
+            outcome = 'stream';
+          }
+        } on Object {
+          stream = null;
+          outcome = 'failed';
+        }
+        _episodeHtmlLogger.debug('HentaiHavenIntegrated probe leg', {
+          'leg': 'hidden-web-session',
+          'outcome': outcome,
+        });
       case DesktopIntegratedKind.twitch:
         final Map<String, Object?>? body = twitchGqlBody(url);
         if (body == null) return null;

@@ -51,8 +51,11 @@ void main() {
   });
 
   test('§911 integrated leg retries via hidden web session', () {
-    expect(desktopIntegratedKind(r34), DesktopIntegratedKind.episodeHtml);
-    expect(desktopIntegratedKind(watch), DesktopIntegratedKind.episodeHtml);
+    // §918: Haven routes its own probe leg now; the
+    // §911 episodeHtml hidden-session leg stays for
+    // the other episode sources.
+    expect(desktopIntegratedKind(r34), DesktopIntegratedKind.hentaiHaven);
+    expect(desktopIntegratedKind(watch), DesktopIntegratedKind.hentaiHaven);
     final String video = File(
       'lib/shared/widget/video.dart',
     ).readAsStringSync();

@@ -18,6 +18,34 @@ import 'dart:io';
 /// Callers register that session per exact host; it is only
 /// ever sent back to that host (or its www. variant), never
 /// to a sibling subdomain, and never logged.
+
+/// §916 (Okami 2026-12-22 02:02 CST, §914 desktop:
+/// «Bilibili ya no reproduce en escritorio», black
+/// integrated stage at 00:00/00:00): playurl hands
+/// the durl mp4 on whichever mirror family the
+/// viewer's IP maps to — bilivideo.com, bilivideo.cn
+/// and upos-*.akamaized.net rotate as primary/backup
+/// (verified live guest 2026-12-22 on BV1DhyAz9EYR:
+/// primary and backup swapped families between
+/// calls). §908 only shaped bilivideo.com/hdslb, so
+/// a .cn primary went to mpv with the generic mobile
+/// agent and no Referer — the exact shape the
+/// bilivideo CDN answers 403 (desktop agent +
+/// Referer: 206; every other shape: 403). The whole
+/// mirror family carries the site-player shape now;
+/// a non-upos akamaized host is some other service
+/// and is never claimed.
+bool isBilibiliMediaHost(String host) {
+  final String name = host.trim().toLowerCase();
+  return name == 'bilivideo.com' ||
+      name.endsWith('.bilivideo.com') ||
+      name == 'bilivideo.cn' ||
+      name.endsWith('.bilivideo.cn') ||
+      name == 'hdslb.com' ||
+      name.endsWith('.hdslb.com') ||
+      (name.startsWith('upos-') && name.endsWith('.akamaized.net'));
+}
+
 final Map<String, Map<String, String>> _mediaSessionHeaders = {};
 
 /// §289 Komga cover/page media needs the user's API key.
@@ -283,19 +311,37 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // no browser UA (a browser agent over the app TLS
     // stack trips its Cloudflare, §694).
     fallback = 'https://toonkotsu.com/';
-  } else if (host == 'bilivideo.com' ||
-      host.endsWith('.bilivideo.com') ||
-      host == 'hdslb.com' ||
-      host.endsWith('.hdslb.com')) {
-    // §895: Bilibili's direct mp4 (playurl durl) and
-    // covers are hotlinked from bilibili.com pages;
-    // the integrated desktop player sends that
-    // Referer, like the site player does.
+  } else if (isBilibiliMediaHost(host)) {
+    // §895/§916: Bilibili's direct mp4 (playurl durl,
+    // any mirror family) and covers are hotlinked
+    // from bilibili.com pages; the integrated desktop
+    // player sends that Referer, like the site
+    // player does.
     fallback = 'https://www.bilibili.com/';
   } else if (host == 'embed.settlar.io') {
     // §895: AniPM settlar embed documents are served
     // to the embed page itself.
     fallback = 'https://embed.settlar.io/';
+  } else if (host == 'hanime-cdn.com' ||
+      host.endsWith('.hanime-cdn.com') ||
+      host == 'hanime.tv' ||
+      host.endsWith('.hanime.tv')) {
+    // §917: Hanime media (poster/storyboard and the
+    // HLS the integrated stage resolves through the
+    // player's own handshake) is only hotlinked from
+    // hanime.tv pages; the native player sends that
+    // Referer + desktop agent, like the site player.
+    fallback = 'https://hanime.tv/';
+  } else if (host == 'hentaihaven.xxx' || host.endsWith('.hentaihaven.xxx')) {
+    // §918: Haven media (covers and the HLS/mp4 the
+    // integrated stage resolves through its own
+    // player's probe) is only hotlinked from
+    // hentaihaven.xxx pages; the native player sends
+    // that Referer + desktop agent below, like the
+    // site player. An off-domain CDN host gets no
+    // invented headers; a refusal before the first
+    // frame falls back to the §852 window (§896).
+    fallback = 'https://hentaihaven.xxx/';
   } else if (host == 'preview.redd.it' ||
       host == 'i.redd.it' ||
       host == 'external-preview.redd.it' ||
@@ -339,10 +385,13 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // Referer+desktop 206) — the site player is a
     // desktop browser, so its media legs carry that
     // agent. Same host-specific-agent-wins rule §906.
-    if (host == 'bilivideo.com' ||
-        host.endsWith('.bilivideo.com') ||
-        host == 'hdslb.com' ||
-        host.endsWith('.hdslb.com'))
+    if (isBilibiliMediaHost(host) ||
+        host == 'hanime-cdn.com' ||
+        host.endsWith('.hanime-cdn.com') ||
+        host == 'hanime.tv' ||
+        host.endsWith('.hanime.tv') ||
+        host == 'hentaihaven.xxx' ||
+        host.endsWith('.hentaihaven.xxx'))
       'User-Agent':
           'Mozilla/5.0 (X11; Linux x86_64) '
           'AppleWebKit/537.36 (KHTML, like Gecko) '

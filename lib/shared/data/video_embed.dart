@@ -716,6 +716,25 @@ String? episodePlayerIsolationJs(String url) {
     window.__fluffyPosterClicks =
       (window.__fluffyPosterClicks || 0) + 1;
     window.__fluffyPosterClicked = true;
+    // §917: HTVPlayer's root listens to pointerdown;
+    // a bare synthetic click never started it on
+    // desktop (§914 poster stuck). Send the full
+    // pointer sequence a hand tap sends.
+    var opts = {bubbles: true, cancelable: true,
+      pointerId: 1, pointerType: 'mouse',
+      isPrimary: true};
+    try {
+      btn.dispatchEvent(new PointerEvent('pointerdown', opts));
+    } catch (e) {}
+    try {
+      btn.dispatchEvent(new MouseEvent('mousedown', opts));
+    } catch (e) {}
+    try {
+      btn.dispatchEvent(new PointerEvent('pointerup', opts));
+    } catch (e) {}
+    try {
+      btn.dispatchEvent(new MouseEvent('mouseup', opts));
+    } catch (e) {}
     btn.click();
   }
   function isolate(){
@@ -807,7 +826,15 @@ String? episodePlayerIsolationJs(String url) {
       var parent = node.parentElement;
       if (!parent) break;
       Array.prototype.forEach.call(parent.children, function(el){
-        if (el !== node) {
+        // §917: never hide a dialog — HTVPlayer's
+        // session-refresh modal (handshake refused)
+        // was isolated away with the page chrome, so
+        // the window showed a dead poster with no
+        // reason and no way to refresh the session.
+        var isDialog = el.tagName === 'DIALOG' ||
+          (el.querySelector &&
+            el.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]'));
+        if (el !== node && !isDialog) {
           if (!el.hasAttribute('data-fluffy-hidden')) {
             el.setAttribute('data-fluffy-hidden', el.style.display || '');
           }
@@ -1629,6 +1656,9 @@ enum DesktopIntegratedKind {
   kick,
   picarto,
   anipm,
+  anikoto,
+  hanime,
+  hentaiHaven,
   twitch,
   vimeo,
   dailymotion,
@@ -1663,12 +1693,59 @@ DesktopIntegratedKind? desktopIntegratedKind(String url) {
   if (hostIs('dailymotion.com') || host == 'dai.ly') {
     return DesktopIntegratedKind.dailymotion;
   }
-  // §898: Anikoto's megaplay sources are encrypted
-  // (getSources `enc`), so the episode page names no
-  // honest stream — trying episodeHtml only delayed
-  // the §852 window, which now opens the resolved
-  // megaplay embed directly.
-  if (anikotoEpisodeParts(url) != null) return null;
+  // §915 (Okami 2026-12-22 01:59 CST, §914 desktop:
+  // «Anikoto tambien» — megaplay window playing, not
+  // embedded): getSources still answers `enc` only
+  // (verified live guest 2026-12-22, Beastars ep. 1
+  // sub: tracks/intro/outro/enc, no sources), so no
+  // Dart leg names a stream. The megaplay page's own
+  // player decrypts and loads its HLS in the browser
+  // exactly as in the §852 window; standing the
+  // hidden web session on the resolved embed and
+  // reading the playlist the player itself requested
+  // (anikotoStreamProbeJs) gives the integrated stage
+  // that same stream, §902-silenced. Failure falls
+  // back to the §852 solo-player window (§898).
+  if (anikotoEpisodeParts(url) != null) {
+    return DesktopIntegratedKind.anikoto;
+  }
+  // §917 (Okami 2026-12-22 02:03 CST, §914 desktop:
+  // «Hanime no esta embeded y sigue sin dejar
+  // reproducir en escritorio», HTVPlayer poster
+  // fullscreen in the §852 window): the episode page
+  // names no stream (its sources ride the signed
+  // handshake x-token, verified in the site bundle
+  // 2026-12-22), so the episodeHtml leg always fell
+  // back to the window — and there the poster never
+  // started playback even re-clicked (§909). Same
+  // §915 transport as Anikoto: the hidden web
+  // session stands on the episode page, its own
+  // player does the handshake, the probe taps the
+  // poster and reads the playlist the player itself
+  // requested (hanimeStreamProbeJs), §902-silenced.
+  // Failure falls back to the §852 window.
+  if (hostIs('hanime.tv') && isEpisodePageUrl(url)) {
+    return DesktopIntegratedKind.hanime;
+  }
+  // §918 (Okami 2026-12-22 02:07 CST, §914 desktop:
+  // «Hentai haven ya reproduce bien todo, solo falta
+  // que este embeded» — R34 window playing behind its
+  // ad modal): §911 fixed the window, but the
+  // episodeHtml leg only reads the stream the page
+  // HTML names, and Haven's player (iframe player.php
+  // + obfuscated token, §897) names none, so every
+  // episode/R34 still fell to the §852 window. Same
+  // §915/§917 transport: the hidden web session
+  // stands on the episode page, its own player mints
+  // the stream, the probe dismisses the ad modal,
+  // taps play/Reanudar and reads the playlist the
+  // player itself requested (hentaiHavenStreamProbeJs),
+  // §902-silenced; a cross-origin player iframe is
+  // named back so Dart can stand the session on it.
+  // Failure falls back to the §852 window.
+  if (hostIs('hentaihaven.xxx') && isEpisodePageUrl(url)) {
+    return DesktopIntegratedKind.hentaiHaven;
+  }
   if (isEpisodePageUrl(url)) return DesktopIntegratedKind.episodeHtml;
   return null;
 }
@@ -1712,25 +1789,42 @@ String bilibiliPlayUrlApiUrl({required String aid, required String cid}) =>
     'https://api.bilibili.com/x/player/playurl'
     '?avid=$aid&cid=$cid&qn=80&fnval=1&fnver=0&fourk=1';
 
+/// §916: every mirror candidate of the first durl
+/// segment (primary + backup_url, deduped, order
+/// kept). The mirrors are different CDN families
+/// and one family can refuse or stall for a given
+/// viewer while its backup serves (verified live
+/// guest 2026-12-22 on BV1DhyAz9EYR: bilivideo.com
+/// and akamaized primaries swapped between calls);
+/// §895 kept only the primary, so a refused mirror
+/// was a black stage even though playurl had named
+/// a working backup in the same answer.
+List<String> bilibiliStreamsFromPlayData(Object? data) {
+  final Object? inner = data is Map ? (data['data'] ?? data) : null;
+  if (inner is! Map) return const [];
+  final Object? durl = inner['durl'];
+  if (durl is! List || durl.isEmpty) return const [];
+  final Object? first = durl.first;
+  if (first is! Map) return const [];
+  final List<String> candidates = [];
+  void add(Object? value) {
+    final String candidate = '${value ?? ''}'.trim();
+    if (candidate.startsWith('http') && !candidates.contains(candidate)) {
+      candidates.add(candidate);
+    }
+  }
+
+  add(first['url']);
+  final Object? backups = first['backup_url'];
+  if (backups is List) backups.forEach(add);
+  return candidates;
+}
+
 /// §895: direct mp4 from a playurl answer
 /// (`{code:0,data:{durl:[{url,backup_url:[…]}]}}`).
 String? bilibiliStreamFromPlayData(Object? data) {
-  final Object? inner = data is Map ? (data['data'] ?? data) : null;
-  if (inner is! Map) return null;
-  final Object? durl = inner['durl'];
-  if (durl is! List || durl.isEmpty) return null;
-  final Object? first = durl.first;
-  if (first is! Map) return null;
-  final String stream = '${first['url'] ?? ''}'.trim();
-  if (stream.startsWith('http')) return stream;
-  final Object? backups = first['backup_url'];
-  if (backups is List) {
-    for (final Object? backup in backups) {
-      final String candidate = '$backup'.trim();
-      if (candidate.startsWith('http')) return candidate;
-    }
-  }
-  return null;
+  final List<String> candidates = bilibiliStreamsFromPlayData(data);
+  return candidates.isEmpty ? null : candidates.first;
 }
 
 /// §896 (Okami 2026-12-21 20:49 CST, desktop Bilibili
@@ -2243,6 +2337,306 @@ List<EpisodeSubtitleTrack> aniPmSubtitleTracksFromEmbedSession(Object? data) {
           isDefault: row['default'] == true,
         ),
   ];
+}
+
+/// §915: script run inside the hidden web session
+/// standing on the resolved megaplay embed; polls
+/// for the HLS playlist the player itself requested
+/// (performance resources), its JW playlist file, or
+/// a direct http(s) video src — whichever names a
+/// stream first — and posts `stream:<url>`, else
+/// `error:none` after ~24 s. The page is §902
+/// silenced; manifest loading does not need sound.
+const String anikotoStreamProbeJs = r"""
+const findStream = () => {
+  try {
+    const names = performance
+      .getEntriesByType('resource')
+      .map((entry) => entry.name)
+      .filter((name) => name.indexOf('.m3u8') !== -1);
+    if (names.length) {
+      const master = names.find(
+        (name) =>
+          name.indexOf('master') !== -1 ||
+          name.indexOf('index') !== -1,
+      );
+      return master || names[0];
+    }
+  } catch (e) {}
+  try {
+    if (window.jwplayer) {
+      const item = jwplayer().getPlaylistItem();
+      const file = item && (item.file || (item.sources && item.sources[0] && item.sources[0].file));
+      if (file && file.indexOf('http') === 0) return file;
+    }
+  } catch (e) {}
+  const video = document.querySelector('video');
+  const src = video && (video.currentSrc || video.src);
+  return src && src.indexOf('http') === 0 ? src : '';
+};
+for (let i = 0; i < 48; i++) {
+  const stream = findStream();
+  if (stream) {
+    post('stream:' + stream);
+    return;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 500));
+}
+post('error:none');
+""";
+
+/// §915: the stream a megaplay probe answer names —
+/// https HLS only, never a page/blob/data URL.
+String? anikotoStreamFromProbe(String? answer) {
+  final String text = (answer ?? '').trim();
+  if (!text.startsWith('stream:')) return null;
+  final String stream = text.substring('stream:'.length).trim();
+  final Uri? uri = Uri.tryParse(stream);
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+    return null;
+  }
+  return stream.contains('.m3u8') ? stream : null;
+}
+
+/// §917: script run inside the hidden web session
+/// standing on the Hanime episode page; taps the
+/// HTVPlayer poster (throttled, pointer sequence —
+/// the player root listens to pointerdown) so its
+/// own signed handshake mints the sources, skips a
+/// preroll when a Skip control shows, and polls for
+/// the playlist/media the player itself requested
+/// (performance resources) or a direct http(s)
+/// video src. Posts `stream:<url>`, else
+/// `error:<reason>` after ~30 s — `session-modal`
+/// when the player's session-refresh dialog opened
+/// (handshake refused), `none` otherwise. The page
+/// is §902 silenced; manifest loading needs no
+/// sound, and a paused preroll never blocks the
+/// manifest the main player already requested.
+const String hanimeStreamProbeJs = r"""
+const findStream = () => {
+  try {
+    const names = performance
+      .getEntriesByType('resource')
+      .map((entry) => entry.name)
+      .filter((name) =>
+        name.indexOf('.m3u8') !== -1 &&
+        name.indexOf('preroll') === -1);
+    if (names.length) {
+      const master = names.find(
+        (name) =>
+          name.indexOf('master') !== -1 ||
+          name.indexOf('index') !== -1,
+      );
+      return master || names[0];
+    }
+  } catch (e) {}
+  const video = document.querySelector('video');
+  const src = video && (video.currentSrc || video.src);
+  return src && src.indexOf('http') === 0 &&
+      (src.indexOf('.m3u8') !== -1 || src.indexOf('.mp4') !== -1)
+    ? src : '';
+};
+const tapPoster = () => {
+  const btn = document.querySelector(
+    'button[aria-label="Play video" i]');
+  if (!btn) return;
+  const r = btn.getBoundingClientRect();
+  if (!r.width || !r.height || btn.style.display === 'none') return;
+  const opts = {bubbles: true, cancelable: true, pointerId: 1,
+    pointerType: 'mouse', isPrimary: true};
+  try { btn.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch (e) {}
+  try { btn.dispatchEvent(new MouseEvent('mousedown', opts)); } catch (e) {}
+  try { btn.dispatchEvent(new PointerEvent('pointerup', opts)); } catch (e) {}
+  try { btn.dispatchEvent(new MouseEvent('mouseup', opts)); } catch (e) {}
+  btn.click();
+};
+const skipPreroll = () => {
+  const btns = document.querySelectorAll('button');
+  for (const btn of btns) {
+    if (/^\s*skip/i.test(btn.textContent || '')) { btn.click(); return; }
+  }
+};
+let lastTap = 0;
+for (let i = 0; i < 60; i++) {
+  const stream = findStream();
+  if (stream) {
+    post('stream:' + stream);
+    return;
+  }
+  const modal = document.querySelector(
+    'dialog[open], [role="dialog"], [role="alertdialog"]');
+  if (modal && i > 10) {
+    post('error:session-modal');
+    return;
+  }
+  if (Date.now() - lastTap > 1800) {
+    lastTap = Date.now();
+    tapPoster();
+    skipPreroll();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 500));
+}
+post('error:none');
+""";
+
+/// §917: the stream a Hanime probe answer names —
+/// https HLS/mp4 only, never a page/blob/data URL.
+String? hanimeStreamFromProbe(String? answer) {
+  final String text = (answer ?? '').trim();
+  if (!text.startsWith('stream:')) return null;
+  final String stream = text.substring('stream:'.length).trim();
+  final Uri? uri = Uri.tryParse(stream);
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+    return null;
+  }
+  return stream.contains('.m3u8') || stream.contains('.mp4') ? stream : null;
+}
+
+/// §918: script run inside the hidden web session
+/// standing on a Hentai Haven episode/R34 page (or,
+/// second leg, on its player iframe); dismisses the
+/// ad modal («Anuncio» + Reanudar, Okami capture
+/// 2026-12-22 02:07 CST), taps play surfaces, and
+/// polls for the playlist/media the player itself
+/// requested (performance resources, top frame and
+/// same-origin iframes) or a direct http(s) video
+/// src — never an ad host (havenclick §911). Posts
+/// `stream:<url>`; after ~10 s with no stream it
+/// posts `iframe:<src>` for the largest non-ad
+/// player iframe so Dart can stand the session on
+/// it (cross-origin resources are invisible here);
+/// else `error:none` after ~30 s. §902-silenced.
+const String hentaiHavenStreamProbeJs = r"""
+const adHosts = ['havenclick.com','stripchat.com','tsyndicate.com',
+  'adtng.com','exoclick.com','juicyads.com','trafficjunky.net',
+  'popads.net','propellerads.com','adsterra.com','clickadu.com',
+  'hilltopads.net','doubleclick.net','googlesyndication.com'];
+const isAd = (name) => adHosts.some((h) => name.indexOf(h) !== -1);
+const fromWindow = (win) => {
+  try {
+    const names = win.performance
+      .getEntriesByType('resource')
+      .map((entry) => entry.name)
+      .filter((name) =>
+        (name.indexOf('.m3u8') !== -1 ||
+          name.indexOf('.mp4') !== -1) && !isAd(name));
+    if (names.length) {
+      const master = names.find(
+        (name) =>
+          name.indexOf('.m3u8') !== -1 &&
+          (name.indexOf('master') !== -1 ||
+            name.indexOf('index') !== -1),
+      );
+      return master ||
+        names.find((name) => name.indexOf('.m3u8') !== -1) ||
+        names[0];
+    }
+  } catch (e) {}
+  try {
+    const video = win.document.querySelector('video');
+    const src = video && (video.currentSrc || video.src);
+    if (src && src.indexOf('http') === 0 && !isAd(src) &&
+        (src.indexOf('.m3u8') !== -1 ||
+          src.indexOf('.mp4') !== -1)) return src;
+  } catch (e) {}
+  return '';
+};
+const findStream = () => {
+  const own = fromWindow(window);
+  if (own) return own;
+  for (const frame of document.querySelectorAll('iframe')) {
+    try {
+      const inner = frame.contentWindow &&
+        fromWindow(frame.contentWindow);
+      if (inner) return inner;
+    } catch (e) {}
+  }
+  return '';
+};
+const playerIframe = () => {
+  let best = '';
+  let bestArea = 0;
+  for (const frame of document.querySelectorAll('iframe[src]')) {
+    const src = frame.src || '';
+    if (src.indexOf('http') !== 0 || isAd(src)) continue;
+    const r = frame.getBoundingClientRect();
+    const area = r.width * r.height;
+    if (area > bestArea) { bestArea = area; best = src; }
+  }
+  return bestArea > 40000 ? best : '';
+};
+const tap = (el) => {
+  if (!el) return;
+  const opts = {bubbles: true, cancelable: true, pointerId: 1,
+    pointerType: 'mouse', isPrimary: true};
+  try { el.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch (e) {}
+  try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch (e) {}
+  try { el.dispatchEvent(new PointerEvent('pointerup', opts)); } catch (e) {}
+  try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch (e) {}
+  try { el.click(); } catch (e) {}
+};
+const dismissAndPlay = () => {
+  for (const btn of document.querySelectorAll('button, a')) {
+    const label = (btn.textContent || '').trim();
+    if (/^(reanudar|resume|skip|saltar|omitir)/i.test(label)) tap(btn);
+  }
+  const play = document.querySelector(
+    'button[aria-label="Play video" i], .vjs-big-play-button, ' +
+    '.jw-icon-display, [class*="play-button"], [class*="playButton"]');
+  tap(play);
+};
+let lastTap = 0;
+for (let i = 0; i < 60; i++) {
+  const stream = findStream();
+  if (stream) {
+    post('stream:' + stream);
+    return;
+  }
+  if (i === 20) {
+    const frame = playerIframe();
+    if (frame) {
+      post('iframe:' + frame);
+      return;
+    }
+  }
+  if (Date.now() - lastTap > 1800) {
+    lastTap = Date.now();
+    dismissAndPlay();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 500));
+}
+post('error:none');
+""";
+
+/// §918: the stream a Hentai Haven probe answer
+/// names — https HLS/mp4 only, never an ad host,
+/// page, blob or data URL.
+String? hentaiHavenStreamFromProbe(String? answer) {
+  final String text = (answer ?? '').trim();
+  if (!text.startsWith('stream:')) return null;
+  final String stream = text.substring('stream:'.length).trim();
+  final Uri? uri = Uri.tryParse(stream);
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+    return null;
+  }
+  if (isEmbeddedAdHost(uri.host)) return null;
+  return stream.contains('.m3u8') || stream.contains('.mp4') ? stream : null;
+}
+
+/// §918: the player iframe a Hentai Haven probe
+/// names for the second leg — https, never an ad
+/// host, never the episode page itself.
+String? hentaiHavenIframeFromProbe(String? answer, String pageUrl) {
+  final String text = (answer ?? '').trim();
+  if (!text.startsWith('iframe:')) return null;
+  final String frame = text.substring('iframe:'.length).trim();
+  final Uri? uri = Uri.tryParse(frame);
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+    return null;
+  }
+  if (isEmbeddedAdHost(uri.host)) return null;
+  return frame == pageUrl.trim() ? null : frame;
 }
 
 /// §900: the megaplay file id an Anikoto embed page
