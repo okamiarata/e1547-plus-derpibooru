@@ -26,16 +26,13 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
-subprojects {
-    project.evaluationDependsOn(":app")
-}
-
 // §914: flutter_avif_android declares Java 11 compileOptions but no
 // kotlinOptions, so its Kotlin tasks default to the JDK 17 target and
 // Gradle fails with inconsistent JVM target compatibility. Align every
-// subproject with the app module (Java/Kotlin 17).
+// subproject with the app module (Java/Kotlin 17). Registered before
+// evaluationDependsOn below, which evaluates projects eagerly.
 subprojects {
-    afterEvaluate {
+    val alignJvmTarget = {
         extensions.findByType(com.android.build.gradle.BaseExtension::class.java)?.apply {
             compileOptions {
                 sourceCompatibility = JavaVersion.VERSION_17
@@ -48,6 +45,10 @@ subprojects {
             }
         }
     }
+    if (state.executed) alignJvmTarget() else afterEvaluate { alignJvmTarget() }
+}
+subprojects {
+    project.evaluationDependsOn(":app")
 }
 
 tasks.register<Delete>("clean") {
