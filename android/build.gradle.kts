@@ -43,6 +43,12 @@ subprojects {
             compilerOptions {
                 jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
             }
+            // flutter_avif_android ships the same stub plugin class as
+            // both .java and .kt; joint compilation then fails with a
+            // redeclaration. Keep the Java stub, drop the Kotlin copy.
+            if (project.name == "flutter_avif_android") {
+                exclude("**/FlutterAvifPlugin.kt")
+            }
         }
     }
     if (state.executed) alignJvmTarget() else afterEvaluate { alignJvmTarget() }
