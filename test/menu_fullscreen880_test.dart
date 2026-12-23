@@ -33,8 +33,11 @@ void main() {
   });
 
   testWidgets('§880 safety hamburger restores the menu', (tester) async {
+    // §933 supersedes: the rail stays in fullscreen, so
+    // no safety duplicate ever activates; the button
+    // itself still clears a stale hold if painted.
     final FullscreenMenuHide hold = FullscreenMenuHide()..set(true);
-    expect(fullscreenMenuSafetyActive, isTrue);
+    expect(fullscreenMenuSafetyActive, isFalse);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -85,7 +88,7 @@ void main() {
 }
 
 Widget _safetyBar(BuildContext context, Widget? _) => AppBar(
-  leading: fullscreenMenuSafetyActive
+  leading: fullscreenMenuHiddenCount.value > 0
       ? const FullscreenMenuSafetyButton()
       : null,
   title: const Text('Twitch'),

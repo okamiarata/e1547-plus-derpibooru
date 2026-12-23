@@ -330,16 +330,31 @@ abstract final class FurAffinityWebExecutor {
     if (page == null || page.scheme != 'https') {
       throw UnsupportedError('Website page script needs an https URL.');
     }
+    // §931 (Okami 2026-12-23 10:22 CST log PC,
+    // Anikoto megaplay.buzz: hidden-web-session
+    // failed-javascript in ~1 s, twice): the
+    // evaluate completion value was the async
+    // IIFE's Promise, which WebKitGTK reports as
+    // javascript_error with a message the
+    // §915 'Unsupported result type' swallow does
+    // not match on every page. Complete with a
+    // plain string instead, guard post itself
+    // (a page where the bridge is missing must
+    // not reject the probe), and swallow the
+    // IIFE rejection — the answer rides post().
     String wrap(String post) =>
         '''
         (async () => {
-          const post = (value) => $post;
+          const post = (value) => {
+            try { $post; } catch (e) {}
+          };
           try {
             $script
           } catch (e) {
             post('error:' + e);
           }
-        })();
+        })().catch(() => {});
+        'ok';
       ''';
     final String result;
     if (philomenaDesktopWebView) {

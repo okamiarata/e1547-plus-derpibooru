@@ -127,18 +127,18 @@ void main() {
     // Rail carries the only hamburger normally.
     expect(find.byIcon(Icons.menu), findsOneWidget);
 
-    // A fullscreen hold outlives fullscreen (the bug):
-    // rail hides, but the app bar hamburger must return.
+    // §933 supersedes §799/§880/§910: a fullscreen
+    // hold — live or stale — never hides the rail.
+    // The rail hamburger stays the only ☰, in and
+    // after fullscreen, with no app-bar duplicate.
     fullscreenMenuHiddenCount.value = 1;
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.menu), findsOneWidget);
     expect(find.text('content'), findsOneWidget);
 
-    // Tapping it clears the stale hold and unrolls the
-    // one menu; the rail hamburger is the only ☰ again.
+    // Tapping the rail ☰ unrolls the one menu.
     await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
-    expect(fullscreenMenuHiddenCount.value, 0);
     expect(drawerExpandedSwitch.value, true);
     expect(find.byIcon(Icons.menu_open), findsOneWidget);
 

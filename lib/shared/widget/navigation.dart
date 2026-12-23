@@ -131,8 +131,16 @@ void resetFullscreenMenuHidden() {
 /// a ListenableBuilder over [drawerCollapsedSwitch]
 /// and [fullscreenMenuHiddenCount] and pass this as
 /// leading only while [fullscreenMenuSafetyActive].
-bool get fullscreenMenuSafetyActive =>
-    drawerCollapsedSwitch.value && fullscreenMenuHiddenCount.value > 0;
+/// §933 (Okami 2026-12-23: «sigue pasando lo de que
+/// si hay pantalla completa en la app desaparece el
+/// menu colapsado», third report after §880/§910):
+/// the collapsed rail no longer hides for fullscreen
+/// at all — it stays present in and after fullscreen
+/// (menu always, above content and player), so the
+/// safety hamburger would only duplicate the rail's
+/// own ☰. The hold now only drives the immersive
+/// playback bar (§603), never the menu.
+bool get fullscreenMenuSafetyActive => false;
 
 class FullscreenMenuSafetyButton extends StatelessWidget {
   const FullscreenMenuSafetyButton({super.key});
@@ -1431,7 +1439,6 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
     super.initState();
     drawerExpandedSwitch.addListener(_sync);
     drawerCollapsedSwitch.addListener(_sync);
-    fullscreenMenuHiddenCount.addListener(_sync);
   }
 
   void _setExpandedFromHover(bool expanded) {
@@ -1491,7 +1498,6 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
     _hoverTimer?.cancel();
     drawerExpandedSwitch.removeListener(_sync);
     drawerCollapsedSwitch.removeListener(_sync);
-    fullscreenMenuHiddenCount.removeListener(_sync);
     _animation.dispose();
     super.dispose();
   }
@@ -1499,10 +1505,18 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
   @override
   Widget build(BuildContext context) {
     final MediaQueryData media = MediaQuery.of(context);
-    // §453: fullscreen frame hidden = menu hidden, content
-    // full width; tap in fullscreen brings both back.
-    final bool collapsed =
-        drawerCollapsedSwitch.value && fullscreenMenuHiddenCount.value == 0;
+    // §933 supersedes §453: fullscreen used to hide
+    // the rail while its frame/bar auto-hid, and every
+    // exit path that missed a release (covered route,
+    // hidden workspace tab, split panel, stale hold)
+    // stranded the app menu-less — Okami reported it
+    // in §799, §880, §910 and again 2026-12-23. The
+    // collapsed menu now stays beside the fullscreen
+    // stage, in and after fullscreen, whatever the
+    // immersive hold does; the hold only hides the
+    // playback bar. Content keeps its rail-scaled
+    // layout, exactly as outside fullscreen.
+    final bool collapsed = drawerCollapsedSwitch.value;
     final double railWidth = RouterDrawerRail.widthForSize(media.size);
     // §455: landscape phones carry the notch/cutout inset
     // on the SIDE. The menu's SafeArea ate the whole 48dp

@@ -285,6 +285,7 @@ class PhilomenaDesktopWebExecutor {
     }
     host = hiddenSessionHostKey(host);
     final Stopwatch watch = Stopwatch()..start();
+    final bool existed = _webviews.containsKey(host);
     String stage = 'ensure-window';
     try {
       final _DesktopWebview entry = await _ensureWebview(
@@ -309,7 +310,12 @@ class PhilomenaDesktopWebExecutor {
         );
       }
       stage = 'run-script';
-      return await _runScript(entry, script, timeout);
+      return await _runScriptFreshRetry(
+        entry,
+        script,
+        timeout,
+        freshWindow: !existed,
+      );
     } on Object catch (error) {
       // §928: a failed leg logs its stage and class
       // at info, like a successful one — before,
@@ -402,7 +408,12 @@ class PhilomenaDesktopWebExecutor {
           );
         }
         stage = 'run-script';
-        final String result = await _runScript(entry, script, timeout);
+        final String result = await _runScriptFreshRetry(
+          entry,
+          script,
+          timeout,
+          freshWindow: true,
+        );
         _logger.info('Hidden web session leg', {
           'host': host,
           'ms': watch.elapsedMilliseconds,
@@ -530,6 +541,62 @@ class PhilomenaDesktopWebExecutor {
   /// through the bridge. So that specific error is swallowed here
   /// and the bridge answer below is awaited; any other error (the
   /// window closed, a bad script) is real and is rethrown.
+  /// §930 (Okami 2026-12-23 10:15 CST log PC,
+  /// §926+§928+§929): the first run-script on a
+  /// fresh hidden window dies by ~30 s timeout —
+  /// embed.settlar.io, anipm.pk, toonkotsu.com and
+  /// tiktok.com all show it — while the next leg on
+  /// the now-created window answers in ~200 ms.
+  /// §928 only retried fast deaths, so AniPM's
+  /// embed-session leg burned its only attempt on
+  /// the fresh window and fell back outside. One
+  /// retry after a fresh-window timeout, on the
+  /// warm window; a reused-window timeout is real
+  /// and propagates. Bounded: never a third run.
+  static Future<String> _runScriptFreshRetry(
+    _DesktopWebview entry,
+    String script,
+    Duration timeout, {
+    required bool freshWindow,
+  }) async {
+    if (!freshWindow) return _runScript(entry, script, timeout);
+    // §931 (Okami 2026-12-23 10:21 CST: «Tambien
+    // anikoto», MegaPlay window): rerunning the
+    // real script after a fresh-window timeout
+    // cannot save a long probe — Anikoto's polls
+    // ~24 s, so attempt + retry outlived the
+    // caller's 45 s budget and died classified
+    // before the warm attempt could answer.
+    // Absorb the fresh-window bridge death with
+    // a trivial ping instead (the §930 log shape:
+    // first script on a fresh window never posts
+    // back, the next answers in ~200 ms), then
+    // run the real script once, warm. Ping
+    // failures are ignored: by the real run the
+    // window has had its warm-up either way.
+    for (int attempt = 0; attempt < 2; attempt++) {
+      entry.acceptWarm = true;
+      try {
+        await _runScript(
+          entry,
+          "window.desktopWebview.postMessage("
+          "'$channelName', 'warm')",
+          const Duration(seconds: 4),
+        );
+        break;
+      } on TimeoutException {
+        // Dead bridge on the fresh window; the
+        // next script is the warm one (§930 log).
+        continue;
+      } on Object {
+        break;
+      } finally {
+        entry.acceptWarm = false;
+      }
+    }
+    return _runScript(entry, script, timeout);
+  }
+
   static Future<String> _runScript(
     _DesktopWebview entry,
     String script,
@@ -552,6 +619,12 @@ class PhilomenaDesktopWebExecutor {
             'waiting for the bridge answer instead',
           );
         } else if (e.code == 'javascript_error') {
+          // §931: name the actual JS error (sanitized)
+          // — failed-javascript alone could not tell
+          // megaplay's ~1 s death apart.
+          _logger.info('Hidden web session js error', {
+            'detail': hiddenSessionJsErrorDetail(e),
+          });
           // §928: evaluating while the fresh window is
           // still committing its first navigation can
           // throw javascript_error at once (the ~385 ms
@@ -739,7 +812,12 @@ class _DesktopWebview {
   Completer<String>? pending;
   bool ready = false;
 
+  /// §931: a late warm-up ping answer must never
+  /// complete the real script's pending slot.
+  bool acceptWarm = false;
+
   void deliverResult(String message) {
+    if (message == 'warm' && !acceptWarm) return;
     pending?.complete(message);
     pending = null;
   }

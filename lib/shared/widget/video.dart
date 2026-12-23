@@ -1905,7 +1905,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       return direct;
     }
     try {
-      final String text = await fetcher(
+      // §930: a fast transport death retries once on
+      // the window the first attempt created, like
+      // the §928 probes; a slow death keeps its
+      // classified outcome and the window fallback.
+      Future<String> fetchOnce() => fetcher(
         pageUrl: embed,
         url: api,
         headers: const {'cache-control': 'no-cache', 'pragma': 'no-cache'},
@@ -1914,6 +1918,14 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         // covers creation + navigation + fetch, and a
         // timeout is logged as its own outcome.
       ).timeout(const Duration(seconds: 45));
+      final Stopwatch watch = Stopwatch()..start();
+      String text;
+      try {
+        text = await fetchOnce();
+      } on Object {
+        if (watch.elapsed > const Duration(seconds: 10)) rethrow;
+        text = await fetchOnce();
+      }
       final Object? decoded = jsonDecode(text);
       _aniPmLogger.info('AniPmIntegrated embed-session leg', {
         'leg': 'hidden-web-session',
@@ -2182,6 +2194,39 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         // embed-session leg that named no stream.
         stream = resolved?.stream ?? _aniPmProbedStreams[url];
         subtitle = resolved?.subtitle;
+        if (stream == null && philomenaDesktopWebView) {
+          // §930 (Okami 2026-12-23 10:14 CST,
+          // §926+§928+§929 desktop: «Anipm aun se
+          // abre por fuera», embed.settlar.io Player
+          // window playing): the embed resolved and
+          // its page plays in the window, yet the
+          // embed-session leg named no stream for
+          // the stage. Last leg, Anikoto/Hanime/
+          // Haven shape: hidden session on the
+          // embed page, player started muted, read
+          // the HLS it requested. Outcome logged
+          // classified, never a bare failed.
+          final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+          if (runner != null) {
+            try {
+              final String answer = await _runProbeWithFastRetry(
+                runner,
+                pageUrl: embed,
+                script: aniPmEmbedStreamProbeJs,
+              );
+              stream = aniPmStreamFromProbe(answer);
+              _aniPmLogger.info('AniPmIntegrated embed leg', {
+                'leg': 'hidden-embed-probe',
+                'outcome': stream != null ? 'stream' : 'no-stream',
+              });
+            } on Object catch (error) {
+              _aniPmLogger.info('AniPmIntegrated embed leg', {
+                'leg': 'hidden-embed-probe',
+                'outcome': hiddenSessionFailureOutcome(error),
+              });
+            }
+          }
+        }
       case DesktopIntegratedKind.anikoto:
         // §923 (Okami 2026-12-22 11:04 CST, §922
         // desktop MegaPlay window: «anikoto tampoco
@@ -2200,7 +2245,17 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         // Any failure falls back to the §852
         // solo-player window (§898), never black.
         final String? embed = await _resolvedAnikotoEmbedUrl(url);
-        if (embed == null) return null;
+        if (embed == null) {
+          // §931: embed resolution dying was silent —
+          // no AnikotoIntegrated line at all, so the
+          // exported log could not tell it from a
+          // probe death. Name the leg.
+          _aniPmLogger.info('AnikotoIntegrated probe leg', {
+            'leg': 'embed-resolve',
+            'outcome': 'no-embed',
+          });
+          return null;
+        }
         String leg = 'direct-getsources';
         String outcome = 'no-stream';
         try {
@@ -2226,7 +2281,15 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                   if (track.isDefault) subtitle = track.url;
                 }
               }
-              break;
+              // §931 (Okami 2026-12-23 10:21 CST,
+              // §926+§928+§929 desktop: «Tambien
+              // anikoto», MegaPlay window black
+              // 0:00/23:40): an `enc`-only answer
+              // from getSourcesNew broke the loop,
+              // so the plain getSources route was
+              // never asked. Only a named stream
+              // ends the leg; enc falls through.
+              if (stream != null) break;
             }
           }
         } on Object {

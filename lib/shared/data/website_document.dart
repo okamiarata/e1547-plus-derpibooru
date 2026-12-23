@@ -134,6 +134,20 @@ const String hiddenWebSessionSilenceJs = r"""
 /// only) shared by every hidden-session leg:
 /// AniPM, Anikoto, Hanime and Hentai Haven probes
 /// and the desktop executor itself.
+/// §931: sanitized detail for a javascript_error
+/// leg — the class alone (failed-javascript) could
+/// not tell a syntax rejection from a missing
+/// bridge on megaplay.buzz (Okami 2026-12-23
+/// 10:22 CST log). URLs and long token-shaped
+/// runs are redacted, length bounded.
+String hiddenSessionJsErrorDetail(Object error) {
+  String text = error.toString();
+  text = text.replaceAll(RegExp(r'https?://\S+'), '<url>');
+  text = text.replaceAll(RegExp(r'[A-Za-z0-9_\-]{32,}'), '<token>');
+  text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return text.length > 160 ? text.substring(0, 160) : text;
+}
+
 String hiddenSessionFailureOutcome(Object error) {
   if (error is TimeoutException) return 'failed-timeout';
   final String text = error.toString().toLowerCase();

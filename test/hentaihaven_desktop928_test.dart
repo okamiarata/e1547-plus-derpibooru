@@ -97,9 +97,10 @@ void main() {
       'lib/shared/widget/video.dart',
     ).readAsStringSync();
     // Shared fast-retry helper, used by every probe
-    // sibling: AniPM page, Anikoto, Hanime, Haven x2.
+    // sibling: AniPM page, Anikoto, Hanime, Haven x2,
+    // plus §930 AniPM embed page.
     expect(video, contains('_runProbeWithFastRetry'));
-    expect('_runProbeWithFastRetry('.allMatches(video).length, 6);
+    expect('_runProbeWithFastRetry('.allMatches(video).length, 7);
     expect(video, contains('Duration(seconds: 10)'));
     // No bare failed outcome survives in the legs.
     expect(video, isNot(contains("outcome = 'failed'")));

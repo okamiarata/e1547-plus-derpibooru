@@ -52,14 +52,12 @@ AppBarLeadingConfiguration getLeadingConfiguration({
     // A real fullscreen surface covers this page (or
     // fades its own frame app bar out), so no duplicate
     // hamburger ever shows beside the rail.
-    final bool menuHiddenByFullscreen =
-        drawerCollapsedSwitch.value &&
-        !secondaryPanel &&
-        fullscreenMenuHiddenCount.value > 0;
+    // §933 supersedes §799: the collapsed rail stays
+    // present in and after fullscreen, so it always
+    // carries the ☰; no safety duplicate here.
     bool hasDrawer =
-        menuHiddenByFullscreen ||
-        ((!drawerCollapsedSwitch.value || secondaryPanel) &&
-            (Scaffold.maybeOf(context)?.hasDrawer ?? false));
+        (!drawerCollapsedSwitch.value || secondaryPanel) &&
+        (Scaffold.maybeOf(context)?.hasDrawer ?? false);
     ModalRoute? parentRoute = ModalRoute.of(context);
     bool isFirst = parentRoute?.isFirst ?? false;
     bool canPop = parentRoute?.canPop ?? false;
@@ -72,12 +70,7 @@ AppBarLeadingConfiguration getLeadingConfiguration({
 
     Widget drawerButton() => IconButton(
       icon: const Icon(Icons.menu),
-      onPressed: menuHiddenByFullscreen
-          ? () {
-              resetFullscreenMenuHidden();
-              drawerExpandedSwitch.value = true;
-            }
-          : Scaffold.of(context).openDrawer,
+      onPressed: Scaffold.of(context).openDrawer,
       tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
     );
 

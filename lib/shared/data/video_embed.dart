@@ -683,6 +683,78 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
     document.querySelectorAll('iframe, ins, a[target="_blank"]')
       .forEach(function(el){ if (isAd(el)) el.remove(); });
   }
+  // §932 (Okami 2026-12-23 10:33 CST, §926+§928+§929
+  // PC Hanime: «se esta poniendo en pantalla
+  // completa el cuadrito de advertising y no el
+  // video»): Hanime's ad is not an ad-host iframe
+  // killAds can name — it is a same-page
+  // ADVERTISEMENT / CLOSE AD box, and isolation
+  // only knew ads by src host, so the ad box (or
+  // the video/iframe inside it) could win the
+  // stage, and a role=dialog ad was exempt from
+  // hiding as a «visible dialog». An ad is now
+  // also what it labels itself: ADVERTISEMENT /
+  // CLOSE AD text or ad-named class/id/aria.
+  function adLabel(el){
+    if (!el) return '';
+    var label = '';
+    if (el.getAttribute) {
+      label = (el.getAttribute('aria-label') || '') + ' ' +
+        (el.getAttribute('class') || '') + ' ' +
+        (el.getAttribute('id') || '');
+    }
+    // Short text only: a page/article container
+    // mentioning ads in prose is not an ad box.
+    var text = (el.textContent || '').trim();
+    if (text.length <= 120) label += ' ' + text;
+    return label.toLowerCase();
+  }
+  function isAdBox(el){
+    if (!el) return false;
+    if (isAd(el)) return true;
+    var label = adLabel(el);
+    if (/advertisement|close ad|cerrar anuncio/.test(label)) {
+      return true;
+    }
+    return /(^|[-_\s])(ad|ads|advert|advertising|preroll)([-_\s]|$)/
+      .test(label);
+  }
+  function inAdBox(el){
+    var node = el;
+    for (var i = 0; node && i < 5; i++) {
+      if (isAdBox(node)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+  function closeAds(){
+    // The site's own CLOSE AD control first — a
+    // hand tap on it is what dismisses the box and
+    // lets HTVPlayer mount its poster underneath.
+    document.querySelectorAll(
+      'button, a, [role="button"]').forEach(function(el){
+      var label = ((el.textContent || '') + ' ' +
+        (el.getAttribute('aria-label') || '')).trim()
+        .toLowerCase();
+      if (/^(close ad|cerrar anuncio)\b/.test(label)) {
+        try { el.click(); } catch (e) {}
+      }
+    });
+    // Whatever ad box survives the click never
+    // paints over the stage — unless it also holds
+    // the real poster/player, in which case only
+    // its ad-labelled children hide.
+    document.querySelectorAll(
+      'dialog[open], [role="dialog"], ' +
+      '[role="alertdialog"]').forEach(function(el){
+      if (!isAdBox(el)) return;
+      var holdsPlayer = el.querySelector(
+        'button[aria-label="Play video" i], ' +
+        'img[alt="Video poster" i]');
+      if (!holdsPlayer) el.style.display = 'none';
+    });
+    killAds();
+  }
   // Popups never open; the player keeps its own controls.
   window.open = function(){ return null; };
   // §909 (Okami 2026-12-22 00:43 CST, desktop §901:
@@ -718,7 +790,7 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
     // mounted) and blocked the poster click.
     return Array.prototype.some.call(
       root.querySelectorAll('video'), function(v){
-        return !isAd(v) && !v.paused && v.currentTime > 0;
+        return !isAd(v) && !inAdBox(v) && !v.paused && v.currentTime > 0;
       });
   }
   function clickPoster(btn){
@@ -810,6 +882,10 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
           'dialog[open], [role="dialog"], ' +
           '[role="alertdialog"]'));
     return dialogs.some(function(d){
+      // §932: an ADVERTISEMENT dialog is not the
+      // session dialog §917 protects — exempting it
+      // left the ad box painting fullscreen.
+      if (isAdBox(d)) return false;
       var r = d.getBoundingClientRect();
       return r.width > 0 && r.height > 0 &&
         window.getComputedStyle(d).display !== 'none' &&
@@ -818,11 +894,11 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
   }
   function isolate(){
     if (window.__fluffyUnisolated) return false;
-    killAds();
+    closeAds();
     var cands = Array.prototype.slice.call(
       document.querySelectorAll('video, iframe'));
     cands = cands.filter(function(el){
-      if (isAd(el)) return false;
+      if (inAdBox(el)) return false;
       // §839: a blank/srcdoc iframe is a placeholder,
       // never the player — isolating it hides the real
       // player when it mounts beside it.
@@ -1015,7 +1091,7 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
     try {
       var playing = Array.prototype.some.call(
         box.querySelectorAll('video'), function(v){
-          return !isAd(v) && !v.paused && v.currentTime > 0;
+          return !isAd(v) && !inAdBox(v) && !v.paused && v.currentTime > 0;
         });
       var poster = posterButton();
       if (playing && poster) poster.style.display = 'none';
@@ -1047,7 +1123,7 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
         // thumbnail stage.
         if ((window.__fluffyPosterClicks || 0) >= 3) {
           box.querySelectorAll('video').forEach(function(v){
-            if (!isAd(v) && v.paused && (v.currentSrc || v.src)) {
+            if (!isAd(v) && !inAdBox(v) && v.paused && (v.currentSrc || v.src)) {
               v.play().catch(function(){});
             }
           });
@@ -1055,7 +1131,7 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
       } else if (!posterBtn && !window.__fluffyNudged) {
         window.__fluffyNudged = true;
         box.querySelectorAll('video').forEach(function(v){
-          if (!isAd(v)) v.play().catch(function(){});
+          if (!isAd(v) && !inAdBox(v)) v.play().catch(function(){});
         });
         var btn = box.querySelector(
           'button[aria-label*="play" i], [class*="play-button"], [class*="playButton"]');
@@ -1067,7 +1143,7 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
   var tries = 0;
   var timer = setInterval(function(){
     tries++;
-    killAds();
+    closeAds();
     var ok = isolate();
     // §897/§909: keep passing while a poster may
     // still mount late or playback has not started.
@@ -1083,7 +1159,7 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
     // mounted — require a sourced, ready video.
     var sourcedReady = Array.prototype.some.call(
       document.querySelectorAll('video'), function(v){
-        return !isAd(v) && (v.currentSrc || v.src) &&
+        return !isAd(v) && !inAdBox(v) && (v.currentSrc || v.src) &&
           v.readyState >= 1;
       });
     // §923: a cross-origin player iframe (AniPM
@@ -1501,6 +1577,56 @@ String? aniPmStreamFromProbe(String? answer) {
   }
   return stream.contains('.m3u8') ? stream : null;
 }
+
+/// §930 (Okami 2026-12-23 10:14 CST, §926+§928+§929
+/// desktop: «Anipm aun se abre por fuera», Player
+/// embed.settlar.io window playing solo-player):
+/// the window title proves the embed resolved —
+/// direct/direct-primed/hidden legs named it — so
+/// the death is downstream: the embed-session leg
+/// named no stream (direct and hidden), or mpv
+/// refused it before the first frame. The visible
+/// embed page itself plays there, so the last
+/// integrated leg stands the hidden session on the
+/// embed page, starts its player muted (§923
+/// shared snippet, §902 silence) and reads the HLS
+/// it requested. Stream-only probe: never the
+/// embed itself, which would loop resolution.
+const String aniPmEmbedStreamProbeJs =
+    '''
+$hiddenProbeMutedPlayJs
+const findStream = () => {
+  try {
+    const names = performance
+      .getEntriesByType('resource')
+      .map((entry) => entry.name)
+      .filter((name) => name.indexOf('.m3u8') !== -1);
+    if (names.length) {
+      const master = names.find(
+        (name) =>
+          name.indexOf('master') !== -1 ||
+          name.indexOf('index') !== -1,
+      );
+      return master || names[0];
+    }
+  } catch (e) {}
+  const video = document.querySelector('video');
+  const src = video && (video.currentSrc || video.src);
+  return src && src.indexOf('http') === 0 &&
+      src.indexOf('.m3u8') !== -1
+    ? src : '';
+};
+for (let i = 0; i < 96; i++) {
+  startMuted();
+  const stream = findStream();
+  if (stream) {
+    post('stream:' + stream);
+    return;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 250));
+}
+post('error:none');
+''';
 
 /// §685: the URL the embedded viewer actually loads for
 /// an embed/episode page: channel/watch pages become
@@ -2727,11 +2853,21 @@ try {
   if (dataId) {
     for (const route of ['getSourcesNew', 'getSources']) {
       try {
-        const answer = await fetch(
-          '/videojs/stream/' + route + '?id=' +
-            encodeURIComponent(dataId),
-          {credentials: 'include',
-           headers: {'X-Requested-With': 'XMLHttpRequest'}});
+        // §931: bound each route — an unbounded
+        // fetch ate the whole probe budget before
+        // the polling below ever ran. Promise.race
+        // over AbortController: older WebKitGTK
+        // shapes stay parseable.
+        const answer = await Promise.race([
+          fetch(
+            '/videojs/stream/' + route + '?id=' +
+              encodeURIComponent(dataId),
+            {credentials: 'include',
+             headers: {'X-Requested-With': 'XMLHttpRequest'}}),
+          new Promise((resolve) =>
+            setTimeout(() => resolve(null), 6000)),
+        ]);
+        if (!answer) continue;
         if (!answer.ok) continue;
         const data = await answer.json();
         const rows = Array.isArray(data.sources)
@@ -2748,17 +2884,21 @@ try {
             return;
           }
         }
-        break;
+        // §931: no break on an `enc`-only answer —
+        // the plain route may still name sources.
       } catch (e) {}
     }
   }
 } catch (e) {}
 const tapPlay = () => {
-  const btn = document.querySelector(
+  let btn = null;
+  try {
+    btn = document.querySelector(
     'button[aria-label*="Play" i], .jw-icon-display, ' +
     '.vjs-big-play-button, [class*="big-play"], ' +
     '[class*="play-button"], [class*="playButton"], ' +
     '[class*="e1-play"]');
+  } catch (e) { btn = null; }
   const surface = btn ||
     document.querySelector('#megaplay-player, video');
   if (!surface) return;
@@ -2778,7 +2918,7 @@ $hiddenProbeMutedPlayJs
 const m3u8In = (text) => {
   if (!text) return '';
   const match = String(text).match(
-    /https?:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*/);
+    /https?:\\/\\/[^\\s"'<>\\\\]+\\.m3u8[^\\s"'<>\\\\]*/);
   if (!match) return '';
   const name = match[0];
   return name.indexOf('preroll') === -1 ? name : '';
@@ -2971,7 +3111,7 @@ const findStream = () => {
   // read it like HentaiLa's page-named stream.
   try {
     const match = document.documentElement.innerHTML.match(
-      /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)[^\s"'<>\\]*/);
+      /https?:\\/\\/[^\\s"'<>\\\\]+\\.(?:m3u8|mp4)[^\\s"'<>\\\\]*/);
     if (match && match[0].indexOf('preroll') === -1) return match[0];
   } catch (e) {}
   try {
@@ -2986,7 +3126,7 @@ const findStream = () => {
             : '');
       if (!text || text.length >= 200000) continue;
       const match = text.match(
-        /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)[^\s"'<>\\]*/);
+        /https?:\\/\\/[^\\s"'<>\\\\]+\\.(?:m3u8|mp4)[^\\s"'<>\\\\]*/);
       if (match && match[0].indexOf('preroll') === -1) return match[0];
     }
   } catch (e) {}
@@ -3019,6 +3159,23 @@ const skipPreroll = () => {
     if (/^\s*skip/i.test(btn.textContent || '')) { btn.click(); return; }
   }
 };
+// §932: Hanime's ADVERTISEMENT / CLOSE AD box sat
+// over the player in the fallback window and, as
+// a visible dialog, also aborted this probe as a
+// fake session-modal below. Close it by its own
+// control while polling, like a hand tap.
+const closeAd = () => {
+  const btns = document.querySelectorAll(
+    'button, a, [role="button"]');
+  for (const btn of btns) {
+    const label = ((btn.textContent || '') + ' ' +
+      (btn.getAttribute('aria-label') || '')).trim()
+      .toLowerCase();
+    if (/^(close ad|cerrar anuncio)\\b/.test(label)) {
+      try { btn.click(); } catch (e) {}
+    }
+  }
+};
 let lastTap = 0;
 for (let i = 0; i < 120; i++) {
   const stream = findStream();
@@ -3034,9 +3191,22 @@ for (let i = 0; i < 120; i++) {
       'dialog[open], [role="dialog"], [role="alertdialog"]'),
     (d) => {
       const r = d.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 &&
+      if (!(r.width > 0 && r.height > 0 &&
         getComputedStyle(d).display !== 'none' &&
-        getComputedStyle(d).visibility !== 'hidden';
+        getComputedStyle(d).visibility !== 'hidden')) {
+        return false;
+      }
+      // §932: only a dialog that names the session
+      // is the session modal — an ADVERTISEMENT /
+      // CLOSE AD box is an ad to close, never a
+      // reason to abort the probe into the window
+      // where that same ad then fills the screen.
+      const label = ((d.textContent || '') + ' ' +
+        (d.getAttribute('aria-label') || '')).toLowerCase();
+      if (/advertisement|close ad|cerrar anuncio/.test(label)) {
+        return false;
+      }
+      return /session|sign in|log in|login|refresh|expired|sesión|sesion|cuenta/.test(label);
     });
   if (modal && i > 20) {
     post('error:session-modal');
@@ -3044,6 +3214,7 @@ for (let i = 0; i < 120; i++) {
   }
   if (Date.now() - lastTap > 1800) {
     lastTap = Date.now();
+    closeAd();
     tapPoster();
     skipPreroll();
   }
@@ -3210,7 +3381,7 @@ const isAd = (name) => adHosts.some((h) => name.indexOf(h) !== -1);
 const streamInText = (text) => {
   if (!text) return '';
   const matches = String(text).match(
-    /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)[^\s"'<>\\]*/g) || [];
+    /https?:\\/\\/[^\\s"'<>\\\\]+\\.(?:m3u8|mp4)[^\\s"'<>\\\\]*/g) || [];
   const clean = matches
     .map((name) => name.replace(/&amp;/g, '&'))
     .filter((name) => !isAd(name) &&
@@ -3447,7 +3618,11 @@ const tap = (el) => {
 const dismissAndPlayIn = (doc) => {
   for (const btn of doc.querySelectorAll('button, a')) {
     const label = (btn.textContent || '').trim();
-    if (/^(reanudar|resume|skip|saltar|omitir)/i.test(label)) tap(btn);
+    // §932 sister sweep: an ADVERTISEMENT box with
+    // its own CLOSE AD control (Hanime shape) is
+    // dismissed by that control here too, not only
+    // Reanudar/Skip — an ad dialog never wins.
+    if (/^(reanudar|resume|skip|saltar|omitir|close ad|cerrar anuncio)/i.test(label)) tap(btn);
   }
   const play = doc.querySelector(
     'button[aria-label="Play video" i], .vjs-big-play-button, ' +
