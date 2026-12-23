@@ -47,10 +47,11 @@ void main() {
     // Stage + subtitle probe share one leg per embed.
     expect(video, contains('_aniPmSessionInFlight'));
     expect(video, contains('_fetchAniPmEmbedSessionOnce'));
-    // Creation + navigation + fetch budget, timeout
-    // logged as its own outcome.
+    // Creation + navigation + fetch budget; §928
+    // the failure outcome is classified
+    // (failed-timeout / failed-javascript / …).
     expect(video, contains('Duration(seconds: 45)'));
-    expect(video, contains("'outcome': 'timeout'"));
+    expect(video, contains('hiddenSessionFailureOutcome(error)'));
   });
 
   test('§915 Anikoto integrated via its own player probe', () {

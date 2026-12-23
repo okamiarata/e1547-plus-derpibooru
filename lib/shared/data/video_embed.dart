@@ -2029,6 +2029,29 @@ DesktopIntegratedKind? desktopIntegratedKind(String url) {
   return null;
 }
 
+/// §929 (Okami 2026-12-23 09:49 CST: «A twitch,
+/// picarto y hentaila si dejalos como estan ya que
+/// esos si se lograron integrar correctamente, de
+/// hecho si eso que hiciste en esas fuentes en
+/// escritorio se puede replicar en android mejor»):
+/// the three desktop-confirmed integrated sources
+/// also take the native integrated stage on mobile
+/// (resolved stream + app player + VideoBar) instead
+/// of the WebView site player. Desktop is untouched.
+/// AniPM/Anikoto/Hanime/Haven keep their Android
+/// WebView player — only these three move. A failed
+/// resolution falls back to that same WebView.
+bool mobileNativeIntegratedUrl(String url) {
+  final DesktopIntegratedKind? kind = desktopIntegratedKind(url);
+  if (kind == DesktopIntegratedKind.twitch ||
+      kind == DesktopIntegratedKind.picarto) {
+    return true;
+  }
+  if (kind != DesktopIntegratedKind.episodeHtml) return false;
+  final String host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+  return host == 'hentaila.com' || host.endsWith('.hentaila.com');
+}
+
 /// §895: live integrated routes never loop/seek a
 /// buffered fragment (same rule as §438 live radio).
 bool desktopIntegratedIsLive(String url) {
@@ -3122,7 +3145,8 @@ String? hanimeStreamFromProbe(String? answer) {
 /// names the failing leg — the episode HAR §897
 /// asked for is only needed if that detail shows
 /// the route shape itself changed.
-const String hentaiHavenStreamProbeJs = """
+const String hentaiHavenStreamProbeJs =
+    """
 $hiddenProbeMutedPlayJs
 const rot13 = (text) => text.replace(/[a-zA-Z]/g, (c) => {
   const base = c <= 'Z' ? 65 : 97;

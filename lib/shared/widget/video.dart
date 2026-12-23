@@ -1772,9 +1772,9 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
               ),
             );
           }
-        } on Object {
+        } on Object catch (error) {
           embed = null;
-          leg = 'hidden-web-session-failed';
+          leg = 'hidden-web-session-${hiddenSessionFailureOutcome(error)}';
         }
       }
     }
@@ -1795,19 +1795,20 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       if (runner != null) {
         leg = 'hidden-page-probe';
         try {
-          final String answer = await runner(
+          final String answer = await _runProbeWithFastRetry(
+            runner,
             pageUrl: url,
             script: aniPmEmbedProbeJs,
-          ).timeout(const Duration(seconds: 45));
+          );
           embed = aniPmEmbedFromProbe(answer);
           final String? probedStream = aniPmStreamFromProbe(answer);
           if (embed == null && probedStream != null) {
             _aniPmProbedStreams[url] = probedStream;
             leg = 'hidden-page-probe-stream';
           }
-        } on Object {
+        } on Object catch (error) {
           embed = null;
-          leg = 'hidden-page-probe-failed';
+          leg = 'hidden-page-probe-${hiddenSessionFailureOutcome(error)}';
         }
       }
     }
@@ -1921,16 +1922,13 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             : 'no-stream',
       });
       return decoded;
-    } on TimeoutException {
+    } on Object catch (error) {
+      // §928: classified like every hidden leg
+      // (failed-timeout / failed-javascript / …),
+      // never the bare `failed` that hid the cause.
       _aniPmLogger.info('AniPmIntegrated embed-session leg', {
         'leg': 'hidden-web-session',
-        'outcome': 'timeout',
-      });
-      return direct;
-    } on Object {
-      _aniPmLogger.info('AniPmIntegrated embed-session leg', {
-        'leg': 'hidden-web-session',
-        'outcome': 'failed',
+        'outcome': hiddenSessionFailureOutcome(error),
       });
       return direct;
     }
@@ -2064,6 +2062,37 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       return jsonDecode(text);
     } on Object {
       return null;
+    }
+  }
+
+  /// §928 (Okami 2026-12-23 09:42 CST log PC):
+  /// Haven's probe leg died in ~385 ms with outcome
+  /// `failed` — a transport death (fresh hidden
+  /// window opening, evaluate racing the first
+  /// navigation), not a probe that ran and named
+  /// nothing. A fast death is transient-shaped:
+  /// retry the probe once, now on the window the
+  /// first attempt created. A slow death (timeout,
+  /// readiness) is not retried — it already burned
+  /// its budget and the §852 window should open.
+  /// Shared by AniPM/Anikoto/Hanime/Haven probes.
+  Future<String> _runProbeWithFastRetry(
+    WebsitePageScriptRunner runner, {
+    required String pageUrl,
+    required String script,
+  }) async {
+    final Stopwatch watch = Stopwatch()..start();
+    try {
+      return await runner(
+        pageUrl: pageUrl,
+        script: script,
+      ).timeout(const Duration(seconds: 45));
+    } on Object {
+      if (watch.elapsed > const Duration(seconds: 10)) rethrow;
+      return runner(
+        pageUrl: pageUrl,
+        script: script,
+      ).timeout(const Duration(seconds: 45));
     }
   }
 
@@ -2210,19 +2239,20 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           final WebsitePageScriptRunner? runner = websitePageScriptRunner;
           if (runner != null) {
             try {
-              final String answer = await runner(
+              final String answer = await _runProbeWithFastRetry(
+                runner,
                 pageUrl: embed,
                 script: anikotoStreamProbeJs,
-              ).timeout(const Duration(seconds: 45));
+              );
               stream = anikotoStreamFromProbe(answer);
               outcome = stream == null
                   ? 'no-stream'
                   : answer.trim().startsWith('stream-api:')
                   ? 'stream-api'
                   : 'stream';
-            } on Object {
+            } on Object catch (error) {
               stream = null;
-              outcome = 'failed';
+              outcome = hiddenSessionFailureOutcome(error);
             }
           }
         }
@@ -2245,17 +2275,18 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         if (runner == null) return null;
         String outcome = 'no-stream';
         try {
-          final String answer = await runner(
+          final String answer = await _runProbeWithFastRetry(
+            runner,
             pageUrl: url,
             script: hanimeStreamProbeJs,
-          ).timeout(const Duration(seconds: 45));
+          );
           stream = hanimeStreamFromProbe(answer);
           outcome = stream != null
               ? 'stream'
               : answer.trim().replaceFirst('error:', '');
-        } on Object {
+        } on Object catch (error) {
           stream = null;
-          outcome = 'failed';
+          outcome = hiddenSessionFailureOutcome(error);
         }
         _aniPmLogger.info('HanimeIntegrated probe leg', {
           'leg': 'hidden-web-session',
@@ -2277,10 +2308,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         if (runner == null) return null;
         String outcome = 'no-stream';
         try {
-          String answer = await runner(
+          String answer = await _runProbeWithFastRetry(
+            runner,
             pageUrl: url,
             script: hentaiHavenStreamProbeJs,
-          ).timeout(const Duration(seconds: 45));
+          );
           stream = hentaiHavenStreamFromProbe(answer);
           // §922: name the leg that named the stream
           // (player-logic token route vs §918 probe)
@@ -2296,10 +2328,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           if (stream == null) {
             final String? frame = hentaiHavenIframeFromProbe(answer, url);
             if (frame != null) {
-              answer = await runner(
+              answer = await _runProbeWithFastRetry(
+                runner,
                 pageUrl: frame,
                 script: hentaiHavenStreamProbeJs,
-              ).timeout(const Duration(seconds: 45));
+              );
               stream = hentaiHavenStreamFromProbe(answer);
               // §924: keep the probe's own detail
               // (none-no-token/decode/api-*) instead
@@ -2313,9 +2346,9 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                   : 'no-stream-iframe';
             }
           }
-        } on Object {
+        } on Object catch (error) {
           stream = null;
-          outcome = 'failed';
+          outcome = hiddenSessionFailureOutcome(error);
         }
         _episodeHtmlLogger.info('HentaiHavenIntegrated probe leg', {
           'leg': 'hidden-web-session',
@@ -2371,8 +2404,8 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                 url: url,
               ).timeout(const Duration(seconds: 20));
               leg = 'hidden-web-session';
-            } on Object {
-              leg = 'hidden-web-session-failed';
+            } on Object catch (error) {
+              leg = 'hidden-web-session-${hiddenSessionFailureOutcome(error)}';
             }
           }
         }
@@ -2491,9 +2524,30 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// desktop player and resolve its direct stream.
   /// Sources with no integrated route, and failed
   /// resolutions, fall back to the §852 window.
+  /// §929: desktop always tries the integrated stage;
+  /// mobile only for Twitch/Picarto/HentaiLa, whose
+  /// desktop integrated routes Okami confirmed. Every
+  /// other mobile source keeps its WebView player.
+  bool get _integratedStage =>
+      philomenaDesktopWebView || mobileNativeIntegratedUrl(_url);
+
+  /// §929: honest fallback when the integrated route
+  /// names no stream or playback dies before a frame:
+  /// the §852 window on desktop (unchanged), the
+  /// site-player WebView on mobile.
+  void _integratedFallback() {
+    if (philomenaDesktopWebView) {
+      _acquireDesktopWindow();
+    } else if (mounted) {
+      _ensureWebViewController();
+      _load(_url);
+      setState(() {});
+    }
+  }
+
   void _acquireDesktopIntegrated() {
     if (desktopIntegratedKind(_url) == null) {
-      _acquireDesktopWindow();
+      _integratedFallback();
       return;
     }
     final _DesktopIntegratedPlayer entry = _desktopIntegratedPlayers
@@ -2503,7 +2557,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     entry.refs++;
     entry.version.addListener(_onDesktopWindowChanged);
     if (entry.failed) {
-      _acquireDesktopWindow();
+      _integratedFallback();
     } else if (entry.player == null && !entry.resolving) {
       unawaited(_resolveDesktopIntegrated(entry));
     }
@@ -2552,7 +2606,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         entry.failed = true;
         // Honest fallback: the §852 separate window
         // plays what the integrated route could not.
-        if (mounted && entry.refs > 0) _acquireDesktopWindow();
+        if (mounted && entry.refs > 0) _integratedFallback();
         return;
       }
       final VideoPlayer player = VideoPlayer();
@@ -2577,7 +2631,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         }
         entry.failed = true;
         entry.bump();
-        if (mounted && entry.refs > 0) _acquireDesktopWindow();
+        if (mounted && entry.refs > 0) _integratedFallback();
       });
       final int resolveMs = watch.elapsedMilliseconds;
       await player.load(resolved.stream, live: desktopIntegratedIsLive(_url));
@@ -2634,7 +2688,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       if (shouldPlay) await player.play();
     } on Object {
       entry.failed = true;
-      if (mounted && entry.refs > 0) _acquireDesktopWindow();
+      if (mounted && entry.refs > 0) _integratedFallback();
     } finally {
       entry.resolving = false;
       entry.bump();
@@ -2866,11 +2920,12 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       _url = next;
       _playerStalled = false;
       _register();
-      if (philomenaDesktopWebView) {
+      if (_integratedStage) {
         _releaseDesktopIntegrated();
         _releaseDesktopWindow();
         _acquireDesktopIntegrated();
       } else {
+        _ensureWebViewController();
         _load(_url);
       }
       unawaited(_probeEpisodeChoices());
@@ -3016,7 +3071,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   }
 
   void _register() {
-    if (_controller == null && !philomenaDesktopWebView) return;
+    if (_controller == null && !_integratedStage) return;
     EmbedPlayerControls.register(
       scope: widget.controlScope,
       url: _url,
@@ -3044,13 +3099,26 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     _url = _chosenUrl(widget.url);
     _choiceVersion.addListener(_onChoiceChanged);
     unawaited(_probeEpisodeChoices());
-    if (philomenaDesktopWebView) {
-      // §895: integrated stage first; the §852 window
-      // is only the fallback.
+    if (_integratedStage) {
+      // §895/§929: integrated stage first; the §852
+      // window (desktop) or site-player WebView
+      // (mobile Twitch/Picarto/HentaiLa) is only the
+      // fallback.
       _acquireDesktopIntegrated();
       _register();
       return;
     }
+    _ensureWebViewController();
+    _load(_url);
+    _register();
+  }
+
+  /// §929: create the site-player WebView once —
+  /// at init for ordinary mobile sources, or as the
+  /// honest fallback when a mobile native-integrated
+  /// resolution fails.
+  void _ensureWebViewController() {
+    if (_controller != null) return;
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       // §784 (Okami 2026-12-20 01:08 CST: AniPM player
@@ -3134,8 +3202,6 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             .catchError((Object _) {}),
       );
     }
-    _load(_url);
-    _register();
   }
 
   @override
@@ -3156,13 +3222,16 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     }
     if (oldWidget.url != widget.url) {
       _playerStalled = false;
-      if (philomenaDesktopWebView) {
-        // §852: playlist advance — leave the old
-        // video's window, join/open the new one's.
+      if (_integratedStage) {
+        // §852/§929: playlist advance — leave the old
+        // video's integrated entry/window, join/open
+        // the new one's.
         _releaseDesktopIntegrated();
         _releaseDesktopWindow();
         _acquireDesktopIntegrated();
       } else {
+        _releaseDesktopIntegrated();
+        _ensureWebViewController();
         _load(_url);
       }
       unawaited(_probeEpisodeChoices());
@@ -3487,7 +3556,13 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     // leaving a portrait-sized view top-left.
     final Size screen = MediaQuery.sizeOf(context);
     final bool landscape = screen.width >= screen.height;
-    final Widget surface = controller == null
+    // §929: a mobile native-integrated surface shows
+    // the integrated stage while resolving/playing;
+    // only its honest fallback (entry failed) shows
+    // the site-player WebView.
+    final bool showIntegrated =
+        _integratedStage && !(_desktopIntegrated?.failed ?? false);
+    final Widget surface = controller == null || showIntegrated
         ? _desktopStage(context)
         : WebViewWidget(
             key: ValueKey<bool>(landscape),

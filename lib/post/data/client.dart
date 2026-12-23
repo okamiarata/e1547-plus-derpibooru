@@ -116,6 +116,17 @@ class PostClient {
   final Map<int, ({DateTime at, List<Post> posts})> _toonkotsuLatestApiCache =
       {};
 
+  /// §926 (Okami 2026-12-22 22:38 CST, Gallery All
+  /// placeholders grey with no error): Home chains
+  /// /api/latest -> /latest -> /api/browse, and each
+  /// refused route re-ran the two hidden-WebView
+  /// passes, so the skeleton sat for minutes instead
+  /// of ending in the honest error. A WebView refusal
+  /// is remembered briefly per client: sibling routes
+  /// in the same chain skip straight to their plain
+  /// attempts and the error surfaces.
+  DateTime? _toonkotsuWebViewRefusedAt;
+
   /// Whether this client talks to a Philomena host (Derpibooru, Furbooru,
   /// Ponybooru, Tantabus) instead of an e621/Danbooru host.
   bool get _isPhilomena => isPhilomenaHost(identity.host);
@@ -6950,7 +6961,10 @@ class PostClient {
   /// the optional website session cookie rides only to
   /// toonkotsu.com, never elsewhere.
   Map<String, String> get _toonkotsuHeaders {
-    final String? cookie = identity.headers?[HttpHeaders.cookieHeader]?.trim();
+    // §926: whatever case the session header key was
+    // saved with — reading only 'cookie' sent guest
+    // reads (403 bot check) with a session saved.
+    final String? cookie = customHostCookieHeader(identity.headers)?.trim();
     return {
       'User-Agent': toonkotsuUserAgent,
       'Accept': 'application/json',
@@ -7007,7 +7021,7 @@ class PostClient {
           ),
           cancelToken: cancelToken,
         )
-        .timeout(const Duration(seconds: 20));
+        .timeout(const Duration(seconds: 12));
     int? refusalStatus;
     try {
       final Response first = await attempt(_toonkotsuHeaders);
@@ -7108,6 +7122,17 @@ class PostClient {
     bool rsc = false,
     String? rscMarker,
   }) async {
+    final DateTime? refusedAt = _toonkotsuWebViewRefusedAt;
+    if (refusedAt != null &&
+        DateTime.now().difference(refusedAt) < const Duration(minutes: 3)) {
+      _toonkotsuLogger.info('ToonKotsuRead leg', {
+        'path': path,
+        'leg': 'hidden-webview',
+        'outcome': 'skipped-recent-refusal',
+        'hasSession': hasCustomHostSession(identity.headers),
+      });
+      return null;
+    }
     final Uri uri = Uri.parse('$toonkotsuBaseUrl$path').replace(
       queryParameters: queryParameters?.map(
         (key, value) => MapEntry(key, '$value'),
@@ -7123,11 +7148,11 @@ class PostClient {
       try {
         if (rsc) {
           final WebsiteDocumentReader? reader = websiteDocumentReader;
-          if (reader == null) return null;
+          if (reader == null) break;
           final String html = await reader(
             host: '$toonkotsuBaseUrl/',
             url: uri.toString(),
-          ).timeout(const Duration(seconds: 25));
+          ).timeout(const Duration(seconds: 15));
           final String lower = html.toLowerCase();
           // §838: a pass without the payload (and
           // without rendered cards) is the shell/
@@ -7158,11 +7183,11 @@ class PostClient {
           );
         }
         final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
-        if (fetcher == null) return null;
+        if (fetcher == null) break;
         final String text = await fetcher(
           pageUrl: '$toonkotsuBaseUrl/',
           url: uri.toString(),
-        ).timeout(const Duration(seconds: 25));
+        ).timeout(const Duration(seconds: 15));
         final Object? data = jsonDecode(text);
         return Response(
           requestOptions: RequestOptions(path: uri.toString()),
@@ -7173,6 +7198,7 @@ class PostClient {
         continue;
       }
     }
+    _toonkotsuWebViewRefusedAt = DateTime.now();
     return null;
   }
 
@@ -7792,6 +7818,12 @@ class PostClient {
       }
 
       Object? latestError;
+      // §926: one budget for the whole Home chain —
+      // placeholders must end in titles or the honest
+      // error, never stack three refused routes.
+      final Stopwatch homeBudget = Stopwatch()..start();
+      bool homeBudgetSpent() =>
+          homeBudget.elapsed > const Duration(seconds: 50);
       try {
         final ({List<Post> posts, int collected}) latest =
             await _toonkotsuLatestApiSlice(
@@ -7819,48 +7851,50 @@ class PostClient {
       // §715/§838 fallback: the RSC payload of the
       // Latest document (plain, escaped flight data
       // or rendered DOM cards).
-      try {
-        final Response response = await _toonkotsuGet(
-          '/latest',
-          cancelToken: cancelToken,
-          rsc: true,
-          rscMarker: '"first":[',
-        );
-        final List<Post> raw = toonkotsuLatestPosts('${response.data ?? ''}');
-        final List<Post> posts = sliceOf(raw);
-        if (posts.isNotEmpty) {
-          for (final Post post in posts) {
-            registerToonkotsuKnownPost(post);
+      if (!homeBudgetSpent())
+        try {
+          final Response response = await _toonkotsuGet(
+            '/latest',
+            cancelToken: cancelToken,
+            rsc: true,
+            rscMarker: '"first":[',
+          );
+          final List<Post> raw = toonkotsuLatestPosts('${response.data ?? ''}');
+          final List<Post> posts = sliceOf(raw);
+          if (posts.isNotEmpty) {
+            for (final Post post in posts) {
+              registerToonkotsuKnownPost(post);
+            }
+            return posts;
           }
-          return posts;
+          if (raw.isNotEmpty && pageNumber > 1) return const [];
+        } on Object catch (error) {
+          if (error is DioException && CancelToken.isCancel(error)) {
+            rethrow;
+          }
+          latestError ??= error;
         }
-        if (raw.isNotEmpty && pageNumber > 1) return const [];
-      } on Object catch (error) {
-        if (error is DioException && CancelToken.isCancel(error)) {
-          rethrow;
-        }
-        latestError ??= error;
-      }
       // §737 last fallback: the guest browse route.
-      try {
-        final Response fallback = await _toonkotsuGet(
-          '/api/browse',
-          queryParameters: {'sort': 'follows'},
-          cancelToken: cancelToken,
-        );
-        final List<Post> posts = sliceOf(browseRows(fallback.data));
-        if (posts.isNotEmpty) {
-          for (final Post post in posts) {
-            registerToonkotsuKnownPost(post);
+      if (!homeBudgetSpent())
+        try {
+          final Response fallback = await _toonkotsuGet(
+            '/api/browse',
+            queryParameters: {'sort': 'follows'},
+            cancelToken: cancelToken,
+          );
+          final List<Post> posts = sliceOf(browseRows(fallback.data));
+          if (posts.isNotEmpty) {
+            for (final Post post in posts) {
+              registerToonkotsuKnownPost(post);
+            }
+            return posts;
           }
-          return posts;
+        } on Object catch (error) {
+          if (error is DioException && CancelToken.isCancel(error)) {
+            rethrow;
+          }
+          latestError ??= error;
         }
-      } on Object catch (error) {
-        if (error is DioException && CancelToken.isCancel(error)) {
-          rethrow;
-        }
-        latestError ??= error;
-      }
       if (pageNumber > 1) return const [];
       final Object? failure = latestError;
       throw UnsupportedError(
@@ -9732,44 +9766,100 @@ class PostClient {
     String leg = 'none';
     int? status;
 
-    if (!audio) {
-      final String? portalId = RegExp(
-        r'/portal/view/(\d+)',
-      ).firstMatch(link)?.group(1);
-      if (portalId != null) {
+    // §926 (Okami 2026-12-22 22:35 CST): an Adult-rated
+    // movie fell to no-media with the web session active
+    // while a Safe one resolved. A-rated media is
+    // account/age-gated on the site (portal/video answers
+    // 401 guest), so both legs now carry the saved
+    // website session explicitly — whatever case its
+    // header key was saved with, scoped to
+    // newgrounds.com by the §901 interceptor and never
+    // logged — in the site's own XHR shape (Referer the
+    // portal page, X-Requested-With), not a bare Accept.
+    final String? sessionCookie = customHostCookieHeader(identity.headers);
+    final bool hasSession = newgroundsHasSessionCookie(identity.headers);
+    Map<String, String> legHeaders(
+      String accept, {
+      bool xhr = false,
+      String? cookie,
+    }) => {
+      'Accept': accept,
+      'Referer': link,
+      if (xhr) 'X-Requested-With': 'XMLHttpRequest',
+      if ((cookie ?? sessionCookie) != null)
+        HttpHeaders.cookieHeader: (cookie ?? sessionCookie)!,
+    };
+
+    final String? portalId = audio
+        ? null
+        : RegExp(r'/portal/view/(\d+)').firstMatch(link)?.group(1);
+
+    Future<void> portalVideoLeg(String legName, {String? cookie}) async {
+      if (portalId == null || media != null) return;
+      try {
+        final Response response = await dio.get(
+          'https://www.newgrounds.com/portal/video/$portalId',
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: legHeaders('application/json', xhr: true, cookie: cookie),
+          ),
+          cancelToken: cancelToken,
+        );
+        Object? decoded;
         try {
-          final Response response = await dio.get(
-            'https://www.newgrounds.com/portal/video/$portalId',
-            options: Options(
-              responseType: ResponseType.plain,
-              headers: {'Accept': 'application/json'},
-            ),
-            cancelToken: cancelToken,
-          );
-          Object? decoded;
-          try {
-            decoded = jsonDecode(response.data.toString());
-          } catch (_) {
-            decoded = null;
-          }
-          media = newgroundsMediaFromVideoJson(decoded);
-          if (media != null) leg = 'portal-video-json';
-        } on DioException catch (e) {
-          if (CancelToken.isCancel(e)) rethrow;
-          status = e.response?.statusCode;
+          decoded = jsonDecode(response.data.toString());
+        } catch (_) {
+          decoded = null;
         }
+        media = newgroundsMediaFromVideoJson(decoded);
+        if (media != null) leg = legName;
+      } on DioException catch (e) {
+        if (CancelToken.isCancel(e)) rethrow;
+        status = e.response?.statusCode ?? status;
       }
     }
+
+    await portalVideoLeg('portal-video-json');
+    String? pageCookie;
     if (media == null) {
       try {
         final Response response = await dio.get(
           link,
           options: Options(
             responseType: ResponseType.plain,
-            headers: {'Accept': 'text/html,application/xhtml+xml'},
+            headers: legHeaders('text/html,application/xhtml+xml'),
           ),
           cancelToken: cancelToken,
         );
+        // The portal page can mint the age-confirmation
+        // cookie the saved session was captured without;
+        // keep its Set-Cookie pairs (values never logged)
+        // for one portal/video retry below.
+        final List<String>? setCookies =
+            response.headers[HttpHeaders.setCookieHeader];
+        if (setCookies != null && setCookies.isNotEmpty) {
+          final Map<String, String> jar = {
+            for (final String pair in (sessionCookie ?? '').split(';'))
+              if (pair.contains('='))
+                pair.split('=').first.trim(): pair
+                    .substring(pair.indexOf('=') + 1)
+                    .trim(),
+          };
+          for (final String setCookie in setCookies) {
+            final String pair = setCookie.split(';').first.trim();
+            final int split = pair.indexOf('=');
+            if (split > 0) {
+              jar[pair.substring(0, split).trim()] = pair
+                  .substring(split + 1)
+                  .trim();
+            }
+          }
+          pageCookie = jar.entries
+              .where((entry) => entry.key.isNotEmpty && entry.value.isNotEmpty)
+              .map((entry) => '${entry.key}=${entry.value}')
+              .join('; ');
+          if (pageCookie == sessionCookie) pageCookie = null;
+        }
         final ({String url, String ext})? fromPage =
             newgroundsMediaFromPageHtml(response.data.toString(), audio: audio);
         if (fromPage != null) {
@@ -9781,21 +9871,34 @@ class PostClient {
         status = e.response?.statusCode ?? status;
       }
     }
+    if (media == null && pageCookie != null) {
+      await portalVideoLeg('portal-video-json-retry', cookie: pageCookie);
+    }
     _newgroundsLogger.info('NewgroundsMedia detail leg', {
       'kind': kind,
       'leg': leg,
       'outcome': media != null ? 'media' : 'no-media',
+      'has_session': hasSession,
+      'rating': cached.rating.name,
       if (status != null) 'status': status,
     });
     if (media == null) {
+      final bool adult = cached.rating == Rating.e;
       throw UnsupportedError(
         'Newgrounds did not name a playable file for '
         'this ${audio ? 'audio' : 'movie'}'
         '${status == null ? '' : ' (HTTP $status)'}. '
+        '${adult && !hasSession
+            ? 'Adult-rated Newgrounds media needs your signed-in web session (Edit account). '
+            : adult
+            ? 'Adult-rated media also needs the age confirmation on your Newgrounds account; Reconnect the web session if it keeps failing. '
+            : ''}'
         'Try again, or open it on Newgrounds.',
       );
     }
-    final bool game = media.ext == 'swf' || media.ext == 'zip';
+    final ({String url, String ext, Map<String, String?>? variants})
+    resolvedMedia = media!;
+    final bool game = resolvedMedia.ext == 'swf' || resolvedMedia.ext == 'zip';
     final List<String> general = [
       ...?cached.tags['general'],
       if (game &&
@@ -9811,9 +9914,9 @@ class PostClient {
     final Post resolved = cached.copyWith(
       // A game opens its portal page (web content);
       // movie/audio play the resolved file in-app.
-      file: game ? link : media.url,
-      ext: media.ext,
-      variants: media.variants,
+      file: game ? link : resolvedMedia.url,
+      ext: resolvedMedia.ext,
+      variants: resolvedMedia.variants,
       tags: {...cached.tags, 'general': general},
     );
     _newgroundsPosts[id] = resolved;

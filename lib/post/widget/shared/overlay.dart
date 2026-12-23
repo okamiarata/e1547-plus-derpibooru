@@ -10,12 +10,20 @@ const IconData _postDeletedIcon = Icons.delete;
 
 /// FurAffinity list items have no full file URL by design: the
 /// thumbnail in `sample`/`preview` is the image to show until the
-/// detail fetch fills `file`. Other sources use `file == null`
-/// for censored or text-only posts, so this bypass is deliberately
-/// host-specific rather than generic thumbnail presence.
-bool _hasFurAffinityThumbnail(BuildContext context, PostSummary post) =>
-    isFurAffinityHost(context.watch<Client>().host) &&
-    ((post.sample?.isNotEmpty ?? false) || (post.preview?.isNotEmpty ?? false));
+/// detail fetch fills `file`. §926 (Okami 2026-12-22 22:34 CST):
+/// Newgrounds movie cards joined that shape in §925 (cover-only
+/// partial, `file` null, ext mp4) and every Video tile painted
+/// the hide-image icon over its cover, because only FurAffinity
+/// was exempt — audio escaped by type, games/art carry a file.
+/// Other sources use `file == null` for censored or text-only
+/// posts, so this bypass stays deliberately host-specific
+/// rather than generic thumbnail presence.
+bool _hasCoverOnlyThumbnail(BuildContext context, PostSummary post) {
+  final String host = context.watch<Client>().host;
+  return (isFurAffinityHost(host) || isNewgroundsHost(host)) &&
+      ((post.sample?.isNotEmpty ?? false) ||
+          (post.preview?.isNotEmpty ?? false));
+}
 
 IconData? postFileIcon(BuildContext context, PostSummary post) {
   if (post.isDeleted) return _postDeletedIcon;
@@ -28,7 +36,7 @@ IconData? postFileIcon(BuildContext context, PostSummary post) {
     return null;
   }
   if (post.file == null) {
-    return _hasFurAffinityThumbnail(context, post)
+    return _hasCoverOnlyThumbnail(context, post)
         ? null
         : _postUnavailableIcon(context);
   }
@@ -55,7 +63,7 @@ class PostImageOverlay extends StatelessWidget {
         );
       }
 
-      if (!_hasFurAffinityThumbnail(context, post)) {
+      if (!_hasCoverOnlyThumbnail(context, post)) {
         // A text-only post (DeviantArt/SoFurry/FurAffinity
         // reading, Bluesky/Twitter/Reddit) is not unavailable:
         // it simply has no image file. Show its cover/profile/

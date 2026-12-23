@@ -60,8 +60,12 @@ class PhilomenaDesktopWebExecutor {
   // parallel in theirs.
   static final Map<String, SequentialQueue> _queues = {};
 
+  // §928: one queue/window per real host — callers
+  // passed `toonkotsu.com` and
+  // `https://toonkotsu.com/` for the same site
+  // (Okami's 2026-12-23 log), splitting both.
   static SequentialQueue _queueFor(String host) =>
-      _queues.putIfAbsent(host, SequentialQueue.new);
+      _queues.putIfAbsent(hiddenSessionHostKey(host), SequentialQueue.new);
 
   static final Map<String, _DesktopWebview> _webviews = {};
 
@@ -88,6 +92,7 @@ class PhilomenaDesktopWebExecutor {
     String? initialUrl,
     bool waitForLoad = true,
   }) async {
+    host = hiddenSessionHostKey(host);
     final _DesktopWebview? existing = _webviews[host];
     if (existing != null) return existing;
     // On Windows this checks the WebView2 runtime is installed at
@@ -136,7 +141,19 @@ class PhilomenaDesktopWebExecutor {
     // waiting for it, only to navigate away at once, was
     // a whole extra page load on the first video opened
     // per host.
-    await webview.launch(initialUrl ?? normalizeHostUrl(host));
+    try {
+      await webview.launch(initialUrl ?? normalizeHostUrl(host));
+    } on Object {
+      // §928: the entry was registered before launch;
+      // a launch that throws (window died opening)
+      // left a poisoned entry every later leg for
+      // this host reused and failed on at once.
+      // Drop it so the next leg creates a fresh
+      // window instead of inheriting the corpse.
+      _webviews.remove(host);
+      unawaited(webview.close().then((_) {}, onError: (Object _) {}));
+      rethrow;
+    }
     // §902: hidden session never sounds (autoplay page).
     unawaited(
       webview
@@ -266,27 +283,46 @@ class PhilomenaDesktopWebExecutor {
         'The desktop website helper only runs on Windows and Linux.',
       );
     }
-    final _DesktopWebview entry = await _ensureWebview(
-      host,
-      readyScript: readyScript,
-    );
-    if (entry.pending != null) {
-      throw StateError('A website write is already running.');
-    }
-    if (!entry.ready) {
-      entry.ready = await _hasCsrf(entry.webview, readyScript: readyScript);
-    }
-    if (!entry.ready) {
-      throw UnsupportedError(
-        'The website helper could not load the site — the bot check '
-        'did not complete, so there is no page to run the action in. '
-        'Connect the website session: open this account, tap Edit, '
-        'then "Website session", and sign in on the website (tick '
-        '"Remember me"). If the check keeps failing, the action needs '
-        'the mobile app for now.',
+    host = hiddenSessionHostKey(host);
+    final Stopwatch watch = Stopwatch()..start();
+    String stage = 'ensure-window';
+    try {
+      final _DesktopWebview entry = await _ensureWebview(
+        host,
+        readyScript: readyScript,
       );
+      if (entry.pending != null) {
+        throw StateError('A website write is already running.');
+      }
+      stage = 'readiness';
+      if (!entry.ready) {
+        entry.ready = await _hasCsrf(entry.webview, readyScript: readyScript);
+      }
+      if (!entry.ready) {
+        throw UnsupportedError(
+          'The website helper could not load the site — the bot check '
+          'did not complete, so there is no page to run the action in. '
+          'Connect the website session: open this account, tap Edit, '
+          'then "Website session", and sign in on the website (tick '
+          '"Remember me"). If the check keeps failing, the action needs '
+          'the mobile app for now.',
+        );
+      }
+      stage = 'run-script';
+      return await _runScript(entry, script, timeout);
+    } on Object catch (error) {
+      // §928: a failed leg logs its stage and class
+      // at info, like a successful one — before,
+      // only success logged and a ~385 ms death
+      // (Haven, 2026-12-23) left no trace of where.
+      _logger.info('Hidden web session leg', {
+        'host': host,
+        'ms': watch.elapsedMilliseconds,
+        'outcome': hiddenSessionFailureOutcome(error),
+        'stage': stage,
+      });
+      rethrow;
     }
-    return _runScript(entry, script, timeout);
   }
 
   /// Navigates the hidden window for [host] to [url] with a
@@ -326,26 +362,82 @@ class PhilomenaDesktopWebExecutor {
         'The desktop website helper only runs on Windows and Linux.',
       );
     }
+    host = hiddenSessionHostKey(host);
     // §920: time the hidden-session leg (queue wait is
     // outside this — it starts when the leg runs) so an
     // exported log can tell app-side waiting from the
     // network: host + milliseconds only, never the URL.
+    // §928: failure logs too, with the stage that died
+    // and the failure class — Haven's leg died in
+    // ~385 ms on Okami's PC (2026-12-23 log) and only
+    // the caller's bare `failed` survived, because
+    // this log line was success-only.
     final Stopwatch watch = Stopwatch()..start();
     final bool existed = _webviews.containsKey(host);
-    final _DesktopWebview entry = await _ensureWebview(
-      host,
-      readyScript: readyScript,
-      initialUrl: url,
-      waitForLoad: waitForLoad,
-    );
-    if (entry.pending != null) {
-      throw StateError('A website write is already running.');
-    }
-    if (!existed) {
-      // §920: the window was just created on this very
-      // page and _ensureWebview already waited for the
-      // readiness probe there — navigating again would
-      // reload the episode page for nothing.
+    String stage = 'ensure-window';
+    try {
+      final _DesktopWebview entry = await _ensureWebview(
+        host,
+        readyScript: readyScript,
+        initialUrl: url,
+        waitForLoad: waitForLoad,
+      );
+      if (entry.pending != null) {
+        throw StateError('A website write is already running.');
+      }
+      if (!existed) {
+        // §920: the window was just created on this very
+        // page and _ensureWebview already waited for the
+        // readiness probe there — navigating again would
+        // reload the episode page for nothing.
+        stage = 'readiness';
+        if (!entry.ready) {
+          throw UnsupportedError(
+            'The website helper could not load the site — the bot check '
+            'did not complete, so there is no page to run the action in. '
+            'Connect the website session: open this account, tap Edit, '
+            'then "Website session", and sign in on the website (tick '
+            '"Remember me"). If the check keeps failing, the action needs '
+            'the mobile app for now.',
+          );
+        }
+        stage = 'run-script';
+        final String result = await _runScript(entry, script, timeout);
+        _logger.info('Hidden web session leg', {
+          'host': host,
+          'ms': watch.elapsedMilliseconds,
+          'freshWindow': true,
+          'outcome': 'ok',
+        });
+        return result;
+      }
+      // The entry's readiness is for the home page it launched with:
+      // navigating invalidates it, so it is re-waited below.
+      entry.ready = false;
+      stage = 'launch';
+      await entry.webview.launch(url);
+      // §902: silence the standing page at once — TikTok
+      // /foryou (and YouTube/Kick/Twitch homes) autoplay
+      // with sound in this hidden window and it stays
+      // alive idle after the fetch (ghost audio).
+      unawaited(
+        entry.webview
+            .evaluateJavaScript(hiddenWebSessionSilenceJs)
+            .then((_) {}, onError: (Object _) {}),
+      );
+      // Wait for the navigation to settle on the target URL: launch()
+      // returns before the window reports loading, so the settled-state
+      // check in _waitForCsrf would otherwise read the old page.
+      // Best-effort and bounded: a redirect (e.g. to www.) changes
+      // the URL, and then the readiness probe below is the real gate.
+      stage = 'wait-url';
+      await _waitForUrl(entry.webview, url);
+      stage = 'readiness';
+      entry.ready = await _waitForCsrf(
+        entry.webview,
+        readyScript: readyScript,
+        waitForLoad: waitForLoad,
+      );
       if (!entry.ready) {
         throw UnsupportedError(
           'The website helper could not load the site — the bot check '
@@ -356,55 +448,25 @@ class PhilomenaDesktopWebExecutor {
           'the mobile app for now.',
         );
       }
+      stage = 'run-script';
       final String result = await _runScript(entry, script, timeout);
       _logger.info('Hidden web session leg', {
         'host': host,
         'ms': watch.elapsedMilliseconds,
-        'freshWindow': true,
+        'freshWindow': false,
+        'outcome': 'ok',
       });
       return result;
+    } on Object catch (error) {
+      _logger.info('Hidden web session leg', {
+        'host': host,
+        'ms': watch.elapsedMilliseconds,
+        'freshWindow': !existed,
+        'outcome': hiddenSessionFailureOutcome(error),
+        'stage': stage,
+      });
+      rethrow;
     }
-    // The entry's readiness is for the home page it launched with:
-    // navigating invalidates it, so it is re-waited below.
-    entry.ready = false;
-    await entry.webview.launch(url);
-    // §902: silence the standing page at once — TikTok
-    // /foryou (and YouTube/Kick/Twitch homes) autoplay
-    // with sound in this hidden window and it stays
-    // alive idle after the fetch (ghost audio).
-    unawaited(
-      entry.webview
-          .evaluateJavaScript(hiddenWebSessionSilenceJs)
-          .then((_) {}, onError: (Object _) {}),
-    );
-    // Wait for the navigation to settle on the target URL: launch()
-    // returns before the window reports loading, so the settled-state
-    // check in _waitForCsrf would otherwise read the old page.
-    // Best-effort and bounded: a redirect (e.g. to www.) changes
-    // the URL, and then the readiness probe below is the real gate.
-    await _waitForUrl(entry.webview, url);
-    entry.ready = await _waitForCsrf(
-      entry.webview,
-      readyScript: readyScript,
-      waitForLoad: waitForLoad,
-    );
-    if (!entry.ready) {
-      throw UnsupportedError(
-        'The website helper could not load the site — the bot check '
-        'did not complete, so there is no page to run the action in. '
-        'Connect the website session: open this account, tap Edit, '
-        'then "Website session", and sign in on the website (tick '
-        '"Remember me"). If the check keeps failing, the action needs '
-        'the mobile app for now.',
-      );
-    }
-    final String result = await _runScript(entry, script, timeout);
-    _logger.info('Hidden web session leg', {
-      'host': host,
-      'ms': watch.elapsedMilliseconds,
-      'freshWindow': false,
-    });
-    return result;
   }
 
   /// Waits until the window's navigation settled on [url] (or the
@@ -483,14 +545,35 @@ class PhilomenaDesktopWebExecutor {
           '$hiddenWebSessionSilenceJs\n$script',
         );
       } on PlatformException catch (e) {
-        if (e.code != 'javascript_error' ||
-            !(e.message ?? '').contains('Unsupported result type')) {
+        if (e.code == 'javascript_error' &&
+            (e.message ?? '').contains('Unsupported result type')) {
+          _logger.debug(
+            'evaluateJavaScript threw for the async script result; '
+            'waiting for the bridge answer instead',
+          );
+        } else if (e.code == 'javascript_error') {
+          // §928: evaluating while the fresh window is
+          // still committing its first navigation can
+          // throw javascript_error at once (the ~385 ms
+          // Haven death shape) even though the script
+          // itself is valid — node --check passes every
+          // probe. One retry after a beat, on the same
+          // pending slot; a real syntax error throws
+          // again and propagates classified.
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          try {
+            await entry.webview.evaluateJavaScript(
+              '$hiddenWebSessionSilenceJs\n$script',
+            );
+          } on PlatformException catch (retry) {
+            if (retry.code != 'javascript_error' ||
+                !(retry.message ?? '').contains('Unsupported result type')) {
+              rethrow;
+            }
+          }
+        } else {
           rethrow;
         }
-        _logger.debug(
-          'evaluateJavaScript threw for the async script result; '
-          'waiting for the bridge answer instead',
-        );
       }
       return await pending.future.timeout(timeout);
     } finally {

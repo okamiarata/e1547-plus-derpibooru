@@ -1,3 +1,5 @@
+import 'dart:async';
+
 /// Registry for reading a page through the app's hidden WebView
 /// (a real browser) when plain HTTP is walled off (403/bot
 /// check) — the FurAffinity fallback pattern, shared with
@@ -117,3 +119,61 @@ const String hiddenWebSessionSilenceJs = r"""
   setInterval(silence, 500);
 })();
 """;
+
+/// §928 (Okami 2026-12-23 09:42 CST, log PC
+/// `2026-12-23-09-42-15-334.jsonl`): the Hentai
+/// Haven probe leg died in ~385 ms with outcome
+/// `failed` — not `none-*` (the probe never ran
+/// long enough to name nothing) and not a named
+/// stream mpv refused. Every caller swallowed the
+/// exception into that one word, so the exported
+/// log could not tell a window that never opened
+/// from a script the page rejected. Classify the
+/// transport failure into a stable log outcome
+/// (no URLs, tokens or message bodies — the class
+/// only) shared by every hidden-session leg:
+/// AniPM, Anikoto, Hanime and Hentai Haven probes
+/// and the desktop executor itself.
+String hiddenSessionFailureOutcome(Object error) {
+  if (error is TimeoutException) return 'failed-timeout';
+  final String text = error.toString().toLowerCase();
+  if (text.contains('browser_closed') ||
+      text.contains('browser has closed') ||
+      text.contains('window closed')) {
+    return 'failed-browser-closed';
+  }
+  if (text.contains('javascript_error')) {
+    return 'failed-javascript';
+  }
+  if (text.contains('already running')) return 'failed-pending';
+  if (text.contains('bot check') && text.contains('did not complete')) {
+    return 'failed-not-ready';
+  }
+  if (text.contains('webview2 runtime') ||
+      text.contains('webkitgtk') ||
+      text.contains('could not open its browser')) {
+    return 'failed-no-runtime';
+  }
+  if (text.contains('needs an https') || text.contains('needs https')) {
+    return 'failed-bad-url';
+  }
+  if (error is UnsupportedError) return 'failed-unsupported';
+  if (error is StateError) return 'failed-state';
+  return 'failed-other';
+}
+
+/// §928: one hidden window and one queue per real
+/// host. Callers passed the same site as
+/// `toonkotsu.com`, `https://toonkotsu.com/` and
+/// `https://toonkotsu.com` (all three in Okami's
+/// 2026-12-23 log), so the executor kept parallel
+/// windows and queues for one site — legs that
+/// should serialize on one window raced in
+/// separate ones. Normalize scheme/path/case away;
+/// subdomains stay distinct hosts.
+String hiddenSessionHostKey(String host) {
+  final String trimmed = host.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.host.isNotEmpty) return uri.host;
+  return trimmed.split('/').first;
+}
