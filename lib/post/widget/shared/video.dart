@@ -440,9 +440,19 @@ class PostVideoRouteState extends State<PostVideoRoute> {
       final bool inBar = _inPlaybackBar(held);
       bool stop = widget.stopOnDispose && !_wasPlaying && !inBar;
       VideoService? videos = _videos;
+      // §934: leaving the detail forgets a native bar
+      // dismissal too (the embed branch above only knew
+      // the page URL; the native session key is the
+      // stream the player holds), so reopening adopts
+      // the bar again like a fresh open.
+      final String? heldKey = videos?.keyOf(held);
+      final PlaylistPlayback? session = _playback;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         videos?.release(held);
         if (!inBar && (stop || !held.isLeased)) held.pause();
+        if (widget.stopOnDispose && heldKey != null) {
+          session?.forgetDismissedEmbed(heldKey);
+        }
       });
     }
     super.dispose();
