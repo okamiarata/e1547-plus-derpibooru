@@ -214,9 +214,22 @@ class FollowSync {
         Follow follow = update.key;
         List<Post> posts = update.value;
         if (posts.isNotEmpty) continue;
-        String? alias = await rateLimit(
-          tagsClient!.aliases(query: {'search[antecedent_name]': follow.tags}),
-        );
+        // §939: an alias is an optional refinement; a host
+        // without tag aliases (or a malformed answer) must
+        // never kill the whole sync.
+        String? alias;
+        try {
+          alias = await rateLimit(
+            tagsClient!.aliases(
+              query: {'search[antecedent_name]': follow.tags},
+            ),
+          );
+        } on Object catch (error) {
+          logger.info('Sync alias lookup skipped: {error}', {
+            'error': error.runtimeType.toString(),
+          });
+          alias = follow.alias;
+        }
         if (alias != follow.alias) {
           Follow updated = follow.copyWith(alias: alias);
           updates[updated] = updates.remove(follow)!;

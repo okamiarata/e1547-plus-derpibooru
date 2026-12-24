@@ -83,6 +83,59 @@ PawchiveRef? pawchiveRefFromUrl(String link) {
 }
 
 /// Honest message for a failed Pawchive read.
+/// §944 creator-profile enrichment gate (log Okami
+/// 2026-12-24: 473 profile 429s in one session). Names
+/// are decoration: fetch at most a few at a time, cache
+/// failures for a cooldown instead of refetching the
+/// same creator on every page, and stop entirely for a
+/// backoff window after a 429 — never retry in a loop
+/// against a rate limit.
+class PawchiveProfileGate {
+  PawchiveProfileGate({
+    this.failureCooldown = const Duration(minutes: 10),
+    this.rateLimitBackoff = const Duration(minutes: 5),
+  });
+
+  final Duration failureCooldown;
+  final Duration rateLimitBackoff;
+  final Map<String, DateTime> _failedAt = {};
+  final Set<String> _inFlight = {};
+  DateTime? _rateLimitedUntil;
+
+  bool get rateLimited =>
+      _rateLimitedUntil != null && DateTime.now().isBefore(_rateLimitedUntil!);
+
+  /// Whether [key] may be fetched now; marks it in
+  /// flight so parallel pages never duplicate it.
+  bool tryAcquire(String key, {DateTime? now}) {
+    final DateTime at = now ?? DateTime.now();
+    if (_rateLimitedUntil != null && at.isBefore(_rateLimitedUntil!)) {
+      return false;
+    }
+    if (_inFlight.contains(key)) return false;
+    final DateTime? failed = _failedAt[key];
+    if (failed != null && at.difference(failed) < failureCooldown) {
+      return false;
+    }
+    _inFlight.add(key);
+    return true;
+  }
+
+  void markDone(String key) {
+    _inFlight.remove(key);
+    _failedAt.remove(key);
+  }
+
+  void markFailed(String key, {bool rateLimited = false, DateTime? now}) {
+    final DateTime at = now ?? DateTime.now();
+    _inFlight.remove(key);
+    _failedAt[key] = at;
+    if (rateLimited) {
+      _rateLimitedUntil = at.add(rateLimitBackoff);
+    }
+  }
+}
+
 String pawchiveErrorMessage(int? status) {
   if (status == 429 || status == 503) {
     return 'Pawchive is rate-limiting or busy right now. '
@@ -303,14 +356,24 @@ List<_Attachment> _attachments(Map<String, dynamic> json) {
     final String ext = attachment == null
         ? ''
         : _extOf(attachment.name.isEmpty ? attachment.path : attachment.name);
+    // §944 preview_only (live 2026-12-24, patreon post
+    // 173313852 gif): the row carries no `server` and
+    // the full file is not archived — pawchive.pw/data
+    // answers 404, only the img.pawchive.pw thumbnail
+    // (animated for gif) serves. Pointing file/sample
+    // at the dead data URL left the fullscreen viewer
+    // black with ⚠ while the detail preview painted.
+    // The thumbnail is the honest file here.
     final String? file = attachment == null
         ? null
         : attachment.tempDownloadUrl ??
-              pawchiveFileUrl(
-                attachment.path,
-                attachment.name,
-                server: attachment.server,
-              );
+              (attachment.previewOnly && attachment.path.isNotEmpty
+                  ? pawchiveThumbUrl(attachment.path)
+                  : pawchiveFileUrl(
+                      attachment.path,
+                      attachment.name,
+                      server: attachment.server,
+                    ));
     final String? thumb = attachment == null || attachment.path.isEmpty
         ? (preview == null ? null : pawchiveThumbUrl(preview.path))
         : pawchiveThumbUrl(attachment.path);

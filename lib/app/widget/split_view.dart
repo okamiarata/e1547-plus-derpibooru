@@ -149,6 +149,9 @@ class _SplitViewLayoutState extends State<SplitViewLayout> {
           playback: PlaylistPlayback.instance,
           navigatorKey: widget.primaryNavigatorKey,
           mediaSession: true,
+          // §947: primary carries the inline menu rail;
+          // its bar stays in the content area.
+          hasInlineMenu: true,
           child: ScaffoldMessenger(
             child: DrawerModeScope(
               mode: primaryMode,

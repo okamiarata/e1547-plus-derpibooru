@@ -704,3 +704,161 @@ newgroundsMediaFromVideoJson(Object? data) {
           },
   );
 }
+
+/// §938 (Okami 2026-12-23 20:13–20:14 CST): Newgrounds
+/// has no heart-like; it has the 0–5 star vote (half
+/// stars in the site CSS served by the listing HARs:
+/// star-bar inputs valued 1–10, star-blam apart) and a
+/// separate fave. Okami's design: the heart equals
+/// voting 5 stars on the account. The served HARs are
+/// listings only — no detail/vote request — so the vote
+/// route is never guessed: the form the work's own page
+/// serves is discovered and submitted as-is, hidden
+/// fields (CSRF included) riding along unread.
+class NewgroundsVoteForm {
+  const NewgroundsVoteForm({
+    required this.action,
+    required this.method,
+    required this.fields,
+    required this.voteField,
+    required this.valuesByStars,
+    required this.currentStars,
+  });
+
+  final String action;
+  final String method;
+  final Map<String, String> fields;
+  final String voteField;
+
+  /// Star value (0–5, halves) -> the raw input value
+  /// the site's form expects for it.
+  final Map<double, String> valuesByStars;
+
+  /// The account's current vote when the page marks it
+  /// checked; null when unvoted or unmarked.
+  final double? currentStars;
+
+  Map<String, String>? fieldsFor(double stars) {
+    final String? raw = valuesByStars[stars];
+    if (raw == null) return null;
+    return {...fields, voteField: raw};
+  }
+}
+
+Map<String, String> _ngAttrs(String tag) {
+  final Map<String, String> attrs = {};
+  for (final RegExpMatch m in RegExp(
+    r'''([\w:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?''',
+  ).allMatches(tag)) {
+    final String name = (m.group(1) ?? '').toLowerCase();
+    if (name.isEmpty || name == 'input' || name == 'form') continue;
+    attrs[name] = newgroundsDecodeEntities(
+      m.group(2) ?? m.group(3) ?? m.group(4) ?? '',
+    );
+  }
+  return attrs;
+}
+
+/// The vote form a Newgrounds work page serves, or null
+/// when the page names none (guest, bot wall, layout
+/// change) — the caller then errors honestly and the
+/// vote HAR is what unblocks it, never a guessed route.
+NewgroundsVoteForm? newgroundsVoteFormFromPageHtml(
+  String html, {
+  required String pageUrl,
+}) {
+  for (final RegExpMatch formMatch in RegExp(
+    r'<form\b([^>]*)>(.*?)</form>',
+    dotAll: true,
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final String formAttrs = formMatch.group(1) ?? '';
+    final String body = formMatch.group(2) ?? '';
+    final bool voteShaped =
+        body.contains('vote-input') ||
+        body.contains('star-bar') ||
+        body.contains('star-blam');
+    final List<Map<String, String>> inputs = [
+      for (final RegExpMatch m in RegExp(
+        r'<input\b[^>]*>',
+        caseSensitive: false,
+      ).allMatches(body))
+        _ngAttrs(m.group(0)!),
+    ];
+    // Numeric radio/number inputs grouped by name; the
+    // vote group is the one whose values span a star
+    // scale (0–5 or the half-star 0–10 of the site CSS).
+    final Map<String, List<Map<String, String>>> groups = {};
+    for (final Map<String, String> input in inputs) {
+      final String name = input['name'] ?? '';
+      final double? value = double.tryParse(input['value'] ?? '');
+      if (name.isEmpty || value == null) continue;
+      final String type = (input['type'] ?? '').toLowerCase();
+      if (type != 'radio' && type != 'number' && type != 'range') continue;
+      groups.putIfAbsent(name, () => []).add(input);
+    }
+    String? voteField;
+    List<Map<String, String>>? voteInputs;
+    for (final MapEntry<String, List<Map<String, String>>> group
+        in groups.entries) {
+      final List<double> values = [
+        for (final Map<String, String> i in group.value)
+          double.parse(i['value']!),
+      ]..sort();
+      final bool starScale =
+          values.length >= 5 &&
+          values.first >= 0 &&
+          (values.last == 5 || values.last == 10);
+      final bool named = RegExp(
+        r'vote|rating|score|star',
+        caseSensitive: false,
+      ).hasMatch(group.key);
+      if (starScale && (voteShaped || named)) {
+        voteField = group.key;
+        voteInputs = group.value;
+        break;
+      }
+    }
+    if (voteField == null || voteInputs == null) continue;
+    final double maxValue = voteInputs
+        .map((i) => double.parse(i['value']!))
+        .reduce((a, b) => a > b ? a : b);
+    final double divisor = maxValue == 10 ? 2 : 1;
+    final Map<double, String> valuesByStars = {
+      for (final Map<String, String> i in voteInputs)
+        double.parse(i['value']!) / divisor: i['value']!,
+    };
+    double? currentStars;
+    for (final Map<String, String> i in voteInputs) {
+      if (i.containsKey('checked')) {
+        currentStars = double.parse(i['value']!) / divisor;
+      }
+    }
+    final Map<String, String> fields = {};
+    for (final Map<String, String> input in inputs) {
+      final String name = input['name'] ?? '';
+      final String type = (input['type'] ?? '').toLowerCase();
+      if (name.isEmpty || name == voteField) continue;
+      if (type == 'hidden' ||
+          ((type == 'checkbox' || type == 'radio') &&
+              input.containsKey('checked'))) {
+        fields[name] = input['value'] ?? '';
+      }
+    }
+    final Map<String, String> attrs = _ngAttrs(formAttrs);
+    final String rawAction =
+        attrs['action'] ?? attrs['data-action'] ?? attrs['data-url'] ?? '';
+    final String action = rawAction.isEmpty
+        ? pageUrl
+        : Uri.parse(pageUrl).resolve(rawAction).toString();
+    return NewgroundsVoteForm(
+      action: action,
+      method: (attrs['method'] ?? 'post').toUpperCase(),
+      fields: fields,
+      voteField: voteField,
+      valuesByStars: valuesByStars,
+      currentStars: currentStars,
+    );
+  }
+  return null;
+}

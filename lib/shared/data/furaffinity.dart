@@ -257,6 +257,12 @@ Map<String, String> furAffinitySearchParams(
   Set<String>? types;
   String orderBy = 'date';
   String orderDirection = 'desc';
+  // §943: the site's date-range select (range=1day/3days/
+  // 7days/30days/90days/1year/3years/5years/all, verified
+  // against FAExport's search options and Ceylo's
+  // range=5years). Default stays all: a feed/search must
+  // not silently hide old submissions.
+  String range = 'all';
   String? author;
   final List<String> keywords = [];
 
@@ -333,6 +339,18 @@ Map<String, String> furAffinitySearchParams(
       }
       continue;
     }
+    if (body.startsWith('date:')) {
+      // §943: the bubble's Upload date choices map onto
+      // the site's range select; unknown values keep all.
+      range = switch (body.substring('date:'.length)) {
+        'day' => '1day',
+        'week' => '7days',
+        'month' => '30days',
+        'year' => '1year',
+        _ => range,
+      };
+      continue;
+    }
     if (body.startsWith('score:')) continue;
     if (body.startsWith('uploader:')) {
       author = body.substring('uploader:'.length);
@@ -364,10 +382,7 @@ Map<String, String> furAffinitySearchParams(
     'q': typeFeed ? '*' : operators.join(' '),
     'order-by': orderBy,
     'order-direction': orderDirection,
-    // No date restriction (the photo feed sends range=all too):
-    // the site's form defaults to a range, but a feed/search
-    // must not silently hide old submissions.
-    'range': 'all',
+    'range': range,
     'mode': 'extended',
     for (final String rating in ratings) 'rating-$rating': '1',
     // The site's search form sends its type checkboxes; without

@@ -453,6 +453,14 @@ class PostVideoRouteState extends State<PostVideoRoute> {
         if (widget.stopOnDispose && heldKey != null) {
           session?.forgetDismissedEmbed(heldKey);
         }
+        // §946: a rotated stream key would miss the
+        // forget above; the page identity in sources
+        // forgets the shared dismissal on leaving.
+        if (widget.stopOnDispose) {
+          for (final String source in widget.post.sources) {
+            session?.forgetDismissedEmbed(source);
+          }
+        }
       });
     }
     super.dispose();

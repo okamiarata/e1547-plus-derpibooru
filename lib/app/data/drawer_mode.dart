@@ -1,3 +1,4 @@
+import 'package:e1547/shared/widget/click_activator.dart';
 import 'package:flutter/material.dart';
 
 /// Which set of sections the navigation drawer shows.
@@ -170,12 +171,31 @@ Future<DrawerMode?> showDrawerVariantChooser(
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final DrawerMode mode in choices)
-            ListTile(
-              leading: Icon(mode.icon),
-              title: Text(mode.label),
-              subtitle: Text(mode.variantSubtitle),
-              trailing: mode == current ? const Icon(Icons.check) : null,
-              onTap: () => Navigator.of(sheetContext).pop(mode),
+            // §949: the sheet's own drag recognizer can
+            // swallow a micro-moving mouse click the
+            // same way the tab/mode draggables did —
+            // pointer-up activation pops the choice
+            // regardless; the guard keeps one pop.
+            Builder(
+              builder: (context) {
+                final ClickActivationGuard guard = ClickActivationGuard();
+                void pick() {
+                  if (guard.tryRun()) {
+                    Navigator.of(sheetContext).pop(mode);
+                  }
+                }
+
+                return PointerClickActivator(
+                  onActivate: pick,
+                  child: ListTile(
+                    leading: Icon(mode.icon),
+                    title: Text(mode.label),
+                    subtitle: Text(mode.variantSubtitle),
+                    trailing: mode == current ? const Icon(Icons.check) : null,
+                    onTap: pick,
+                  ),
+                );
+              },
             ),
         ],
       ),

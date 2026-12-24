@@ -75,109 +75,257 @@ abstract class PostParams with _$PostParams {
     return order == null || order == 'pool';
   }
 
-  static final tagsFilter = NestedFilterTag(
+  // §941 (Okami 2026-12-23): the advanced search options
+  // as they stand are booru metatags (score/favcount/
+  // inpool/ischild/isparent/date/status). They only show
+  // on sources that really answer them; every other
+  // Gallery source hides them or keeps only the options
+  // its own search translator consumes (order:/rating:),
+  // never a control that silently does nothing.
+  static const _scoreFilter = NumberRangeFilterTag(
+    tag: 'score',
+    name: 'Score',
+    min: 0,
+    max: 100,
+    division: 10,
+    initial: NumberRange(20, comparison: NumberComparison.greaterThanOrEqual),
+    icon: Icon(Icons.arrow_upward),
+  );
+
+  static const _favcountFilter = NumberRangeFilterTag(
+    tag: 'favcount',
+    name: 'Favorite count',
+    min: 0,
+    max: 100,
+    division: 10,
+    initial: NumberRange(20, comparison: NumberComparison.greaterThanOrEqual),
+    icon: Icon(Icons.favorite),
+  );
+
+  static final _sortFilter = EnumFilterTag<PostOrder>(
+    tag: 'order',
+    name: 'Sort by',
+    values: PostOrder.values,
+    valueMapper: (value) => value.value,
+    nameMapper: (value) => switch (value) {
+      PostOrder.newest => 'New',
+      PostOrder.score => 'Score',
+      PostOrder.updated => 'Updated',
+      PostOrder.favcount => 'Favorites',
+      PostOrder.rank => 'Rank',
+      PostOrder.random => 'Random',
+    },
+    undefinedOption: const EnumFilterNullTagValue(name: 'Default'),
+    icon: const Icon(Icons.sort),
+  );
+
+  /// Pawchive's own search (§873/§886): only the popular
+  /// listing and the site random post exist; score/
+  /// favcount orders map onto popular there, so they are
+  /// not offered as separate choices.
+  static const _pawchiveSortFilter = ChoiceFilterTag(
+    tag: 'order',
+    name: 'Sort by',
+    options: [
+      ChoiceFilterTagValue(value: null, name: 'Default'),
+      ChoiceFilterTagValue(value: 'rank', name: 'Popular'),
+      ChoiceFilterTagValue(value: 'random', name: 'Random'),
+    ],
+    icon: Icon(Icons.sort),
+  );
+
+  static final _ratingFilter = EnumFilterTag(
+    tag: 'rating',
+    name: 'Rating',
+    values: Rating.values,
+    valueMapper: (value) => value.name,
+    nameMapper: (value) => switch (value) {
+      Rating.s => 'Safe',
+      Rating.q => 'Questionable',
+      Rating.e => 'Explicit',
+    },
+    undefinedOption: const EnumFilterNullTagValue(name: 'All'),
+    icon: const Icon(Icons.question_mark),
+  );
+
+  static const _poolFilter = BooleanFilterTag(
+    tag: 'inpool',
+    name: 'Pool',
+    description: 'Has pool',
+    tristate: true,
+  );
+
+  static const _childFilter = BooleanFilterTag(
+    tag: 'ischild',
+    name: 'Child',
+    description: 'Is child post',
+    tristate: true,
+  );
+
+  static const _parentFilter = BooleanFilterTag(
+    tag: 'isparent',
+    name: 'Parent',
+    description: 'Is parent post',
+    tristate: true,
+  );
+
+  static const _dateFilter = ChoiceFilterTag(
+    tag: 'date',
+    name: 'Upload date',
+    options: [
+      ChoiceFilterTagValue(value: null, name: 'All'),
+      ChoiceFilterTagValue(value: 'day', name: 'Last day'),
+      ChoiceFilterTagValue(value: 'week', name: 'Last week'),
+      ChoiceFilterTagValue(value: 'month', name: 'Last Month'),
+      ChoiceFilterTagValue(value: 'year', name: 'Last Year'),
+    ],
+    icon: Icon(Icons.date_range),
+  );
+
+  static const _statusFilter = ChoiceFilterTag(
+    tag: 'status',
+    name: 'Status',
+    options: [
+      ChoiceFilterTagValue(value: null, name: 'Default'),
+      ChoiceFilterTagValue(value: 'active', name: 'Active'),
+      ChoiceFilterTagValue(value: 'pending', name: 'Pending'),
+      ChoiceFilterTagValue(value: 'deleted', name: 'Deleted'),
+      ChoiceFilterTagValue(value: 'flagged', name: 'Flagged'),
+      ChoiceFilterTagValue(value: 'any', name: 'Any'),
+    ],
+    icon: Icon(Icons.help),
+  );
+
+  static NestedFilterTag _nested(List<FilterTag> filters) => NestedFilterTag(
     tag: 'tags',
     decode: TagMap.new,
     encode: (value) => TagMap.from(value).toString(),
-    filters: [
-      const NumberRangeFilterTag(
-        tag: 'score',
-        name: 'Score',
-        min: 0,
-        max: 100,
-        division: 10,
-        initial: NumberRange(
-          20,
-          comparison: NumberComparison.greaterThanOrEqual,
-        ),
-        icon: Icon(Icons.arrow_upward),
-      ),
-      const NumberRangeFilterTag(
-        tag: 'favcount',
-        name: 'Favorite count',
-        min: 0,
-        max: 100,
-        division: 10,
-        initial: NumberRange(
-          20,
-          comparison: NumberComparison.greaterThanOrEqual,
-        ),
-        icon: Icon(Icons.favorite),
-      ),
-      EnumFilterTag<PostOrder>(
-        tag: 'order',
-        name: 'Sort by',
-        values: PostOrder.values,
-        valueMapper: (value) => value.value,
-        nameMapper: (value) => switch (value) {
-          PostOrder.newest => 'New',
-          PostOrder.score => 'Score',
-          PostOrder.updated => 'Updated',
-          PostOrder.favcount => 'Favorites',
-          PostOrder.rank => 'Rank',
-          PostOrder.random => 'Random',
-        },
-        undefinedOption: const EnumFilterNullTagValue(name: 'Default'),
-        icon: const Icon(Icons.sort),
-      ),
-      EnumFilterTag(
-        tag: 'rating',
-        name: 'Rating',
-        values: Rating.values,
-        valueMapper: (value) => value.name,
-        nameMapper: (value) => switch (value) {
-          Rating.s => 'Safe',
-          Rating.q => 'Questionable',
-          Rating.e => 'Explicit',
-        },
-        undefinedOption: const EnumFilterNullTagValue(name: 'All'),
-        icon: const Icon(Icons.question_mark),
-      ),
-      const BooleanFilterTag(
-        tag: 'inpool',
-        name: 'Pool',
-        description: 'Has pool',
-        tristate: true,
-      ),
-      const BooleanFilterTag(
-        tag: 'ischild',
-        name: 'Child',
-        description: 'Is child post',
-        tristate: true,
-      ),
-      const BooleanFilterTag(
-        tag: 'isparent',
-        name: 'Parent',
-        description: 'Is parent post',
-        tristate: true,
-      ),
-      const ChoiceFilterTag(
-        tag: 'date',
-        name: 'Upload date',
-        options: [
-          ChoiceFilterTagValue(value: null, name: 'All'),
-          ChoiceFilterTagValue(value: 'day', name: 'Last day'),
-          ChoiceFilterTagValue(value: 'week', name: 'Last week'),
-          ChoiceFilterTagValue(value: 'month', name: 'Last Month'),
-          ChoiceFilterTagValue(value: 'year', name: 'Last Year'),
-        ],
-        icon: Icon(Icons.date_range),
-      ),
-      const ChoiceFilterTag(
-        tag: 'status',
-        name: 'Status',
-        options: [
-          ChoiceFilterTagValue(value: null, name: 'Default'),
-          ChoiceFilterTagValue(value: 'active', name: 'Active'),
-          ChoiceFilterTagValue(value: 'pending', name: 'Pending'),
-          ChoiceFilterTagValue(value: 'deleted', name: 'Deleted'),
-          ChoiceFilterTagValue(value: 'flagged', name: 'Flagged'),
-          ChoiceFilterTagValue(value: 'any', name: 'Any'),
-        ],
-        icon: Icon(Icons.help),
-      ),
-    ],
+    filters: filters,
   );
+
+  /// The full booru advanced options, unchanged, for the
+  /// booru family (e621/Danbooru/Gelbooru/Kurosearch and
+  /// unknown/custom hosts, which may be self-hosted
+  /// boorus answering the same metatags).
+  static final tagsFilter = _nested([
+    _scoreFilter,
+    _favcountFilter,
+    _sortFilter,
+    _ratingFilter,
+    _poolFilter,
+    _childFilter,
+    _parentFilter,
+    _dateFilter,
+    _statusFilter,
+  ]);
+
+  /// §941: the advanced options [host] really supports,
+  /// or null when the source has no verified advanced
+  /// search of its own — the bubble then shows only the
+  /// Tags field, never booru controls that do nothing.
+  /// Sort/Rating survive only where the source translator
+  /// consumes order:/rating: (Itaku, MangaDex, Komga,
+  /// BOOTH, Yerf VCL); Pawchive keeps its own sort.
+  /// §942 (Okami 2026-12-23): Derpibooru/Philomena has
+  /// its own advanced search — score/faves ranges, rating
+  /// tags, sf/sd sort fields and created_at ranges (search
+  /// syntax page). Only the options the Philomena
+  /// translator really sends: score:/favcount: ranges
+  /// become score.*/faves.*, rating: becomes the rating
+  /// tag, order: becomes sf/sd, date: becomes
+  /// created_at.gt. Pool/Child/Parent/Status are booru
+  /// metatags Philomena does not answer, so they stay out.
+  static const _philomenaSortFilter = ChoiceFilterTag(
+    tag: 'order',
+    name: 'Sort by',
+    options: [
+      ChoiceFilterTagValue(value: null, name: 'Default'),
+      ChoiceFilterTagValue(value: 'id_desc', name: 'New'),
+      ChoiceFilterTagValue(value: 'score', name: 'Score'),
+      ChoiceFilterTagValue(value: 'favcount', name: 'Favorites'),
+      ChoiceFilterTagValue(value: 'rank', name: 'Rank'),
+      ChoiceFilterTagValue(value: 'commentcount', name: 'Comments'),
+    ],
+    icon: Icon(Icons.sort),
+  );
+
+  /// §943 (Okami 2026-12-23): FurAffinity has its own
+  /// advanced search — order-by relevancy/date/popularity
+  /// with direction, rating-general/mature/adult
+  /// checkboxes, type checkboxes (already the Gallery
+  /// chips) and the range date select. Only what the
+  /// translator really sends: order: relevancy/new/id/
+  /// rank, rating:s/q/e as General/Mature/Adult, date:
+  /// day/week/month/year as range 1day/7days/30days/
+  /// 1year. Mode stays extended (required for the
+  /// @keywords/@lower operators), so no match-mode
+  /// control is offered. FA forces sign-in, no guest.
+  static const _furAffinitySortFilter = ChoiceFilterTag(
+    tag: 'order',
+    name: 'Sort by',
+    options: [
+      ChoiceFilterTagValue(value: null, name: 'Default'),
+      ChoiceFilterTagValue(value: 'relevancy', name: 'Relevancy'),
+      ChoiceFilterTagValue(value: 'new', name: 'Newest'),
+      ChoiceFilterTagValue(value: 'id', name: 'Oldest'),
+      ChoiceFilterTagValue(value: 'rank', name: 'Popular'),
+    ],
+    icon: Icon(Icons.sort),
+  );
+
+  static const _furAffinityRatingFilter = ChoiceFilterTag(
+    tag: 'rating',
+    name: 'Rating',
+    options: [
+      ChoiceFilterTagValue(value: null, name: 'All'),
+      ChoiceFilterTagValue(value: 's', name: 'General'),
+      ChoiceFilterTagValue(value: 'q', name: 'Mature'),
+      ChoiceFilterTagValue(value: 'e', name: 'Adult'),
+    ],
+    icon: Icon(Icons.question_mark),
+  );
+
+  static NestedFilterTag? tagsFilterFor(
+    String host, {
+    Map<String, String>? headers,
+  }) {
+    if (isPhilomenaHost(host)) {
+      return _nested([
+        _scoreFilter,
+        _favcountFilter,
+        _philomenaSortFilter,
+        _ratingFilter,
+        _dateFilter,
+      ]);
+    }
+    if (isFurAffinityHost(host)) {
+      return _nested([
+        _furAffinitySortFilter,
+        _furAffinityRatingFilter,
+        _dateFilter,
+      ]);
+    }
+    if (isPawchiveHost(host)) return _nested([_pawchiveSortFilter]);
+    if (isKomgaIdentity(headers) ||
+        _hostIs(host, 'itaku.ee') ||
+        _hostIs(host, 'mangadex.org') ||
+        _hostIs(host, 'booth.pm') ||
+        isYerfVclHost(host)) {
+      return _nested([_sortFilter, _ratingFilter]);
+    }
+    if (isKnownNonBooruHost(host)) {
+      return null;
+    }
+    return tagsFilter;
+  }
+
+  static bool _hostIs(String host, String domain) {
+    String name = host.trim().toLowerCase();
+    final Uri? uri = Uri.tryParse(name);
+    if (uri != null && uri.host.isNotEmpty) name = uri.host;
+    if (name.startsWith('www.')) name = name.substring(4);
+    return name == domain || name.endsWith('.$domain');
+  }
 }
 
 enum PostDisplayType { grid, comic, timeline, lateral }

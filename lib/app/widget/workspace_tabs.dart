@@ -205,6 +205,9 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
     return PanelPlaybackShell(
       key: ValueKey('tab-playback-$id'),
       navigatorKey: _keyFor(id),
+      // §947: tabs carry the inline menu (§740); their
+      // bar stays in the content area, off the rail.
+      hasInlineMenu: true,
       child: ScaffoldMessenger(
         child: DrawerModeScope(
           mode: spec.mode,
@@ -373,6 +376,16 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
   }) {
     final bool active = settings.activeWorkspaceTab.value == tabIndex;
     final ThemeData theme = Theme.of(context);
+    // §949: pointer-up activation beside the tap — the
+    // plain-drag Draggable below wins the arena on a
+    // micro-moving mouse click and the tap never fires.
+    final ClickActivationGuard guard = ClickActivationGuard();
+    void activate() {
+      if (guard.tryRun()) {
+        settings.activeWorkspaceTab.value = tabIndex;
+      }
+    }
+
     final Widget chip = Material(
       color: active
           ? theme.colorScheme.surfaceContainerHighest
@@ -380,7 +393,7 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
       borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
       child: InkWell(
         borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
-        onTap: () => settings.activeWorkspaceTab.value = tabIndex,
+        onTap: activate,
         onSecondaryTapDown: (details) => _showTabMenu(
           context,
           settings,
@@ -393,62 +406,74 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // §844 (Okami 2026-12-21 12:08 CST): a dot
-              // marks the active tab — the background
-              // tint alone was too subtle, above all
-              // with duplicate labels side by side. The
-              // slot is reserved on every tab (invisible
-              // when inactive) so the bar does not shift
-              // when the active tab changes.
-              SizedBox(
-                width: 8,
-                child: Center(
-                  child: Container(
-                    key: active
-                        ? ValueKey('workspace-tab-active-dot-$tabIndex')
-                        : null,
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: active
-                          ? theme.colorScheme.primary
-                          : Colors.transparent,
+              PointerClickActivator(
+                onActivate: activate,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // §844 (Okami 2026-12-21 12:08 CST): a dot
+                    // marks the active tab — the background
+                    // tint alone was too subtle, above all
+                    // with duplicate labels side by side. The
+                    // slot is reserved on every tab (invisible
+                    // when inactive) so the bar does not shift
+                    // when the active tab changes.
+                    SizedBox(
+                      width: 8,
+                      child: Center(
+                        child: Container(
+                          key: active
+                              ? ValueKey('workspace-tab-active-dot-$tabIndex')
+                              : null,
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: active
+                                ? theme.colorScheme.primary
+                                : Colors.transparent,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 6),
+                    Icon(icon, size: 16, color: theme.colorScheme.primary),
+                    const SizedBox(width: 6),
+                    Text(label, style: theme.textTheme.labelLarge),
+                    // §844 (Okami 2026-12-21 12:09 CST): the tab
+                    // carrying the active split view wears the
+                    // split icon (the app's canonical
+                    // view_column, filled as in the menu). Split
+                    // lives in the primary tab only, so only
+                    // that chip can wear it; extra tabs never do.
+                    if (tabIndex == 0 && settings.splitViewEnabled.value) ...[
+                      const SizedBox(width: 6),
+                      Tooltip(
+                        message: context.tr('Split view'),
+                        child: Icon(
+                          Icons.view_column,
+                          key: const ValueKey('workspace-tab-split-icon'),
+                          size: 16,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              const SizedBox(width: 6),
-              Icon(icon, size: 16, color: theme.colorScheme.primary),
-              const SizedBox(width: 6),
-              Text(label, style: theme.textTheme.labelLarge),
-              // §844 (Okami 2026-12-21 12:09 CST): the tab
-              // carrying the active split view wears the
-              // split icon (the app's canonical
-              // view_column, filled as in the menu). Split
-              // lives in the primary tab only, so only
-              // that chip can wear it; extra tabs never do.
-              if (tabIndex == 0 && settings.splitViewEnabled.value) ...[
-                const SizedBox(width: 6),
-                Tooltip(
-                  message: context.tr('Split view'),
-                  child: Icon(
-                    Icons.view_column,
-                    key: const ValueKey('workspace-tab-split-icon'),
-                    size: 16,
-                    color: theme.colorScheme.primary,
-                  ),
-                ),
-              ],
               if (spec != null) ...[
                 const SizedBox(width: 4),
                 // §739: usable tap target, not just the glyph.
-                InkWell(
-                  onTap: () => _closeTab(settings, tabIndex - 1),
-                  child: const SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: Icon(Icons.close, size: 16),
+                // §949: pointer-up too, like the chip label.
+                PointerClickActivator(
+                  onActivate: () => _closeTab(settings, tabIndex - 1),
+                  child: InkWell(
+                    onTap: () {},
+                    child: const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: Icon(Icons.close, size: 16),
+                    ),
                   ),
                 ),
               ],
@@ -553,7 +578,28 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
     // listenables inside, and tooltip/drag feedback float
     // above the bar. The content Navigator keeps its own
     // Overlay for routes/menus, untouched.
-    return Overlay(initialEntries: [OverlayEntry(builder: _buildLayout)]);
+    // §949 (Okami 2026-12-24 04:19 CST, log): right-click
+    // on a tab threw «Null check operator used on a null
+    // value» in Navigator.of inside showMenu — this layout
+    // sits in MaterialApp.builder ABOVE the app Navigator,
+    // so the tab bar had no Navigator ancestor at all and
+    // the §851 tab menu never opened. The layout gets its
+    // own Navigator: the tab menu (and any dialog from the
+    // bar) pushes here, above the bar and the content,
+    // with global positions intact; content Navigators
+    // keep their own routes untouched.
+    return Overlay(
+      initialEntries: [
+        OverlayEntry(
+          builder: (context) => Navigator(
+            onGenerateRoute: (routeSettings) => MaterialPageRoute<dynamic>(
+              settings: routeSettings,
+              builder: _buildLayout,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildLayout(BuildContext context) {
@@ -568,6 +614,13 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
         settings.splitViewEnabled,
       ]),
       builder: (context, _) {
+        // §949: one click on + creates one tab, even when
+        // the horizontal scroll view wins the arena.
+        final ClickActivationGuard newTabGuard = ClickActivationGuard();
+        void newTab() {
+          if (newTabGuard.tryRun()) _newTab(settings);
+        }
+
         final List<WorkspaceTabSpec> specs = settings.workspaceTabSpecs;
         _syncIds(specs.length);
         return LayoutBuilder(
@@ -661,16 +714,19 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
                                     ),
                                   // §739: fixed normal size and tap
                                   // target whatever the tab count.
-                                  IconButton(
-                                    tooltip: 'New tab',
-                                    iconSize: 24,
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(
-                                      minWidth: 40,
-                                      minHeight: 40,
+                                  PointerClickActivator(
+                                    onActivate: newTab,
+                                    child: IconButton(
+                                      tooltip: 'New tab',
+                                      iconSize: 24,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 40,
+                                        minHeight: 40,
+                                      ),
+                                      icon: const Icon(Icons.add),
+                                      onPressed: newTab,
                                     ),
-                                    icon: const Icon(Icons.add),
-                                    onPressed: () => _newTab(settings),
                                   ),
                                 ],
                               ),

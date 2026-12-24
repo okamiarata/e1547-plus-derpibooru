@@ -112,6 +112,10 @@ class HexagonalLoadingPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // §944 log 2026-12-24: zero-size paint made
+    // computeMetrics empty and .first threw Bad state
+    // in a burst while tiles had no extent yet.
+    if (size.width <= 0 || size.height <= 0) return;
     final Path shape = hexagon(size);
     final double width = 3 * size.width / 48;
     final PathMetric edge = shape.computeMetrics().first;

@@ -122,7 +122,11 @@ class PostDetailActions extends StatelessWidget {
         // inside the video without a Gallery login.
         else if ((MultimediaDetailScope.onToggleOriginLikeOf(context) != null ||
                 context.read<Client>().hasLogin ||
-                hasFListSession(context.read<Client>().identity.headers)) &&
+                hasFListSession(context.read<Client>().identity.headers) ||
+                (isNewgroundsHost(context.read<Client>().identity.host) &&
+                    newgroundsHasSessionCookie(
+                      context.read<Client>().identity.headers,
+                    ))) &&
             canShowFavoriteButton(context)) ...[
           const SizedBox(height: 12),
           PostDetailFab(post: post),

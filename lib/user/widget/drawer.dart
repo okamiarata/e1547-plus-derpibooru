@@ -154,23 +154,10 @@ class DrawerModeSwitcher extends StatelessWidget {
                       final DrawerMode shown = active && variantGroup
                           ? mode
                           : value;
-                      final Widget button = IconButton(
-                        tooltip: value.isGalleryVariant
-                            ? 'Gallery / Manga / Series'
-                            : value.isMultimediaVariant
-                            ? 'Multimedia / Streaming'
-                            : value.label,
-                        // The color is set on the icon itself AND via the
-                        // button style: the style is what the tests check,
-                        // the icon color is what always renders, so the
-                        // active mode is visibly colored in every theme.
-                        icon: Icon(
-                          active ? shown.icon : shown.outlinedIcon,
-                          color: active
-                              ? colorScheme.primary
-                              : colorScheme.onSurfaceVariant,
-                        ),
-                        onPressed: () async {
+                      final Widget button = PointerClickActivator(
+                        // §949: click activates even when the
+                        // mode drag wins the gesture arena.
+                        onActivate: () async {
                           // §713 (Okami 2026-12-19): capture
                           // everything BEFORE the chooser.
                           // The unrolled shell menu sits ABOVE
@@ -247,16 +234,33 @@ class DrawerModeSwitcher extends StatelessWidget {
                             navigator.pushNamed('/');
                           }
                         },
-                        style: active
-                            ? IconButton.styleFrom(
-                                backgroundColor: colorScheme.primary.withValues(
-                                  alpha: 0.16,
+                        child: IconButton(
+                          tooltip: value.isGalleryVariant
+                              ? 'Gallery / Manga / Series'
+                              : value.isMultimediaVariant
+                              ? 'Multimedia / Streaming'
+                              : value.label,
+                          // The color is set on the icon itself AND via the
+                          // button style: the style is what the tests check,
+                          // the icon color is what always renders, so the
+                          // active mode is visibly colored in every theme.
+                          icon: Icon(
+                            active ? shown.icon : shown.outlinedIcon,
+                            color: active
+                                ? colorScheme.primary
+                                : colorScheme.onSurfaceVariant,
+                          ),
+                          onPressed: () {},
+                          style: active
+                              ? IconButton.styleFrom(
+                                  backgroundColor: colorScheme.primary
+                                      .withValues(alpha: 0.16),
+                                  foregroundColor: colorScheme.primary,
+                                )
+                              : IconButton.styleFrom(
+                                  foregroundColor: colorScheme.onSurfaceVariant,
                                 ),
-                                foregroundColor: colorScheme.primary,
-                              )
-                            : IconButton.styleFrom(
-                                foregroundColor: colorScheme.onSurfaceVariant,
-                              ),
+                        ),
                       );
                       // §394: on desktop, drag a mode icon out
                       // of the menu onto the content to activate

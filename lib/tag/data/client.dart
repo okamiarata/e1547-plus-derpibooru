@@ -588,6 +588,14 @@ class TagClient {
     if (isPixivHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on Pixiv.');
     }
+    if (isMangaDexHost(dio.options.baseUrl)) {
+      // §939: MangaDex has no tag-alias endpoint; asking
+      // /tag_aliases.json there returns the HTML app shell,
+      // which crashed FollowSync on the List cast. No alias
+      // is the honest answer, not an exception the sync
+      // cannot survive.
+      return Future<String?>.value();
+    }
     if (isRedditHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on Reddit.');
     }
@@ -631,10 +639,17 @@ class TagClient {
         )
         .then(unwrapRailsArray)
         .then((response) {
-          return (response.data as List)
-              .cast<Map<String, dynamic>>()
+          // §939 defensive: a host without this endpoint can
+          // answer an HTML shell (String) or another shape;
+          // that means no alias, never a cast crash in
+          // FollowSync.
+          final Object? data = response.data;
+          if (data is! List) return null;
+          return data
+              .whereType<Map<String, dynamic>>()
               .where((e) => e['status'] != 'deleted')
-              .map((e) => e['consequent_name'] as String?)
+              .map((e) => e['consequent_name'])
+              .whereType<String>()
               .firstOrNull;
         });
   }

@@ -44,10 +44,10 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // 2026-12-20 14:30 CST). No local like either (§800):
     // Bookmarks is the way to keep one.
     !isHanimeHost(host) &&
-    // §816/§817 sweep: Newgrounds/Tumblr/PawPalz hearts
-    // also fell through to /favorites.json with no
-    // verified like route; Bookmarks instead (§800).
-    !isNewgroundsHost(host) &&
+    // §938: Newgrounds heart = 5-star vote on the
+    // account (Okami 2026-12-23 20:14 CST), submitted
+    // through the form the work page serves; the
+    // separate site fave is not the heart.
     !isTumblrHost(host) &&
     !isPawpalzHost(host) &&
     !isRedditHost(host) &&
@@ -96,6 +96,9 @@ bool postFavoriteSessionReady(Client client) {
   // §870: Pawchive sign-in is the website session; a
   // saved session may carry no username.
   if (isPawchiveHost(host)) return hasPawchiveSession(headers);
+  // §938: Newgrounds vote rides the website session,
+  // which may carry no username.
+  if (isNewgroundsHost(host)) return newgroundsHasSessionCookie(headers);
   if ((identity.username?.trim().isEmpty ?? true)) return false;
   if (isSoFurryHost(host)) return hasSoFurryWebsiteSession(headers);
   if (isTailspaceHost(host) || isEhentaiFamilyHost(host)) {
@@ -257,6 +260,12 @@ class LikeDisplay extends StatelessWidget {
     // up/down votes (Bluesky's heart is the like): show the score
     // without vote buttons.
     final String host = client.identity.host;
+    // §938: Newgrounds detail shows the full star
+    // rating (0 blam + halves to 5); the heart in
+    // grid/detail/FAB is the 5-star vote.
+    if (isNewgroundsHost(host)) {
+      return NewgroundsStarRating(post: post);
+    }
     final bool canVote =
         !isFurAffinityHost(host) &&
         !isTwitterHost(host) &&
@@ -523,6 +532,35 @@ class FavoriteButton extends StatelessWidget {
                   // §653: shared post+account state decides,
                   // never the button's internal animation state.
                   final bool isLiked = liked;
+                  if (isNewgroundsHost(client.identity.host)) {
+                    if (!postFavoriteSessionReady(client)) {
+                      messenger.showSnackBar(
+                        SnackBar(
+                          duration: const Duration(seconds: 4),
+                          content: Text(
+                            context.tr(
+                              'Sign in to Newgrounds (Edit account) and save the website session to vote 5 stars. Guest browsing keeps working; bookmarks stay local.',
+                            ),
+                          ),
+                        ),
+                      );
+                      return isLiked;
+                    }
+                    if (isLiked) {
+                      // §938: no invented un-vote.
+                      messenger.showSnackBar(
+                        SnackBar(
+                          duration: const Duration(seconds: 4),
+                          content: Text(
+                            context.tr(
+                              'Your 5-star Newgrounds vote cannot be removed, only changed with the stars in the detail.',
+                            ),
+                          ),
+                        ),
+                      );
+                      return isLiked;
+                    }
+                  }
                   if (isEhentaiFamilyHost(client.identity.host) &&
                       !hasCustomHostSession(client.identity.headers)) {
                     messenger.showSnackBar(
@@ -694,7 +732,8 @@ class FavoriteButton extends StatelessWidget {
                             isWildDreamHost(client.identity.host) ||
                             isEhentaiFamilyHost(client.identity.host) ||
                             isBoothHost(client.identity.host) ||
-                            isPixivHost(client.identity.host))
+                            isPixivHost(client.identity.host) ||
+                            isNewgroundsHost(client.identity.host))
                         ? ''
                         : switch (error) {
                             UnsupportedError(:final message) =>
@@ -740,7 +779,8 @@ class FavoriteButton extends StatelessWidget {
                       !isBoothHost(client.identity.host) &&
                       !isItchHost(client.identity.host) &&
                       !isFListHost(client.identity.host) &&
-                      !isSoFurryHost(client.identity.host)) {
+                      !isSoFurryHost(client.identity.host) &&
+                      !isNewgroundsHost(client.identity.host)) {
                     // upvote is best-effort once the favorite succeeded
                     await client.posts.useVote(id: post.id).mutate((
                       upvote: true,
@@ -826,6 +866,167 @@ class LocalBookmarkButton extends StatelessWidget {
           },
         );
       },
+    );
+  }
+}
+
+/// §938: Newgrounds star rating in the detail — 0
+/// (blam) plus half stars to 5, the site's own scale.
+/// The heart elsewhere is the 5-star vote; a filled
+/// heart means the current vote is 5, any other vote
+/// shows here honestly and the heart stays outline.
+/// Guest taps get the sign-in hint, never a local vote.
+class NewgroundsStarRating extends StatefulWidget {
+  const NewgroundsStarRating({super.key, required this.post});
+
+  final Post post;
+
+  @override
+  State<NewgroundsStarRating> createState() => _NewgroundsStarRatingState();
+}
+
+class _NewgroundsStarRatingState extends State<NewgroundsStarRating> {
+  double? _current;
+  bool _busy = false;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    final Client client = context.read<Client>();
+    if (!postFavoriteSessionReady(client)) {
+      if (mounted) setState(() => _loaded = true);
+      return;
+    }
+    final double? current = await client.posts.newgroundsCurrentVote(
+      widget.post,
+    );
+    if (!mounted) return;
+    setState(() {
+      _current = current;
+      _loaded = true;
+    });
+  }
+
+  Future<void> _vote(double stars) async {
+    if (_busy) return;
+    final Client client = context.read<Client>();
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    if (!postFavoriteSessionReady(client)) {
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 4),
+          content: Text(
+            context.tr(
+              'Sign in to Newgrounds (Edit account) and save the website session to vote. Guest browsing keeps working; bookmarks stay local.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await client.posts.newgroundsVote(widget.post, stars);
+      if (!mounted) return;
+      setState(() => _current = stars);
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(
+            '${context.tr('Voted')} $stars ${context.tr('stars on Newgrounds')}',
+          ),
+        ),
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 5),
+          content: Text(e is UnsupportedError ? '${e.message}' : '$e'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double current = _current ?? 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: context.tr('Vote 0 stars (blam)'),
+              icon: Icon(
+                Icons.block,
+                color: _current == 0
+                    ? Theme.of(context).colorScheme.error
+                    : IconTheme.of(context).color,
+              ),
+              onPressed: _busy ? null : () => _vote(0),
+            ),
+            for (int star = 1; star <= 5; star++)
+              SizedBox(
+                width: 36,
+                height: 40,
+                child: Stack(
+                  children: [
+                    Center(
+                      child: Icon(
+                        current >= star
+                            ? Icons.star
+                            : current >= star - 0.5
+                            ? Icons.star_half
+                            : Icons.star_border,
+                        color: current >= star - 0.5
+                            ? Colors.amber
+                            : IconTheme.of(context).color,
+                        size: 30,
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            onTap: _busy ? null : () => _vote(star - 0.5),
+                          ),
+                        ),
+                        Expanded(
+                          child: InkWell(
+                            onTap: _busy ? null : () => _vote(star.toDouble()),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(width: 8),
+            if (_busy || !_loaded)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              Text(
+                _current == null
+                    ? context.tr('Vote on Newgrounds')
+                    : '${context.tr('Your vote')}: $_current/5',
+              ),
+          ],
+        ),
+        const Divider(),
+      ],
     );
   }
 }

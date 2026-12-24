@@ -2308,8 +2308,13 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                 script: anikotoStreamProbeJs,
               );
               stream = anikotoStreamFromProbe(answer);
+              // §945: keep the probe's named reason
+              // (none-dataid-enc-video0p, …) in the
+              // log instead of a bare no-stream.
               outcome = stream == null
-                  ? 'no-stream'
+                  ? (answer.trim().startsWith('error:')
+                        ? answer.trim().substring('error:'.length)
+                        : 'no-stream')
                   : answer.trim().startsWith('stream-api:')
                   ? 'stream-api'
                   : 'stream';
@@ -2692,9 +2697,29 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             (player.state.playing && player.state.duration > Duration.zero)) {
           return;
         }
-        entry.failed = true;
-        entry.bump();
-        if (mounted && entry.refs > 0) _integratedFallback();
+        // §946 (Okami 2026-12-24 04:10 CST log): Anikoto
+        // resolved integrated (probe outcome=stream,
+        // VideoOpenTiming integrated 5.2 s) yet the
+        // MegaPlay window also played in the capture —
+        // a load error before the first frame opened
+        // the fallback window, then the integrated
+        // player recovered and both played. Grace
+        // period first; only a still-dead player falls
+        // back, it is unloaded so nothing doubles, and
+        // the fallback is logged like a failed resolve.
+        Future<void>.delayed(const Duration(seconds: 3), () {
+          if (entry.failed ||
+              player.rendered ||
+              player.state.position > Duration.zero ||
+              (player.state.playing && player.state.duration > Duration.zero)) {
+            return;
+          }
+          entry.failed = true;
+          entry.bump();
+          logTiming('fallback-window');
+          if (mounted && entry.refs > 0) _integratedFallback();
+          unawaited(player.unload());
+        });
       });
       final int resolveMs = watch.elapsedMilliseconds;
       await player.load(resolved.stream, live: desktopIntegratedIsLive(_url));

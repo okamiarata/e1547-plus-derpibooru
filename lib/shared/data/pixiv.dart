@@ -831,8 +831,15 @@ bool pixivFamilyServiceCaptureReady({
   };
 }
 
-/// The CSRF token (`api.token` in `#__NEXT_DATA__`) a Pixiv page
-/// carries, needed as `x-csrf-token` for bookmark writes.
+/// The CSRF token a Pixiv page carries, needed as
+/// `x-csrf-token` for bookmark writes. §937 (Okami
+/// 2026-12-23, Android, after Reconnect): the strict
+/// `__NEXT_DATA__` -> `api.token` walk was the only shape
+/// read, so a signed-in page carrying the token in any
+/// other embedding (escaped JSON, `csrfToken`, meta)
+/// read as "session expired" and the like could never
+/// proceed. Read every embedding the site uses; the
+/// caller still proves the page names this session.
 String? pixivCsrfToken(String html) {
   final RegExpMatch? match = RegExp(
     r'<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>',
@@ -840,24 +847,85 @@ String? pixivCsrfToken(String html) {
   ).firstMatch(html);
   try {
     final Object? decoded = match == null ? null : jsonDecode(match.group(1)!);
-    if (decoded is! Map) return null;
-    final Object? props = decoded['props'];
-    if (props is! Map) return null;
-    final Object? pageProps = props['pageProps'];
-    if (pageProps is! Map) return null;
-    final Object? serialized = pageProps['serverSerializedPreloadedState'];
-    final Object? state = serialized is String
-        ? jsonDecode(serialized)
-        : serialized;
-    if (state is! Map) return null;
-    final Object? api = state['api'];
-    if (api is! Map) return null;
-    final Object? token = api['token'];
-    if (token is String && token.trim().isNotEmpty) return token.trim();
+    final String? nested = _pixivTokenIn(decoded, 0);
+    if (nested != null) return nested;
   } on FormatException {
-    return null;
+    // Fall through to the marker scan below.
+  }
+  for (final RegExp pattern in [
+    RegExp(r'"api"\s*:\s*\{[^}]*"token"\s*:\s*"([^"]+)"'),
+    RegExp(r'\\"api\\"\s*:\s*\{[^}]*\\"token\\"\s*:\s*\\"([^"\\]+)'),
+    RegExp(r'"csrfToken"\s*:\s*"([^"]+)"'),
+    RegExp(r'\\"csrfToken\\"\s*:\s*\\"([^"\\]+)'),
+    RegExp(
+      r'<meta[^>]*name="csrf-token"[^>]*content="([^"]+)"',
+      caseSensitive: false,
+    ),
+    RegExp(
+      r'<meta[^>]*content="([^"]+)"[^>]*name="csrf-token"',
+      caseSensitive: false,
+    ),
+  ]) {
+    final String? token = pattern.firstMatch(html)?.group(1)?.trim();
+    if (token != null && token.isNotEmpty) return token;
   }
   return null;
+}
+
+String? _pixivTokenIn(Object? node, int depth) {
+  if (depth > 8) return null;
+  if (node is String) {
+    final String trimmed = node.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        return _pixivTokenIn(jsonDecode(trimmed), depth + 1);
+      } on FormatException {
+        return null;
+      }
+    }
+    return null;
+  }
+  if (node is Map) {
+    final Object? api = node['api'];
+    if (api is Map) {
+      final Object? token = api['token'];
+      if (token is String && token.trim().isNotEmpty) return token.trim();
+    }
+    final Object? csrf = node['csrfToken'];
+    if (csrf is String && csrf.trim().isNotEmpty) return csrf.trim();
+    for (final Object? value in node.values) {
+      final String? found = _pixivTokenIn(value, depth + 1);
+      if (found != null) return found;
+    }
+  }
+  if (node is List) {
+    for (final Object? value in node) {
+      final String? found = _pixivTokenIn(value, depth + 1);
+      if (found != null) return found;
+    }
+  }
+  return null;
+}
+
+/// §937: why a Pixiv page did or did not yield a usable
+/// CSRF token, as a safe log/banner label. Distinguishes
+/// a bot check, a guest page, another user's page and a
+/// signed-in page whose token shape was not found, so a
+/// failed like names its cause instead of always reading
+/// "session expired" after a Reconnect.
+String pixivCsrfPageOutcome(String html, {int? sessionUserId}) {
+  if (isPixivChallengeHtml(html)) return 'challenge-page';
+  final String? pageUser = pixivLoggedInUserId(html);
+  if (pageUser != null &&
+      sessionUserId != null &&
+      pageUser != '$sessionUserId') {
+    return 'user-mismatch';
+  }
+  if (pixivCsrfToken(html) != null) return 'ok';
+  if (pixivHomeProvesSession(html, sessionUserId: sessionUserId)) {
+    return 'signed-in-no-token';
+  }
+  return 'guest-page';
 }
 
 /// A readable Pixiv failure.

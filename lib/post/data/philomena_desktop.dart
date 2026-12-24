@@ -579,8 +579,12 @@ class PhilomenaDesktopWebExecutor {
       try {
         await _runScript(
           entry,
-          "window.desktopWebview.postMessage("
-          "'$channelName', 'warm')",
+          // §946: wait for the bridge injection
+          // instead of throwing on it (fresh window).
+          "(function(){var n=0;var t=setInterval(function(){"
+          "if(window.desktopWebview){clearInterval(t);"
+          "window.desktopWebview.postMessage('$channelName','warm');}"
+          "else if(++n>60){clearInterval(t);}},50);})()",
           const Duration(seconds: 4),
         );
         break;
@@ -619,12 +623,22 @@ class PhilomenaDesktopWebExecutor {
             'waiting for the bridge answer instead',
           );
         } else if (e.code == 'javascript_error') {
+          // §946: bridge not injected yet on a fresh
+          // window (desktopWebview undefined, Okami
+          // 2026-12-24 log) is warm-up noise, not a
+          // probe death — the retry below runs once
+          // the bridge lands; don't log it as an error.
+          final bool bridgeMissing = (e.message ?? '').contains(
+            'desktopWebview',
+          );
           // §931: name the actual JS error (sanitized)
           // — failed-javascript alone could not tell
           // megaplay's ~1 s death apart.
-          _logger.info('Hidden web session js error', {
-            'detail': hiddenSessionJsErrorDetail(e),
-          });
+          if (!bridgeMissing) {
+            _logger.info('Hidden web session js error', {
+              'detail': hiddenSessionJsErrorDetail(e),
+            });
+          }
           // §928: evaluating while the fresh window is
           // still committing its first navigation can
           // throw javascript_error at once (the ~385 ms
@@ -668,7 +682,7 @@ class PhilomenaDesktopWebExecutor {
     final String script =
         '''
       (async () => {
-        const post = (value) => window.desktopWebview.postMessage('$channelName', value);
+        const post = (value) => window.desktopWebview?.postMessage('$channelName', value);
         const sectionAnchors = (doc, label, stopLabels, filter) => {
           const out = [];
           const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
@@ -752,7 +766,7 @@ class PhilomenaDesktopWebExecutor {
     final String script =
         '''
       (async () => {
-        const post = (value) => window.desktopWebview.postMessage('$channelName', value);
+        const post = (value) => window.desktopWebview?.postMessage('$channelName', value);
         const token = document.querySelector('meta[name="csrf-token"]')?.content;
         if (!token) { post('no-csrf'); return; }
         try {

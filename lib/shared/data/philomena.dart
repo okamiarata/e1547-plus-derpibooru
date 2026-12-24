@@ -773,21 +773,34 @@ String _translatePhilomenaToken(String token) {
   if (body == 'rating:s') return '${prefix}safe';
   if (body == 'rating:q') return '${prefix}questionable';
   if (body == 'rating:e') return '${prefix}explicit';
-  final RegExpMatch? score = RegExp(
-    r'^score:(>=|<=|>|<|=)?(-?\d+)$',
+  // §942: score:/favcount: ranges are Philomena numeric
+  // fields score.*/faves.* (search syntax page).
+  final RegExpMatch? range = RegExp(
+    r'^(score|favcount):(>=|<=|>|<|=)?(-?\d+)$',
   ).firstMatch(body);
-  if (score != null) {
-    final String op = score.group(1) ?? '';
-    final String value = score.group(2)!;
+  if (range != null) {
+    final String field = range.group(1) == 'score' ? 'score' : 'faves';
+    final String op = range.group(2) ?? '';
+    final String value = range.group(3)!;
     final String translated = switch (op) {
-      '>=' => 'score.gte:$value',
-      '<=' => 'score.lte:$value',
-      '>' => 'score.gt:$value',
-      '<' => 'score.lt:$value',
-      _ => 'score:$value',
+      '>=' => '$field.gte:$value',
+      '<=' => '$field.lte:$value',
+      '>' => '$field.gt:$value',
+      '<' => '$field.lt:$value',
+      _ => '$field:$value',
     };
     return '$prefix$translated';
   }
+  // §942: the bubble's Upload date choice is a Philomena
+  // created_at relative range.
+  final String? created = switch (body) {
+    'date:day' => 'created_at.gt:1 days ago',
+    'date:week' => 'created_at.gt:1 weeks ago',
+    'date:month' => 'created_at.gt:1 months ago',
+    'date:year' => 'created_at.gt:1 years ago',
+    _ => null,
+  };
+  if (created != null) return '$prefix$created';
   // An `order:` metatag is not a tag: it becomes `sf`/`sd` parameters
   // (see [philomenaSortFromQuery]), so it must not reach `q` at all.
   if (body.startsWith('order:') &&

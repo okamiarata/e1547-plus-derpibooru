@@ -859,6 +859,36 @@ class AccountClient with Disposable {
       }
       return;
     }
+    if (isMangaDexHost(identity.host)) {
+      // §939: MangaDex is not a booru; HEAD /posts.json
+      // answers 405 and marked the host unavailable while
+      // it was fine. Its own API ping proves availability.
+      await dio.get('$mangaDexApiBase/ping');
+      return;
+    }
+    if (isPawchiveHost(identity.host)) {
+      // §940: Pawchive's own guest API proves availability;
+      // HEAD /posts.json 404ed and marked it unavailable.
+      await dio.get('/api/v1/posts', queryParameters: {'q': '', 'o': 0});
+      return;
+    }
+    if (isNewgroundsHost(identity.host)) {
+      // §940: the guest RSS feed proves availability;
+      // HEAD /posts.json 404ed on newgrounds.com.
+      await dio.get(
+        '/feeds/latestsubmissions.rss',
+        options: Options(responseType: ResponseType.plain),
+      );
+      return;
+    }
+    if (isKnownNonBooruHost(identity.host)) {
+      // §940: no honest cheap probe for the remaining
+      // known non-booru sources (ToonKotsu bot-checks a
+      // bare GET, streaming hosts prove themselves on
+      // first load, SoFurry-guest precedent): never the
+      // booru /posts.json, which 404s and lies.
+      return;
+    }
     await dio.head('/posts.json', queryParameters: {'limit': 1});
   }
 
@@ -1009,6 +1039,10 @@ class AccountClient with Disposable {
     if (isWildDreamHost(identity.host)) return;
     if (isBoothHost(identity.host)) return;
     if (isSoFurryHost(identity.host)) return;
+    // §940: denylist stays local on every known non-booru
+    // source; without this the push PUT /users/<name>.json
+    // to Pawchive/Newgrounds and 404ed.
+    if (isKnownNonBooruHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
         Map<String, dynamic> body = {
@@ -1061,6 +1095,9 @@ class AccountClient with Disposable {
         // endpoint either; their avatar comes from the own
         // profile in the spec, never /users/<name>.json.
         jsonGallerySpecForHost(identity.host) != null ||
+        // §940: Pawchive/Newgrounds and sisters have no
+        // /users/<name>.json either (404 in Okami's log).
+        isKnownNonBooruHost(identity.host) ||
         isSoFurryHost(identity.host)) {
       // §361: no account endpoint, but the own profile still
       // carries the avatar for most of these sources.

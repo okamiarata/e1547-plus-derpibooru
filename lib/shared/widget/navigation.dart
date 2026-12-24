@@ -6,6 +6,7 @@ import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/data/desktop.dart';
 import 'package:e1547/shared/data/l10n.dart';
 import 'package:e1547/shared/data/nsfw_switch.dart';
+import 'package:e1547/shared/widget/click_activator.dart';
 import 'package:e1547/shared/widget/skeletons.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -2206,30 +2207,10 @@ class _OneMenu extends StatelessWidget {
                               child: _modeDraggable(
                                 context,
                                 mode: mode,
-                                child: IconButton(
-                                  icon: Icon(
-                                    (mode == current ||
-                                            mode.sharesModeButtonWith(current))
-                                        ? ((mode.isMultimediaVariant ||
-                                                  mode.isGalleryVariant)
-                                              ? current.icon
-                                              : mode.icon)
-                                        : mode.outlinedIcon,
-                                  ),
-                                  iconSize: iconSize,
-                                  color:
-                                      (mode == current ||
-                                          mode.sharesModeButtonWith(current))
-                                      ? accent
-                                      : Colors.white,
-                                  style: IconButton.styleFrom(
-                                    backgroundColor:
-                                        (mode == current ||
-                                            mode.sharesModeButtonWith(current))
-                                        ? accent.withValues(alpha: 0.18)
-                                        : Colors.transparent,
-                                  ),
-                                  onPressed: () async {
+                                child: PointerClickActivator(
+                                  // §949: click activates even when the
+                                  // mode drag wins the gesture arena.
+                                  onActivate: () async {
                                     // §713: same as the expanded
                                     // switcher — roll the menu
                                     // before the variant sheet
@@ -2288,6 +2269,35 @@ class _OneMenu extends StatelessWidget {
                                       resetNavigatorTo(navigator, '/');
                                     }
                                   },
+                                  child: IconButton(
+                                    icon: Icon(
+                                      (mode == current ||
+                                              mode.sharesModeButtonWith(
+                                                current,
+                                              ))
+                                          ? ((mode.isMultimediaVariant ||
+                                                    mode.isGalleryVariant)
+                                                ? current.icon
+                                                : mode.icon)
+                                          : mode.outlinedIcon,
+                                    ),
+                                    iconSize: iconSize,
+                                    color:
+                                        (mode == current ||
+                                            mode.sharesModeButtonWith(current))
+                                        ? accent
+                                        : Colors.white,
+                                    style: IconButton.styleFrom(
+                                      backgroundColor:
+                                          (mode == current ||
+                                              mode.sharesModeButtonWith(
+                                                current,
+                                              ))
+                                          ? accent.withValues(alpha: 0.18)
+                                          : Colors.transparent,
+                                    ),
+                                    onPressed: () {},
+                                  ),
                                 ),
                               ),
                             ),

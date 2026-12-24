@@ -13,7 +13,7 @@ void main() {
     expect(client, contains("'pixivNoGuestFallback': true"));
     expect(user, contains("'pixivNoGuestFallback': true"));
     // Token page must name this session's user.
-    expect(client, contains('pixivLoggedInUserId(data)'));
+    expect(client, contains('pixivCsrfPageOutcome')); // §937
     // Site XHR shape on bookmark writes.
     expect(client, contains("'\$pixivBaseUrl/artworks/\$illustId'"));
     expect(client, contains("'Origin': pixivBaseUrl"));

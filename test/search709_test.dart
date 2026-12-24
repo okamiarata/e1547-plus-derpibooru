@@ -32,7 +32,7 @@ void main() {
     );
     final String fab = read('lib/post/widget/search/widget/fab.dart');
     expect(fab, contains('SearchPromptFab'));
-    expect(fab, contains('PostParams.tagsFilter'));
+    expect(fab, contains('PostParams.tagsFilterFor('));
     expect(fab, isNot(contains('SearchPromptButton')));
     expect(
       read('lib/tag/widget/search.dart'),

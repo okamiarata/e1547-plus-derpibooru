@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart' show DioException, DioExceptionType;
 import 'package:drift/drift.dart' show QueryRow, driftRuntimeOptions;
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:e1547/app/app.dart';
@@ -96,10 +97,21 @@ Future<Logs> initializeLogger({
 
   logs.connect();
 
-  registerFlutterErrorHandler(
-    (error, trace) =>
-        Logger('Flutter').error('Uncaught framework error', null, error, trace),
-  );
+  registerFlutterErrorHandler((error, trace) {
+    // §940: a Dio receive timeout or a thumbnail 404
+    // escaping a fire-and-forget load is transient
+    // network noise, not an uncaught framework crash:
+    // warn with the kind, never error, and (in
+    // registerFlutterErrorHandler) never mark the
+    // session as error-closed over it.
+    if (isTransientFrameworkError(error)) {
+      Logger('Flutter').warn('Transient network error (ignored): {kind}', {
+        'kind': transientFrameworkErrorKind(error),
+      });
+      return;
+    }
+    Logger('Flutter').error('Uncaught framework error', null, error, trace);
+  });
   return logs;
 }
 
@@ -145,6 +157,33 @@ File createLogFile(String directoryPath, String? postfix) {
   return logFile;
 }
 
+/// §940: transient network failures that escape
+/// fire-and-forget loads (image providers, background
+/// probes): Dio timeouts/connection errors and image
+/// HTTP status failures. They already paint their
+/// error tile/retry where they happen; as framework
+/// errors they only polluted the log as "Uncaught" and
+/// marked the session error-closed.
+bool isTransientFrameworkError(Object error) =>
+    transientFrameworkErrorKind(error) != null;
+
+String? transientFrameworkErrorKind(Object error) {
+  if (error is DioException) {
+    return switch (error.type) {
+      DioExceptionType.receiveTimeout ||
+      DioExceptionType.sendTimeout ||
+      DioExceptionType.connectionTimeout ||
+      DioExceptionType.connectionError => 'dio-${error.type.name}',
+      _ => null,
+    };
+  }
+  if (error is HttpException &&
+      error.message.startsWith('Invalid statusCode')) {
+    return 'image-http-status';
+  }
+  return null;
+}
+
 /// Registers an error callback for uncaught exceptions and flutter errors.
 void registerFlutterErrorHandler(
   void Function(Object error, StackTrace? trace) handler,
@@ -152,13 +191,16 @@ void registerFlutterErrorHandler(
   WidgetsFlutterBinding.ensureInitialized();
   WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
     // §468: an uncaught error means this session must not be
-    // restored on the next launch.
-    markLastScreenErrorClose();
+    // restored on the next launch. §940: transient network
+    // noise (timeout, thumbnail 404) is not that.
+    if (!isTransientFrameworkError(error)) markLastScreenErrorClose();
     handler(error, stack);
     return false;
   };
   FlutterError.onError = (details) {
-    markLastScreenErrorClose();
+    if (!isTransientFrameworkError(details.exception)) {
+      markLastScreenErrorClose();
+    }
     handler(details.exception, details.stack);
   };
   // §404 anti-grey: a build/layout crash in release used to

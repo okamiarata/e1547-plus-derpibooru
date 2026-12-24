@@ -58,6 +58,9 @@ void main() {
     // Leaving the detail forgets the dismissal; reopening
     // adopts again. Explicit play also clears it.
     PlaylistPlayback.instance.forgetDismissedEmbed(key);
+    // §946: leaving the detail also forgets the page
+    // identity (dispose forgets sources too).
+    PlaylistPlayback.instance.forgetDismissedEmbed(item.url);
     registerGalleryMediaPlayback(
       playlistItemPost(item),
       playerKey: key,

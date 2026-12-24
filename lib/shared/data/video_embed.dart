@@ -772,7 +772,8 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
   // the passes early.
   function posterIn(root){
     var btn = root.querySelector(
-      'button[aria-label="Play video" i]');
+      'button[aria-label="Play video" i], ' +
+      'button[aria-label*="play" i]');
     if (btn) return btn;
     var img = root.querySelector('img[alt="Video poster" i]');
     return img ? img.closest('button') : null;
@@ -2785,6 +2786,29 @@ try {
     delete HTMLMediaElement.prototype.play;
   }
 } catch (e) {}
+// §945 (Okami 2026-12-24 04:01 CST, PC §934–§936:
+// «Anipm ya sale bien e integrado, pero anikoto
+// sigue reproduciendo por fuera en pc», MegaPlay
+// window playing 0:01/23:45): AniPM's settlar
+// player starts in the hidden session, megaplay
+// may not — a player that gates its manifest on
+// page visibility never starts in a hidden
+// window, so no .m3u8 is ever requested for the
+// probe to read, while the same embed plays at
+// once in the visible §852 window. Present the
+// hidden page as visible for the probe (shared
+// by Anikoto/Hanime/Haven/AniPM probes) and widen
+// the resource-timing buffer so a manifest
+// requested before the probe ran is not evicted
+// by trackers before it is read.
+try {
+  Object.defineProperty(document, 'hidden',
+    {get: () => false, configurable: true});
+  Object.defineProperty(document, 'visibilityState',
+    {get: () => 'visible', configurable: true});
+  document.dispatchEvent(new Event('visibilitychange'));
+} catch (e) {}
+try { performance.setResourceTimingBufferSize(1000); } catch (e) {}
 const startMuted = () => {
   document.querySelectorAll('video').forEach((v) => {
     try {
@@ -2847,10 +2871,12 @@ const String anikotoStreamProbeJs =
 // plain sources answer names the stream with no
 // playback at all. An `enc` answer falls through
 // to the polling below.
+let probeFlags = 'nodataid';
 try {
   const holder = document.querySelector('#megaplay-player');
   const dataId = holder && holder.getAttribute('data-id');
   if (dataId) {
+    probeFlags = 'dataid';
     for (const route of ['getSourcesNew', 'getSources']) {
       try {
         // §931: bound each route — an unbounded
@@ -2867,9 +2893,13 @@ try {
           new Promise((resolve) =>
             setTimeout(() => resolve(null), 6000)),
         ]);
-        if (!answer) continue;
-        if (!answer.ok) continue;
+        if (!answer) { probeFlags += '-timeout'; continue; }
+        if (!answer.ok) {
+          probeFlags += '-http' + answer.status;
+          continue;
+        }
         const data = await answer.json();
+        if (data && data.enc) probeFlags += '-enc';
         const rows = Array.isArray(data.sources)
           ? data.sources
           : (data.sources ? [data.sources] : []);
@@ -2964,6 +2994,35 @@ const findStream = () => {
       }
     }
   } catch (e) {}
+  // §945: the decrypted source can also sit in
+  // web storage or on the video element itself
+  // (hls.js instance url) while src stays blob:.
+  try {
+    for (const store of [localStorage, sessionStorage]) {
+      for (let i = 0; i < store.length; i++) {
+        const found = m3u8In(store.getItem(store.key(i)));
+        if (found) return found;
+      }
+    }
+  } catch (e) {}
+  try {
+    const el = document.querySelector('video');
+    if (el) {
+      for (const key of Object.keys(el)) {
+        let value;
+        try { value = el[key]; } catch (e) { continue; }
+        const text = typeof value === 'string'
+          ? value
+          : (value && typeof value === 'object'
+              ? (() => { try { return JSON.stringify(value); }
+                         catch (e) { return ''; } })()
+              : '');
+        if (!text || text.length >= 200000) continue;
+        const found = m3u8In(text);
+        if (found) return found;
+      }
+    }
+  } catch (e) {}
   try {
     if (window.jwplayer) {
       const item = jwplayer().getPlaylistItem();
@@ -2988,7 +3047,18 @@ for (let i = 0; i < 96; i++) {
   startMuted();
   await new Promise((resolve) => setTimeout(resolve, 250));
 }
-post('error:none');
+// §945: name why no stream was found (data-id /
+// getSources enc-or-http / video state), never a
+// bare none — the exported log then separates a
+// player that never started from one whose
+// manifest shape the probe does not read.
+try {
+  const el = document.querySelector('video');
+  probeFlags += el
+    ? '-video' + el.readyState + (el.paused ? 'p' : 'playing')
+    : '-novideo';
+} catch (e) {}
+post('error:none-' + probeFlags);
 """;
 
 /// §915: the stream a megaplay probe answer names —
@@ -3130,6 +3200,21 @@ const findStream = () => {
       if (match && match[0].indexOf('preroll') === -1) return match[0];
     }
   } catch (e) {}
+  // §948: handshake-minted source can sit in web
+  // storage (Anikoto §945 shape) before any
+  // manifest request is readable.
+  try {
+    for (const store of [localStorage, sessionStorage]) {
+      for (let i = 0; i < store.length; i++) {
+        const text = store.getItem(store.key(i)) || '';
+        const match = text.match(
+          /https?:\\/\\/[^\\s"'<>\\\\]+\\.(?:m3u8|mp4)[^\\s"'<>\\\\]*/);
+        if (match && match[0].indexOf('preroll') === -1) {
+          return match[0];
+        }
+      }
+    }
+  } catch (e) {}
   const video = document.querySelector('video');
   const src = video && (video.currentSrc || video.src);
   return src && src.indexOf('http') === 0 &&
@@ -3138,8 +3223,27 @@ const findStream = () => {
 };
 $hiddenProbeMutedPlayJs
 const tapPoster = () => {
-  const btn = document.querySelector(
-    'button[aria-label="Play video" i]');
+  // §948 (Okami 2026-12-24 04:11 CST, PC: «Hanime
+  // sigue abriendo por fuera y no me deja
+  // reproducir», full guest page, poster circle
+  // dead): the probe only tapped the exact
+  // aria-label "Play video" button. A poster whose
+  // label/shape differs was never tapped, the
+  // handshake never minted sources, and the §852
+  // window showed the whole page. Tap any play-
+  // labelled button, the poster image's button
+  // ancestor, or a play-class surface.
+  let btn = document.querySelector(
+    'button[aria-label="Play video" i], ' +
+    'button[aria-label*="play" i], ' +
+    '[class*="big-play"], [class*="play-button"], ' +
+    '[class*="playButton"]');
+  if (!btn) {
+    const img = document.querySelector(
+      'img[alt="Video poster" i]');
+    btn = img && (img.closest('button, [role="button"]') ||
+      img.parentElement);
+  }
   if (!btn) return;
   const r = btn.getBoundingClientRect();
   if (!r.width || !r.height || btn.style.display === 'none') return;
@@ -3177,7 +3281,11 @@ const closeAd = () => {
   }
 };
 let lastTap = 0;
-for (let i = 0; i < 120; i++) {
+// §948: 72 polls (~18 s), not 120 (~30 s): with
+// fresh-window warm-up the 30 s poll outlived the
+// 40 s leg timeout and died failed-timeout before
+// posting its named outcome (Okami log 41.5 s).
+for (let i = 0; i < 72; i++) {
   const stream = findStream();
   if (stream) {
     post('stream:' + stream);
@@ -3224,7 +3332,20 @@ for (let i = 0; i < 120; i++) {
   startMuted();
   await new Promise((resolve) => setTimeout(resolve, 250));
 }
-post('error:none');
+// §948: name the dead state (poster still up /
+// video state / guest sign-in surface) instead of
+// bare none, so the exported log separates a
+// poster never tapped from a handshake refused.
+try {
+  const el = document.querySelector('video');
+  const poster = document.querySelector(
+    'button[aria-label*="play" i], img[alt="Video poster" i]');
+  const guest = /sign in|create account/i.test(
+    document.body ? document.body.innerText.slice(0, 4000) : '');
+  post('error:none-' + (poster ? 'poster' : 'noposter') +
+    (el ? '-video' + el.readyState + (el.paused ? 'p' : 'playing')
+        : '-novideo') + (guest ? '-guest' : ''));
+} catch (e) { post('error:none'); }
 """;
 
 /// §917: the stream a Hanime probe answer names —

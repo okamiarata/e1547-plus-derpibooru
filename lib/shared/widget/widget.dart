@@ -10,6 +10,7 @@ export 'card.dart';
 export 'comic_view_mode.dart';
 export 'desktop_capture_bar.dart';
 export 'checkbox.dart';
+export 'click_activator.dart';
 export 'content_marks.dart';
 export 'count_badge.dart';
 export 'date.dart';

@@ -346,7 +346,23 @@ abstract final class FurAffinityWebExecutor {
         '''
         (async () => {
           const post = (value) => {
-            try { $post; } catch (e) {}
+            // §948 (Okami 2026-12-24 04:17 CST log PC:
+            // HanimeIntegrated failed-timeout run-script
+            // 41.5 s fallback-window, Haven/AniPM/
+            // Anikoto stream; repeated js error
+            // window.desktopWebview.postMessage
+            // undefined): on a fresh window the bridge
+            // injects after the script starts, so a
+            // probe answer posted before it landed was
+            // swallowed and the leg burned its whole
+            // timeout. Queue the answer until the
+            // bridge exists (bounded ~10 s).
+            try { $post; return; } catch (e) {}
+            let n = 0;
+            const t = setInterval(() => {
+              try { $post; clearInterval(t); }
+              catch (e) { if (++n > 100) clearInterval(t); }
+            }, 100);
           };
           try {
             $script

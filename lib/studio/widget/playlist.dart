@@ -88,15 +88,47 @@ enum PlaylistPlaybackMode { off, repeatAll, repeatOne, shuffle }
 
 class PlaylistPlayback extends ChangeNotifier {
   PlaylistPlayback() {
+    _sessions.add(this);
     EmbedPlayerControls.addListener(_embedControlsChanged);
   }
   PlaylistPlayback._() {
+    _sessions.add(this);
     EmbedPlayerControls.addListener(_embedControlsChanged);
   }
   static final PlaylistPlayback instance = PlaylistPlayback._();
 
+  /// §946 (Okami 2026-12-24 04:03 CST, PC: Picarto
+  /// live + flechita, «la barra de reproducción se
+  /// trabo de nuevo, no me deja cerrarla» over an
+  /// Anikoto detail): every panel/tab owns its own
+  /// session (§653), and a live stream key can rotate
+  /// (fresh token) when the player reloads — so the
+  /// §934 dismissal, one exact key in one session,
+  /// missed both the sibling session still holding
+  /// the same live and the same detail re-adopting
+  /// under the rotated key. Dismissal is now shared
+  /// across sessions and keyed by item identity
+  /// (page URL and stream key, host+path), and the X
+  /// clears sibling sessions holding the same item.
+  static final Set<PlaylistPlayback> _sessions = {};
+  static final Set<String> _dismissedIdentities = {};
+
+  static String _identityOf(String raw) {
+    final Uri? uri = Uri.tryParse(raw.trim());
+    if (uri == null || uri.host.isEmpty) return raw.trim().toLowerCase();
+    String path = uri.path.toLowerCase();
+    if (path.length > 1 && path.endsWith('/')) {
+      path = path.substring(0, path.length - 1);
+    }
+    return '${uri.host.toLowerCase()}$path';
+  }
+
+  static bool isDismissedIdentity(String raw) =>
+      raw.isNotEmpty && _dismissedIdentities.contains(_identityOf(raw));
+
   @override
   void dispose() {
+    _sessions.remove(this);
     EmbedPlayerControls.removeListener(_embedControlsChanged);
     super.dispose();
   }
@@ -192,6 +224,9 @@ class PlaylistPlayback extends ChangeNotifier {
   /// it adopts the bar again like a fresh open.
   void forgetDismissedEmbed(String key) {
     if (dismissedEmbedKey == key) dismissedEmbedKey = null;
+    // §946: leaving the detail forgets the shared
+    // identity too (page URL or stream key alike).
+    _dismissedIdentities.remove(_identityOf(key));
   }
 
   /// §368: honest playback failure (radio offline/bad
@@ -412,6 +447,24 @@ class PlaylistPlayback extends ChangeNotifier {
     bool hideLike = false,
   }) {
     this.hideLike = hideLike;
+    // §946 (Okami 2026-12-24 04:07 CST): «al usar la
+    // flechita, estando en anikoto si me abre la zona
+    // de anikoto pero sigue dando información abajo de
+    // picarto» — two sessions held two items, so the
+    // expanded page named Anikoto while the bar below
+    // still named the Picarto live. One playback
+    // identity app-wide: starting an item stops and
+    // clears every sibling session holding a different
+    // one, so bar and expanded always name the same
+    // post and the X closes the only session there is.
+    for (final PlaylistPlayback other in _sessions.toList()) {
+      if (identical(other, this) || other.item == null) continue;
+      if (other.playerKey == playerKey) continue;
+      // Same item under a rotated stream key is the
+      // same identity, not a different source.
+      if (item.url.isNotEmpty && other.item!.url == item.url) continue;
+      other.clear();
+    }
     // §698: replacing an embed with anything else pauses
     // its WebView first — no double audio under the new
     // item. Re-starting the same embed keeps it sounding.
@@ -431,6 +484,12 @@ class PlaylistPlayback extends ChangeNotifier {
     // blocked by an earlier bar dismissal. Adoption
     // paths check [dismissedEmbedKey] before starting.
     dismissedEmbedKey = null;
+    // §946: explicit play forgets the shared dismissal
+    // for this item, whatever key it now carries.
+    _dismissedIdentities.remove(_identityOf(playerKey));
+    if (item.url.isNotEmpty) {
+      _dismissedIdentities.remove(_identityOf(item.url));
+    }
     this.item = item;
     this.playerKey = playerKey;
     this.queue = queue;
@@ -453,7 +512,11 @@ class PlaylistPlayback extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clear({bool userStopped = false, bool pauseEmbed = true}) {
+  void clear({
+    bool userStopped = false,
+    bool pauseEmbed = true,
+    bool fromSibling = false,
+  }) {
     // §698: Stop on an embed pauses its WebView; the
     // detail underneath stays readable, silent.
     // §711: the bar's X on an embed only dismisses the
@@ -467,7 +530,27 @@ class PlaylistPlayback extends ChangeNotifier {
     // dismissedEmbedKey) — a user stop on native
     // integrated playback must also stick until an
     // explicit play or leaving the detail.
-    if (userStopped) dismissedEmbedKey = playerKey;
+    if (userStopped) {
+      dismissedEmbedKey = playerKey;
+      // §946: shared identity dismissal + sibling
+      // sessions holding the same item close too, so
+      // no panel/tab bar survives the X.
+      final String? key = playerKey;
+      final String url = item?.url ?? '';
+      if (key != null) _dismissedIdentities.add(_identityOf(key));
+      if (url.isNotEmpty) _dismissedIdentities.add(_identityOf(url));
+      if (!fromSibling) {
+        for (final PlaylistPlayback other in _sessions.toList()) {
+          if (identical(other, this) || other.item == null) continue;
+          final bool same =
+              (key != null && other.playerKey == key) ||
+              (url.isNotEmpty && other.item!.url == url);
+          if (same) {
+            other.clear(userStopped: true, fromSibling: true);
+          }
+        }
+      }
+    }
     // §902: clearing a native session stops its
     // player here, in the shared session — not only
     // in the bar X handler. Error-bar Stop, shell
@@ -687,12 +770,20 @@ class PanelPlaybackShell extends StatefulWidget {
     this.playback,
     this.navigatorKey,
     this.mediaSession = false,
+    this.hasInlineMenu = false,
   });
 
   final Widget child;
   final PlaylistPlayback? playback;
   final GlobalKey<NavigatorState>? navigatorKey;
   final bool mediaSession;
+
+  /// §947: this panel carries the one inline menu
+  /// (collapsed rail beside the content), so the bar
+  /// lives in the content area only, never over the
+  /// rail. Split secondary panels have no rail and
+  /// keep the full panel width.
+  final bool hasInlineMenu;
 
   @override
   State<PanelPlaybackShell> createState() => _PanelPlaybackShellState();
@@ -738,16 +829,42 @@ class _PanelPlaybackShellState extends State<PanelPlaybackShell> {
     child: Stack(
       children: [
         PlaybackShellPadding(heightNotifier: _barHeight, child: widget.child),
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: PlaylistPlaybackBar(
-            playback: _playback,
-            navigatorKey: widget.navigatorKey,
-            heightNotifier: _barHeight,
-            mediaSession: widget.mediaSession,
-          ),
+        // §947 (Okami 2026-12-24 04:05 CST): «habra
+        // manera de hacer que la barra de reproducción
+        // sea parte solo de el contenido y que no se
+        // encime al menu colapsado?» The shell wraps the
+        // menu layout, so the bar spanned the whole
+        // panel including under the collapsed rail.
+        // Inset it by the rail (plus the side cutout
+        // inset, §455) exactly like the content beside
+        // it; the rail stays present above its own
+        // strip (§933) and unrolling the menu still
+        // hides the bar (§386). No rail (not collapsed,
+        // split secondary, Android expanded) = the bar
+        // keeps the full width as before.
+        ValueListenableBuilder<bool>(
+          valueListenable: drawerCollapsedSwitch,
+          builder: (context, collapsed, _) {
+            final MediaQueryData media = MediaQuery.of(context);
+            final double startInset =
+                Directionality.of(context) == TextDirection.ltr
+                ? media.viewPadding.left
+                : media.viewPadding.right;
+            final double railInset = widget.hasInlineMenu && collapsed
+                ? RouterDrawerRail.widthForSize(media.size) + startInset
+                : 0;
+            return PositionedDirectional(
+              start: railInset,
+              end: 0,
+              bottom: 0,
+              child: PlaylistPlaybackBar(
+                playback: _playback,
+                navigatorKey: widget.navigatorKey,
+                heightNotifier: _barHeight,
+                mediaSession: widget.mediaSession,
+              ),
+            );
+          },
         ),
       ],
     ),
@@ -976,6 +1093,13 @@ void registerGalleryMediaPlayback(
   // bring it (and its black reserve) back. Explicit
   // plays use start() directly.
   if (playback.dismissedEmbedKey == playerKey) return;
+  // §946: rotated stream key / sibling session — the
+  // shared identity (page URL in sources, or the key
+  // itself) still names the dismissed item.
+  if (PlaylistPlayback.isDismissedIdentity(playerKey) ||
+      post.sources.any(PlaylistPlayback.isDismissedIdentity)) {
+    return;
+  }
   if (playback.playerKey == playerKey && playback.item != null) {
     // §654: a radio/streaming item already playing keeps
     // its station identity, ICY subscription and local
@@ -2277,7 +2401,13 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
   @override
   Widget build(BuildContext context) {
     final PlaylistPlayback session = PlaylistPlayback.of(context);
-    final PlaylistItem item = session.item ?? widget.item;
+    // §946: never title the expanded page from a
+    // session holding a different item than the page
+    // was opened for (Anikoto page, Picarto bar).
+    final PlaylistItem item =
+        session.playerKey == widget.playerKey && session.item != null
+        ? session.item!
+        : widget.item;
     // §698: expanding an embed unrolls its WebView to
     // fullscreen under the same bar session. Registering
     // this surface pauses the detail embed underneath

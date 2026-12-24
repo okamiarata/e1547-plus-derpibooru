@@ -293,6 +293,12 @@ class PostClient {
 
   static final Map<String, String> _pawchiveCreatorNames = {};
 
+  /// §944 profile enrichment gate: low concurrency,
+  /// failure cooldown, 429 backoff (log 2026-12-24:
+  /// 473 profile 429s from 20-parallel refetches).
+  static final PawchiveProfileGate _pawchiveProfileGate = PawchiveProfileGate();
+  static final Logger _pawchiveLogger = Logger('PawchiveProfile');
+
   /// §877 favourite state from `/favorites` (HAR
   /// favourite-posts-and-creators): cached for the run
   /// so hearts start filled where the account already
@@ -311,6 +317,13 @@ class PostClient {
   /// different clients over the same cards.
   static final Map<int, Post> _newgroundsPosts = {};
   static final Logger _newgroundsLogger = Logger('NewgroundsMedia');
+  static final Logger _newgroundsVoteLogger = Logger('NewgroundsVote');
+
+  /// §938: the account's known Newgrounds vote per
+  /// canonical link, from the page's checked star or a
+  /// vote this session cast. Heart = 5 stars (Okami
+  /// 2026-12-23 20:14 CST); anything else is not a like.
+  static final Map<String, double> _newgroundsVotes = {};
   static final Logger _toonkotsuLogger = Logger('ToonKotsuRead');
 
   final Map<int, Post> _boothPosts = {};
@@ -3166,25 +3179,16 @@ class PostClient {
     int? limit,
     CancelToken? cancelToken,
   }) async {
+    // §940: the exclusion list missed Newgrounds,
+    // Pawchive, Tumblr, MangaDex, ToonKotsu and sisters,
+    // so "From the artist" asked them for the e621
+    // similar/artist route and 404ed. One shared known
+    // non-booru predicate; unknown/custom hosts keep
+    // the booru route.
     final bool danbooruFamily =
-        !_isPhilomena &&
-        !_isFurAffinity &&
-        !_isTwitter &&
-        !_isDeviantArt &&
-        !_isYerf &&
-        !_isYerfVcl &&
-        !_isBluesky &&
-        !_isPixiv &&
-        !_isReddit &&
-        !_isAnthroArt &&
-        !_isFursuitDb &&
-        !_isTailspace &&
-        !_isFurPic &&
         !_isCustomHostGallery &&
-        !_isWildDream &&
-        !_isBooth &&
-        !_isItch &&
-        !_isSoFurry;
+        !_isKomga &&
+        !isKnownNonBooruHost(identity.host);
     if (danbooruFamily) {
       final Response response = await dio.get(
         '/posts/$id/similar/artist.json',
@@ -4092,7 +4096,19 @@ class PostClient {
     }
     _throwIfTwitter('Adding server-side favorites');
     _throwIfHanime('Adding server-side favorites');
-    _throwIfNewgrounds('Adding server-side favorites');
+    // §938: the Newgrounds heart is a 5-star vote on
+    // the account (Okami 2026-12-23 20:14 CST), never
+    // a local like and not the separate site fave.
+    if (_isNewgrounds) {
+      final Post? post = _newgroundsPosts[postId];
+      if (post == null) {
+        throw UnsupportedError(
+          'That Newgrounds post is not loaded yet. Open '
+          'it from a Gallery search first.',
+        );
+      }
+      return newgroundsVote(post, 5);
+    }
     _throwIfYerf('Adding server-side favorites');
     _throwIfYerfVcl('Adding server-side favorites');
     _throwIfIwiftp('Adding server-side favorites');
@@ -4176,7 +4192,16 @@ class PostClient {
     }
     _throwIfTwitter('Removing server-side favorites');
     _throwIfHanime('Removing server-side favorites');
-    _throwIfNewgrounds('Removing server-side favorites');
+    if (_isNewgrounds) {
+      // §938: no invented un-vote. The vote can be
+      // changed with the stars in the detail; removing
+      // it is not a thing the site form offers.
+      throw UnsupportedError(
+        'Newgrounds votes cannot be removed, only '
+        'changed: use the stars in the detail to change '
+        'your rating. The heart is a 5-star vote.',
+      );
+    }
     _throwIfYerf('Removing server-side favorites');
     _throwIfYerfVcl('Removing server-side favorites');
     _throwIfIwiftp('Removing server-side favorites');
@@ -8285,29 +8310,46 @@ class PostClient {
     List<Map<String, dynamic>> rows, {
     CancelToken? cancelToken,
   }) async {
-    final Set<String> wanted = {
+    final List<String> wanted = {
       for (final Map<String, dynamic> row in rows)
         '${row['service']}/${row['user']}',
-    }.where((key) => !_pawchiveCreatorNames.containsKey(key)).toSet();
-    await Future.wait([
-      for (final String key in wanted.take(20))
-        () async {
-          final List<String> parts = key.split('/');
-          if (parts.length != 2 || parts.any((part) => part.isEmpty)) {
-            return;
-          }
-          try {
-            final Response response = await _pawchiveGet(
-              '/api/v1/${parts[0]}/user/${parts[1]}/profile',
-              cancelToken: cancelToken,
-            );
-            final String? name = pawchiveCreatorName(response.data);
-            if (name != null) _pawchiveCreatorNames[key] = name;
-          } on Object {
-            // Unnamed creator paints as service/id.
-          }
-        }(),
-    ]);
+    }.where((key) => !_pawchiveCreatorNames.containsKey(key)).toList();
+    // §944: at most 3 profiles at a time, each gated
+    // (in-flight dedupe, failure cooldown, 429 backoff
+    // for the whole enrichment). Names are decoration;
+    // a rate limit must never avalanche or block media.
+    for (int i = 0; i < wanted.length; i += 3) {
+      if (_pawchiveProfileGate.rateLimited) break;
+      await Future.wait([
+        for (final String key in wanted.skip(i).take(3))
+          () async {
+            final List<String> parts = key.split('/');
+            if (parts.length != 2 || parts.any((part) => part.isEmpty)) {
+              return;
+            }
+            if (!_pawchiveProfileGate.tryAcquire(key)) return;
+            try {
+              final Response response = await _pawchiveGet(
+                '/api/v1/${parts[0]}/user/${parts[1]}/profile',
+                cancelToken: cancelToken,
+              );
+              final String? name = pawchiveCreatorName(response.data);
+              if (name != null) _pawchiveCreatorNames[key] = name;
+              _pawchiveProfileGate.markDone(key);
+            } on Object catch (error) {
+              final bool limited = '$error'.contains('rate-limiting');
+              final bool wasLimited = _pawchiveProfileGate.rateLimited;
+              _pawchiveProfileGate.markFailed(key, rateLimited: limited);
+              if (limited && !wasLimited) {
+                _pawchiveLogger.info('PawchiveProfile leg', {
+                  'outcome': 'rate-limited-backoff',
+                });
+              }
+              // Unnamed creator paints as service/id.
+            }
+          }(),
+      ]);
+    }
   }
 
   List<Post> _pawchivePosts(
@@ -9921,6 +9963,190 @@ class PostClient {
     );
     _newgroundsPosts[id] = resolved;
     return resolved;
+  }
+
+  /// §938: fetch a work page with the saved website
+  /// session and discover the vote form it serves.
+  /// Null form = guest/bot wall/layout change; the
+  /// caller names that honestly instead of guessing a
+  /// vote route the served listing HARs never showed.
+  Future<({String link, NewgroundsVoteForm? form})> _newgroundsVoteForm(
+    Post post, {
+    CancelToken? cancelToken,
+  }) async {
+    final String link = post.sources.isEmpty ? '' : post.sources.first;
+    if (link.isEmpty) {
+      throw UnsupportedError(
+        'That Newgrounds post has no source link to vote on.',
+      );
+    }
+    final String? cookie = customHostCookieHeader(identity.headers);
+    final Response response = await dio.get(
+      link,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {
+          'Accept': 'text/html,application/xhtml+xml',
+          'Referer': link,
+          if (cookie != null) HttpHeaders.cookieHeader: cookie,
+        },
+      ),
+      cancelToken: cancelToken,
+    );
+    return (
+      link: link,
+      form: newgroundsVoteFormFromPageHtml(
+        response.data.toString(),
+        pageUrl: link,
+      ),
+    );
+  }
+
+  /// §938: the account's current star vote on [post]
+  /// when the page marks it; null unvoted, guest, or
+  /// unmarked. Never a local guess.
+  Future<double?> newgroundsCurrentVote(
+    Post post, {
+    CancelToken? cancelToken,
+  }) async {
+    final String link = post.sources.isEmpty ? '' : post.sources.first;
+    final double? known = _newgroundsVotes[link];
+    if (known != null) return known;
+    if (!newgroundsHasSessionCookie(identity.headers)) return null;
+    try {
+      final ({String link, NewgroundsVoteForm? form}) found =
+          await _newgroundsVoteForm(post, cancelToken: cancelToken);
+      final double? current = found.form?.currentStars;
+      _newgroundsVoteLogger.info('NewgroundsVote leg', {
+        'leg': 'state',
+        'outcome': found.form == null
+            ? 'no-form'
+            : current == null
+            ? 'unvoted'
+            : 'voted',
+        if (current != null) 'stars': current,
+      });
+      if (current != null) {
+        _newgroundsVotes[link] = current;
+        PostFavoriteState.instance.set(
+          host: identity.host,
+          username: identity.username,
+          postId: post.id,
+          liked: current == 5,
+        );
+      }
+      return current;
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) rethrow;
+      _newgroundsVoteLogger.info('NewgroundsVote leg', {
+        'leg': 'state',
+        'outcome': 'network',
+        if (e.response?.statusCode != null) 'status': e.response!.statusCode,
+      });
+      return null;
+    }
+  }
+
+  /// §938: cast/change the account's star vote by
+  /// submitting the form the work page itself served.
+  /// The heart is this with 5 stars; there is no
+  /// invented un-vote — changing the rating in the
+  /// detail is what the site allows.
+  Future<void> newgroundsVote(
+    Post post,
+    double stars, {
+    CancelToken? cancelToken,
+  }) async {
+    if (!newgroundsHasSessionCookie(identity.headers)) {
+      throw UnsupportedError(
+        'Newgrounds voting needs your signed-in web '
+        'session (Edit account). Guest browsing keeps '
+        'working; bookmarks stay local.',
+      );
+    }
+    final ({String link, NewgroundsVoteForm? form}) found =
+        await _newgroundsVoteForm(post, cancelToken: cancelToken);
+    final NewgroundsVoteForm? form = found.form;
+    if (form == null) {
+      _newgroundsVoteLogger.info('NewgroundsVote leg', {
+        'leg': 'vote',
+        'outcome': 'no-form',
+        'stars': stars,
+      });
+      throw UnsupportedError(
+        'Newgrounds did not serve a vote form for this '
+        'work with your session (bot check or layout '
+        'change). Reconnect the web session, or vote on '
+        'Newgrounds; a sanitized HAR of voting one work '
+        'is what unblocks this route.',
+      );
+    }
+    final Map<String, String>? fields = form.fieldsFor(stars);
+    if (fields == null) {
+      _newgroundsVoteLogger.info('NewgroundsVote leg', {
+        'leg': 'vote',
+        'outcome': 'no-value',
+        'stars': stars,
+      });
+      throw UnsupportedError(
+        'Newgrounds does not offer a $stars-star vote '
+        'for this work.',
+      );
+    }
+    final String? cookie = customHostCookieHeader(identity.headers);
+    final Options options = Options(
+      responseType: ResponseType.plain,
+      headers: {
+        'Accept': 'text/html,application/xhtml+xml,application/json',
+        'Referer': found.link,
+        'X-Requested-With': 'XMLHttpRequest',
+        if (cookie != null) HttpHeaders.cookieHeader: cookie,
+      },
+      validateStatus: (status) => status != null && status < 500,
+    );
+    final Response response = form.method == 'GET'
+        ? await dio.get(
+            form.action,
+            queryParameters: fields,
+            options: options,
+            cancelToken: cancelToken,
+          )
+        : await dio.post(
+            form.action,
+            data: FormData.fromMap(fields),
+            options: options,
+            cancelToken: cancelToken,
+          );
+    final int status = response.statusCode ?? 0;
+    final String body = response.data.toString().toLowerCase();
+    final bool challenged =
+        body.contains('just a moment') ||
+        body.contains('attention required') ||
+        body.contains('sign in') && body.contains('password');
+    _newgroundsVoteLogger.info('NewgroundsVote leg', {
+      'leg': 'vote',
+      'outcome': status >= 400
+          ? 'http-$status'
+          : challenged
+          ? 'challenge-page'
+          : 'ok',
+      'stars': stars,
+      'status': status,
+    });
+    if (status >= 400 || challenged) {
+      throw UnsupportedError(
+        'Newgrounds refused the $stars-star vote '
+        '(HTTP $status). Reconnect the web session and '
+        'try again, or vote on Newgrounds.',
+      );
+    }
+    _newgroundsVotes[found.link] = stars;
+    PostFavoriteState.instance.set(
+      host: identity.host,
+      username: identity.username,
+      postId: post.id,
+      liked: stars == 5,
+    );
   }
 
   /// §874: Newgrounds Comics for the Pools page
@@ -14402,6 +14628,7 @@ class PostClient {
   /// daily only and the reason lands here instead of failing
   /// the page silently.
   static final Logger _pixivHotLogger = Logger('PixivHot');
+  static final Logger _pixivLikeLogger = Logger('PixivLike');
 
   /// One page of one Pixiv daily ranking (`daily` all-ages or
   /// `daily_r18`, the latter read as mobile — the exclusive
@@ -15621,7 +15848,7 @@ class PostClient {
       );
     }
     final int illustId = pixivDecodePagePostId(postId)?.illustId ?? postId;
-    final String token = await _pixivCsrfToken();
+    final String token = await _pixivCsrfToken(illustId: illustId);
     try {
       if (bookmark) {
         final Response response = await dio.post(
@@ -15678,7 +15905,19 @@ class PostClient {
       );
       _pixivThrowOnAjaxError(response);
       _pixivBookmarkIds.remove(illustId);
+      _pixivLikeLogger.info('PixivLike leg', {
+        'action': 'delete',
+        'outcome': 'ok',
+        'status': response.statusCode,
+        'r18Identity': isPixivR18Host(identity.host),
+      });
     } on DioException catch (e) {
+      _pixivLikeLogger.info('PixivLike leg', {
+        'action': bookmark ? 'add' : 'delete',
+        'outcome': e.response?.statusCode == 403 ? 'http-403' : 'network',
+        'status': e.response?.statusCode,
+        'r18Identity': isPixivR18Host(identity.host),
+      });
       if (e.response?.statusCode == 403) {
         throw const PixivChallengeException(
           pixivChallengeHelp,
@@ -15696,6 +15935,24 @@ class PostClient {
 
   void _pixivThrowOnAjaxError(Response response) {
     final Object? data = response.data;
+    final bool failed =
+        (data is String && isPixivChallengeHtml(data)) ||
+        (data is Map && data['error'] == true) ||
+        (response.statusCode ?? 200) >= 400;
+    if (failed) {
+      _pixivLikeLogger.info('PixivLike leg', {
+        'action': 'bookmark',
+        'outcome': data is String && isPixivChallengeHtml(data)
+            ? 'challenge-page'
+            : response.statusCode == 403
+            ? 'http-403'
+            : data is Map && data['error'] == true
+            ? 'ajax-error'
+            : 'http-error',
+        'status': response.statusCode,
+        'r18Identity': isPixivR18Host(identity.host),
+      });
+    }
     if (data is String && isPixivChallengeHtml(data)) {
       throw PixivChallengeException(
         pixivChallengeHelp,
@@ -15724,48 +15981,86 @@ class PostClient {
     }
   }
 
-  Future<String> _pixivCsrfToken() async {
-    final Response response;
-    try {
-      response = await dio.get(
-        '$pixivBaseUrl/',
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: const {'Referer': '$pixivBaseUrl/'},
-          // §850 (Okami 2026-12-21 12:58 CST, escritorio:
-          // «me da error al dar like en pixiv»): the CSRF
-          // page must be the signed-in page. The dio
-          // interceptor's guest fallback could answer a
-          // challenged homepage as guest, minting a guest
-          // token the bookmark POST then fails with.
-          extra: const {'pixivNoGuestFallback': true},
-          validateStatus: (status) => status != null && status < 500,
-        ),
-      );
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 403) {
-        throw const PixivChallengeException(
-          pixivChallengeHelp,
-          'http-403',
-          403,
+  Future<String> _pixivCsrfToken({int? illustId}) async {
+    // §937: home first, then the artwork page itself. A
+    // signed-in home that carries no readable token shape
+    // no longer reads as "session expired" after a
+    // Reconnect; each leg logs its outcome (no token or
+    // cookie values) and the error names the cause.
+    final List<({String leg, String url})> legs = [
+      (leg: 'home', url: '$pixivBaseUrl/'),
+      if (illustId != null)
+        (leg: 'artwork', url: '$pixivBaseUrl/artworks/$illustId'),
+    ];
+    String lastOutcome = 'guest-page';
+    int? lastStatus;
+    for (final ({String leg, String url}) leg in legs) {
+      final Response response;
+      try {
+        response = await dio.get(
+          leg.url,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {'Referer': leg.url},
+            // §850: the CSRF page must be the signed-in
+            // page, never a guest-fallback token.
+            extra: const {'pixivNoGuestFallback': true},
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
+      } on DioException catch (e) {
+        _pixivLikeLogger.info('PixivLike leg', {
+          'action': 'csrf',
+          'leg': leg.leg,
+          'outcome': e.response?.statusCode == 403 ? 'http-403' : 'network',
+          'status': e.response?.statusCode,
+          'r18Identity': isPixivR18Host(identity.host),
+        });
+        if (e.response?.statusCode == 403) {
+          throw const PixivChallengeException(
+            pixivChallengeHelp,
+            'http-403',
+            403,
+          );
+        }
+        throw const PixivException(
+          'Could not reach Pixiv to bookmark. Try again later.',
         );
       }
-      throw const PixivException(
-        'Could not reach Pixiv to bookmark. Try again later.',
-      );
+      final Object? data = response.data;
+      final String html = data is String ? data : '';
+      final int? selfId = _pixivSelfId();
+      final String outcome = pixivCsrfPageOutcome(html, sessionUserId: selfId);
+      lastOutcome = outcome;
+      lastStatus = response.statusCode;
+      _pixivLikeLogger.info('PixivLike leg', {
+        'action': 'csrf',
+        'leg': leg.leg,
+        'outcome': outcome,
+        'status': response.statusCode,
+        'hasSession': hasPixivSession(identity.headers),
+        'r18Identity': isPixivR18Host(identity.host),
+      });
+      if (outcome == 'ok') return pixivCsrfToken(html)!;
+      if (outcome == 'challenge-page') {
+        throw PixivChallengeException(
+          pixivChallengeHelp,
+          'challenge-page',
+          response.statusCode,
+        );
+      }
     }
-    final Object? data = response.data;
-    final String? token = data is String ? pixivCsrfToken(data) : null;
-    // §850: a token from a page naming another/no user
-    // is not this session's token.
-    final String? pageUser = data is String ? pixivLoggedInUserId(data) : null;
-    final int? selfId = _pixivSelfId();
-    if (token == null ||
-        (pageUser != null && selfId != null && pageUser != '$selfId')) {
-      throw const PixivException(
-        'Pixiv session expired or challenged. $pixivSessionHelp',
-      );
-    }
-    return token;
+    throw PixivException(switch (lastOutcome) {
+      'user-mismatch' =>
+        'Pixiv answered with a different account than the '
+            'saved session. Reconnect the Pixiv website '
+            'session (Edit account) and try again.',
+      'signed-in-no-token' =>
+        'Pixiv shows you signed in, but no CSRF token was '
+            'found on the page, so the like cannot be sent. '
+            'Export the log after trying again so the '
+            'PixivLike leg can be read.',
+      _ => 'Pixiv session expired or challenged. $pixivSessionHelp',
+    }, statusCode: lastStatus);
   }
 }

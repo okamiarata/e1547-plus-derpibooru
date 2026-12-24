@@ -205,6 +205,69 @@ String? getFaviconHost(String url) {
   return faviconAliases[parent];
 }
 
+/// §940: known non-booru sources. They have no e621-shaped
+/// `/posts.json`, `/users/<name>.json` or
+/// `/posts/<id>/similar/artist.json`; falling through to
+/// those routes answered 404/405 and marked healthy
+/// sources (Pawchive, Newgrounds, MangaDex §939)
+/// unavailable. Unknown/custom hosts keep the booru
+/// routes: a self-hosted Danbooru answers them.
+const Set<String> knownNonBooruDomains = {
+  'furaffinity.net',
+  'deviantart.com',
+  'yerf.metafur.org',
+  'vcl.yerf.org',
+  'iwiftp.yerf.org',
+  'bsky.app',
+  'pixiv.net',
+  'fanbox.cc',
+  'booth.pm',
+  'anthro.art',
+  'inkbunny.net',
+  'rule34.xxx',
+  'weasyl.com',
+  'itaku.ee',
+  'wilddream.net',
+  'sofurry.com',
+  'f-list.net',
+  'itch.io',
+  'sheezy.art',
+  'tumblr.com',
+  'newgrounds.com',
+  'pawpalz.us',
+  'pawpalzsocial.com',
+  'mangadex.org',
+  'hanime.tv',
+  'picarto.tv',
+  'pawchive.pw',
+  'toonkotsu.com',
+  'e-hentai.org',
+  'exhentai.org',
+  'reddit.com',
+  'twitter.com',
+  'x.com',
+  'tailspace.com',
+  'furpic.net',
+  'db.fursuit.me',
+  'derpibooru.org',
+  'tantabus.ai',
+  'furbooru.org',
+};
+
+bool isKnownNonBooruHost(String input) {
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split('?').first.split('#').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return knownNonBooruDomains.any(
+    (domain) => name == domain || name.endsWith('.$domain'),
+  );
+}
+
 /// §646 Tumblr base source host (blog subdomains count).
 bool isTumblrHost(String input) {
   String name = input.trim().toLowerCase();
