@@ -37,7 +37,7 @@ class PostDetailVideo extends StatelessWidget {
         alignment: Alignment.center,
         fit: StackFit.passthrough,
         children: [
-          PostVideoWidget(post: post),
+          PostVideoWidget(post: post, showLiveBar: true),
           if (player != null)
             Positioned.fill(
               child: Center(
@@ -104,8 +104,14 @@ class PostDetailImageActions extends StatelessWidget {
     Widget muteButton() {
       return CrossFade.builder(
         // Audio's own player bar already carries the volume
-        // control; this outer mute duplicated it.
-        showChild: post.type == PostType.video && post.file != null,
+        // control; this outer mute duplicated it. §955:
+        // a direct live detail carries the shared
+        // VideoBar (volume included), so the outer mute
+        // hides there too instead of duplicating it.
+        showChild:
+            post.type == PostType.video &&
+            post.file != null &&
+            !(post.getVideo(context)?.isLive ?? false),
         builder: (context) => const Card(
           elevation: 0,
           color: Colors.black12,
@@ -197,7 +203,17 @@ class PostDetailImageActions extends StatelessWidget {
           left: 0,
           right: 0,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
+            // §955: above the direct-live VideoBar row,
+            // so fullscreen never covers the LIVE badge.
+            padding: EdgeInsets.fromLTRB(
+              4,
+              0,
+              4,
+              post.type == PostType.video &&
+                      (post.getVideo(context)?.isLive ?? false)
+                  ? 52
+                  : 0,
+            ),
             child: Row(
               children: [
                 muteButton(),

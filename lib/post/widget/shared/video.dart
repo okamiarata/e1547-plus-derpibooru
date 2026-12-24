@@ -535,9 +535,21 @@ class VideoFitWidthBox extends StatelessWidget {
 }
 
 class PostVideoWidget extends StatelessWidget {
-  const PostVideoWidget({super.key, required this.post, this.fill = false});
+  const PostVideoWidget({
+    super.key,
+    required this.post,
+    this.fill = false,
+    this.showLiveBar = false,
+  });
 
   final Post post;
+
+  /// §955: detail only. A direct live stream (Picarto's
+  /// pre-resolved HLS) bypasses the integrated embed
+  /// stage, so it never got that stage's VideoBar;
+  /// fullscreen keeps the shared playback bar instead
+  /// of duplicating this row.
+  final bool showLiveBar;
 
   /// §834: true on the app fullscreen surface — an
   /// embedded player fills it (centered contained
@@ -640,7 +652,7 @@ class PostVideoWidget extends StatelessWidget {
           stream: player.stream.videoParams,
           builder: (context, params) {
             final videoParams = params.data ?? player.state.videoParams;
-            return VideoFitWidthBox(
+            final Widget stage = VideoFitWidthBox(
               aspectRatio: videoDisplayAspectRatio(
                 fallback: post.safeAspectRatio,
                 width: player.state.width,
@@ -662,6 +674,40 @@ class PostVideoWidget extends StatelessWidget {
                   if (!initialized) placeholder(),
                 ],
               ),
+            );
+            // §955 (Okami 2026-12-24 10:27 CST Android,
+            // capturas 1000120002/03: «a pesar de que
+            // twitch y picarto son streaming, solo en
+            // twitch aparece la barra infinita de
+            // stream»): Twitch detail is the integrated
+            // embed stage, which carries the shared
+            // VideoBar below the video (§913: pause,
+            // volume, elapsed, infinite live line,
+            // accent LIVE badge). Picarto live is
+            // pre-resolved to direct HLS (§677), so its
+            // detail is this native surface and had no
+            // bar at all — only the volume/fullscreen
+            // overlay. Every direct live detail now
+            // carries the same shared bar; no «Open
+            // externally» row is added here, so the
+            // integrated stage's single row (§852)
+            // never duplicates.
+            if (!showLiveBar || !player.isLive) return stage;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                stage,
+                ColoredBox(
+                  color: Colors.black,
+                  child: VideoBar(
+                    player: player,
+                    showFullscreen: false,
+                    showPlayPause: true,
+                    foregroundColor: Colors.white,
+                    safeArea: false,
+                  ),
+                ),
+              ],
             );
           },
         );

@@ -18,10 +18,23 @@ import 'package:flutter/services.dart';
 /// fell back to a tag search (1 post) instead of opening
 /// the profile, and Follow got an empty name. The artist
 /// tag IS the handle on those sources.
-String artistHandleFor(Post post) {
+/// §959: booru-family hosts (Rule34/Kurosearch, Philomena,
+/// e621/Danbooru/Gelbooru and unknown booru hosts) carry
+/// the real artist in the artist tag; the uploader is
+/// often a bot/reposter (Kurosearch header said "bot"
+/// while Artist said crilix). The detail author is the
+/// artist tag there, uploader shown apart. Author-is-
+/// artist sources (FA, Pixiv, SoFurry…) keep uploader.
+bool isBooruArtistTagHost(String host) =>
+    isRule34Host(host) || isPhilomenaHost(host) || !isKnownNonBooruHost(host);
+
+String artistHandleFor(Post post, {String? host}) {
+  final List<String> artists = filterArtists(post.tags['artist'] ?? []);
+  if (host != null && isBooruArtistTagHost(host) && artists.isNotEmpty) {
+    return artists.first;
+  }
   final String uploader = post.uploaderName ?? '';
   if (uploader.isNotEmpty) return uploader;
-  final List<String> artists = filterArtists(post.tags['artist'] ?? []);
   return artists.isEmpty ? '' : artists.first;
 }
 
@@ -150,7 +163,9 @@ class ArtistDisplay extends StatelessWidget {
                 compact: true,
                 user: User(
                   id: post.uploaderId,
-                  name: isPixiv ? '${post.uploaderId}' : artistHandleFor(post),
+                  name: isPixiv
+                      ? '${post.uploaderId}'
+                      : artistHandleFor(post, host: host),
                   avatarId: null,
                   about: null,
                   stats: null,
@@ -162,14 +177,16 @@ class ArtistDisplay extends StatelessWidget {
                     // names; subscribing the plain name
                     // searched titles. Subscribe artist:<name>.
                     isMangaDexHost(host) || isToonkotsuHost(host)
-                    ? uploaderSearchTag(host, artistHandleFor(post))
-                    : !byHandle &&
+                    ? uploaderSearchTag(host, artistHandleFor(post, host: host))
+                    : (isBooruArtistTagHost(host) || !byHandle) &&
                           !isPixiv &&
                           filterArtists(post.tags['artist'] ?? []).isNotEmpty
                     ? filterArtists(post.tags['artist'] ?? []).first
                     : uploaderSearchTag(
                         host,
-                        isPixiv ? '${post.uploaderId}' : artistHandleFor(post),
+                        isPixiv
+                            ? '${post.uploaderId}'
+                            : artistHandleFor(post, host: host),
                       ),
                 showComicsActions: false,
                 profileMode: true,
@@ -216,7 +233,12 @@ class ArtistDisplay extends StatelessWidget {
                                   params: PostParams(tags: 'user:$yerfSlug'),
                                 )
                               : byHandle
-                              ? UserLoadingPage.name(artistHandleFor(post))
+                              ? UserLoadingPage.name(
+                                  isBooruArtistTagHost(host) &&
+                                          (post.uploaderName ?? '').isNotEmpty
+                                      ? post.uploaderName!
+                                      : artistHandleFor(post, host: host),
+                                )
                               : UserLoadingPage(post.uploaderId),
                         ),
                       ),
@@ -231,8 +253,11 @@ class ArtistDisplay extends StatelessWidget {
                           Flexible(
                             child: Text(
                               yerfSlug ??
-                                  (byHandle || isPixiv
-                                      ? artistHandleFor(post)
+                                  (isBooruArtistTagHost(host) &&
+                                          (post.uploaderName ?? '').isNotEmpty
+                                      ? post.uploaderName!
+                                      : byHandle || isPixiv
+                                      ? artistHandleFor(post, host: host)
                                       : post.uploaderId.toString()),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -247,6 +272,19 @@ class ArtistDisplay extends StatelessWidget {
             ),
           ],
         ),
+        // §959: uploader apart when the artist tag is the
+        // author and someone else (bot) uploaded it.
+        if (isBooruArtistTagHost(host) &&
+            filterArtists(post.tags['artist'] ?? []).isNotEmpty &&
+            (post.uploaderName ?? '').isNotEmpty &&
+            post.uploaderName != filterArtists(post.tags['artist'] ?? []).first)
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 2),
+            child: Text(
+              '${context.tr('Uploaded by')} ${post.uploaderName}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
         if (isReadOnlyCustomHostGalleryHost(host))
           for (final String line in post.description.split('\n'))
             if (line.startsWith('Fursuiter: ') ||
@@ -461,7 +499,8 @@ class _ArtistNameState extends State<ArtistName> {
         isRedditHost(host) ||
         isAnthroArtHost(host) ||
         isInkbunnyHost(host) ||
-        isRule34Host(host) ||
+        (isRule34Host(host) &&
+            filterArtists(post.tags['artist'] ?? []).isEmpty) ||
         isReadOnlyCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
         isBoothHost(host) ||
@@ -470,7 +509,7 @@ class _ArtistNameState extends State<ArtistName> {
       // Big artist name is tappable too (Okami 2026-12-08):
       // same profile/uploads navigation as the small button.
       // §423: handle falls back to the artist tag.
-      final String handle = artistHandleFor(post);
+      final String handle = artistHandleFor(post, host: host);
       final String? avatarUrl = isSoFurryHost(host)
           ? soFurryAvatarForHandle(handle)
           : isTailspaceHost(host)

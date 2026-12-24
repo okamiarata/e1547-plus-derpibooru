@@ -901,6 +901,8 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Google Cloud setup': 'Configuración de Google Cloud',
   'Google Drive backup': 'Copia de seguridad en Google Drive',
   'Grid': 'Cuadrícula',
+  'Grid columns': 'Columnas de la cuadrícula',
+  'Auto': 'Automático',
   'Group': 'Grupo',
   'Guest articles zone — import by article ':
       'Zona de artículos de invitado: importar por artículo ',

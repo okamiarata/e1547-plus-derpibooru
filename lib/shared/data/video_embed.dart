@@ -754,6 +754,30 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
       if (!holdsPlayer) el.style.display = 'none';
     });
     killAds();
+    hideChat();
+  }
+  // §952 (Okami 2026-12-24 10:17 CST Android Hanime
+  // fallback capture): the site chat avatar bubble
+  // floated over the isolated stage — page chrome
+  // that mounts late, after the isolation passes
+  // already stopped. A fixed chat/support widget
+  // holding no video/poster never paints over the
+  // player; the watchdog below keeps hiding it.
+  function hideChat(){
+    document.querySelectorAll(
+      '[class*="chat" i], [id*="chat" i], ' +
+      '[class*="intercom" i], [id*="intercom" i], ' +
+      '[class*="crisp" i], [id*="crisp" i], ' +
+      '[class*="drift" i], [class*="support-widget" i]'
+    ).forEach(function(el){
+      if (el.querySelector('video, iframe')) return;
+      if (posterIn(el)) return;
+      var pos = '';
+      try { pos = getComputedStyle(el).position; } catch (e) {}
+      if (pos === 'fixed' || pos === 'absolute') {
+        el.style.display = 'none';
+      }
+    });
   }
   // Popups never open; the player keeps its own controls.
   window.open = function(){ return null; };
@@ -776,7 +800,21 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
       'button[aria-label*="play" i]');
     if (btn) return btn;
     var img = root.querySelector('img[alt="Video poster" i]');
-    return img ? img.closest('button') : null;
+    if (img) return img.closest('button') || img.parentElement;
+    // §964 (Okami 2026-12-24 12:06 CST PC Hanime:
+    // «no llega ni al anuncio», fallback window =
+    // full-bleed poster + play circle, dead): that
+    // poster is neither a play-labelled button nor
+    // an img[alt="Video poster"] — it is the video
+    // element's own poster surface / a poster-class
+    // div, so isolation never clicked it and the
+    // preroll never even mounted. Hanime only: the
+    // poster surface itself is the tap target.
+    if (/(^|\.)hanime\.tv$/.test(location.hostname)) {
+      return root.querySelector(
+        'video[poster], [class*="poster" i], video');
+    }
+    return null;
   }
   function posterVisible(btn){
     if (!btn) return false;
@@ -1185,6 +1223,41 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
       if (!started && !anyPlaying(document)) unisolate();
     }
   }, 500);
+  // §952: post-ad watchdog. Hanime's preroll plays in
+  // one element and the main video mounts/swaps in
+  // after the skip — outside the box isolated around
+  // the ad-era stage, hidden with the page chrome:
+  // audio audible, stage black (Okami 2026-12-24
+  // 10:17 CST Android). The passes above stop once
+  // playback starts, so a light watchdog keeps
+  // watching: a playing non-ad video outside the
+  // isolated box re-isolates around it, a playing
+  // video never stays visibility/opacity-hidden or
+  // behind the poster, and the late chat bubble
+  // stays hidden. Unisolated pages are left whole.
+  setInterval(function(){
+    if (window.__fluffyUnisolated) return;
+    try {
+      hideChat();
+      var box = window.__fluffyBoxEl;
+      var playing = Array.prototype.filter.call(
+        document.querySelectorAll('video'), function(v){
+          return !isAd(v) && !inAdBox(v) && !v.paused &&
+            v.currentTime > 0;
+        });
+      if (!playing.length) return;
+      var outside = playing.some(function(v){
+        return !box || !box.contains(v);
+      });
+      if (outside) { isolate(); return; }
+      playing.forEach(function(v){
+        v.style.visibility = 'visible';
+        v.style.opacity = '1';
+      });
+      var poster = posterIn(box);
+      if (poster) poster.style.display = 'none';
+    } catch (e) {}
+  }, 1000);
   // §790: rotation/resize/fullscreen re-isolates so the
   // stage recenters at the new viewport instead of
   // keeping the portrait geometry.
@@ -1512,7 +1585,7 @@ const findEmbed = () => {
   } catch (e) {}
   return '';
 };
-const findStream = () => {
+const findStream = (deep) => {
   try {
     const names = performance
       .getEntriesByType('resource')
@@ -1800,6 +1873,11 @@ String embeddedPlayerUrlFor(String url) {
         'signup',
         'search',
         'browse',
+        // §956: kick.com/clips/<id> is a clip page, never
+        // a channel named clips (Okami 2026-12-24: Kick
+        // Clips showed an inactive channel «clips»).
+        'clips',
+        'videos',
       }.contains(segments.first)) {
     return 'https://player.kick.com/'
         '${Uri.encodeComponent(segments.first)}';
@@ -2071,6 +2149,39 @@ enum DesktopIntegratedKind {
   episodeHtml,
 }
 
+/// §963 (Okami 2026-12-24 12:02 CST PC Anikoto:
+/// integrated stage black 00:00/00:00, log stream
+/// resolved in 7.9 s): the megaplay HLS lives on an
+/// off-domain CDN, so the host-shaped headers §919
+/// only sent for megaplay.buzz never rode the
+/// manifest/segment requests and mpv buffered a
+/// refused stream forever. The integrated player
+/// sends the site player's shape for the kind,
+/// whatever CDN host the stream names.
+Map<String, String> integratedStreamHeaders(DesktopIntegratedKind? kind) {
+  if (kind != DesktopIntegratedKind.anikoto) return const {};
+  return const {
+    'Referer': 'https://megaplay.buzz/',
+    'Origin': 'https://megaplay.buzz',
+    'User-Agent':
+        'Mozilla/5.0 (X11; Linux x86_64) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/131.0 Safari/537.36',
+  };
+}
+
+/// §963: an integrated stream that produced no
+/// frame, duration or position is stalled, however
+/// long mpv claims buffering — the load watchdog's
+/// buffering extensions (§785, DAV files) left the
+/// Anikoto stage black for minutes with no error
+/// for the §946 grace path to act on.
+bool integratedFirstFrameStalled({
+  required bool rendered,
+  required Duration position,
+  required Duration duration,
+}) => !rendered && position <= Duration.zero && duration <= Duration.zero;
+
 /// §895: which integrated route an embed/episode URL
 /// takes on desktop, null when only the §852 window
 /// can play it (YouTube, TikTok, Odysee, watch rooms).
@@ -2170,8 +2281,86 @@ DesktopIntegratedKind? desktopIntegratedKind(String url) {
 /// resolution falls back to that same WebView.
 bool mobileNativeIntegratedUrl(String url) {
   final DesktopIntegratedKind? kind = desktopIntegratedKind(url);
+  // §951 (Okami 2026-12-24 10:02 CST Android, flechita
+  // Anikoto: «en horizontal no aparece nada», vertical
+  // video pequeño con controles originales CC/cámara/
+  // gear duplicados): Anikoto joins the mobile native
+  // stage — its desktop integrated route already
+  // resolves the stream (direct getSources, hidden
+  // probe fallback §923/§945) and the hidden web
+  // session runs on Android (§808/§950), so the
+  // expanded page gets the app player and controls
+  // instead of the MegaPlay WebView. AniPM/Hanime/
+  // Haven keep the Android WebView until their own
+  // verdict; a failed Anikoto resolution still falls
+  // back to that WebView, never black.
+  // §952 (Okami 2026-12-24 10:17 CST Android Hanime:
+  // «ya no se queda atorado en el thumbnail, sale el
+  // anuncio, pero despues del anuncio se queda en
+  // negro pero si se oye el audio», expanded with no
+  // blur and the site chat avatar over the stage):
+  // Hanime joins the mobile native stage the same
+  // way — its desktop integrated route already
+  // resolves the stream through the hidden session
+  // probe (§917/§932/§948: poster tap, CLOSE AD,
+  // preroll skip, playlist the player itself
+  // requested), the hidden WebView mounts in
+  // Streaming on Android (§808), and the app player
+  // paints the single general blur §951 with no ad,
+  // poster or chat avatar. A failed resolution still
+  // falls back to the isolated WebView, whose
+  // watchdog now re-isolates a main video that
+  // mounts outside the ad-era box and hides the
+  // chat bubble. AniPM/Haven keep the WebView until
+  // their own verdict.
+  // §954 (Okami 2026-12-24 10:21 CST Android:
+  // «Tambien bilibili y anikoto muestran reproductor
+  // nativo en vez de el de la app como le hiciste en
+  // pc» — Anikoto's §951 native stage is still
+  // uncompiled, the installed §937–§949 build shows
+  // the MegaPlay player; Bilibili was never admitted
+  // to the mobile native stage at all): Bilibili
+  // joins the same way. Its desktop integrated route
+  // is pure Dart (view API + playurl muxed mp4 +
+  // buvid guest cookie + mirror probe §895/§896/
+  // §916, no hidden session, no desktop gate), so
+  // Android resolves the same stream and the app
+  // player paints it with the app controls and the
+  // single general blur §951. Desktop Bilibili, the
+  // confirmed reference, is untouched; a failed
+  // resolution still falls back to the isolated
+  // site-player WebView, never black.
+  // §956: Kick joins too — live/VOD/clip resolve in
+  // pure Dart (channel/video/clip guest routes), so a
+  // clip paints in the app player with seek, never
+  // the inactive channel page; live keeps §955 bar.
+  // §953 (Okami 2026-12-24 10:19 CST Android: «Hentai
+  // haven en android tambien se reproduce pero sale
+  // descentrado el video», detail with the site player
+  // shifted right, original controls/HD, chat avatar
+  // and no blur): Haven joins the mobile native stage
+  // like Anikoto/Hanime/Bilibili. Its desktop route
+  // already resolves the stream through the hidden
+  // session probe (§918: ad modal dismissed, play/
+  // Reanudar tapped, playlist the player itself
+  // requested, cross-origin player iframe named back),
+  // PC confirmed integrated 2026-12-24, and the hidden
+  // WebView mounts in Streaming on Android (§808).
+  // Episode and R34 pages both ride isEpisodePageUrl.
+  // The app player paints it centered and contained
+  // over the single general blur §951, no site chrome
+  // or avatar; a failed resolution still falls back
+  // to the isolated WebView, whose centering box and
+  // hideChat watchdog keep it recentered without the
+  // avatar, never black. AniPM keeps the WebView
+  // until its own verdict (§950).
   if (kind == DesktopIntegratedKind.twitch ||
-      kind == DesktopIntegratedKind.picarto) {
+      kind == DesktopIntegratedKind.picarto ||
+      kind == DesktopIntegratedKind.anikoto ||
+      kind == DesktopIntegratedKind.hanime ||
+      kind == DesktopIntegratedKind.hentaiHaven ||
+      kind == DesktopIntegratedKind.kick ||
+      kind == DesktopIntegratedKind.bilibili) {
     return true;
   }
   if (kind != DesktopIntegratedKind.episodeHtml) return false;
@@ -2306,6 +2495,15 @@ String? bilibiliBuvidCookieFromSpi(Object? data) {
   if (host == 'player.kick.com') {
     return (kind: 'live', id: segments.first);
   }
+  // §956: a clip page is kick.com/<channel>/clips/<id>
+  // (legacy saved kick.com/clips/<id> too) — a real
+  // clip, never the live channel named clips.
+  if (segments.length >= 3 && segments[1] == 'clips') {
+    return (kind: 'clip', id: segments[2]);
+  }
+  if (segments.length >= 2 && segments.first == 'clips') {
+    return (kind: 'clip', id: segments[1]);
+  }
   if (const {
     'categories',
     'following',
@@ -2314,13 +2512,14 @@ String? bilibiliBuvidCookieFromSpi(Object? data) {
     'signup',
     'search',
     'browse',
+    'clips',
+    'videos',
   }.contains(segments.first)) {
     return null;
   }
   if (segments.length >= 3 && segments[1] == 'videos') {
     return (kind: 'vod', id: segments[2]);
   }
-  if (segments.length >= 2 && segments[1] == 'clips') return null;
   return (kind: 'live', id: segments.first);
 }
 
@@ -2329,9 +2528,13 @@ String? bilibiliBuvidCookieFromSpi(Object? data) {
 String? kickApiUrl(String url) {
   final parts = kickPlaybackParts(url);
   if (parts == null) return null;
-  return parts.kind == 'vod'
-      ? 'https://kick.com/api/v1/video/${Uri.encodeComponent(parts.id)}'
-      : 'https://kick.com/api/v2/channels/${Uri.encodeComponent(parts.id)}';
+  return switch (parts.kind) {
+    'vod' => 'https://kick.com/api/v1/video/${Uri.encodeComponent(parts.id)}',
+    // §956: public clip route; its answer carries the
+    // HLS playlist in clip_url/video_url.
+    'clip' => 'https://kick.com/api/v2/clips/${Uri.encodeComponent(parts.id)}',
+    _ => 'https://kick.com/api/v2/channels/${Uri.encodeComponent(parts.id)}',
+  };
 }
 
 /// §895: direct stream from a Kick channel/VOD
@@ -2344,6 +2547,18 @@ String? kickStreamFromData(String url, Object? data) {
   if (parts.kind == 'vod') {
     final String stream = '${data['source'] ?? ''}'.trim();
     return stream.startsWith('http') ? stream : null;
+  }
+  if (parts.kind == 'clip') {
+    // §956: clip_url/video_url is the clip HLS playlist,
+    // nested under clip/data in some answers.
+    for (final Object? node in [data, data['clip'], data['data']]) {
+      if (node is! Map) continue;
+      for (final String key in ['clip_url', 'video_url']) {
+        final String stream = '${node[key] ?? ''}'.trim();
+        if (stream.startsWith('http')) return stream;
+      }
+    }
+    return null;
   }
   if (data['livestream'] == null) return null;
   final String stream = '${data['playback_url'] ?? ''}'.trim();
@@ -2891,7 +3106,7 @@ try {
             {credentials: 'include',
              headers: {'X-Requested-With': 'XMLHttpRequest'}}),
           new Promise((resolve) =>
-            setTimeout(() => resolve(null), 6000)),
+            setTimeout(() => resolve(null), 4000)),
         ]);
         if (!answer) { probeFlags += '-timeout'; continue; }
         if (!answer.ok) {
@@ -2972,6 +3187,11 @@ const findStream = () => {
   // state (config/DOM attributes) before any
   // manifest request — read it like HentaiLa's
   // page-named stream instead of waiting on play.
+  if (!deep) {
+    const video0 = document.querySelector('video');
+    const src0 = video0 && (video0.currentSrc || video0.src);
+    return src0 && src0.indexOf('http') === 0 ? src0 : '';
+  }
   try {
     const fromDom = m3u8In(document.documentElement.innerHTML);
     if (fromDom) return fromDom;
@@ -3034,8 +3254,15 @@ const findStream = () => {
   const src = video && (video.currentSrc || video.src);
   return src && src.indexOf('http') === 0 ? src : '';
 };
-for (let i = 0; i < 96; i++) {
-  const stream = findStream();
+// §963: bounded probe — 96 polls (24 s) after two
+// 6 s getSources races plus a full DOM/window scan
+// per poll overran the 40 s run-script budget
+// (log 2026-12-24: failed-timeout 40.1 s, warm
+// window), so the answer never posted and the
+// retry fell to the window. Cheap checks every
+// poll, deep scan every 8th, 56 polls (~14 s).
+for (let i = 0; i < 56; i++) {
+  const stream = findStream(i % 8 === 0);
   if (stream) {
     post('stream:' + stream);
     return;
@@ -3244,6 +3471,15 @@ const tapPoster = () => {
     btn = img && (img.closest('button, [role="button"]') ||
       img.parentElement);
   }
+  // §964: same dead poster in the hidden probe —
+  // full-bleed poster surface with a play circle,
+  // no button/img shape §948 knew. Tap the video
+  // poster surface / poster-class div at its
+  // center, where the circle paints.
+  if (!btn) {
+    btn = document.querySelector(
+      'video[poster], [class*="poster" i], video');
+  }
   if (!btn) return;
   const r = btn.getBoundingClientRect();
   if (!r.width || !r.height || btn.style.display === 'none') return;
@@ -3339,7 +3575,8 @@ for (let i = 0; i < 72; i++) {
 try {
   const el = document.querySelector('video');
   const poster = document.querySelector(
-    'button[aria-label*="play" i], img[alt="Video poster" i]');
+    'button[aria-label*="play" i], img[alt="Video poster" i], ' +
+    'video[poster], [class*="poster" i]');
   const guest = /sign in|create account/i.test(
     document.body ? document.body.innerText.slice(0, 4000) : '');
   post('error:none-' + (poster ? 'poster' : 'noposter') +

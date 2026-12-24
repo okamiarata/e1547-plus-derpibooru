@@ -1171,36 +1171,42 @@ class _HomeRecentGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<int>(
-      valueListenable: context.read<Settings>().tileSize,
-      builder: (context, tileSize, _) => LayoutBuilder(
-        builder: (context, constraints) {
-          final int crossAxisCount = max(
-            2,
-            (constraints.maxWidth / tileSize).round(),
-          );
-          return GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: crossAxisCount,
-              childAspectRatio: 1 / 1.2,
-            ),
-            itemCount: entries.length,
-            itemBuilder: (context, index) => ManualPublishedTile(
-              entry: entries[index],
-              repository: repository,
-              siblings: [
-                for (final ManualPublishedWork entry in entries)
-                  CreatorDetailSibling.manual(
-                    entry: entry,
-                    repository: repository,
-                  ),
-              ],
-              siblingIndex: index,
-            ),
-          );
-        },
+    return ValueListenableBuilder<List<String>>(
+      valueListenable: context.read<Settings>().gridColumnsByMode,
+      builder: (context, _, _) => ValueListenableBuilder<int>(
+        valueListenable: context.read<Settings>().tileSize,
+        builder: (context, tileSize, _) => LayoutBuilder(
+          builder: (context, constraints) {
+            final int chosen = chosenGridColumns(
+              context,
+              context.read<Settings>(),
+            );
+            final int crossAxisCount = chosen > 0
+                ? chosen
+                : max(2, (constraints.maxWidth / tileSize).round());
+            return GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: crossAxisCount,
+                childAspectRatio: 1 / 1.2,
+              ),
+              itemCount: entries.length,
+              itemBuilder: (context, index) => ManualPublishedTile(
+                entry: entries[index],
+                repository: repository,
+                siblings: [
+                  for (final ManualPublishedWork entry in entries)
+                    CreatorDetailSibling.manual(
+                      entry: entry,
+                      repository: repository,
+                    ),
+                ],
+                siblingIndex: index,
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -1384,25 +1390,31 @@ class _HomeTileGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<int>(
-      valueListenable: context.read<Settings>().tileSize,
-      builder: (context, tileSize, _) => LayoutBuilder(
-        builder: (context, constraints) {
-          final int crossAxisCount = max(
-            2,
-            (constraints.maxWidth / tileSize).round(),
-          );
-          return GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: crossAxisCount,
-              childAspectRatio: 1 / 1.2,
-            ),
-            itemCount: tiles.length,
-            itemBuilder: (context, index) => tiles[index],
-          );
-        },
+    return ValueListenableBuilder<List<String>>(
+      valueListenable: context.read<Settings>().gridColumnsByMode,
+      builder: (context, _, _) => ValueListenableBuilder<int>(
+        valueListenable: context.read<Settings>().tileSize,
+        builder: (context, tileSize, _) => LayoutBuilder(
+          builder: (context, constraints) {
+            final int chosen = chosenGridColumns(
+              context,
+              context.read<Settings>(),
+            );
+            final int crossAxisCount = chosen > 0
+                ? chosen
+                : max(2, (constraints.maxWidth / tileSize).round());
+            return GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: crossAxisCount,
+                childAspectRatio: 1 / 1.2,
+              ),
+              itemCount: tiles.length,
+              itemBuilder: (context, index) => tiles[index],
+            );
+          },
+        ),
       ),
     );
   }

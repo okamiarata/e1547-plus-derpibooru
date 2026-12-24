@@ -447,6 +447,17 @@ class PlaylistPlayback extends ChangeNotifier {
     bool hideLike = false,
   }) {
     this.hideLike = hideLike;
+    // §963 (Okami 2026-12-24 12:03 CST: «la barra de
+    // reproducción esta bugeada», anipm.pk bar with
+    // no title/time/line under an Anikoto detail):
+    // playbackExpanded outlived its item, so the
+    // collapsed bar rendered the expanded layout
+    // (no title row, no X) for the next source.
+    // A different item starts collapsed; adopting
+    // the same item keeps the expanded page.
+    if (this.item == null || this.item!.url != item.url) {
+      playbackExpanded.value = false;
+    }
     // §946 (Okami 2026-12-24 04:07 CST): «al usar la
     // flechita, estando en anikoto si me abre la zona
     // de anikoto pero sigue dando información abajo de
@@ -563,6 +574,8 @@ class PlaylistPlayback extends ChangeNotifier {
     }
     embedPaused = false;
     embedMuted = false;
+    // §963: no item, no expanded bar layout.
+    playbackExpanded.value = false;
     _leasePlayer(null);
     item = null;
     playerKey = null;
@@ -980,7 +993,17 @@ PlaylistItem playlistItemForPost(
         (post.tags['artist'] ?? const <String>[]).firstOrNull ??
         post.uploaderName ??
         '',
-    sourceHost: host,
+    // §963: a synthetic Streaming post (negative id)
+    // names its own source host from its page URL —
+    // the active account host painted anipm.pk under
+    // Anikoto/Haven details (Okami 2026-12-24 12:03
+    // and 12:08 CST, Haven integrated playing well).
+    sourceHost: post.id < 0
+        ? (Uri.tryParse(postPageUrl(post: post, host: host))?.host.isNotEmpty ??
+                  false)
+              ? Uri.parse(postPageUrl(post: post, host: host)).host
+              : host
+        : host,
     sourcePostId: post.id,
     url: postPageUrl(post: post, host: host),
     filePath: playable,
@@ -2032,24 +2055,33 @@ class _MarqueeTitleState extends State<_MarqueeTitle>
             style: style,
           );
         }
-        const double gap = 48;
-        final double span = painter.width + gap;
+        // §950 (Okami 2026-12-24 09:59 CST Android
+        // AniPM bar): the looping second copy read as
+        // two titles overlapping («Pursuit» tail beside
+        // the title start, author underneath). One copy
+        // only: scroll to reveal the tail, hold, return
+        // — clipped to the title row, never over the
+        // arrow/X or the author line.
+        final double travel = painter.width - constraints.maxWidth;
         return ClipRect(
           child: SizedBox(
             height: painter.height,
             child: AnimatedBuilder(
               animation: _controller,
               builder: (context, _) {
-                final double offset = -_controller.value * span;
+                final double t = _controller.value;
+                final double phase = t < 0.15
+                    ? 0
+                    : t < 0.55
+                    ? (t - 0.15) / 0.4
+                    : t < 0.7
+                    ? 1
+                    : 1 - (t - 0.7) / 0.3;
                 return Stack(
                   clipBehavior: Clip.none,
                   children: [
                     Positioned(
-                      left: offset,
-                      child: Text(widget.text, maxLines: 1, style: style),
-                    ),
-                    Positioned(
-                      left: offset + span,
+                      left: -phase * travel,
                       child: Text(widget.text, maxLines: 1, style: style),
                     ),
                   ],
@@ -2321,15 +2353,16 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
     // away; touch targets stay full size. SafeArea
     // already covers notch/status insets both ways.
     final bool narrow = MediaQuery.sizeOf(context).width < 600;
+    // §951 (Okami 2026-12-24 10:08 CST Picarto KamBo:
+    // «el titulo y la barra tienen otros fondos, cuando
+    // todo deberia ser un solo fondo en blur… no deben
+    // ser 3 fondos, solo uno general»): the title has
+    // NO background of its own — it floats over the
+    // one full-screen blurred background and only
+    // appears/disappears with the interface. Shadow
+    // keeps it legible over bright frames.
     return Container(
       key: const ValueKey('playback-expanded-titlebar'),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xB3000000), Color(0x66000000)],
-        ),
-      ),
       child: SafeArea(
         bottom: false,
         child: Padding(
@@ -2349,6 +2382,9 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
                         color: Colors.white,
                         fontSize: narrow ? 15 : 16,
                         fontWeight: FontWeight.w600,
+                        shadows: const [
+                          Shadow(color: Colors.black54, blurRadius: 8),
+                        ],
                       ),
                     ),
                     if (item.artist.isNotEmpty)
@@ -2359,6 +2395,9 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
                         style: const TextStyle(
                           color: Colors.white70,
                           fontSize: 13,
+                          shadows: [
+                            Shadow(color: Colors.black54, blurRadius: 8),
+                          ],
                         ),
                       ),
                   ],
@@ -2423,24 +2462,37 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
         onExit: _minimize,
         child: Scaffold(
           backgroundColor: Colors.black,
-          // §935: same expanded layout for embeds —
-          // title bar on top, player contained in the
-          // middle, playback bar reserved at bottom.
-          body: Column(
+          // §951: one general blurred background for
+          // the whole screen (integrated video blur, or
+          // poster/thumbnail blur in the WebView
+          // fallback — Anikoto «no esta funcionando el
+          // blur», Okami 10:10 CST); title and bar float
+          // transparent over it, chips sit above the
+          // bar reserve, nothing paints its own fondo.
+          body: Stack(
+            fit: StackFit.expand,
             children: [
-              _titleBar(item),
-              Expanded(
-                child: EmbeddedPagePlayer(
-                  url: widget.playerKey,
-                  controlScope: session,
-                  embedShouldPlay: () =>
-                      session.dismissedEmbedKey == widget.playerKey ||
-                      (session.item != null && !session.embedPaused),
-                  embedMuted: () => session.embedMuted,
-                  fill: true,
+              EmbeddedPagePlayer(
+                url: widget.playerKey,
+                controlScope: session,
+                embedShouldPlay: () =>
+                    session.dismissedEmbedKey == widget.playerKey ||
+                    (session.item != null && !session.embedPaused),
+                embedMuted: () => session.embedMuted,
+                fill: true,
+                fillBottomInset: _expandedBarHeight(context),
+                fillBackgroundUrl: item.thumbnailUrl,
+              ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: ValueListenableBuilder<int>(
+                  valueListenable: fullscreenMenuHiddenCount,
+                  builder: (context, hidden, _) =>
+                      hidden == 0 ? _titleBar(item) : const SizedBox.shrink(),
                 ),
               ),
-              SizedBox(height: _expandedBarHeight(context)),
             ],
           ),
         ),
@@ -2502,60 +2554,79 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
           },
           child: ValueListenableBuilder<int>(
             valueListenable: fullscreenMenuHiddenCount,
-            builder: (context, hidden, _) => Column(
+            // §951: ONE general blurred background fills
+            // the whole screen behind title, video and
+            // bar; title/bar paint no fondo of their own
+            // and only appear/disappear (§603).
+            builder: (context, hidden, _) => Stack(
+              fit: StackFit.expand,
               children: [
-                // §935: title bar on top; it hides with
-                // the rest of the interface (§603) and
-                // mouse/tap/Esc reveal or exit (§912).
-                if (hidden == 0) _titleBar(item),
-                Expanded(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      // §653: expanding unrolls the player to the
-                      // top of the screen: the media fills the main
-                      // area above the integrated bar controls
-                      // (full width, never the thumbnail's intrinsic
-                      // size floating in a black void). When the
-                      // interface auto-hides, the media takes the
-                      // whole screen. §648: the surface must not
-                      // absorb tap-pause / drag-minimize.
-                      // §665: media fills the whole screen; the
-                      // playback bar overlays its bottom as the
-                      // integrated controls. Reserving bar height
-                      // and centering an aspect box left the bar
-                      // below, video above and black in between
-                      // (Okami phone 2026-12-17).
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: isVideo
-                              ? _FullscreenVideo(player: player)
-                              : _FullscreenCover(item: item),
-                        ),
-                      ),
-                      if (_flashPlaying != null)
-                        Center(
-                          child: DecoratedBox(
-                            decoration: const BoxDecoration(
-                              color: Colors.black45,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(18),
-                              child: Icon(
-                                _flashPlaying! ? Icons.play_arrow : Icons.pause,
-                                color: Colors.white,
-                                size: 56,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: isVideo
+                        ? _FullscreenBlurBackground(player: player)
+                        : _FullscreenCover(item: item, blurred: true),
                   ),
                 ),
-                // §935: reserve the bottom bar so its
-                // controls never cover subtitles.
-                if (hidden == 0) SizedBox(height: _expandedBarHeight(context)),
+                Column(
+                  children: [
+                    // §935: title bar on top; it hides with
+                    // the rest of the interface (§603) and
+                    // mouse/tap/Esc reveal or exit (§912).
+                    if (hidden == 0) _titleBar(item),
+                    Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // §653: expanding unrolls the player to the
+                          // top of the screen: the media fills the main
+                          // area above the integrated bar controls
+                          // (full width, never the thumbnail's intrinsic
+                          // size floating in a black void). When the
+                          // interface auto-hides, the media takes the
+                          // whole screen. §648: the surface must not
+                          // absorb tap-pause / drag-minimize.
+                          // §665: media fills the whole screen; the
+                          // playback bar overlays its bottom as the
+                          // integrated controls. Reserving bar height
+                          // and centering an aspect box left the bar
+                          // below, video above and black in between
+                          // (Okami phone 2026-12-17).
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: isVideo
+                                  ? _FullscreenVideo(player: player)
+                                  : _FullscreenCover(item: item),
+                            ),
+                          ),
+                          if (_flashPlaying != null)
+                            Center(
+                              child: DecoratedBox(
+                                decoration: const BoxDecoration(
+                                  color: Colors.black45,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(18),
+                                  child: Icon(
+                                    _flashPlaying!
+                                        ? Icons.play_arrow
+                                        : Icons.pause,
+                                    color: Colors.white,
+                                    size: 56,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    // §935: reserve the bottom bar so its
+                    // controls never cover subtitles.
+                    if (hidden == 0)
+                      SizedBox(height: _expandedBarHeight(context)),
+                  ],
+                ),
               ],
             ),
           ),
@@ -2596,46 +2667,71 @@ class _FullscreenVideoState extends State<_FullscreenVideo> {
       // a second video surface is the expensive part
       // on a phone GPU; narrow screens get a lighter
       // sigma that reads the same behind the frame.
-      final double blurSigma = MediaQuery.sizeOf(context).shortestSide < 600
-          ? 16
-          : 28;
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          ClipRect(
-            child: Transform.scale(
-              scale: 1.25,
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(
-                  sigmaX: blurSigma,
-                  sigmaY: blurSigma,
-                ),
-                child: LeasedVideo(
-                  key: const ValueKey('playback-fullscreen-blurred-fill'),
-                  player: widget.player,
-                  controls: NoVideoControls,
-                  fit: BoxFit.cover,
-                ),
-              ),
-            ),
-          ),
-          const ColoredBox(color: Color(0x59000000)),
-          LeasedVideo(
-            key: const ValueKey('playback-fullscreen-video'),
-            player: widget.player,
-            controls: NoVideoControls,
-            fit: BoxFit.contain,
-          ),
-        ],
+      // §951: the blurred copy moved to the page's one
+      // general background (_FullscreenBlurBackground,
+      // full screen behind title/video/bar); here only
+      // the contained frame, uncropped (§834).
+      return LeasedVideo(
+        key: const ValueKey('playback-fullscreen-video'),
+        player: widget.player,
+        controls: NoVideoControls,
+        fit: BoxFit.contain,
       );
     },
   );
 }
 
+/// §951: the one general blurred background of the
+/// expanded/fullscreen stage — the video itself,
+/// blurred and darkened, filling the WHOLE screen
+/// behind title, frame and bar (Okami 2026-12-24
+/// 10:08 CST: «solo uno general»). §936: lighter
+/// sigma on narrow phone screens.
+class _FullscreenBlurBackground extends StatelessWidget {
+  const _FullscreenBlurBackground({required this.player});
+
+  final VideoPlayer player;
+
+  @override
+  Widget build(BuildContext context) {
+    final double blurSigma = MediaQuery.sizeOf(context).shortestSide < 600
+        ? 16
+        : 28;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ClipRect(
+          child: Transform.scale(
+            scale: 1.25,
+            child: ImageFiltered(
+              imageFilter: ImageFilter.blur(
+                sigmaX: blurSigma,
+                sigmaY: blurSigma,
+              ),
+              child: LeasedVideo(
+                key: const ValueKey('playback-fullscreen-blurred-fill'),
+                player: player,
+                controls: NoVideoControls,
+                fit: BoxFit.cover,
+              ),
+            ),
+          ),
+        ),
+        const ColoredBox(color: Color(0x59000000)),
+      ],
+    );
+  }
+}
+
 class _FullscreenCover extends StatelessWidget {
-  const _FullscreenCover({required this.item});
+  const _FullscreenCover({required this.item, this.blurred = false});
 
   final PlaylistItem item;
+
+  /// §951: as the one general background the cover is
+  /// blurred/darkened full-screen; as the foreground
+  /// frame it stays sharp contained.
+  final bool blurred;
 
   @override
   Widget build(BuildContext context) {
@@ -2673,11 +2769,33 @@ class _FullscreenCover extends StatelessWidget {
         } else {
           image = _icon(context, width, height);
         }
-        return SizedBox(
+        final Widget sized = SizedBox(
           key: const ValueKey('playback-fullscreen-cover'),
           width: width,
           height: height,
           child: image,
+        );
+        if (!blurred) return sized;
+        final double blurSigma = MediaQuery.sizeOf(context).shortestSide < 600
+            ? 16
+            : 28;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ClipRect(
+              child: Transform.scale(
+                scale: 1.25,
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(
+                    sigmaX: blurSigma,
+                    sigmaY: blurSigma,
+                  ),
+                  child: sized,
+                ),
+              ),
+            ),
+            const ColoredBox(color: Color(0x59000000)),
+          ],
         );
       },
     );
@@ -3145,481 +3263,540 @@ class PlaylistPlaybackBar extends StatelessWidget {
         return PlaybackBarHeightReporter(
           heightNotifier: height,
           child: Material(
-            elevation: 8,
+            // §951: expanded, the bar paints NO fondo of
+            // its own — controls float transparent over
+            // the one general blurred background and only
+            // appear/disappear (Okami 2026-12-24 10:08
+            // CST). Collapsed keeps its §435 artwork bar.
+            elevation: expanded ? 0 : 8,
             color: Colors.transparent,
             child: Stack(
               children: [
-                // §534: opaque grey base under the artwork —
-                // without it the page content showed through
-                // the translucent top of the bar.
-                Positioned.fill(child: ColoredBox(color: grey)),
-                Positioned.fill(
-                  child: _PlaybackBarBackground(item: item, player: player),
-                ),
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: const [0, 0.45, 1],
-                        colors: [
-                          grey.withValues(alpha: 0.45),
-                          grey.withValues(alpha: 0.82),
-                          grey,
-                        ],
+                if (!expanded) ...[
+                  // §534: opaque grey base under the artwork —
+                  // without it the page content showed through
+                  // the translucent top of the bar.
+                  Positioned.fill(child: ColoredBox(color: grey)),
+                  Positioned.fill(
+                    child: _PlaybackBarBackground(item: item, player: player),
+                  ),
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: const [0, 0.45, 1],
+                          colors: [
+                            grey.withValues(alpha: 0.45),
+                            grey.withValues(alpha: 0.82),
+                            grey,
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
                 SafeArea(
                   top: false,
-                  // §587: fixed bar height (the height it
-                  // already had on the phone) so the
-                  // controls can sit in the middle of the
-                  // height, between title and progress.
-                  child: SizedBox(
-                    // §935: expanded, the title lives in
-                    // the fullscreen title bar on top;
-                    // this bar is controls + timeline
-                    // only, like Okami's Figma design.
-                    height:
-                        (expanded ? 112 : 160) *
-                        MediaQuery.textScalerOf(
-                          context,
-                        ).scale(1).clamp(1.0, 1.25),
-                    child: Column(
-                      children: [
-                        if (!expanded)
-                          Row(
-                            children: [
-                              const SizedBox(width: 12),
-                              Expanded(
-                                // §435: tapping the song name
-                                // opens the detail of what is
-                                // playing. §558: pass the
-                                // bar's own context — it is
-                                // inside the app providers
-                                // (Client etc. live in the
-                                // MaterialApp builder, below
-                                // the Navigator), while the
-                                // Navigator's context is
-                                // outside them and reading
-                                // Client from it threw
-                                // silently, so the tap opened
-                                // nothing. The push itself
-                                // goes through the shell
-                                // Navigator (§558 in
-                                // pushResolvedPostDetail).
-                                child: InkWell(
-                                  onTap: () => openPlaylistItem(
-                                    context,
-                                    item,
-                                    startPlayback: false,
-                                  ),
-                                  // §469: full-height tap zone for
-                                  // the name, not just the text line.
-                                  child: Padding(
-                                    // §602: no bottom padding —
-                                    // it counted into the visual
-                                    // gap under the artist and
-                                    // pushed the controls off
-                                    // the middle of the height.
-                                    padding: const EdgeInsets.only(top: 10),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        // §585: marquee when it does
-                                        // not fit — never cut with
-                                        // ellipsis. §725: at normal
-                                        // UI title size.
-                                        _MarqueeTitle(
-                                          cleanMediaSessionTitle(
-                                            session.nowPlaying ?? item.title,
-                                          ),
-                                        ),
-                                        if (session.error != null)
-                                          Text(
-                                            session.error!,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall
-                                                ?.copyWith(
-                                                  color: Theme.of(
-                                                    context,
-                                                  ).colorScheme.error,
-                                                ),
-                                          )
-                                        else if (session.nowPlaying != null)
-                                          Text(
-                                            item.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(
-                                              context,
-                                            ).textTheme.bodySmall,
-                                          )
-                                        else if (item.artist.isNotEmpty)
-                                          Text(
-                                            item.artist,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(
-                                              context,
-                                            ).textTheme.bodySmall,
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              // §625/§626: expand/minimize arrow
-                              // beside the close X, both in the
-                              // title row — never in the
-                              // controls row.
-                              ValueListenableBuilder<bool>(
-                                valueListenable: playbackExpanded,
-                                builder: (context, expanded, _) => IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(
-                                    minWidth: 40,
-                                    minHeight: 40,
-                                  ),
-                                  iconSize: 26,
-                                  icon: Icon(
-                                    expanded
-                                        ? Icons.keyboard_arrow_down
-                                        : Icons.keyboard_arrow_up,
-                                  ),
-                                  tooltip: expanded
-                                      ? context.tr('Minimize')
-                                      : context.tr('Expand'),
-                                  onPressed: () {
-                                    if (expanded) {
-                                      playbackExpanded.value = false;
-                                      // §799: the fullscreen page
-                                      // releases its own menu hold
-                                      // on dispose; no absolute reset
-                                      // here (it clobbered the detail
-                                      // frame's counted hold).
-                                      final NavigatorState? navigator =
-                                          navigatorKey?.currentState ??
-                                          MenuNavigatorScope.maybeOf(context) ??
-                                          Navigator.maybeOf(context);
-                                      navigator
-                                          ?.pop(); // §648: maybePop can be vetoed by shell scopes
-                                    } else {
-                                      expandPlaybackFullscreen(
-                                        context,
-                                        navigator: navigatorKey?.currentState,
-                                      );
-                                    }
-                                  },
-                                ),
-                              ),
-                              // §852: placeholder while the
-                              // §731 overlay X is the one
-                              // painted (modal menu up) — two
-                              // offset X glyphs read as an
-                              // asterisk in Okami's capture.
-                              if (hideClose)
-                                const SizedBox(width: 40, height: 40)
-                              else
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(
-                                    minWidth: 40,
-                                    minHeight: 40,
-                                  ),
-                                  iconSize: 24,
-                                  icon: const Icon(Icons.close),
-                                  tooltip: context.tr('Close bar'),
-                                  // §731 supersedes §711's
-                                  // dismiss-only embed X: closing
-                                  // stops playback/embed/audio.
-                                  onPressed: () => _closeBar(context),
-                                ),
-                              const SizedBox(width: 4),
-                            ],
-                          ),
-                        // §522 (Okami): controls below the
-                        // title, above the progress line —
-                        // never beside the title.
-                        // §587: "en medio" meant the middle
-                        // of the height, not the width: the
-                        // row spreads across the full width
-                        // again (not a centered group) and
-                        // sits vertically midway between
-                        // the title and the progress line.
-                        Expanded(
-                          child: Center(
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                              children: [
-                                // §470: like (Playlist favourite) and
-                                // local bookmark of what is playing,
-                                // in the same row, bar unchanged.
-                                // §653: fresh exact-account
-                                // resolution per origin post;
-                                // never carry the previous
-                                // source's heart across a
-                                // mode/source switch.
-                                _BarLikeButton(
-                                  key: ValueKey(
-                                    'bar-like-${item.sourceHost}|'
-                                    '${item.sourcePostId}|${item.id}|'
-                                    '${item.playableUrl}',
-                                  ),
-                                  item: item,
-                                  playback: session,
-                                ),
-                                LocalBookmarkButton(
-                                  post: playlistItemPost(item),
-                                  host: item.sourceHost.isNotEmpty
-                                      ? item.sourceHost
-                                      : (Uri.tryParse(
-                                              item.url,
-                                            )?.host.isNotEmpty ??
-                                            false)
-                                      ? Uri.parse(item.url).host
-                                      : 'fluffyhoofs',
-                                  compact: true,
-                                  size: 27,
-                                ),
-                                barButton(
-                                  icon: Icons.skip_previous,
-                                  tooltip: context.tr('Previous'),
-                                  color: hasQueue
-                                      ? null
-                                      : Theme.of(context).disabledColor,
-                                  // §635: always tappable;
-                                  // a dead end explains itself
-                                  // instead of looking enabled
-                                  // and doing nothing.
-                                  onPressed: () => _playlistStep(context, -1),
-                                ),
-                                // §698: embed play/pause drives
-                                // the WebView surface through
-                                // the session; disabled honestly
-                                // when no surface is mounted
-                                // (desktop open-externally card).
-                                if (embed)
-                                  barButton(
-                                    icon: session.embedPaused
-                                        ? Icons.play_arrow
-                                        : Icons.pause,
-                                    iconSize: 34,
-                                    tooltip: session.embedPaused
-                                        ? 'Play'
-                                        : 'Pause',
-                                    color: session.hasEmbedControl
-                                        ? null
-                                        : Theme.of(context).disabledColor,
-                                    onPressed: session.hasEmbedControl
-                                        ? session.toggleEmbed
-                                        : null,
-                                  )
-                                else
-                                  StreamBuilder<bool>(
-                                    stream: player!.stream.playing,
-                                    initialData: player.state.playing,
-                                    builder: (context, snapshot) {
-                                      final bool playing =
-                                          snapshot.data ?? false;
-                                      return barButton(
-                                        icon: playing
-                                            ? Icons.pause
-                                            : Icons.play_arrow,
-                                        iconSize: 34,
-                                        tooltip: playing ? 'Pause' : 'Play',
-                                        onPressed: () => playing
-                                            ? player!.pause()
-                                            : player!.play(),
-                                      );
-                                    },
-                                  ),
-                                barButton(
-                                  icon: Icons.skip_next,
-                                  tooltip: context.tr('Next'),
-                                  color: hasQueue
-                                      ? null
-                                      : Theme.of(context).disabledColor,
-                                  onPressed: () => _playlistStep(context, 1),
-                                ),
-                                // §698: repeat/shuffle has no
-                                // meaning for a live embed; the
-                                // slot is mute for its WebView.
-                                if (embed)
-                                  barButton(
-                                    icon: session.embedMuted
-                                        ? Icons.volume_off
-                                        : Icons.volume_up,
-                                    tooltip: session.embedMuted
-                                        ? 'Unmute'
-                                        : 'Mute',
-                                    color: session.hasEmbedControl
-                                        ? null
-                                        : Theme.of(context).disabledColor,
-                                    onPressed: session.hasEmbedControl
-                                        ? session.toggleEmbedMuted
-                                        : null,
-                                  )
-                                else
-                                  // §470: playback mode cycles normal →
-                                  // repeat queue → repeat one → shuffle.
-                                  barButton(
-                                    icon: switch (playback.mode) {
-                                      PlaylistPlaybackMode.off => Icons.repeat,
-                                      PlaylistPlaybackMode.repeatAll =>
-                                        Icons.repeat,
-                                      PlaylistPlaybackMode.repeatOne =>
-                                        Icons.repeat_one,
-                                      PlaylistPlaybackMode.shuffle =>
-                                        Icons.shuffle,
-                                    },
-                                    tooltip: switch (playback.mode) {
-                                      PlaylistPlaybackMode.off =>
-                                        'Mode: normal (tap for repeat)',
-                                      PlaylistPlaybackMode.repeatAll =>
-                                        'Mode: repeat queue',
-                                      PlaylistPlaybackMode.repeatOne =>
-                                        'Mode: repeat one',
-                                      PlaylistPlaybackMode.shuffle =>
-                                        'Mode: shuffle',
-                                    },
-                                    color:
-                                        playback.mode ==
-                                            PlaylistPlaybackMode.off
-                                        ? null
-                                        : Theme.of(context).colorScheme.primary,
-                                    onPressed: playback.cycleMode,
-                                  ),
-                                // §249/§470: a finished track advances
-                                // by mode (repeat one restarts it).
-                                // §698: embeds have no completion
-                                // event to advance on.
-                                if (!embed)
-                                  StreamBuilder<bool>(
-                                    stream: player!.stream.completed,
-                                    builder: (context, snapshot) {
-                                      if (snapshot.data == true) {
-                                        WidgetsBinding.instance
-                                            .addPostFrameCallback((_) {
-                                              if (!context.mounted) return;
-                                              if (playback.mode ==
-                                                  PlaylistPlaybackMode
-                                                      .repeatOne) {
-                                                unawaited(
-                                                  player!
-                                                      .seek(Duration.zero)
-                                                      .then(
-                                                        (_) => player!.play(),
-                                                      ),
-                                                );
-                                                return;
-                                              }
-                                              final int? next = playback
-                                                  .completionIndex();
-                                              if (next != null &&
-                                                  next <
-                                                      playback.queue.length) {
-                                                unawaited(
-                                                  playQueueIndexAt(
-                                                    context,
-                                                    next,
-                                                  ),
-                                                );
-                                              } else if (playback.queueLoader !=
-                                                  null) {
-                                                // §624: page the
-                                                // context at the end.
-                                                _playlistStep(context, 1);
-                                              }
-                                            });
-                                      }
-                                      return const SizedBox.shrink();
-                                    },
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        // §602: the outer SafeArea already
-                        // handles every inset. VideoBar's own
-                        // SafeArea must see none of them:
-                        // §587 removed only the bottom inset,
-                        // so the status-bar (top) inset was
-                        // added inside the bar above the
-                        // progress row, shrinking the
-                        // Expanded controls area and pinning
-                        // the controls under the artist with
-                        // a big empty gap down to the
-                        // progress line (Okami's phone shot).
-                        // §698: a live embed has no seekable
-                        // position to show; its bottom row is
-                        // the LIVE/host line instead of a
-                        // fake progress bar.
-                        if (embed)
-                          SizedBox(
-                            height: 40,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                              ),
-                              child: Row(
+                  // §951: expanded controls read white over
+                  // the blurred background.
+                  child: IconTheme(
+                    data: IconThemeData(color: expanded ? Colors.white : null),
+                    child: DefaultTextStyle.merge(
+                      style: TextStyle(
+                        color: expanded ? Colors.white : null,
+                        shadows: expanded
+                            ? const [
+                                Shadow(color: Colors.black54, blurRadius: 8),
+                              ]
+                            : null,
+                      ),
+                      // §587: fixed bar height (the height it
+                      // already had on the phone) so the
+                      // controls can sit in the middle of the
+                      // height, between title and progress.
+                      child: SizedBox(
+                        // §935: expanded, the title lives in
+                        // the fullscreen title bar on top;
+                        // this bar is controls + timeline
+                        // only, like Okami's Figma design.
+                        height:
+                            (expanded ? 112 : 160) *
+                            MediaQuery.textScalerOf(
+                              context,
+                            ).scale(1).clamp(1.0, 1.25),
+                        child: Column(
+                          children: [
+                            if (!expanded)
+                              Row(
                                 children: [
-                                  // §726: same accent LiveBadge
-                                  // as the cards, not red.
-                                  if (playbackEmbedIsLive(item, key))
-                                    const LiveBadge()
-                                  else
-                                    const Icon(
-                                      Icons.ondemand_video_outlined,
-                                      size: 20,
-                                    ),
-                                  const SizedBox(width: 10),
+                                  const SizedBox(width: 12),
                                   Expanded(
-                                    child: Text(
-                                      item.sourceHost.isNotEmpty
-                                          ? item.sourceHost
-                                          : (Uri.tryParse(key)?.host ?? ''),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(
+                                    // §435: tapping the song name
+                                    // opens the detail of what is
+                                    // playing. §558: pass the
+                                    // bar's own context — it is
+                                    // inside the app providers
+                                    // (Client etc. live in the
+                                    // MaterialApp builder, below
+                                    // the Navigator), while the
+                                    // Navigator's context is
+                                    // outside them and reading
+                                    // Client from it threw
+                                    // silently, so the tap opened
+                                    // nothing. The push itself
+                                    // goes through the shell
+                                    // Navigator (§558 in
+                                    // pushResolvedPostDetail).
+                                    child: InkWell(
+                                      onTap: () => openPlaylistItem(
                                         context,
-                                      ).textTheme.bodySmall,
+                                        item,
+                                        startPlayback: false,
+                                      ),
+                                      // §469: full-height tap zone for
+                                      // the name, not just the text line.
+                                      child: Padding(
+                                        // §602: no bottom padding —
+                                        // it counted into the visual
+                                        // gap under the artist and
+                                        // pushed the controls off
+                                        // the middle of the height.
+                                        padding: const EdgeInsets.only(top: 10),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            // §585: marquee when it does
+                                            // not fit — never cut with
+                                            // ellipsis. §725: at normal
+                                            // UI title size.
+                                            _MarqueeTitle(
+                                              cleanMediaSessionTitle(
+                                                session.nowPlaying ??
+                                                    item.title,
+                                              ),
+                                            ),
+                                            if (session.error != null)
+                                              Text(
+                                                session.error!,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodySmall
+                                                    ?.copyWith(
+                                                      color: Theme.of(
+                                                        context,
+                                                      ).colorScheme.error,
+                                                    ),
+                                              )
+                                            else if (session.nowPlaying != null)
+                                              Text(
+                                                item.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: Theme.of(
+                                                  context,
+                                                ).textTheme.bodySmall,
+                                              )
+                                            else if (item.artist.isNotEmpty)
+                                              Text(
+                                                item.artist,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: Theme.of(
+                                                  context,
+                                                ).textTheme.bodySmall,
+                                              ),
+                                          ],
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                  if (session.embedPaused)
-                                    Text(
-                                      context.tr('Paused'),
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.bodySmall,
+                                  // §625/§626: expand/minimize arrow
+                                  // beside the close X, both in the
+                                  // title row — never in the
+                                  // controls row.
+                                  ValueListenableBuilder<bool>(
+                                    valueListenable: playbackExpanded,
+                                    builder: (context, expanded, _) => IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 40,
+                                        minHeight: 40,
+                                      ),
+                                      iconSize: 26,
+                                      icon: Icon(
+                                        expanded
+                                            ? Icons.keyboard_arrow_down
+                                            : Icons.keyboard_arrow_up,
+                                      ),
+                                      tooltip: expanded
+                                          ? context.tr('Minimize')
+                                          : context.tr('Expand'),
+                                      onPressed: () {
+                                        if (expanded) {
+                                          playbackExpanded.value = false;
+                                          // §799: the fullscreen page
+                                          // releases its own menu hold
+                                          // on dispose; no absolute reset
+                                          // here (it clobbered the detail
+                                          // frame's counted hold).
+                                          final NavigatorState? navigator =
+                                              navigatorKey?.currentState ??
+                                              MenuNavigatorScope.maybeOf(
+                                                context,
+                                              ) ??
+                                              Navigator.maybeOf(context);
+                                          navigator
+                                              ?.pop(); // §648: maybePop can be vetoed by shell scopes
+                                        } else {
+                                          expandPlaybackFullscreen(
+                                            context,
+                                            navigator:
+                                                navigatorKey?.currentState,
+                                          );
+                                        }
+                                      },
                                     ),
+                                  ),
+                                  // §852: placeholder while the
+                                  // §731 overlay X is the one
+                                  // painted (modal menu up) — two
+                                  // offset X glyphs read as an
+                                  // asterisk in Okami's capture.
+                                  if (hideClose)
+                                    const SizedBox(width: 40, height: 40)
+                                  else
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 40,
+                                        minHeight: 40,
+                                      ),
+                                      iconSize: 24,
+                                      icon: const Icon(Icons.close),
+                                      tooltip: context.tr('Close bar'),
+                                      // §731 supersedes §711's
+                                      // dismiss-only embed X: closing
+                                      // stops playback/embed/audio.
+                                      onPressed: () => _closeBar(context),
+                                    ),
+                                  const SizedBox(width: 4),
                                 ],
                               ),
+                            // §522 (Okami): controls below the
+                            // title, above the progress line —
+                            // never beside the title.
+                            // §587: "en medio" meant the middle
+                            // of the height, not the width: the
+                            // row spreads across the full width
+                            // again (not a centered group) and
+                            // sits vertically midway between
+                            // the title and the progress line.
+                            Expanded(
+                              child: Center(
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceEvenly,
+                                  children: [
+                                    // §470: like (Playlist favourite) and
+                                    // local bookmark of what is playing,
+                                    // in the same row, bar unchanged.
+                                    // §653: fresh exact-account
+                                    // resolution per origin post;
+                                    // never carry the previous
+                                    // source's heart across a
+                                    // mode/source switch.
+                                    _BarLikeButton(
+                                      key: ValueKey(
+                                        'bar-like-${item.sourceHost}|'
+                                        '${item.sourcePostId}|${item.id}|'
+                                        '${item.playableUrl}',
+                                      ),
+                                      item: item,
+                                      playback: session,
+                                    ),
+                                    LocalBookmarkButton(
+                                      post: playlistItemPost(item),
+                                      host: item.sourceHost.isNotEmpty
+                                          ? item.sourceHost
+                                          : (Uri.tryParse(
+                                                  item.url,
+                                                )?.host.isNotEmpty ??
+                                                false)
+                                          ? Uri.parse(item.url).host
+                                          : 'fluffyhoofs',
+                                      compact: true,
+                                      size: 27,
+                                    ),
+                                    barButton(
+                                      icon: Icons.skip_previous,
+                                      tooltip: context.tr('Previous'),
+                                      color: hasQueue
+                                          ? null
+                                          : Theme.of(context).disabledColor,
+                                      // §635: always tappable;
+                                      // a dead end explains itself
+                                      // instead of looking enabled
+                                      // and doing nothing.
+                                      onPressed: () =>
+                                          _playlistStep(context, -1),
+                                    ),
+                                    // §698: embed play/pause drives
+                                    // the WebView surface through
+                                    // the session; disabled honestly
+                                    // when no surface is mounted
+                                    // (desktop open-externally card).
+                                    if (embed)
+                                      barButton(
+                                        icon: session.embedPaused
+                                            ? Icons.play_arrow
+                                            : Icons.pause,
+                                        iconSize: 34,
+                                        tooltip: session.embedPaused
+                                            ? 'Play'
+                                            : 'Pause',
+                                        color: session.hasEmbedControl
+                                            ? null
+                                            : Theme.of(context).disabledColor,
+                                        onPressed: session.hasEmbedControl
+                                            ? session.toggleEmbed
+                                            : null,
+                                      )
+                                    else
+                                      StreamBuilder<bool>(
+                                        stream: player!.stream.playing,
+                                        initialData: player.state.playing,
+                                        builder: (context, snapshot) {
+                                          final bool playing =
+                                              snapshot.data ?? false;
+                                          return barButton(
+                                            icon: playing
+                                                ? Icons.pause
+                                                : Icons.play_arrow,
+                                            iconSize: 34,
+                                            tooltip: playing ? 'Pause' : 'Play',
+                                            onPressed: () => playing
+                                                ? player!.pause()
+                                                : player!.play(),
+                                          );
+                                        },
+                                      ),
+                                    barButton(
+                                      icon: Icons.skip_next,
+                                      tooltip: context.tr('Next'),
+                                      color: hasQueue
+                                          ? null
+                                          : Theme.of(context).disabledColor,
+                                      onPressed: () =>
+                                          _playlistStep(context, 1),
+                                    ),
+                                    // §698: repeat/shuffle has no
+                                    // meaning for a live embed; the
+                                    // slot is mute for its WebView.
+                                    if (embed)
+                                      barButton(
+                                        icon: session.embedMuted
+                                            ? Icons.volume_off
+                                            : Icons.volume_up,
+                                        tooltip: session.embedMuted
+                                            ? 'Unmute'
+                                            : 'Mute',
+                                        color: session.hasEmbedControl
+                                            ? null
+                                            : Theme.of(context).disabledColor,
+                                        onPressed: session.hasEmbedControl
+                                            ? session.toggleEmbedMuted
+                                            : null,
+                                      )
+                                    else
+                                      // §470: playback mode cycles normal →
+                                      // repeat queue → repeat one → shuffle.
+                                      barButton(
+                                        icon: switch (playback.mode) {
+                                          PlaylistPlaybackMode.off =>
+                                            Icons.repeat,
+                                          PlaylistPlaybackMode.repeatAll =>
+                                            Icons.repeat,
+                                          PlaylistPlaybackMode.repeatOne =>
+                                            Icons.repeat_one,
+                                          PlaylistPlaybackMode.shuffle =>
+                                            Icons.shuffle,
+                                        },
+                                        tooltip: switch (playback.mode) {
+                                          PlaylistPlaybackMode.off =>
+                                            'Mode: normal (tap for repeat)',
+                                          PlaylistPlaybackMode.repeatAll =>
+                                            'Mode: repeat queue',
+                                          PlaylistPlaybackMode.repeatOne =>
+                                            'Mode: repeat one',
+                                          PlaylistPlaybackMode.shuffle =>
+                                            'Mode: shuffle',
+                                        },
+                                        color:
+                                            playback.mode ==
+                                                PlaylistPlaybackMode.off
+                                            ? null
+                                            : Theme.of(
+                                                context,
+                                              ).colorScheme.primary,
+                                        onPressed: playback.cycleMode,
+                                      ),
+                                    // §249/§470: a finished track advances
+                                    // by mode (repeat one restarts it).
+                                    // §698: embeds have no completion
+                                    // event to advance on.
+                                    if (!embed)
+                                      StreamBuilder<bool>(
+                                        stream: player!.stream.completed,
+                                        builder: (context, snapshot) {
+                                          if (snapshot.data == true) {
+                                            WidgetsBinding.instance
+                                                .addPostFrameCallback((_) {
+                                                  if (!context.mounted) return;
+                                                  if (playback.mode ==
+                                                      PlaylistPlaybackMode
+                                                          .repeatOne) {
+                                                    unawaited(
+                                                      player!
+                                                          .seek(Duration.zero)
+                                                          .then(
+                                                            (_) =>
+                                                                player!.play(),
+                                                          ),
+                                                    );
+                                                    return;
+                                                  }
+                                                  final int? next = playback
+                                                      .completionIndex();
+                                                  if (next != null &&
+                                                      next <
+                                                          playback
+                                                              .queue
+                                                              .length) {
+                                                    unawaited(
+                                                      playQueueIndexAt(
+                                                        context,
+                                                        next,
+                                                      ),
+                                                    );
+                                                  } else if (playback
+                                                          .queueLoader !=
+                                                      null) {
+                                                    // §624: page the
+                                                    // context at the end.
+                                                    _playlistStep(context, 1);
+                                                  }
+                                                });
+                                          }
+                                          return const SizedBox.shrink();
+                                        },
+                                      ),
+                                  ],
+                                ),
+                              ),
                             ),
-                          )
-                        else
-                          MediaQuery.removePadding(
-                            context: context,
-                            removeLeft: true,
-                            removeTop: true,
-                            removeRight: true,
-                            removeBottom: true,
-                            child: VideoBar(
-                              player: player!,
-                              showFullscreen: false,
-                            ),
-                          ),
-                      ],
+                            // §602: the outer SafeArea already
+                            // handles every inset. VideoBar's own
+                            // SafeArea must see none of them:
+                            // §587 removed only the bottom inset,
+                            // so the status-bar (top) inset was
+                            // added inside the bar above the
+                            // progress row, shrinking the
+                            // Expanded controls area and pinning
+                            // the controls under the artist with
+                            // a big empty gap down to the
+                            // progress line (Okami's phone shot).
+                            // §698: a live embed has no seekable
+                            // position to show; its bottom row is
+                            // the LIVE/host line instead of a
+                            // fake progress bar.
+                            // §963: an integrated episode
+                            // session is embed-keyed but
+                            // sounds in the native player —
+                            // its bar row is the real
+                            // time/timeline, not host only.
+                            if (embed && integratedPlayerForUrl(key) != null)
+                              MediaQuery.removePadding(
+                                context: context,
+                                removeLeft: true,
+                                removeTop: true,
+                                removeRight: true,
+                                removeBottom: true,
+                                child: VideoBar(
+                                  player: integratedPlayerForUrl(key)!,
+                                  showFullscreen: false,
+                                  foregroundColor: expanded
+                                      ? Colors.white
+                                      : null,
+                                ),
+                              )
+                            else if (embed)
+                              SizedBox(
+                                height: 40,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      // §726: same accent LiveBadge
+                                      // as the cards, not red.
+                                      if (playbackEmbedIsLive(item, key))
+                                        const LiveBadge()
+                                      else
+                                        const Icon(
+                                          Icons.ondemand_video_outlined,
+                                          size: 20,
+                                        ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          item.sourceHost.isNotEmpty
+                                              ? item.sourceHost
+                                              : (Uri.tryParse(key)?.host ?? ''),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
+                                        ),
+                                      ),
+                                      if (session.embedPaused)
+                                        Text(
+                                          context.tr('Paused'),
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            else
+                              MediaQuery.removePadding(
+                                context: context,
+                                removeLeft: true,
+                                removeTop: true,
+                                removeRight: true,
+                                removeBottom: true,
+                                child: VideoBar(
+                                  player: player!,
+                                  showFullscreen: false,
+                                  foregroundColor: expanded
+                                      ? Colors.white
+                                      : null,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),

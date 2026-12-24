@@ -444,6 +444,9 @@ String? _embedUrl(String url) {
           'signup',
           'search',
           'browse',
+          // §956: clips/videos are pages, not channels.
+          'clips',
+          'videos',
         }.contains(segments.first)) {
       return 'https://player.kick.com/'
           '${Uri.encodeComponent(segments.first)}';

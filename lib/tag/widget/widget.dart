@@ -5,5 +5,6 @@ export 'gesture.dart';
 export 'input.dart';
 export 'philomena.dart';
 export 'prompt.dart';
+export 'rule34_wiki.dart';
 export 'search.dart';
 export 'suggestions.dart';

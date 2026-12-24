@@ -374,6 +374,35 @@ class Settings extends NotifiedSettings {
     initialValue: 200,
   );
 
+  /// §961: exact grid column count per drawer mode on
+  /// this device, encoded `mode=count`. Missing/0 is
+  /// Auto (the responsive tile-size layout); 1–8 is the
+  /// exact count Okami picked in the Posts menu.
+  late final ValueNotifier<List<String>> gridColumnsByMode =
+      createSetting<List<String>>(
+        key: 'gridColumnsByMode',
+        initialValue: const [],
+      );
+
+  int gridColumnsFor(DrawerMode mode) {
+    for (final String entry in gridColumnsByMode.value) {
+      final List<String> parts = entry.split('=');
+      if (parts.length == 2 && parts.first == mode.name) {
+        return (int.tryParse(parts.last) ?? 0).clamp(0, 8);
+      }
+    }
+    return 0;
+  }
+
+  void setGridColumnsFor(DrawerMode mode, int columns) {
+    final int value = columns.clamp(0, 8);
+    gridColumnsByMode.value = [
+      for (final String entry in gridColumnsByMode.value)
+        if (!entry.startsWith('${mode.name}=')) entry,
+      if (value > 0) '${mode.name}=$value',
+    ];
+  }
+
   /// How the Feeds page shows its items: list rows or a grid of
   /// cards with the item image. Stored by enum name, so adding
   /// layouts later never moves a saved value.

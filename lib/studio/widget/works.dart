@@ -1422,26 +1422,32 @@ class _DetailTileLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<int>(
-      valueListenable: context.watch<Settings>().tileSize,
-      builder: (context, tileSize, child) => ValueListenableBuilder<GridQuilt>(
-        valueListenable: context.watch<Settings>().quilt,
-        builder: (context, stagger, child) => LayoutBuilder(
-          builder: (context, constraints) {
-            final int crossAxisCount = max(
-              1,
-              constraints.maxWidth / tileSize,
-            ).round();
-            return TileLayoutData(
-              tileHeightFactor: 1.2,
-              tileSize: tileSize,
-              mainAxisCount: 1,
-              crossAxisCount: crossAxisCount,
-              stagger: stagger,
-              child: this.child,
-            );
-          },
-        ),
+    final Settings settings = context.watch<Settings>();
+    return ValueListenableBuilder<List<String>>(
+      valueListenable: settings.gridColumnsByMode,
+      builder: (context, _, child) => ValueListenableBuilder<int>(
+        valueListenable: settings.tileSize,
+        builder: (context, tileSize, child) =>
+            ValueListenableBuilder<GridQuilt>(
+              valueListenable: settings.quilt,
+              builder: (context, stagger, child) => LayoutBuilder(
+                builder: (context, constraints) {
+                  final int gridColumns = chosenGridColumns(context, settings);
+                  final int crossAxisCount = gridColumns > 0
+                      ? gridColumns
+                      : max(1, constraints.maxWidth / tileSize).round();
+                  return TileLayoutData(
+                    tileHeightFactor: 1.2,
+                    tileSize: tileSize,
+                    mainAxisCount: 1,
+                    crossAxisCount: crossAxisCount,
+                    stagger: stagger,
+                    gridColumns: gridColumns,
+                    child: this.child,
+                  );
+                },
+              ),
+            ),
       ),
     );
   }

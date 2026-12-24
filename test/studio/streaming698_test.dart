@@ -233,7 +233,7 @@ void main() {
       },
     }, kick);
     expect(kickClips.single.creatorId, 'someone');
-    expect(kickClips.single.url, 'https://kick.com/clips/clip_1');
+    expect(kickClips.single.url, 'https://kick.com/someone/clips/clip_1');
     // HAR livestreams shape: nested channel/thumbnail/category.
     final List<StreamingEntry> live = parseKickLivestreams({
       'data': {

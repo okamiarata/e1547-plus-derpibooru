@@ -2207,97 +2207,110 @@ class _OneMenu extends StatelessWidget {
                               child: _modeDraggable(
                                 context,
                                 mode: mode,
-                                child: PointerClickActivator(
-                                  // §949: click activates even when the
-                                  // mode drag wins the gesture arena.
-                                  onActivate: () async {
-                                    // §713: same as the expanded
-                                    // switcher — roll the menu
-                                    // before the variant sheet
-                                    // (a mid-animation/hover
-                                    // unroll covered it) and
-                                    // apply the pick from
-                                    // captured refs, never from
-                                    // a possibly unmounted
-                                    // context.
-                                    DrawerMode chosen = mode;
-                                    if ((mode.isMultimediaVariant ||
-                                            mode.isGalleryVariant) &&
-                                        drawerVariantChoices(
-                                              mode,
+                                child: Builder(
+                                  builder: (context) {
+                                    // §958: rail tap activates via
+                                    // pointer AND IconButton, guarded.
+                                    final ClickActivationGuard modeGuard =
+                                        ClickActivationGuard();
+                                    Future<void> activateMode() async {
+                                      if (!modeGuard.tryRun()) return;
+                                      // §713: same as the expanded
+                                      // switcher — roll the menu
+                                      // before the variant sheet
+                                      // (a mid-animation/hover
+                                      // unroll covered it) and
+                                      // apply the pick from
+                                      // captured refs, never from
+                                      // a possibly unmounted
+                                      // context.
+                                      DrawerMode chosen = mode;
+                                      if ((mode.isMultimediaVariant ||
+                                              mode.isGalleryVariant) &&
+                                          drawerVariantChoices(
+                                                mode,
+                                                settings.enabledDrawerModes,
+                                              ).length >
+                                              1) {
+                                        final NavigatorState? sheetNavigator =
+                                            MenuNavigatorScope.maybeOf(
+                                              context,
+                                            ) ??
+                                            Navigator.maybeOf(
+                                              context,
+                                              rootNavigator: true,
+                                            );
+                                        final BuildContext sheetHost =
+                                            sheetNavigator?.overlay?.context ??
+                                            context;
+                                        drawerExpandedSwitch.value = false;
+                                        final DrawerMode? picked =
+                                            await showDrawerVariantChooser(
+                                              sheetHost,
                                               settings.enabledDrawerModes,
-                                            ).length >
-                                            1) {
-                                      final NavigatorState? sheetNavigator =
-                                          MenuNavigatorScope.maybeOf(context) ??
-                                          Navigator.maybeOf(
-                                            context,
-                                            rootNavigator: true,
-                                          );
-                                      final BuildContext sheetHost =
-                                          sheetNavigator?.overlay?.context ??
-                                          context;
-                                      drawerExpandedSwitch.value = false;
-                                      final DrawerMode? picked =
-                                          await showDrawerVariantChooser(
-                                            sheetHost,
-                                            settings.enabledDrawerModes,
-                                            current:
+                                              current:
+                                                  mode.sharesModeButtonWith(
+                                                    current,
+                                                  )
+                                                  ? current
+                                                  : mode,
+                                            );
+                                        if (picked == null) {
+                                          return;
+                                        }
+                                        chosen = picked;
+                                      }
+                                      if (scope != null) {
+                                        scope.onModeChanged(chosen);
+                                      } else {
+                                        settings.drawerMode.value = chosen;
+                                      }
+                                      controller.refresh();
+                                      final NavigatorState? navigator =
+                                          navigatorKey.currentState;
+                                      if (navigator != null &&
+                                          controller.destinations.any(
+                                            (d) => d.path == '/',
+                                          )) {
+                                        resetNavigatorTo(navigator, '/');
+                                      }
+                                    }
+
+                                    return PointerClickActivator(
+                                      onActivate: activateMode,
+                                      child: IconButton(
+                                        icon: Icon(
+                                          (mode == current ||
+                                                  mode.sharesModeButtonWith(
+                                                    current,
+                                                  ))
+                                              ? ((mode.isMultimediaVariant ||
+                                                        mode.isGalleryVariant)
+                                                    ? current.icon
+                                                    : mode.icon)
+                                              : mode.outlinedIcon,
+                                        ),
+                                        iconSize: iconSize,
+                                        color:
+                                            (mode == current ||
                                                 mode.sharesModeButtonWith(
                                                   current,
-                                                )
-                                                ? current
-                                                : mode,
-                                          );
-                                      if (picked == null) {
-                                        return;
-                                      }
-                                      chosen = picked;
-                                    }
-                                    if (scope != null) {
-                                      scope.onModeChanged(chosen);
-                                    } else {
-                                      settings.drawerMode.value = chosen;
-                                    }
-                                    controller.refresh();
-                                    final NavigatorState? navigator =
-                                        navigatorKey.currentState;
-                                    if (navigator != null &&
-                                        controller.destinations.any(
-                                          (d) => d.path == '/',
-                                        )) {
-                                      resetNavigatorTo(navigator, '/');
-                                    }
+                                                ))
+                                            ? accent
+                                            : Colors.white,
+                                        style: IconButton.styleFrom(
+                                          backgroundColor:
+                                              (mode == current ||
+                                                  mode.sharesModeButtonWith(
+                                                    current,
+                                                  ))
+                                              ? accent.withValues(alpha: 0.18)
+                                              : Colors.transparent,
+                                        ),
+                                        onPressed: activateMode,
+                                      ),
+                                    );
                                   },
-                                  child: IconButton(
-                                    icon: Icon(
-                                      (mode == current ||
-                                              mode.sharesModeButtonWith(
-                                                current,
-                                              ))
-                                          ? ((mode.isMultimediaVariant ||
-                                                    mode.isGalleryVariant)
-                                                ? current.icon
-                                                : mode.icon)
-                                          : mode.outlinedIcon,
-                                    ),
-                                    iconSize: iconSize,
-                                    color:
-                                        (mode == current ||
-                                            mode.sharesModeButtonWith(current))
-                                        ? accent
-                                        : Colors.white,
-                                    style: IconButton.styleFrom(
-                                      backgroundColor:
-                                          (mode == current ||
-                                              mode.sharesModeButtonWith(
-                                                current,
-                                              ))
-                                          ? accent.withValues(alpha: 0.18)
-                                          : Colors.transparent,
-                                    ),
-                                    onPressed: () {},
-                                  ),
                                 ),
                               ),
                             ),

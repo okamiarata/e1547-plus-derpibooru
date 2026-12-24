@@ -56,11 +56,24 @@ class PhilomenaWebExecutor {
   /// Whether the hidden WebView is mounted.
   static bool get isAttached => _controller != null;
 
+  /// §958 (Okami 2026-12-24 10:41 CST, Android log):
+  /// «Bad state: Hidden Philomena WebView was removed»
+  /// uncaught while stuck in Streaming. attach() arms
+  /// a ready waiter nobody may ever await; detach()
+  /// erroring it then surfaces as an uncaught framework
+  /// error. ignore() marks that copy handled — a real
+  /// awaiter in _waitReady still receives the error.
+  static Completer<void> _newReadyWaiter() {
+    final Completer<void> waiter = Completer<void>();
+    waiter.future.ignore();
+    return waiter;
+  }
+
   /// Called by the hidden WebView widget when it mounts.
   static void attach(WebViewController controller) {
     _controller = controller;
     _ready = false;
-    _readyWaiter = Completer<void>();
+    _readyWaiter = _newReadyWaiter();
     _logger.debug('Hidden WebView attached');
   }
 
@@ -91,7 +104,7 @@ class PhilomenaWebExecutor {
     // on the fresh page).
     final Completer<void>? waiter = _readyWaiter;
     if (waiter == null || waiter.isCompleted) {
-      _readyWaiter = Completer<void>();
+      _readyWaiter = _newReadyWaiter();
     }
   }
 
@@ -182,7 +195,7 @@ class PhilomenaWebExecutor {
     // ready state would satisfy the wait immediately with the old
     // page.
     _ready = false;
-    _readyWaiter = Completer<void>();
+    _readyWaiter = _newReadyWaiter();
     final Completer<String> pending = Completer<String>();
     _pending = pending;
     try {

@@ -9,5 +9,6 @@ export 'node.dart';
 export 'parser.dart';
 export 'philomena.dart';
 export 'preview.dart';
+export 'rule34_wiki.dart';
 export 'regex.dart';
 export 'tag.dart';

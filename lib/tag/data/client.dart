@@ -1,11 +1,14 @@
 import 'package:collection/collection.dart';
 import 'package:dio/dio.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/data/pawchive.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 
 class TagClient {
   TagClient({required this.dio, this.rule34UserId, this.rule34ApiKey});
+
+  static final Logger _suggestLogger = Logger('TagSuggest');
 
   final Dio dio;
 
@@ -307,12 +310,23 @@ class TagClient {
       // own credentials; modifier prefix (+/-/~/super:)
       // is handled by the suggestion layer.
       final String value = search.replaceFirst(RegExp(r'^[+\-~]'), '');
-      if (value.length < 3 || value.contains(':')) return [];
-      return _rule34Tags(
-        prefix: value,
-        limit: 10,
-        cancelToken: cancelToken,
-      ).then((tags) => tags.take(3).toList()).catchError((Object _) => <Tag>[]);
+      if (value.length < 2 || value.contains(':')) return [];
+      return _rule34Tags(prefix: value, limit: 30, cancelToken: cancelToken)
+          .then((tags) {
+            _suggestLogger.info('TagSuggest leg', {
+              'host': 'kurosearch.com',
+              'outcome': tags.isEmpty ? 'empty' : 'ok',
+              'count': tags.length,
+            });
+            return tags.take(8).toList();
+          })
+          .catchError((Object _) {
+            _suggestLogger.info('TagSuggest leg', {
+              'host': 'kurosearch.com',
+              'outcome': 'error',
+            });
+            return <Tag>[];
+          });
     }
     if (isPixivHost(dio.options.baseUrl) ||
         isRedditHost(dio.options.baseUrl) ||
@@ -329,6 +343,18 @@ class TagClient {
       // yerf has no tags at all: there is nothing to complete.
       return [];
     }
+    if (isMangaDexHost(dio.options.baseUrl)) {
+      return _autocompleteMangaDex(search: search, cancelToken: cancelToken);
+    }
+    // §962: known non-booru sources without a real tag
+    // suggestion route suggest nothing honestly; falling
+    // through to the e621 route only 404s and shows the
+    // error box while typing. Unknown/custom hosts keep
+    // it (a self-hosted Danbooru answers it).
+    if (isKnownNonBooruHost(dio.options.baseUrl) ||
+        isCustomHostGalleryHost(dio.options.baseUrl)) {
+      return [];
+    }
     if (search.contains(':')) return [];
     if (category == null) {
       if (search.length < 3) return [];
@@ -341,7 +367,7 @@ class TagClient {
           .then(unwrapRailsArray)
           .then(
             (response) =>
-                response.data.map<Tag>(E621Tag.fromJson).take(3).toList(),
+                response.data.map<Tag>(E621Tag.fromJson).take(8).toList(),
           );
     } else {
       return page(
@@ -537,6 +563,63 @@ class TagClient {
     }
   }
 
+  /// §962 MangaDex suggestions from its real public
+  /// taxonomy (`GET api.mangadex.org/manga/tag`, the
+  /// same list Categories uses §718), cached per run.
+  /// Names insert with underscores, as search reads them.
+  static List<Tag>? _mangaDexTagsCache;
+
+  Future<List<Tag>> _autocompleteMangaDex({
+    required String search,
+    CancelToken? cancelToken,
+  }) async {
+    final String value = search.replaceFirst(RegExp(r'^[+\-~]'), '').trim();
+    if (value.length < 2 || value.contains(':')) return [];
+    try {
+      List<Tag>? tags = _mangaDexTagsCache;
+      if (tags == null) {
+        final Response response = await dio.get(
+          'https://api.mangadex.org/manga/tag',
+          cancelToken: cancelToken,
+        );
+        final Object? data = response.data is Map
+            ? (response.data as Map)['data']
+            : null;
+        tags = [
+          for (final Object? row in data is List ? data : const [])
+            if (row is Map &&
+                row['attributes'] is Map &&
+                (row['attributes'] as Map)['name'] is Map &&
+                '${((row['attributes'] as Map)['name'] as Map)['en'] ?? ''}'
+                    .isNotEmpty)
+              Tag(
+                id: 0,
+                name: '${((row['attributes'] as Map)['name'] as Map)['en']}'
+                    .toLowerCase()
+                    .replaceAll(' ', '_'),
+                count: 0,
+                category: TagCategory.general.id,
+              ),
+        ];
+        if (tags.isNotEmpty) _mangaDexTagsCache = tags;
+      }
+      final String needle = value.toLowerCase().replaceAll(' ', '_');
+      final List<Tag> matched =
+          [
+            for (final Tag tag in tags)
+              if (tag.name.contains(needle)) tag,
+          ]..sort((a, b) {
+            final int byPrefix =
+                (b.name.startsWith(needle) ? 1 : 0) -
+                (a.name.startsWith(needle) ? 1 : 0);
+            return byPrefix != 0 ? byPrefix : a.name.compareTo(b.name);
+          });
+      return matched.take(8).toList();
+    } on Object {
+      return [];
+    }
+  }
+
   /// Philomena tag search: `GET /api/v1/json/search/tags?q=...`.
   ///
   /// Unlike the e621 path, a `:` in the search text is allowed (Philomena
@@ -556,7 +639,7 @@ class TagClient {
       );
       final List<dynamic> tags =
           (response.data as Map<String, dynamic>)['tags'] as List? ?? [];
-      return tags.map<Tag>(PhilomenaTag.fromJson).take(3).toList();
+      return tags.map<Tag>(PhilomenaTag.fromJson).take(8).toList();
     } on Object catch (_) {
       return [];
     }
@@ -652,6 +735,66 @@ class TagClient {
               .whereType<String>()
               .firstOrNull;
         });
+  }
+
+  /// §960 Rule34 tag wiki for the tag sheet: entry body
+  /// from the wiki view page, type/count from the official
+  /// tag index (§688). Kurosearch stays the only frontend —
+  /// no rule34.xxx preset or split, the entry renders in
+  /// the app. Entries already read are cached on device;
+  /// offline, or when the wiki page fails, the cached copy
+  /// is served instead of "No wiki entry".
+  Future<Rule34TagWiki> rule34TagWiki({
+    required String name,
+    CancelToken? cancelToken,
+  }) async {
+    if (!isRule34Host(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag wiki is only supported on Rule34 hosts.');
+    }
+    final String tag = name.trim().toLowerCase().replaceAll(' ', '_');
+    final Rule34TagWiki? cached = await Rule34TagWikiCache.instance.get(tag);
+    try {
+      final List<Tag> matches = await _rule34Tags(
+        prefix: tag,
+        limit: 20,
+        cancelToken: cancelToken,
+      );
+      final Tag? exact = matches.firstWhereOrNull(
+        (e) => e.name.toLowerCase() == tag,
+      );
+      String body = '';
+      List<String> related = const [];
+      try {
+        final Response<String> page = await dio.get<String>(
+          rule34WikiUrl(tag),
+          options: Options(responseType: ResponseType.plain),
+          cancelToken: cancelToken,
+        );
+        final String html = page.data ?? '';
+        body = parseRule34WikiBody(html, tag: tag);
+        related = rule34WikiRelatedTags(html, tag: tag);
+      } on Object {
+        // Wiki page unreachable: keep type/count, and the
+        // cached body below when there is one.
+      }
+      if (body.isEmpty && cached != null && cached.hasEntry) {
+        return cached;
+      }
+      final Rule34TagWiki info = Rule34TagWiki(
+        name: tag,
+        body: body,
+        count: exact?.count ?? cached?.count ?? 0,
+        category: exact?.category ?? cached?.category ?? 0,
+        relatedTags: related.isNotEmpty
+            ? related
+            : cached?.relatedTags ?? const [],
+      );
+      if (info.hasEntry) await Rule34TagWikiCache.instance.save(info);
+      return info;
+    } on Object {
+      if (cached != null) return cached;
+      rethrow;
+    }
   }
 
   /// Philomena tag info: the tag's description, aliases and

@@ -136,8 +136,9 @@ class _FeedsSearchPageState extends State<FeedsSearchPage>
                       controller: _searchController,
                       decoration: InputDecoration(
                         prefixIcon: Icon(Icons.search),
-                        hintText:
-                            context.tr('Search feed items and wikis, or paste a fanfic URL'),
+                        hintText: context.tr(
+                          'Search feed items and wikis, or paste a fanfic URL',
+                        ),
                         border: OutlineInputBorder(),
                       ),
                       textInputAction: TextInputAction.search,
@@ -744,7 +745,10 @@ class _WikiTabState extends State<_WikiTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(context.tr('Saved'), style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            context.tr('Saved'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           const SizedBox(height: 4),
           for (final FeedMark mark in _savedWikis) FeedMarkCard(mark: mark),
         ],
@@ -786,6 +790,7 @@ class WikiSearchResultCard extends StatelessWidget {
       sourceKind: switch (result.wiki.kind) {
         WikiSiteKind.e621 => 'e621',
         WikiSiteKind.philomena => 'philomena',
+        WikiSiteKind.rule34 => 'rule34',
         WikiSiteKind.urbanDictionary => 'urban-dictionary',
         WikiSiteKind.getFursuit => 'getfursuit',
         WikiSiteKind.mediaWiki => 'mediawiki',
@@ -944,7 +949,8 @@ class _ManageWikisDialogState extends State<_ManageWikisDialog> {
                   );
                 },
               ),
-              Text(context.tr('Add a wiki'),
+              Text(
+                context.tr('Add a wiki'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),

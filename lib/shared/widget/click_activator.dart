@@ -42,11 +42,13 @@ class _PointerClickActivatorState extends State<PointerClickActivator> {
   int? _pointer;
   Offset? _downPosition;
   DateTime? _downTime;
+  PointerDeviceKind? _kind;
 
   void _clear() {
     _pointer = null;
     _downPosition = null;
     _downTime = null;
+    _kind = null;
   }
 
   @override
@@ -57,15 +59,31 @@ class _PointerClickActivatorState extends State<PointerClickActivator> {
       _pointer = event.pointer;
       _downPosition = event.position;
       _downTime = DateTime.now();
+      _kind = event.kind;
     },
     onPointerUp: (event) {
       final Offset? down = _downPosition;
       final DateTime? since = _downTime;
       final bool same = event.pointer == _pointer;
+      final PointerDeviceKind? kind = _kind;
       _clear();
       if (!same || down == null || since == null) return;
-      if ((event.position - down).distance > widget.maxDistance) return;
-      if (DateTime.now().difference(since) > widget.maxDuration) return;
+      // §958 (Okami 2026-12-24 10:41 CST, Android):
+      // «no me deja salir de streaming, se queda trabado
+      // en ese modo». A finger tap jitters further and
+      // rests longer than a mouse click; the §949
+      // mouse tolerances (12px/600ms) dropped real
+      // Android taps on the mode icons, whose only
+      // activation was this activator. Touch gets
+      // finger tolerances; a real drag still travels
+      // past them and never activates.
+      final bool touch = kind == PointerDeviceKind.touch;
+      final double maxDistance = touch ? 24 : widget.maxDistance;
+      final Duration maxDuration = touch
+          ? const Duration(milliseconds: 1000)
+          : widget.maxDuration;
+      if ((event.position - down).distance > maxDistance) return;
+      if (DateTime.now().difference(since) > maxDuration) return;
       widget.onActivate();
     },
     onPointerCancel: (_) => _clear(),

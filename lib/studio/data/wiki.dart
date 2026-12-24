@@ -14,6 +14,7 @@ enum WikiSiteKind {
   mediaWiki,
   e621,
   philomena,
+  rule34,
   urbanDictionary,
   getFursuit,
 
@@ -83,6 +84,9 @@ class WikiSite {
     }
     if (kind == WikiSiteKind.urbanDictionary) {
       return '$articleUrl${Uri.encodeQueryComponent(title)}';
+    }
+    if (kind == WikiSiteKind.rule34) {
+      return '$articleUrl${Uri.encodeQueryComponent(title.replaceAll(' ', '_'))}';
     }
     if (kind == WikiSiteKind.getFursuit) {
       return '$articleUrl${Uri.encodeComponent(title.trim())}';

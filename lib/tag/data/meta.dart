@@ -211,7 +211,7 @@ class TagSuggestion {
 typedef MetatagTerm = ({String prefix, String? metatag, String value});
 
 MetatagTerm splitMetatagTerm(String term) {
-  final String prefix = RegExp('^[-~]*').stringMatch(term) ?? '';
+  final String prefix = RegExp('^[-~+]*').stringMatch(term) ?? '';
   final String rest = term.substring(prefix.length);
   final int colon = rest.indexOf(':');
   if (colon > 0) {

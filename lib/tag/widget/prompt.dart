@@ -242,6 +242,10 @@ class _SearchTagDisplayState extends State<SearchTagDisplay> {
     // Philomena has no wiki: the prompt shows the tag's own info
     // instead (see PhilomenaTagInfoDisplay), so no wiki is fetched.
     if (isPhilomenaHost(client.host)) return;
+    // §960 Rule34 does have a wiki: the prompt shows its tag
+    // entry in-app (Rule34TagWikiDisplay), Kurosearch stays
+    // the only frontend.
+    if (isRule34Host(client.host)) return;
     // F-List kinks/gender/sexuality have no wiki entry to
     // retrieve (§126): the prompt shows a local note instead
     // of a bare "unable to retrieve wiki entry".
@@ -265,6 +269,9 @@ class _SearchTagDisplayState extends State<SearchTagDisplay> {
   Widget build(BuildContext context) {
     if (isPhilomenaHost(context.read<Client>().host)) {
       return PhilomenaTagInfoDisplay(tag: widget.tag);
+    }
+    if (isRule34Host(context.read<Client>().host)) {
+      return Rule34TagWikiDisplay(tag: widget.tag);
     }
     if (isFListHost(context.read<Client>().host) ||
         _isFListProfileTag(widget.tag)) {

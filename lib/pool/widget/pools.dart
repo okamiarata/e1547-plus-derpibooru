@@ -557,10 +557,11 @@ class PoolGrid extends StatelessWidget {
                     showNoMoreItemsIndicatorAsGridChild: false,
                     state: paging,
                     fetchNextPage: fetchNextPage,
-                    crossAxisCount:
-                        (TileLayout.of(context).crossAxisCount * 0.5)
-                            .round()
-                            .clamp(2, 8),
+                    crossAxisCount: TileLayout.of(context).gridColumns > 0
+                        ? TileLayout.of(context).gridColumns
+                        : (TileLayout.of(context).crossAxisCount * 0.5)
+                              .round()
+                              .clamp(2, 8),
                     crossAxisSpacing: 8,
                     builderDelegate: defaultPagedChildBuilderDelegate<Pool>(
                       onRetry: query.getNextPage,
@@ -643,10 +644,11 @@ class GalleryGrid extends StatelessWidget {
                     showNoMoreItemsIndicatorAsGridChild: false,
                     state: paging,
                     fetchNextPage: fetchNextPage,
-                    crossAxisCount:
-                        (TileLayout.of(context).crossAxisCount * 0.5)
-                            .round()
-                            .clamp(2, 8),
+                    crossAxisCount: TileLayout.of(context).gridColumns > 0
+                        ? TileLayout.of(context).gridColumns
+                        : (TileLayout.of(context).crossAxisCount * 0.5)
+                              .round()
+                              .clamp(2, 8),
                     crossAxisSpacing: 8,
                     builderDelegate:
                         defaultPagedChildBuilderDelegate<PhilomenaGallery>(

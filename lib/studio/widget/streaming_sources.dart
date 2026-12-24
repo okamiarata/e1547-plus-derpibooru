@@ -3645,8 +3645,13 @@ class MultimediaSearchFab extends StatelessWidget {
 /// phone responsive (1 portrait, 2 landscape/small
 /// tablet). Card height = 16:9 preview + author/action
 /// rows, so the preview never squashes.
-({int columns, double aspectRatio}) streamingCardGridLayout(double width) {
-  final int columns = width >= 900
+({int columns, double aspectRatio}) streamingCardGridLayout(
+  double width, {
+  int chosenColumns = 0,
+}) {
+  final int columns = chosenColumns > 0
+      ? chosenColumns
+      : width >= 900
       ? 3
       : width >= 560
       ? 2
@@ -6167,450 +6172,459 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                   // cards — cards are for episodes only.
                   if (streamingKindUsesSeriesFolders(_source.kind) &&
                       entries.every((entry) => entry.isFolder)) {
-                    return LayoutBuilder(
-                      builder: (context, constraints) {
-                        final int columns = (constraints.maxWidth / 180)
-                            .floor()
-                            .clamp(2, 6);
-                        return GridView.builder(
-                          padding: const EdgeInsets.all(8),
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: columns,
-                                crossAxisSpacing: 8,
-                                mainAxisSpacing: 8,
-                                childAspectRatio: 0.72,
-                              ),
-                          itemCount: entries.length,
-                          itemBuilder: (context, index) {
-                            final StreamingEntry entry = entries[index];
-                            return ValueListenableBuilder<List<String>>(
-                              valueListenable: context
-                                  .read<Settings>()
-                                  .likedStreamingEntries,
-                              builder: (context, liked, _) => ElementTile(
-                                cover:
-                                    entry.thumbnailUrl.isNotEmpty &&
-                                        !entry.secretUrl
-                                    ? Image.network(
-                                        entry.thumbnailUrl,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, _, _) => const Center(
+                    return ValueListenableBuilder<List<String>>(
+                      valueListenable: context
+                          .read<Settings>()
+                          .gridColumnsByMode,
+                      builder: (context, _, _) => LayoutBuilder(
+                        builder: (context, constraints) {
+                          final int chosen = chosenGridColumns(
+                            context,
+                            context.read<Settings>(),
+                          );
+                          final int columns = chosen > 0
+                              ? chosen
+                              : (constraints.maxWidth / 180).floor().clamp(
+                                  2,
+                                  6,
+                                );
+                          return GridView.builder(
+                            padding: const EdgeInsets.all(8),
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: columns,
+                                  crossAxisSpacing: 8,
+                                  mainAxisSpacing: 8,
+                                  childAspectRatio: 0.72,
+                                ),
+                            itemCount: entries.length,
+                            itemBuilder: (context, index) {
+                              final StreamingEntry entry = entries[index];
+                              return ValueListenableBuilder<List<String>>(
+                                valueListenable: context
+                                    .read<Settings>()
+                                    .likedStreamingEntries,
+                                builder: (context, liked, _) => ElementTile(
+                                  cover:
+                                      entry.thumbnailUrl.isNotEmpty &&
+                                          !entry.secretUrl
+                                      ? Image.network(
+                                          entry.thumbnailUrl,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) =>
+                                              const Center(
+                                                child: Icon(
+                                                  Icons.folder_outlined,
+                                                  size: 40,
+                                                ),
+                                              ),
+                                        )
+                                      : const Center(
                                           child: Icon(
                                             Icons.folder_outlined,
                                             size: 40,
                                           ),
                                         ),
-                                      )
-                                    : const Center(
-                                        child: Icon(
-                                          Icons.folder_outlined,
-                                          size: 40,
+                                  title: entry.title,
+                                  subtitle: [
+                                    if (entry.category.isNotEmpty)
+                                      entry.category,
+                                    if (entry.author.isNotEmpty) entry.author,
+                                  ].join(' · '),
+                                  sectionIcon: Icons.folder_outlined,
+                                  // §700 buttons stay on a real
+                                  // series folder; a season or
+                                  // internal group folder is
+                                  // navigation only.
+                                  // §800: no local like — the heart
+                                  // only where it syncs with the
+                                  // account; anime series get the
+                                  // Bookmarks button instead.
+                                  liked: liked.contains(_likeKey(entry)),
+                                  onLike:
+                                      entry.isGroupFolder ||
+                                          !streamingLikeSyncsWithAccount(
+                                            _source,
+                                          )
+                                      ? null
+                                      : () => _toggleLike(entry),
+                                  onBookmark:
+                                      streamingLikeSyncsWithAccount(_source) ||
+                                          (entry.isGroupFolder &&
+                                              !streamingEntryCanSetStatus(
+                                                entry,
+                                                _source.kind,
+                                              ))
+                                      ? null
+                                      : () => _save(
+                                          entry,
+                                          watchLater: false,
+                                          bookmark: true,
                                         ),
-                                      ),
-                                title: entry.title,
-                                subtitle: [
-                                  if (entry.category.isNotEmpty) entry.category,
-                                  if (entry.author.isNotEmpty) entry.author,
-                                ].join(' · '),
-                                sectionIcon: Icons.folder_outlined,
-                                // §700 buttons stay on a real
-                                // series folder; a season or
-                                // internal group folder is
-                                // navigation only.
-                                // §800: no local like — the heart
-                                // only where it syncs with the
-                                // account; anime series get the
-                                // Bookmarks button instead.
-                                liked: liked.contains(_likeKey(entry)),
-                                onLike:
-                                    entry.isGroupFolder ||
-                                        !streamingLikeSyncsWithAccount(_source)
-                                    ? null
-                                    : () => _toggleLike(entry),
-                                onBookmark:
-                                    streamingLikeSyncsWithAccount(_source) ||
-                                        (entry.isGroupFolder &&
-                                            !streamingEntryCanSetStatus(
-                                              entry,
-                                              _source.kind,
-                                            ))
-                                    ? null
-                                    : () => _save(
+                                  onTap: () => _play(entry),
+                                  menuWidget: PopupMenuButton<String>(
+                                    icon: const Icon(
+                                      Icons.more_vert,
+                                      color: Colors.white,
+                                      size: 20,
+                                    ),
+                                    tooltip: context.tr('Options'),
+                                    onSelected: (action) => switch (action) {
+                                      'createRoom' => _createWatchRoom(entry),
+                                      'bookmark' => _save(
                                         entry,
                                         watchLater: false,
                                         bookmark: true,
                                       ),
-                                onTap: () => _play(entry),
-                                menuWidget: PopupMenuButton<String>(
-                                  icon: const Icon(
-                                    Icons.more_vert,
-                                    color: Colors.white,
-                                    size: 20,
-                                  ),
-                                  tooltip: context.tr('Options'),
-                                  onSelected: (action) => switch (action) {
-                                    'createRoom' => _createWatchRoom(entry),
-                                    'bookmark' => _save(
-                                      entry,
-                                      watchLater: false,
-                                      bookmark: true,
-                                    ),
-                                    'subscribe' => _followOrSubscribe(entry),
-                                    'playlist' => _save(
-                                      entry,
-                                      watchLater: false,
-                                    ),
-                                    'addToPlaylist' => _addToLocalPlaylist(
-                                      entry,
-                                    ),
-                                    'watchLater' => _save(
-                                      entry,
-                                      watchLater: true,
-                                    ),
-                                    _ when action.startsWith('status:') =>
-                                      _setStatus(
+                                      'subscribe' => _followOrSubscribe(entry),
+                                      'playlist' => _save(
                                         entry,
-                                        StreamingWatchStatus.values.firstWhere(
-                                          (status) =>
-                                              status.name ==
-                                              action.substring(7),
+                                        watchLater: false,
+                                      ),
+                                      'addToPlaylist' => _addToLocalPlaylist(
+                                        entry,
+                                      ),
+                                      'watchLater' => _save(
+                                        entry,
+                                        watchLater: true,
+                                      ),
+                                      _ when action.startsWith('status:') =>
+                                        _setStatus(
+                                          entry,
+                                          StreamingWatchStatus.values
+                                              .firstWhere(
+                                                (status) =>
+                                                    status.name ==
+                                                    action.substring(7),
+                                              ),
                                         ),
+                                      'share' => Share.chooseDocument(
+                                        context,
+                                        title: entry.title,
+                                        subtitle: _source.name,
+                                        body: entry.exportBody(source: _source),
+                                        tags: [entry.playlistSourceKind.name],
+                                        url: entry.url,
+                                        imageUrls: entry.thumbnailUrl.isEmpty
+                                            ? const []
+                                            : [entry.thumbnailUrl],
                                       ),
-                                    'share' => Share.chooseDocument(
-                                      context,
-                                      title: entry.title,
-                                      subtitle: _source.name,
-                                      body: entry.exportBody(source: _source),
-                                      tags: [entry.playlistSourceKind.name],
-                                      url: entry.url,
-                                      imageUrls: entry.thumbnailUrl.isEmpty
-                                          ? const []
-                                          : [entry.thumbnailUrl],
-                                    ),
-                                    _ => _play(entry),
-                                  },
-                                  itemBuilder: (context) => [
-                                    PopupMenuItem(
-                                      value: 'open',
-                                      child: Text(context.tr('Open')),
-                                    ),
-                                    if (_canCreateWatchRoom(entry))
+                                      _ => _play(entry),
+                                    },
+                                    itemBuilder: (context) => [
                                       PopupMenuItem(
-                                        value: 'createRoom',
-                                        child: Text(context.tr('Create room')),
+                                        value: 'open',
+                                        child: Text(context.tr('Open')),
                                       ),
-                                    if (streamingEntryCanSetStatus(
-                                      entry,
-                                      _source.kind,
-                                    )) ...[
-                                      PopupMenuItem(
-                                        value: 'bookmark',
-                                        child: Text(
-                                          context.tr('Add to Bookmarks'),
-                                        ),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'subscribe',
-                                        child: Text(
-                                          context.tr('Subscribe locally'),
-                                        ),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'addToPlaylist',
-                                        child: Text(
-                                          context.tr('Add to playlist'),
-                                        ),
-                                      ),
-                                      for (final StreamingWatchStatus status
-                                          in streamingStatusesFor(_source.kind))
+                                      if (_canCreateWatchRoom(entry))
                                         PopupMenuItem(
-                                          value: 'status:${status.name}',
-                                          child: Text(context.tr(status.label)),
+                                          value: 'createRoom',
+                                          child: Text(
+                                            context.tr('Create room'),
+                                          ),
                                         ),
+                                      if (streamingEntryCanSetStatus(
+                                        entry,
+                                        _source.kind,
+                                      )) ...[
+                                        PopupMenuItem(
+                                          value: 'bookmark',
+                                          child: Text(
+                                            context.tr('Add to Bookmarks'),
+                                          ),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'subscribe',
+                                          child: Text(
+                                            context.tr('Subscribe locally'),
+                                          ),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'addToPlaylist',
+                                          child: Text(
+                                            context.tr('Add to playlist'),
+                                          ),
+                                        ),
+                                        for (final StreamingWatchStatus status
+                                            in streamingStatusesFor(
+                                              _source.kind,
+                                            ))
+                                          PopupMenuItem(
+                                            value: 'status:${status.name}',
+                                            child: Text(
+                                              context.tr(status.label),
+                                            ),
+                                          ),
+                                      ],
+                                      if (!entry.isGroupFolder) ...[
+                                        PopupMenuItem(
+                                          value: 'playlist',
+                                          child: Text(
+                                            context.tr(
+                                              'Send to personal folder',
+                                            ),
+                                          ),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'watchLater',
+                                          child: Text(
+                                            context.tr('Watch Later'),
+                                          ),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'addToPlaylist',
+                                          child: Text(
+                                            context.tr('Add to playlist'),
+                                          ),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'share',
+                                          child: Text(context.tr('Share')),
+                                        ),
+                                      ],
                                     ],
-                                    if (!entry.isGroupFolder) ...[
-                                      PopupMenuItem(
-                                        value: 'playlist',
-                                        child: Text(
-                                          context.tr('Send to personal folder'),
-                                        ),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'watchLater',
-                                        child: Text(context.tr('Watch Later')),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'addToPlaylist',
-                                        child: Text(
-                                          context.tr('Add to playlist'),
-                                        ),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'share',
-                                        child: Text(context.tr('Share')),
-                                      ),
-                                    ],
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
-                        );
-                      },
+                              );
+                            },
+                          );
+                        },
+                      ),
                     );
                   }
                   // §677: rectangular 16:9 Feed cards,
                   // tablet 3 columns, phone responsive.
                   // Panel width, so splitview stays honest.
-                  return LayoutBuilder(
-                    builder: (context, constraints) {
-                      final layout = streamingCardGridLayout(
-                        constraints.maxWidth,
-                      );
-                      return GridView.builder(
-                        padding: const EdgeInsets.all(12),
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: layout.columns,
-                          childAspectRatio: layout.aspectRatio,
-                          crossAxisSpacing: 10,
-                          mainAxisSpacing: 10,
-                        ),
-                        itemCount: entries.length,
-                        itemBuilder: (context, index) {
-                          final StreamingEntry entry = entries[index];
-                          // §677: Feed video card design in
-                          // Streaming — preview, avatar + title
-                          // + author, like/bookmark/menu actions
-                          // (Picarto guest cards had no
-                          // preview/avatar).
-                          // §727 (Okami 2026-12-19 20:06 CST):
-                          // canonical card design — the whole
-                          // card is cover + translucent strip
-                          // (TranslucentCoverStrip, like
-                          // Gallery/Feeds) with title, author
-                          // and actions inside it, no solid
-                          // block below; §726 accent LiveBadge.
-                          return Card(
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: () => _play(entry),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  // §730: no real preview -> the
-                                  // app's own placeholder with the
-                                  // channel avatar, never the
-                                  // site's placeholder text.
-                                  if (entry.thumbnailUrl.isNotEmpty &&
-                                      !entry.secretUrl)
-                                    Image.network(
-                                      entry.thumbnailUrl,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) =>
-                                          _cardPlaceholder(entry),
-                                    )
-                                  else
-                                    _cardPlaceholder(entry),
-                                  if (entry.isLive)
-                                    const Positioned(
-                                      left: 8,
-                                      top: 8,
-                                      child: LiveBadge(),
-                                    ),
-                                  if (!entry.isFolder &&
-                                      entry.mediaKind ==
-                                          PlaylistMediaKind.video)
-                                    Center(
-                                      child: Icon(
-                                        entry.needsSignIn
-                                            ? Icons.lock_outline
-                                            : Icons.play_circle_outline,
-                                        size: 40,
+                  return ValueListenableBuilder<List<String>>(
+                    valueListenable: context.read<Settings>().gridColumnsByMode,
+                    builder: (context, _, _) => LayoutBuilder(
+                      builder: (context, constraints) {
+                        final layout = streamingCardGridLayout(
+                          constraints.maxWidth,
+                          chosenColumns: chosenGridColumns(
+                            context,
+                            context.read<Settings>(),
+                          ),
+                        );
+                        return GridView.builder(
+                          padding: const EdgeInsets.all(12),
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: layout.columns,
+                                childAspectRatio: layout.aspectRatio,
+                                crossAxisSpacing: 10,
+                                mainAxisSpacing: 10,
+                              ),
+                          itemCount: entries.length,
+                          itemBuilder: (context, index) {
+                            final StreamingEntry entry = entries[index];
+                            // §677: Feed video card design in
+                            // Streaming — preview, avatar + title
+                            // + author, like/bookmark/menu actions
+                            // (Picarto guest cards had no
+                            // preview/avatar).
+                            // §727 (Okami 2026-12-19 20:06 CST):
+                            // canonical card design — the whole
+                            // card is cover + translucent strip
+                            // (TranslucentCoverStrip, like
+                            // Gallery/Feeds) with title, author
+                            // and actions inside it, no solid
+                            // block below; §726 accent LiveBadge.
+                            return Card(
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () => _play(entry),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    // §730: no real preview -> the
+                                    // app's own placeholder with the
+                                    // channel avatar, never the
+                                    // site's placeholder text.
+                                    if (entry.thumbnailUrl.isNotEmpty &&
+                                        !entry.secretUrl)
+                                      Image.network(
+                                        entry.thumbnailUrl,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, _, _) =>
+                                            _cardPlaceholder(entry),
+                                      )
+                                    else
+                                      _cardPlaceholder(entry),
+                                    if (entry.isLive)
+                                      const Positioned(
+                                        left: 8,
+                                        top: 8,
+                                        child: LiveBadge(),
                                       ),
-                                    ),
-                                  Positioned(
-                                    left: 0,
-                                    right: 0,
-                                    bottom: 0,
-                                    child: TranslucentCoverStrip(
-                                      title: entry.title,
-                                      // §698: tapping the author
-                                      // opens the channel profile;
-                                      // the rest of the card plays.
-                                      details: InkWell(
-                                        onTap: _channelOf(entry) == null
-                                            ? null
-                                            : () => _openChannel(entry),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            CircleAvatar(
-                                              radius: 10,
-                                              backgroundImage:
-                                                  entry.avatarUrl.isNotEmpty
-                                                  ? NetworkImage(
-                                                      entry.avatarUrl,
-                                                    )
-                                                  : null,
-                                              child: entry.avatarUrl.isEmpty
-                                                  ? const Icon(
-                                                      Icons.person_outline,
-                                                      size: 12,
-                                                    )
-                                                  : null,
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Flexible(
-                                              child: Text(
-                                                entry.author.isNotEmpty
-                                                    ? entry.author
-                                                    : entry.isFolder
-                                                    ? 'Folder'
-                                                    : _source.name,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          ],
+                                    if (!entry.isFolder &&
+                                        entry.mediaKind ==
+                                            PlaylistMediaKind.video)
+                                      Center(
+                                        child: Icon(
+                                          entry.needsSignIn
+                                              ? Icons.lock_outline
+                                              : Icons.play_circle_outline,
+                                          size: 40,
                                         ),
                                       ),
-                                      // §700: anime series cards are
-                                      // folders (episode list) and
-                                      // still get like/bookmark/
-                                      // Watch Later/menu.
-                                      trailing:
-                                          (!entry.isFolder ||
-                                              _source.kind ==
-                                                  StreamingSourceKind.anikoto ||
-                                              _source.kind ==
-                                                  StreamingSourceKind
-                                                      .animeonsen ||
-                                              _source.kind ==
-                                                  StreamingSourceKind.anipm ||
-                                              _source.kind ==
-                                                  StreamingSourceKind.animeav1)
-                                          ? Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                // §800: no local like —
-                                                // heart only where it
-                                                // syncs with the account;
-                                                // otherwise the Bookmarks
-                                                // button takes its place
-                                                // (live keeps Subscribe
-                                                // locally below).
-                                                if (streamingLikeSyncsWithAccount(
-                                                  _source,
-                                                ))
-                                                  ValueListenableBuilder<
-                                                    List<String>
-                                                  >(
-                                                    valueListenable: context
-                                                        .read<Settings>()
-                                                        .likedStreamingEntries,
-                                                    builder: (context, liked, _) {
-                                                      final bool isLiked = liked
-                                                          .contains(
-                                                            _likeKey(entry),
-                                                          );
-                                                      return IconButton(
-                                                        visualDensity:
-                                                            VisualDensity
-                                                                .compact,
-                                                        constraints:
-                                                            const BoxConstraints(
-                                                              minWidth: 36,
-                                                              minHeight: 36,
-                                                            ),
-                                                        padding:
-                                                            EdgeInsets.zero,
-                                                        icon: Icon(
-                                                          isLiked
-                                                              ? Icons.favorite
-                                                              : Icons
-                                                                    .favorite_border,
-                                                          color: isLiked
-                                                              ? Theme.of(
-                                                                      context,
-                                                                    )
-                                                                    .colorScheme
-                                                                    .primary
-                                                              : Colors.white,
-                                                        ),
-                                                        tooltip: context.tr(
-                                                          'Like',
-                                                        ),
-                                                        onPressed: () =>
-                                                            _toggleLike(entry),
-                                                      );
-                                                    },
-                                                  )
-                                                else if (!entry.isLive)
-                                                  IconButton(
-                                                    visualDensity:
-                                                        VisualDensity.compact,
-                                                    constraints:
-                                                        const BoxConstraints(
-                                                          minWidth: 36,
-                                                          minHeight: 36,
-                                                        ),
-                                                    padding: EdgeInsets.zero,
-                                                    icon: const Icon(
-                                                      Icons.bookmark_border,
-                                                      color: Colors.white,
-                                                    ),
-                                                    tooltip: context.tr(
-                                                      'Add to Bookmarks',
-                                                    ),
-                                                    onPressed: () => _save(
-                                                      entry,
-                                                      watchLater: false,
-                                                      bookmark: true,
-                                                    ),
-                                                  ),
-                                                // §683: bookmark and Watch
-                                                // Later are separate buttons
-                                                // beside like/menu (Okami:
-                                                // Watch Later was missing
-                                                // from Streaming cards; it
-                                                // hid behind the bookmark
-                                                // tooltip/menu). Bookmark
-                                                // sends to the personal
-                                                // folder (live: Subscribe
-                                                // locally); the clock is
-                                                // Watch Later, VOD only —
-                                                // lives stay in Streaming.
-                                                IconButton(
-                                                  visualDensity:
-                                                      VisualDensity.compact,
-                                                  constraints:
-                                                      const BoxConstraints(
-                                                        minWidth: 36,
-                                                        minHeight: 36,
-                                                      ),
-                                                  padding: EdgeInsets.zero,
-                                                  icon: Icon(
-                                                    entry.isLive
-                                                        ? Icons.bookmark_border
-                                                        : Icons.folder_outlined,
-                                                    color: Colors.white,
-                                                  ),
-                                                  tooltip: context.tr(
-                                                    entry.isLive
-                                                        ? 'Subscribe locally'
-                                                        : 'Send to personal folder',
-                                                  ),
-                                                  onPressed: () => entry.isLive
-                                                      ? _followOrSubscribe(
-                                                          entry,
-                                                        )
-                                                      : _save(
-                                                          entry,
-                                                          watchLater: false,
-                                                        ),
+                                    Positioned(
+                                      left: 0,
+                                      right: 0,
+                                      bottom: 0,
+                                      child: TranslucentCoverStrip(
+                                        title: entry.title,
+                                        // §698: tapping the author
+                                        // opens the channel profile;
+                                        // the rest of the card plays.
+                                        details: InkWell(
+                                          onTap: _channelOf(entry) == null
+                                              ? null
+                                              : () => _openChannel(entry),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              CircleAvatar(
+                                                radius: 10,
+                                                backgroundImage:
+                                                    entry.avatarUrl.isNotEmpty
+                                                    ? NetworkImage(
+                                                        entry.avatarUrl,
+                                                      )
+                                                    : null,
+                                                child: entry.avatarUrl.isEmpty
+                                                    ? const Icon(
+                                                        Icons.person_outline,
+                                                        size: 12,
+                                                      )
+                                                    : null,
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Flexible(
+                                                child: Text(
+                                                  entry.author.isNotEmpty
+                                                      ? entry.author
+                                                      : entry.isFolder
+                                                      ? 'Folder'
+                                                      : _source.name,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                 ),
-                                                if (!entry.isLive)
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        // §700: anime series cards are
+                                        // folders (episode list) and
+                                        // still get like/bookmark/
+                                        // Watch Later/menu.
+                                        trailing:
+                                            (!entry.isFolder ||
+                                                _source.kind ==
+                                                    StreamingSourceKind
+                                                        .anikoto ||
+                                                _source.kind ==
+                                                    StreamingSourceKind
+                                                        .animeonsen ||
+                                                _source.kind ==
+                                                    StreamingSourceKind.anipm ||
+                                                _source.kind ==
+                                                    StreamingSourceKind
+                                                        .animeav1)
+                                            ? Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  // §800: no local like —
+                                                  // heart only where it
+                                                  // syncs with the account;
+                                                  // otherwise the Bookmarks
+                                                  // button takes its place
+                                                  // (live keeps Subscribe
+                                                  // locally below).
+                                                  if (streamingLikeSyncsWithAccount(
+                                                    _source,
+                                                  ))
+                                                    ValueListenableBuilder<
+                                                      List<String>
+                                                    >(
+                                                      valueListenable: context
+                                                          .read<Settings>()
+                                                          .likedStreamingEntries,
+                                                      builder: (context, liked, _) {
+                                                        final bool isLiked =
+                                                            liked.contains(
+                                                              _likeKey(entry),
+                                                            );
+                                                        return IconButton(
+                                                          visualDensity:
+                                                              VisualDensity
+                                                                  .compact,
+                                                          constraints:
+                                                              const BoxConstraints(
+                                                                minWidth: 36,
+                                                                minHeight: 36,
+                                                              ),
+                                                          padding:
+                                                              EdgeInsets.zero,
+                                                          icon: Icon(
+                                                            isLiked
+                                                                ? Icons.favorite
+                                                                : Icons
+                                                                      .favorite_border,
+                                                            color: isLiked
+                                                                ? Theme.of(
+                                                                        context,
+                                                                      )
+                                                                      .colorScheme
+                                                                      .primary
+                                                                : Colors.white,
+                                                          ),
+                                                          tooltip: context.tr(
+                                                            'Like',
+                                                          ),
+                                                          onPressed: () =>
+                                                              _toggleLike(
+                                                                entry,
+                                                              ),
+                                                        );
+                                                      },
+                                                    )
+                                                  else if (!entry.isLive)
+                                                    IconButton(
+                                                      visualDensity:
+                                                          VisualDensity.compact,
+                                                      constraints:
+                                                          const BoxConstraints(
+                                                            minWidth: 36,
+                                                            minHeight: 36,
+                                                          ),
+                                                      padding: EdgeInsets.zero,
+                                                      icon: const Icon(
+                                                        Icons.bookmark_border,
+                                                        color: Colors.white,
+                                                      ),
+                                                      tooltip: context.tr(
+                                                        'Add to Bookmarks',
+                                                      ),
+                                                      onPressed: () => _save(
+                                                        entry,
+                                                        watchLater: false,
+                                                        bookmark: true,
+                                                      ),
+                                                    ),
+                                                  // §683: bookmark and Watch
+                                                  // Later are separate buttons
+                                                  // beside like/menu (Okami:
+                                                  // Watch Later was missing
+                                                  // from Streaming cards; it
+                                                  // hid behind the bookmark
+                                                  // tooltip/menu). Bookmark
+                                                  // sends to the personal
+                                                  // folder (live: Subscribe
+                                                  // locally); the clock is
+                                                  // Watch Later, VOD only —
+                                                  // lives stay in Streaming.
                                                   IconButton(
                                                     visualDensity:
                                                         VisualDensity.compact,
@@ -6620,60 +6634,65 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                           minHeight: 36,
                                                         ),
                                                     padding: EdgeInsets.zero,
-                                                    icon: const Icon(
-                                                      Icons
-                                                          .watch_later_outlined,
+                                                    icon: Icon(
+                                                      entry.isLive
+                                                          ? Icons
+                                                                .bookmark_border
+                                                          : Icons
+                                                                .folder_outlined,
                                                       color: Colors.white,
                                                     ),
                                                     tooltip: context.tr(
-                                                      'Watch Later',
+                                                      entry.isLive
+                                                          ? 'Subscribe locally'
+                                                          : 'Send to personal folder',
                                                     ),
-                                                    onPressed: () => _save(
-                                                      entry,
-                                                      watchLater: true,
-                                                    ),
+                                                    onPressed: () =>
+                                                        entry.isLive
+                                                        ? _followOrSubscribe(
+                                                            entry,
+                                                          )
+                                                        : _save(
+                                                            entry,
+                                                            watchLater: false,
+                                                          ),
                                                   ),
-                                                PopupMenuButton<String>(
-                                                  icon: const Icon(
-                                                    Icons.more_vert,
-                                                    color: Colors.white,
-                                                  ),
-                                                  padding: EdgeInsets.zero,
-                                                  onSelected: (action) => switch (action) {
-                                                    // §495: body/subtitle/tags from
-                                                    // the source too; a secret URL
-                                                    // and its thumbnail still never
-                                                    // travel.
-                                                    'share' => Share.chooseDocument(
-                                                      context,
-                                                      title: entry.title,
-                                                      subtitle: _source.name,
-                                                      body: entry.exportBody(
-                                                        source: _source,
+                                                  if (!entry.isLive)
+                                                    IconButton(
+                                                      visualDensity:
+                                                          VisualDensity.compact,
+                                                      constraints:
+                                                          const BoxConstraints(
+                                                            minWidth: 36,
+                                                            minHeight: 36,
+                                                          ),
+                                                      padding: EdgeInsets.zero,
+                                                      icon: const Icon(
+                                                        Icons
+                                                            .watch_later_outlined,
+                                                        color: Colors.white,
                                                       ),
-                                                      tags: [
-                                                        entry
-                                                            .playlistSourceKind
-                                                            .name,
-                                                      ],
-                                                      url: entry.secretUrl
-                                                          ? null
-                                                          : entry.url,
-                                                      imageUrls:
-                                                          entry.secretUrl ||
-                                                              entry
-                                                                  .thumbnailUrl
-                                                                  .isEmpty
-                                                          ? const []
-                                                          : [
-                                                              entry
-                                                                  .thumbnailUrl,
-                                                            ],
+                                                      tooltip: context.tr(
+                                                        'Watch Later',
+                                                      ),
+                                                      onPressed: () => _save(
+                                                        entry,
+                                                        watchLater: true,
+                                                      ),
                                                     ),
-                                                    'export' =>
-                                                      Share.chooseDocument(
+                                                  PopupMenuButton<String>(
+                                                    icon: const Icon(
+                                                      Icons.more_vert,
+                                                      color: Colors.white,
+                                                    ),
+                                                    padding: EdgeInsets.zero,
+                                                    onSelected: (action) => switch (action) {
+                                                      // §495: body/subtitle/tags from
+                                                      // the source too; a secret URL
+                                                      // and its thumbnail still never
+                                                      // travel.
+                                                      'share' => Share.chooseDocument(
                                                         context,
-                                                        export: true,
                                                         title: entry.title,
                                                         subtitle: _source.name,
                                                         body: entry.exportBody(
@@ -6698,221 +6717,259 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                                     .thumbnailUrl,
                                                               ],
                                                       ),
-                                                    'bookmark' => _save(
-                                                      entry,
-                                                      watchLater: false,
-                                                      bookmark: true,
-                                                    ),
-                                                    'playlist' => _save(
-                                                      entry,
-                                                      watchLater: false,
-                                                    ),
-                                                    'addToPlaylist' =>
-                                                      _addToLocalPlaylist(
+                                                      'export' =>
+                                                        Share.chooseDocument(
+                                                          context,
+                                                          export: true,
+                                                          title: entry.title,
+                                                          subtitle:
+                                                              _source.name,
+                                                          body: entry
+                                                              .exportBody(
+                                                                source: _source,
+                                                              ),
+                                                          tags: [
+                                                            entry
+                                                                .playlistSourceKind
+                                                                .name,
+                                                          ],
+                                                          url: entry.secretUrl
+                                                              ? null
+                                                              : entry.url,
+                                                          imageUrls:
+                                                              entry.secretUrl ||
+                                                                  entry
+                                                                      .thumbnailUrl
+                                                                      .isEmpty
+                                                              ? const []
+                                                              : [
+                                                                  entry
+                                                                      .thumbnailUrl,
+                                                                ],
+                                                        ),
+                                                      'bookmark' => _save(
+                                                        entry,
+                                                        watchLater: false,
+                                                        bookmark: true,
+                                                      ),
+                                                      'playlist' => _save(
+                                                        entry,
+                                                        watchLater: false,
+                                                      ),
+                                                      'addToPlaylist' =>
+                                                        _addToLocalPlaylist(
+                                                          entry,
+                                                        ),
+                                                      'createRoom' =>
+                                                        _createWatchRoom(entry),
+                                                      'sendVideos' =>
+                                                        _saveToSection(
+                                                          entry,
+                                                          PlaylistMediaKind
+                                                              .video,
+                                                        ),
+                                                      'sendMusic' =>
+                                                        _saveToSection(
+                                                          entry,
+                                                          PlaylistMediaKind
+                                                              .audio,
+                                                        ),
+                                                      'watchLater' => _save(
+                                                        entry,
+                                                        watchLater: true,
+                                                      ),
+                                                      'channel' => _openChannel(
                                                         entry,
                                                       ),
-                                                    'createRoom' =>
-                                                      _createWatchRoom(entry),
-                                                    'sendVideos' =>
-                                                      _saveToSection(
+                                                      _
+                                                          when action
+                                                              .startsWith(
+                                                                'status:',
+                                                              ) =>
+                                                        _setStatus(
+                                                          entry,
+                                                          StreamingWatchStatus
+                                                              .values
+                                                              .firstWhere(
+                                                                (status) =>
+                                                                    status
+                                                                        .name ==
+                                                                    action
+                                                                        .substring(
+                                                                          7,
+                                                                        ),
+                                                              ),
+                                                        ),
+                                                      'follow' =>
+                                                        _followOrSubscribe(
+                                                          entry,
+                                                        ),
+                                                      'sendPodcast' =>
+                                                        _sendCreatorToPodcast(
+                                                          entry,
+                                                        ),
+                                                      _ => _play(entry),
+                                                    },
+                                                    itemBuilder: (context) => [
+                                                      PopupMenuItem(
+                                                        value: 'play',
+                                                        child: Text(
+                                                          context.tr('Play'),
+                                                        ),
+                                                      ),
+                                                      if (_canCreateWatchRoom(
                                                         entry,
-                                                        PlaylistMediaKind.video,
-                                                      ),
-                                                    'sendMusic' =>
-                                                      _saveToSection(
-                                                        entry,
-                                                        PlaylistMediaKind.audio,
-                                                      ),
-                                                    'watchLater' => _save(
-                                                      entry,
-                                                      watchLater: true,
-                                                    ),
-                                                    'channel' => _openChannel(
-                                                      entry,
-                                                    ),
-                                                    _
-                                                        when action.startsWith(
-                                                          'status:',
-                                                        ) =>
-                                                      _setStatus(
-                                                        entry,
-                                                        StreamingWatchStatus
-                                                            .values
-                                                            .firstWhere(
-                                                              (status) =>
-                                                                  status.name ==
-                                                                  action
-                                                                      .substring(
-                                                                        7,
-                                                                      ),
-                                                            ),
-                                                      ),
-                                                    'follow' =>
-                                                      _followOrSubscribe(entry),
-                                                    'sendPodcast' =>
-                                                      _sendCreatorToPodcast(
-                                                        entry,
-                                                      ),
-                                                    _ => _play(entry),
-                                                  },
-                                                  itemBuilder: (context) => [
-                                                    PopupMenuItem(
-                                                      value: 'play',
-                                                      child: Text(
-                                                        context.tr('Play'),
-                                                      ),
-                                                    ),
-                                                    if (_canCreateWatchRoom(
-                                                      entry,
-                                                    ))
-                                                      PopupMenuItem(
-                                                        value: 'createRoom',
-                                                        child: Text(
-                                                          context.tr(
-                                                            'Create room',
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    if (!entry.isLive)
-                                                      PopupMenuItem(
-                                                        value: 'bookmark',
-                                                        child: Text(
-                                                          context.tr(
-                                                            'Add to Bookmarks',
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    if (!entry.isLive)
-                                                      PopupMenuItem(
-                                                        value: 'playlist',
-                                                        child: Text(
-                                                          context.tr(
-                                                            'Send to personal folder',
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    if (!entry.isLive)
-                                                      PopupMenuItem(
-                                                        value: 'addToPlaylist',
-                                                        child: Text(
-                                                          context.tr(
-                                                            'Add to playlist',
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    if (!entry.isLive &&
-                                                        !entry.isFolder &&
-                                                        entry.mediaKind ==
-                                                            PlaylistMediaKind
-                                                                .video)
-                                                      PopupMenuItem(
-                                                        value: 'sendVideos',
-                                                        child: Text(
-                                                          context.tr(
-                                                            'Send to Videos',
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    if (!entry.isLive &&
-                                                        !entry.isFolder &&
-                                                        entry.mediaKind ==
-                                                            PlaylistMediaKind
-                                                                .audio)
-                                                      PopupMenuItem(
-                                                        value: 'sendMusic',
-                                                        child: Text(
-                                                          context.tr(
-                                                            'Send to Music',
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    if (!entry.isLive)
-                                                      PopupMenuItem(
-                                                        value: 'watchLater',
-                                                        child: Text(
-                                                          context.tr(
-                                                            'Watch Later',
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    if (_channelOf(entry) !=
-                                                        null)
-                                                      PopupMenuItem(
-                                                        value: 'channel',
-                                                        child: Text(
-                                                          context.tr(
-                                                            'View channel',
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    if (streamingEntryCanSetStatus(
-                                                      entry,
-                                                      _source.kind,
-                                                    ))
-                                                      for (final StreamingWatchStatus
-                                                          status
-                                                          in streamingStatusesFor(
-                                                            _source.kind,
-                                                          ))
+                                                      ))
                                                         PopupMenuItem(
-                                                          value:
-                                                              'status:${status.name}',
+                                                          value: 'createRoom',
                                                           child: Text(
                                                             context.tr(
-                                                              status.label,
+                                                              'Create room',
                                                             ),
                                                           ),
                                                         ),
-                                                    if (!entry.isFolder)
-                                                      PopupMenuItem(
-                                                        value: 'follow',
-                                                        child: Text(
-                                                          context.tr(
-                                                            streamingCanFollowCreator(
-                                                                  _source,
-                                                                )
-                                                                ? 'Follow creator'
-                                                                : 'Subscribe locally',
+                                                      if (!entry.isLive)
+                                                        PopupMenuItem(
+                                                          value: 'bookmark',
+                                                          child: Text(
+                                                            context.tr(
+                                                              'Add to Bookmarks',
+                                                            ),
                                                           ),
                                                         ),
-                                                      ),
-                                                    if (streamingCreatorPodcastCategory(
-                                                      entry.category,
-                                                    ))
-                                                      PopupMenuItem(
-                                                        value: 'sendPodcast',
-                                                        child: Text(
-                                                          context.tr(
-                                                            'Send creator to Podcast',
+                                                      if (!entry.isLive)
+                                                        PopupMenuItem(
+                                                          value: 'playlist',
+                                                          child: Text(
+                                                            context.tr(
+                                                              'Send to personal folder',
+                                                            ),
                                                           ),
                                                         ),
+                                                      if (!entry.isLive)
+                                                        PopupMenuItem(
+                                                          value:
+                                                              'addToPlaylist',
+                                                          child: Text(
+                                                            context.tr(
+                                                              'Add to playlist',
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      if (!entry.isLive &&
+                                                          !entry.isFolder &&
+                                                          entry.mediaKind ==
+                                                              PlaylistMediaKind
+                                                                  .video)
+                                                        PopupMenuItem(
+                                                          value: 'sendVideos',
+                                                          child: Text(
+                                                            context.tr(
+                                                              'Send to Videos',
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      if (!entry.isLive &&
+                                                          !entry.isFolder &&
+                                                          entry.mediaKind ==
+                                                              PlaylistMediaKind
+                                                                  .audio)
+                                                        PopupMenuItem(
+                                                          value: 'sendMusic',
+                                                          child: Text(
+                                                            context.tr(
+                                                              'Send to Music',
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      if (!entry.isLive)
+                                                        PopupMenuItem(
+                                                          value: 'watchLater',
+                                                          child: Text(
+                                                            context.tr(
+                                                              'Watch Later',
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      if (_channelOf(entry) !=
+                                                          null)
+                                                        PopupMenuItem(
+                                                          value: 'channel',
+                                                          child: Text(
+                                                            context.tr(
+                                                              'View channel',
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      if (streamingEntryCanSetStatus(
+                                                        entry,
+                                                        _source.kind,
+                                                      ))
+                                                        for (final StreamingWatchStatus
+                                                            status
+                                                            in streamingStatusesFor(
+                                                              _source.kind,
+                                                            ))
+                                                          PopupMenuItem(
+                                                            value:
+                                                                'status:${status.name}',
+                                                            child: Text(
+                                                              context.tr(
+                                                                status.label,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                      if (!entry.isFolder)
+                                                        PopupMenuItem(
+                                                          value: 'follow',
+                                                          child: Text(
+                                                            context.tr(
+                                                              streamingCanFollowCreator(
+                                                                    _source,
+                                                                  )
+                                                                  ? 'Follow creator'
+                                                                  : 'Subscribe locally',
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      if (streamingCreatorPodcastCategory(
+                                                        entry.category,
+                                                      ))
+                                                        PopupMenuItem(
+                                                          value: 'sendPodcast',
+                                                          child: Text(
+                                                            context.tr(
+                                                              'Send creator to Podcast',
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      PopupMenuItem(
+                                                        value: 'share',
+                                                        child: Text(
+                                                          context.tr('Share'),
+                                                        ),
                                                       ),
-                                                    PopupMenuItem(
-                                                      value: 'share',
-                                                      child: Text(
-                                                        context.tr('Share'),
+                                                      PopupMenuItem(
+                                                        value: 'export',
+                                                        child: Text(
+                                                          context.tr('Export'),
+                                                        ),
                                                       ),
-                                                    ),
-                                                    PopupMenuItem(
-                                                      value: 'export',
-                                                      child: Text(
-                                                        context.tr('Export'),
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ],
-                                            )
-                                          : null,
+                                                    ],
+                                                  ),
+                                                ],
+                                              )
+                                            : null,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          );
-                        },
-                      );
-                    },
+                            );
+                          },
+                        );
+                      },
+                    ),
                   );
                 },
               ),

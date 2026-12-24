@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/settings/settings.dart';
@@ -426,7 +427,11 @@ class VideoPlayer extends Player {
     });
   }
 
-  Future<void> load(String media, {bool live = false}) async {
+  Future<void> load(
+    String media, {
+    bool live = false,
+    Map<String, String> extraHeaders = const {},
+  }) async {
     if (_media != media) {
       _userinfoRetryUsed = false;
       _useUserinfoTransport = false;
@@ -533,6 +538,9 @@ class VideoPlayer extends Player {
       final Map<String, String> mediaHeaders =
           mediaHttpHeaders(media) ?? const {};
       final Map<String, String> headers = {
+        // §963: kind-shaped integrated headers win
+        // over host-shaped ones (Anikoto CDN).
+        ...extraHeaders,
         // §701: headers come from the ORIGINAL url —
         // resolveMediaUrl strips WebDAV userinfo, and
         // mediaHttpHeaders turns it into the Basic
@@ -546,6 +554,7 @@ class VideoPlayer extends Player {
               'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
               '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
       };
+      headers.addAll(extraHeaders);
       if (_useUserinfoTransport) {
         headers.removeWhere((key, _) => key.toLowerCase() == 'authorization');
       }
@@ -1236,6 +1245,14 @@ class _DesktopIntegratedPlayer {
 
 final Map<String, _DesktopIntegratedPlayer> _desktopIntegratedPlayers = {};
 
+/// §963: the native integrated player sounding for
+/// [url], so the playback bar can show its real
+/// time/timeline instead of the embed host row
+/// (anipm.pk with no title/time/line under an
+/// Anikoto detail, Okami 2026-12-24 12:03 CST).
+VideoPlayer? integratedPlayerForUrl(String url) =>
+    _desktopIntegratedPlayers[url]?.player;
+
 /// §904 (Okami 2026-12-22 00:23 CST probando §901,
 /// Anikoto Beastars ep. 1: «No me deja arrastrar la
 /// opcion de subtitulos para elegir el idioma», menú
@@ -1268,6 +1285,8 @@ class EmbeddedPagePlayer extends StatefulWidget {
     this.embedShouldPlay,
     this.embedMuted,
     this.fill = false,
+    this.fillBottomInset = 0,
+    this.fillBackgroundUrl = '',
   });
 
   final String url;
@@ -1287,6 +1306,19 @@ class EmbeddedPagePlayer extends StatefulWidget {
   /// area, no aspect box or open-externally row.
   final bool fill;
 
+  /// §951: bottom reserve inside the fill stage for
+  /// the transparent playback bar floating over the
+  /// one general blurred background (chips sit above
+  /// it, never under the bar or over subtitles).
+  final double fillBottomInset;
+
+  /// §951: poster/thumbnail for the one general
+  /// blurred background when no native frame is
+  /// capturable (WebView fallback — Anikoto «no esta
+  /// funcionando el blur»): blurred poster, never
+  /// plain black.
+  final String fillBackgroundUrl;
+
   @override
   State<EmbeddedPagePlayer> createState() => _EmbeddedPagePlayerState();
 }
@@ -1300,6 +1332,32 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// Retry instead of an eternal black box.
   bool _playerStalled = false;
   Timer? _stallTimer;
+
+  /// §951 (Okami 2026-12-24 10:04 CST Android Anikoto
+  /// fullscreen: chips de subtítulos persistentes):
+  /// in the fill surfaces (flechita expandida y
+  /// pantalla completa, mismo diseño Figma §936) the
+  /// episode choice chips auto-hide with the rest of
+  /// the interface and a tap brings them back; they
+  /// never sit permanently over/under the stage.
+  bool _fillChromeVisible = true;
+  Timer? _fillChromeTimer;
+
+  void _scheduleFillChromeHide() {
+    if (!widget.fill) return;
+    _fillChromeTimer?.cancel();
+    _fillChromeTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _fillChromeVisible = false);
+    });
+  }
+
+  void _revealFillChrome() {
+    if (!widget.fill) return;
+    if (!_fillChromeVisible) {
+      setState(() => _fillChromeVisible = true);
+    }
+    _scheduleFillChromeHide();
+  }
 
   void _armStallProbe() {
     _stallTimer?.cancel();
@@ -1743,15 +1801,26 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       // riding the shared jar — before any hidden
       // session leg. Failure-path only, no latency
       // added when the direct pair answers.
+      leg = 'direct-primed';
       await _fetchEmbedText(url, url);
       embed = await fromBootstrap(
         await _fetchEmbedJson(bootstrapUrl, 'https://anipm.pk/'),
       );
-      if (embed != null) leg = 'direct-primed';
     }
     if (embed == null) {
       final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
-      if (philomenaDesktopWebView && fetcher != null) {
+      // §950 (Okami 2026-12-24 09:59 CST Android:
+      // «Anipm en android no quiere reproducir», black
+      // detail then «The player did not start», log
+      // only `direct no-embed`): the hidden-session
+      // legs were desktop-gated, but Android mounts
+      // the same hidden WebView in Streaming (§808)
+      // and its fetcher/runner answer there too.
+      // Direct Dart refused on the phone left no
+      // second route and the SPA page never mounted
+      // its player. The legs run wherever a fetcher
+      // exists; desktop behavior is unchanged.
+      if (fetcher != null) {
         leg = 'hidden-web-session';
         try {
           final Object? bootstrap = jsonDecode(
@@ -1778,7 +1847,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         }
       }
     }
-    if (embed == null && philomenaDesktopWebView) {
+    if (embed == null) {
       // §923 (Okami 2026-12-22 11:01 CST, §922
       // desktop, full anipm.pk window playing behind
       // its resume overlay): both API legs still
@@ -1897,7 +1966,9 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       return direct;
     }
     final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
-    if (!philomenaDesktopWebView || fetcher == null) {
+    // §950: same hidden-session leg on Android
+    // (hidden WebView in Streaming), not desktop-only.
+    if (fetcher == null) {
       _aniPmLogger.info('AniPmIntegrated embed-session leg', {
         'leg': 'direct',
         'outcome': 'no-stream',
@@ -2194,7 +2265,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         // embed-session leg that named no stream.
         stream = resolved?.stream ?? _aniPmProbedStreams[url];
         subtitle = resolved?.subtitle;
-        if (stream == null && philomenaDesktopWebView) {
+        if (stream == null) {
           // §930 (Okami 2026-12-23 10:14 CST,
           // §926+§928+§929 desktop: «Anipm aun se
           // abre por fuera», embed.settlar.io Player
@@ -2465,7 +2536,8 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         String leg = 'direct';
         if (html == null || embeddedStreamFromHtml(html) == null) {
           final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
-          if (philomenaDesktopWebView && fetcher != null) {
+          // §950: Android hidden WebView too.
+          if (fetcher != null) {
             try {
               html = await fetcher(
                 pageUrl: url,
@@ -2722,7 +2794,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         });
       });
       final int resolveMs = watch.elapsedMilliseconds;
-      await player.load(resolved.stream, live: desktopIntegratedIsLive(_url));
+      await player.load(
+        resolved.stream,
+        live: desktopIntegratedIsLive(_url),
+        extraHeaders: integratedStreamHeaders(desktopIntegratedKind(_url)),
+      );
       logTiming(
         'integrated',
         resolveMs: resolveMs,
@@ -2774,6 +2850,30 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         await player.setVolume(0);
       }
       if (shouldPlay) await player.play();
+      // §963: first-frame stall watchdog (see
+      // integratedFirstFrameStalled) — a refused CDN
+      // stream buffers silently, no load error ever
+      // fires, and the stage stayed black 00:00.
+      // One bounded wait, then the honest §852
+      // window, player unloaded so nothing doubles
+      // (§946), outcome named in the log.
+      if (shouldPlay) {
+        Timer(const Duration(seconds: 20), () {
+          if (entry.failed ||
+              !integratedFirstFrameStalled(
+                rendered: player.rendered,
+                position: player.state.position,
+                duration: player.state.duration,
+              )) {
+            return;
+          }
+          entry.failed = true;
+          entry.bump();
+          logTiming('stalled-fallback');
+          if (mounted && entry.refs > 0) _integratedFallback();
+          unawaited(player.unload());
+        });
+      }
     } on Object {
       entry.failed = true;
       if (mounted && entry.refs > 0) _integratedFallback();
@@ -3186,6 +3286,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     // §900: play the version chosen for this episode.
     _url = _chosenUrl(widget.url);
     _choiceVersion.addListener(_onChoiceChanged);
+    _scheduleFillChromeHide();
     unawaited(_probeEpisodeChoices());
     if (_integratedStage) {
       // §895/§929: integrated stage first; the §852
@@ -3331,6 +3432,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     _choiceVersion.removeListener(_onChoiceChanged);
     _loadGeneration++;
     _stallTimer?.cancel();
+    _fillChromeTimer?.cancel();
     _releaseDesktopIntegrated();
     _releaseDesktopWindow();
     final EmbedPlayerControl? underneath = EmbedPlayerControls.unregister(
@@ -3383,6 +3485,17 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       // §852 window keep the site player's own
       // timeline, untouched. One fullscreen only
       // (§834): no fullscreen button in this bar.
+      // §951: fill surfaces (flechita y pantalla
+      // completa) are the Figma stage §935/§936 —
+      // video large, centered and contained uncropped
+      // over a blurred fill of itself, app controls
+      // only: no original-player CC/gear, and no
+      // duplicate VideoBar under the playback bar
+      // (its timeline/transport already live there).
+      // Detail keeps the §913 VideoBar row below.
+      final double blurSigma = MediaQuery.sizeOf(context).shortestSide < 600
+          ? 16
+          : 28;
       return ColoredBox(
         color: Colors.black,
         child: Column(
@@ -3391,7 +3504,36 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  LeasedVideo(player: player, controls: null),
+                  if (widget.fill) ...[
+                    ClipRect(
+                      child: Transform.scale(
+                        scale: 1.25,
+                        child: ImageFiltered(
+                          imageFilter: ImageFilter.blur(
+                            sigmaX: blurSigma,
+                            sigmaY: blurSigma,
+                          ),
+                          child: LeasedVideo(
+                            key: const ValueKey(
+                              'playback-fullscreen-blurred-fill',
+                            ),
+                            player: player,
+                            controls: NoVideoControls,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const ColoredBox(color: Color(0x59000000)),
+                  ],
+                  LeasedVideo(
+                    key: widget.fill
+                        ? const ValueKey('playback-fullscreen-video')
+                        : null,
+                    player: player,
+                    controls: widget.fill ? NoVideoControls : null,
+                    fit: BoxFit.contain,
+                  ),
                   StreamBuilder<bool>(
                     stream: player.stream.playing,
                     builder: (context, snapshot) {
@@ -3416,13 +3558,14 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                 ],
               ),
             ),
-            VideoBar(
-              player: player,
-              showFullscreen: false,
-              showPlayPause: true,
-              foregroundColor: Colors.white,
-              safeArea: false,
-            ),
+            if (!widget.fill)
+              VideoBar(
+                player: player,
+                showFullscreen: false,
+                showPlayPause: true,
+                foregroundColor: Colors.white,
+                safeArea: false,
+              ),
           ],
         ),
       );
@@ -3555,8 +3698,12 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           tooltip: context.tr('Subtitle language'),
           enabled: tracks == null || tracks.isNotEmpty,
           onOpened: () {
+            // §951: the open language menu keeps the
+            // chips alive; auto-hide resumes on close.
+            _fillChromeTimer?.cancel();
             if (tracks == null) unawaited(_probeEpisodeChoices());
           },
+          onCanceled: _scheduleFillChromeHide,
           onSelected: (String value) => _chooseSubtitle(
             value == '__default__'
                 ? null
@@ -3653,7 +3800,16 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     final Widget surface = controller == null || showIntegrated
         ? _desktopStage(context)
         : WebViewWidget(
-            key: ValueKey<bool>(landscape),
+            // §951: in fill surfaces the platform view
+            // keeps one identity across rotation —
+            // recreating it on the orientation key left
+            // the landscape stage black («en horizontal
+            // no aparece nada», Okami 2026-12-24
+            // 10:02 CST); the stage box resizes it.
+            // Detail keeps the §790 orientation key.
+            key: widget.fill
+                ? const ValueKey<String>('embedded-fill')
+                : ValueKey<bool>(landscape),
             controller: controller,
             // §904: drags belong to the player (captions
             // list, seek bar), not the detail page.
@@ -3728,32 +3884,101 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           // the video or its subtitles, either
           // orientation. Without choices the stage
           // keeps the whole area, unchanged.
-          return ColoredBox(
-            color: Colors.black,
-            child: Column(
-              children: [
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, stageConstraints) {
-                      final Size box = embeddedFullscreenBoxSize(
-                        stageConstraints.biggest,
-                      );
-                      return Center(
-                        child: SizedBox(
-                          width: box.width,
-                          height: box.height,
-                          child: boxed,
+          // §951: flechita y pantalla completa son el
+          // mismo escenario Figma §936 con UN solo fondo
+          // blur general a pantalla completa (Okami
+          // 2026-12-24 10:08 CST): integrated stage
+          // blurs the video itself; WebView fallback
+          // blurs the poster/thumbnail, never plain
+          // black. Frame contained uncropped §834,
+          // chips float above the bar reserve without
+          // covering subtitles §904 and auto-hide; a
+          // tap anywhere reveals them again.
+          final double blurSigma = MediaQuery.sizeOf(context).shortestSide < 600
+              ? 16
+              : 28;
+          final Widget? posterBackground =
+              !showIntegrated && widget.fillBackgroundUrl.isNotEmpty
+              ? Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ClipRect(
+                      child: Transform.scale(
+                        scale: 1.25,
+                        child: ImageFiltered(
+                          imageFilter: ImageFilter.blur(
+                            sigmaX: blurSigma,
+                            sigmaY: blurSigma,
+                          ),
+                          child: widget.fillBackgroundUrl.startsWith('http')
+                              ? Image.network(
+                                  widget.fillBackgroundUrl,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) =>
+                                      const SizedBox.shrink(),
+                                )
+                              : Image.file(
+                                  File(widget.fillBackgroundUrl),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) =>
+                                      const SizedBox.shrink(),
+                                ),
                         ),
-                      );
-                    },
+                      ),
+                    ),
+                    const ColoredBox(color: Color(0x59000000)),
+                  ],
+                )
+              : null;
+          return Listener(
+            onPointerDown: (_) => _revealFillChrome(),
+            child: ColoredBox(
+              color: Colors.black,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (posterBackground != null)
+                    Positioned.fill(child: posterBackground),
+                  Positioned.fill(
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: widget.fillBottomInset),
+                      child: showIntegrated
+                          ? boxed
+                          : LayoutBuilder(
+                              builder: (context, stageConstraints) {
+                                final Size box = embeddedFullscreenBoxSize(
+                                  stageConstraints.biggest,
+                                );
+                                return Center(
+                                  child: SizedBox(
+                                    width: box.width,
+                                    height: box.height,
+                                    child: boxed,
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
                   ),
-                ),
-                if (choices != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-                    child: choices,
-                  ),
-              ],
+                  if (choices != null)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: widget.fillBottomInset,
+                      child: AnimatedOpacity(
+                        duration: const Duration(milliseconds: 200),
+                        opacity: _fillChromeVisible ? 1 : 0,
+                        child: IgnorePointer(
+                          ignoring: !_fillChromeVisible,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                            child: choices,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           );
         },

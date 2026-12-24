@@ -33,22 +33,26 @@ void main() {
       mobileNativeIntegratedUrl('https://anipm.pk/anime/x-1?ep=1'),
       isFalse,
     );
+    // §951: Anikoto joined the mobile native stage.
     expect(
       mobileNativeIntegratedUrl('https://anikoto.cz/watch/x/ep-1'),
-      isFalse,
+      isTrue,
     );
+    // §952: Hanime joined the mobile native stage.
     expect(
       mobileNativeIntegratedUrl('https://hanime.tv/videos/hentai/x'),
-      isFalse,
+      isTrue,
     );
     expect(
       mobileNativeIntegratedUrl('https://hentaihaven.xxx/watch/x/'),
-      isFalse,
+      isTrue, // §953 Haven native mobile
     );
-    expect(mobileNativeIntegratedUrl('https://kick.com/somechannel'), isFalse);
+    // §956: Kick joined the mobile native stage.
+    expect(mobileNativeIntegratedUrl('https://kick.com/somechannel'), isTrue);
+    // §954: Bilibili joined the mobile native stage.
     expect(
       mobileNativeIntegratedUrl('https://www.bilibili.com/video/BV1DjmmzXEaG/'),
-      isFalse,
+      isTrue,
     );
     expect(
       mobileNativeIntegratedUrl('https://www.youtube.com/watch?v=abc'),

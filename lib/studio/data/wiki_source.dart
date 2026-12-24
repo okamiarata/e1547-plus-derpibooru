@@ -55,6 +55,17 @@ const List<WikiSite> galleryWikiSites = [
     kind: WikiSiteKind.philomena,
     sourceHost: 'furbooru.org',
   ),
+  // §960 Rule34 tag wiki in the Wikis tab, read in-app;
+  // the Gallery source stays Kurosearch only, no split.
+  WikiSite(
+    id: 'rule34-tags',
+    name: 'Rule34 Tags',
+    apiUrl: 'https://rule34.xxx/index.php?page=wiki&s=list',
+    articleUrl: 'https://rule34.xxx/index.php?page=wiki&s=view&title=',
+    supportsExtracts: false,
+    kind: WikiSiteKind.rule34,
+    sourceHost: 'kurosearch.com',
+  ),
   WikiSite(
     id: 'getfursuit',
     name: 'getfursu.it Creators',
@@ -104,6 +115,8 @@ Future<List<WikiSearchResult>> searchWikiSite(
       return _searchE621Wiki(site, trimmed, dio: dio);
     case WikiSiteKind.philomena:
       return _searchPhilomenaTags(site, trimmed, dio: dio);
+    case WikiSiteKind.rule34:
+      return _searchRule34Wiki(site, trimmed, dio: dio);
     case WikiSiteKind.jsonSource:
       return _searchJsonWiki(site, trimmed, dio: dio);
     case WikiSiteKind.getFursuit:
@@ -212,6 +225,8 @@ Future<WikiArticle?> fetchWikiArticleForSite(
         tag: trimmed,
         tagClient: TagClient(dio: clientDio),
       );
+    case WikiSiteKind.rule34:
+      return _rule34WikiArticle(site, trimmed, dio: dio);
     case WikiSiteKind.jsonSource:
       return _fetchJsonWikiArticle(site, trimmed, dio: dio);
     case WikiSiteKind.getFursuit:
@@ -479,6 +494,17 @@ Future<WikiArticle?> fetchWikiArticleByUrl(
       dio: dio,
     );
   }
+  // §960 Rule34 wiki links (page=wiki&s=view&title=<tag>)
+  // open in-app, never as the website.
+  if (isRule34Host(host) && uri.queryParameters['page'] == 'wiki') {
+    final String title = uri.queryParameters['title'] ?? '';
+    if (title.isEmpty) return null;
+    return _rule34WikiArticle(
+      galleryWikiSites.firstWhere((site) => site.id == 'rule34-tags'),
+      title,
+      dio: dio,
+    );
+  }
   final int wikiIndex = uri.pathSegments.indexOf('wiki');
   if (wikiIndex >= 0 && wikiIndex + 1 < uri.pathSegments.length) {
     final String title = Uri.decodeComponent(
@@ -552,6 +578,15 @@ Future<WikiArticle?> resolveTagWikiArticle({
     if (fromTag != null) return fromTag;
   }
 
+  // §960 Rule34/Kurosearch tags resolve to their own wiki.
+  if (isRule34Host(host)) {
+    final WikiArticle? fromWiki = await _rule34WikiArticle(
+      galleryWikiSites.firstWhere((site) => site.id == 'rule34-tags'),
+      trimmed,
+    );
+    if (fromWiki != null) return fromWiki;
+  }
+
   return _fallbackWikiArticle(tag: trimmed, wikiClient: wikiClient);
 }
 
@@ -598,6 +633,98 @@ Future<WikiArticle?> fetchPhilomenaTagArticleBySlug({
     host: bareHost,
     tag: guessedName,
     tagClient: TagClient(dio: client),
+  );
+}
+
+/// §960 Rule34 wiki search for the Wikis tab: entry titles
+/// from the wiki list page, read in-app. The Gallery
+/// source stays Kurosearch only — no rule34.xxx preset or
+/// split; this is its tag wiki, like Philomena tags.
+Future<List<WikiSearchResult>> _searchRule34Wiki(
+  WikiSite site,
+  String query, {
+  Dio? dio,
+}) async {
+  try {
+    final Response<String> response = await (dio ?? _defaultDio()).get<String>(
+      rule34WikiSearchUrl(query),
+      options: Options(responseType: ResponseType.plain),
+    );
+    final List<String> titles = parseRule34WikiListTitles(response.data ?? '');
+    return [
+      for (final String title in titles)
+        WikiSearchResult(
+          title: title,
+          summary: '',
+          url: site.articleLink(title),
+          wiki: site,
+          tag: title,
+          sourceHost: site.sourceHost,
+        ),
+    ];
+  } on DioException catch (error) {
+    throw WikiSearchException(
+      error.response?.statusCode == null
+          ? 'Could not search ${site.name}.'
+          : '${site.name} answered with HTTP ${error.response!.statusCode}.',
+    );
+  }
+}
+
+/// §960 one Rule34 wiki entry as an in-app article, so it
+/// reads and downloads offline like every Wikis-tab entry.
+/// Cached entries serve offline when the page fails.
+Future<WikiArticle?> _rule34WikiArticle(
+  WikiSite site,
+  String tag, {
+  Dio? dio,
+}) async {
+  final String name = tag.trim().toLowerCase().replaceAll(' ', '_');
+  if (name.isEmpty) return null;
+  final Rule34TagWiki? cached = await Rule34TagWikiCache.instance.get(name);
+  String body = '';
+  List<String> related = const [];
+  try {
+    final Response<String> response = await (dio ?? _defaultDio()).get<String>(
+      rule34WikiUrl(name),
+      options: Options(responseType: ResponseType.plain),
+    );
+    final String html = response.data ?? '';
+    body = parseRule34WikiBody(html, tag: name);
+    related = rule34WikiRelatedTags(html, tag: name);
+  } on Object {
+    if (cached == null || !cached.hasEntry) return null;
+    body = cached.body;
+    related = cached.relatedTags;
+  }
+  if (body.trim().isEmpty) {
+    if (cached == null || !cached.hasEntry) return null;
+    body = cached.body;
+    related = cached.relatedTags;
+  } else {
+    await Rule34TagWikiCache.instance.save(
+      Rule34TagWiki(
+        name: name,
+        body: body,
+        count: cached?.count ?? 0,
+        category: cached?.category ?? 0,
+        relatedTags: related,
+      ),
+    );
+  }
+  return WikiArticle(
+    title: name,
+    wikiName: site.name,
+    articleUrl: site.articleLink(name),
+    blocks: [
+      for (final String paragraph in body.split(RegExp(r'\n\s*\n')))
+        if (paragraph.trim().isNotEmpty) JournalBlock.text(paragraph.trim()),
+      if (related.isNotEmpty)
+        _linkedTagLine('kurosearch.com', 'Related tags: ', related, '.'),
+    ],
+    sourceKind: 'rule34',
+    tag: name,
+    sourceHost: site.sourceHost,
   );
 }
 

@@ -227,47 +227,50 @@ class _MangaHistoryPageState extends State<MangaHistoryPage> {
                     ),
                   ),
                 Expanded(
-                  child: GridView.builder(
-                    padding: const EdgeInsets.all(8),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
+                  child: TileLayout(
+                    child: Builder(
+                      builder: (context) => GridView.builder(
+                        padding: const EdgeInsets.all(8),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: TileLayout.of(context).crossAxisCount,
                           crossAxisSpacing: 8,
                           mainAxisSpacing: 8,
                           childAspectRatio: 0.72,
                         ),
-                    itemCount: posts.length,
-                    itemBuilder: (context, index) {
-                      final Post post = posts[index];
-                      // §858: chapter label + manga title,
-                      // so two chapters of one manga are
-                      // tellable apart in History.
-                      final List<String> lines = post.description
-                          .split('\n')
-                          .map((line) => line.trim())
-                          .where((line) => line.isNotEmpty)
-                          .take(2)
-                          .toList();
-                      return InkWell(
-                        onTap: () => defaultPushPostDetail(context, post),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: MediaThumbImage(
-                                url: post.preview ?? post.sample ?? '',
-                                errorIcon: Icons.menu_book_outlined,
-                              ),
+                        itemCount: posts.length,
+                        itemBuilder: (context, index) {
+                          final Post post = posts[index];
+                          // §858: chapter label + manga title,
+                          // so two chapters of one manga are
+                          // tellable apart in History.
+                          final List<String> lines = post.description
+                              .split('\n')
+                              .map((line) => line.trim())
+                              .where((line) => line.isNotEmpty)
+                              .take(2)
+                              .toList();
+                          return InkWell(
+                            onTap: () => defaultPushPostDetail(context, post),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(
+                                  child: MediaThumbImage(
+                                    url: post.preview ?? post.sample ?? '',
+                                    errorIcon: Icons.menu_book_outlined,
+                                  ),
+                                ),
+                                Text(
+                                  lines.join(' · '),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
                             ),
-                            Text(
-                              lines.join(' · '),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      );
-                    },
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 ),
               ],

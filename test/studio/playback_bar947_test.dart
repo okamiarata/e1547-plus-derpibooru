@@ -84,11 +84,19 @@ void main() {
     await tester.pump();
     expect(barLeft(tester), 0);
 
-    // Split secondary panel: no inline menu, never inset.
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 26));
+  });
+
+  testWidgets('§947 split secondary panel never insets', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     drawerCollapsedSwitch.value = true;
     await pumpShell(tester, hasInlineMenu: false);
     expect(barLeft(tester), 0);
     expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 26));
   });
 
   testWidgets('§947 compact rail insets by the compact width', (tester) async {
@@ -99,5 +107,6 @@ void main() {
     await pumpShell(tester, hasInlineMenu: true);
     expect(barLeft(tester), RouterDrawerRail.compactWidth);
     expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 26));
   });
 }

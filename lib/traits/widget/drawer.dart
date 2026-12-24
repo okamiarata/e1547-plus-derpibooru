@@ -1,3 +1,4 @@
+import 'package:e1547/app/data/drawer_mode.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -131,6 +132,51 @@ class DrawerDenySwitchBody extends StatelessWidget {
             onChanged: (value) =>
                 context.read<Settings>().cleanPostTiles.value = value,
           ),
+        ),
+        // §961: exact grid columns for this mode,
+        // persistent on this device. Auto keeps the
+        // responsive tile-size layout (Settings → Tile
+        // size); 1–8 fixes the count in every grid
+        // section of the mode.
+        Builder(
+          builder: (context) {
+            final Settings settings = context.watch<Settings>();
+            final DrawerMode mode =
+                DrawerModeScope.maybeOf(context)?.mode ??
+                settings.drawerMode.value;
+            return ValueListenableBuilder<List<String>>(
+              valueListenable: settings.gridColumnsByMode,
+              builder: (context, _, _) {
+                final int chosen = settings.gridColumnsFor(mode);
+                return ListTile(
+                  leading: const Icon(Icons.grid_view),
+                  title: Text(context.tr('Grid columns')),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ChoiceChip(
+                          label: Text(context.tr('Auto')),
+                          selected: chosen == 0,
+                          onSelected: (_) =>
+                              settings.setGridColumnsFor(mode, 0),
+                        ),
+                        for (int count = 1; count <= 8; count++)
+                          ChoiceChip(
+                            label: Text('$count'),
+                            selected: chosen == count,
+                            onSelected: (_) =>
+                                settings.setGridColumnsFor(mode, count),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            );
+          },
         ),
         CrossFade(
           showChild: entries.isNotEmpty,

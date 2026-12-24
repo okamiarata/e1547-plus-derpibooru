@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:e1547/app/data/drawer_mode.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +14,13 @@ enum GridQuilt { square, vertical }
 int tileCrossAxisCount(double maxWidth, int tileSize) =>
     max(maxWidth >= 300 ? 2 : 1, maxWidth / tileSize).round();
 
+/// §961: exact columns picked for this panel's mode
+/// (0 = Auto). Split panels read their own mode.
+int chosenGridColumns(BuildContext context, Settings settings) =>
+    settings.gridColumnsFor(
+      DrawerModeScope.maybeOf(context)?.mode ?? settings.drawerMode.value,
+    );
+
 class TileLayoutData extends InheritedWidget {
   const TileLayoutData({
     super.key,
@@ -22,6 +30,7 @@ class TileLayoutData extends InheritedWidget {
     required this.mainAxisCount,
     required this.crossAxisCount,
     required this.stagger,
+    this.gridColumns = 0,
   });
 
   final double tileHeightFactor;
@@ -30,13 +39,17 @@ class TileLayoutData extends InheritedWidget {
   final int crossAxisCount;
   final GridQuilt stagger;
 
+  /// §961: exact chosen columns, 0 = Auto.
+  final int gridColumns;
+
   @override
   bool updateShouldNotify(covariant TileLayoutData oldWidget) =>
       (oldWidget.tileHeightFactor != tileHeightFactor ||
       oldWidget.tileSize != tileSize ||
       oldWidget.mainAxisCount != mainAxisCount ||
       oldWidget.crossAxisCount != crossAxisCount ||
-      oldWidget.stagger != stagger);
+      oldWidget.stagger != stagger ||
+      oldWidget.gridColumns != gridColumns);
 }
 
 class TileLayout extends StatelessWidget {
@@ -61,32 +74,48 @@ class TileLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Settings settings = context.watch<Settings>();
     return ValueListenableBuilder<int>(
-      valueListenable: context.watch<Settings>().tileSize,
+      valueListenable: settings.tileSize,
       builder: (context, tileSize, child) => ValueListenableBuilder<GridQuilt>(
-        valueListenable: context.watch<Settings>().quilt,
-        builder: (context, stagger, child) => LayoutBuilder(
-          builder: (context, constraints) {
-            tileSize = this.tileSize ?? tileSize;
-            stagger = this.stagger ?? stagger;
-            int crossAxisCount = tileCrossAxisCount(
-              constraints.maxWidth,
-              tileSize,
-            );
-            int mainAxisCount = max(
-              1,
-              constraints.maxHeight / tileSize,
-            ).round();
-            return TileLayoutData(
-              tileHeightFactor: tileHeightFactor,
-              tileSize: tileSize,
-              mainAxisCount: mainAxisCount,
-              crossAxisCount: crossAxisCount,
-              stagger: stagger,
-              child: this.child,
-            );
-          },
-        ),
+        valueListenable: settings.quilt,
+        builder: (context, stagger, child) =>
+            ValueListenableBuilder<List<String>>(
+              valueListenable: settings.gridColumnsByMode,
+              builder: (context, _, child) =>
+                  ValueListenableBuilder<DrawerMode>(
+                    valueListenable: settings.drawerMode,
+                    builder: (context, _, child) => LayoutBuilder(
+                      builder: (context, constraints) {
+                        tileSize = this.tileSize ?? tileSize;
+                        stagger = this.stagger ?? stagger;
+                        final int gridColumns = chosenGridColumns(
+                          context,
+                          settings,
+                        );
+                        int crossAxisCount = gridColumns > 0
+                            ? gridColumns
+                            : tileCrossAxisCount(
+                                constraints.maxWidth,
+                                tileSize,
+                              );
+                        int mainAxisCount = max(
+                          1,
+                          constraints.maxHeight / tileSize,
+                        ).round();
+                        return TileLayoutData(
+                          tileHeightFactor: tileHeightFactor,
+                          tileSize: tileSize,
+                          mainAxisCount: mainAxisCount,
+                          crossAxisCount: crossAxisCount,
+                          stagger: stagger,
+                          gridColumns: gridColumns,
+                          child: this.child,
+                        );
+                      },
+                    ),
+                  ),
+            ),
       ),
     );
   }
@@ -111,18 +140,36 @@ SliverGridDelegate customGridDelegate(
       .dependOnInheritedWidgetOfExactType<_TileCustomization>();
   int tileSize = layout?.tileSize ?? scope?.tileSize ?? 200;
   GridQuilt quilt = layout?.stagger ?? scope?.quilt ?? GridQuilt.square;
-  if (layout == null && scope == null) {
-    try {
-      final Settings settings = context.watch<Settings>();
+  int gridColumns = layout?.gridColumns ?? scope?.gridColumns ?? 0;
+  try {
+    final Settings settings = context.watch<Settings>();
+    if (layout == null && scope == null) {
       tileSize = settings.tileSize.value;
       quilt = settings.quilt.value;
-    } on Object {
-      // No Settings ancestor (isolated tests/previews).
     }
+    // §961: a split panel's own mode wins over the
+    // app-wide scope (which only knows the primary).
+    gridColumns = chosenGridColumns(context, settings);
+  } on Object {
+    // No Settings ancestor (isolated tests/previews).
+  }
+  final double aspectRatioValue = quilt == GridQuilt.vertical
+      ? aspectRatio
+      : 1 / 1.2;
+  if (gridColumns > 0) {
+    return SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: gridColumns,
+      childAspectRatio: aspectRatioValue,
+      mainAxisExtent: mainAxisExtent == null
+          ? null
+          : mainAxisExtent * tileSize / 200,
+      crossAxisSpacing: spacing,
+      mainAxisSpacing: spacing,
+    );
   }
   return SliverGridDelegateWithMaxCrossAxisExtent(
     maxCrossAxisExtent: tileSize * 1.1,
-    childAspectRatio: quilt == GridQuilt.vertical ? aspectRatio : 1 / 1.2,
+    childAspectRatio: aspectRatioValue,
     mainAxisExtent: mainAxisExtent == null
         ? null
         : mainAxisExtent * tileSize / 200,
@@ -135,15 +182,19 @@ class _TileCustomization extends InheritedWidget {
   const _TileCustomization({
     required this.tileSize,
     required this.quilt,
+    required this.gridColumns,
     required super.child,
   });
 
   final int tileSize;
   final GridQuilt quilt;
+  final int gridColumns;
 
   @override
   bool updateShouldNotify(covariant _TileCustomization oldWidget) =>
-      oldWidget.tileSize != tileSize || oldWidget.quilt != quilt;
+      oldWidget.tileSize != tileSize ||
+      oldWidget.quilt != quilt ||
+      oldWidget.gridColumns != gridColumns;
 }
 
 /// §376: app-wide Tile size/Quilt scope so grids without a
@@ -161,7 +212,21 @@ class TileCustomizationScope extends StatelessWidget {
       builder: (context, tileSize, child) => ValueListenableBuilder<GridQuilt>(
         valueListenable: settings.quilt,
         builder: (context, quilt, child) =>
-            _TileCustomization(tileSize: tileSize, quilt: quilt, child: child!),
+            ValueListenableBuilder<List<String>>(
+              valueListenable: settings.gridColumnsByMode,
+              builder: (context, _, child) =>
+                  ValueListenableBuilder<DrawerMode>(
+                    valueListenable: settings.drawerMode,
+                    builder: (context, _, child) => _TileCustomization(
+                      tileSize: tileSize,
+                      quilt: quilt,
+                      gridColumns: chosenGridColumns(context, settings),
+                      child: child!,
+                    ),
+                    child: child,
+                  ),
+              child: child,
+            ),
         child: child,
       ),
       child: child,

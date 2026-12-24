@@ -13423,6 +13423,8 @@ String? kickChannelFromUrl(String url) {
         'signup',
         'search',
         'browse',
+        'clips',
+        'videos',
       }.contains(segments.first)) {
     return null;
   }
@@ -13608,6 +13610,20 @@ Future<Object?> kickWebViewJson(
   }
   return null;
 }
+
+/// §957 (Okami 2026-12-24 10:35 CST: «Ahora ya no
+/// quiere cargar kick y hace rato si cargaba», Home
+/// 403 signed in): Kick's bot check cuts in after a
+/// working load, and every Retry hammered all three
+/// routes (session + guest + hidden session each),
+/// keeping the check hot. Last good Home is kept in
+/// memory and served while Kick refuses, with a
+/// one-minute cooldown before asking again; the
+/// error no longer asks for the Home HAR Okami
+/// already supplied (§848) and speaks Spanish.
+final Map<String, ({List<StreamingEntry> live, DateTime at})> _kickHomeCache =
+    {};
+final Map<String, DateTime> _kickHomeRefusedAt = {};
 
 bool kickHasWebSession(StreamingSource source) =>
     source.kind == StreamingSourceKind.kick &&
@@ -13808,6 +13824,18 @@ Future<List<StreamingEntry>> _browseKick(
             query: {'limit': 50},
           ),
         ];
+  final String cacheKey = '${source.name}|${source.baseUrl}';
+  final ({List<StreamingEntry> live, DateTime at})? cached =
+      _kickHomeCache[cacheKey];
+  final DateTime? refusedAt = _kickHomeRefusedAt[cacheKey];
+  final bool plainHome = !(path ?? '').contains('category_name=');
+  if (plainHome &&
+      cached != null &&
+      refusedAt != null &&
+      DateTime.now().difference(refusedAt) < const Duration(minutes: 1)) {
+    Logger('KickHome').info('KickHome leg outcome=stale-cache-cooldown');
+    return cached.live;
+  }
   Response<Object?>? response;
   List<StreamingEntry> live = const [];
   for (final route in routes) {
@@ -13822,14 +13850,28 @@ Future<List<StreamingEntry>> _browseKick(
     if (live.isNotEmpty) break;
   }
   if (live.isEmpty) {
+    _kickHomeRefusedAt[cacheKey] = DateTime.now();
+    if (plainHome && cached != null) {
+      Logger('KickHome').info(
+        'KickHome leg outcome=stale-cache status='
+        '${response?.statusCode}',
+      );
+      return cached.live;
+    }
+    Logger('KickHome').info(
+      'KickHome leg outcome=refused status='
+      '${response?.statusCode}',
+    );
     throw StateError(
-      'Kick answered without live channels '
-      '(${response?.statusCode}) even guest; your saved '
-      'session was not deleted. If kick.com loads in '
-      'the browser, a sanitized HAR of Home wires the '
-      'exact route.',
+      'Kick no dejó cargar los canales en vivo '
+      '(${response?.statusCode}), ni como invitado. '
+      'Tu sesión guardada no se borró. Espera un '
+      'minuto y toca Reintentar; si sigue, reconecta '
+      'Kick en Editar cuenta.',
     );
   }
+  _kickHomeCache[cacheKey] = (live: live, at: DateTime.now());
+  _kickHomeRefusedAt.remove(cacheKey);
   // §752: a category folder opens that category's
   // lives, filtered by the category name it carries.
   final String? categoryName = Uri.tryParse(
@@ -14184,22 +14226,32 @@ List<StreamingEntry> parseKickClips(Object? data, StreamingSource source) => [
     'data',
   ]))
     if (_pick(row, const ['id']).isNotEmpty)
-      StreamingEntry(
-        title: _pick(row, const ['title']).isEmpty
-            ? 'Clip'
-            : _pick(row, const ['title']),
-        url:
-            'https://kick.com/clips/${Uri.encodeComponent(_pick(row, const ['id']))}',
-        thumbnailUrl: _pick(row, const ['thumbnail_url', 'thumbnail']),
-        author: row['channel'] is Map
+      () {
+        final String author = row['channel'] is Map
             ? _pick(row['channel'] as Map, const ['username', 'slug'])
-            : _pick(row, const ['username', 'slug']),
-        creatorId: row['channel'] is Map
+            : _pick(row, const ['username', 'slug']);
+        final String creatorId = row['channel'] is Map
             ? _pick(row['channel'] as Map, const ['slug', 'username'])
-            : _pick(row, const ['slug', 'username']),
-        category: 'Clip',
-        nsfw: source.nsfw || _truthy(row['is_mature']),
-      ),
+            : _pick(row, const ['slug', 'username']);
+        final String channel = creatorId.isNotEmpty ? creatorId : author;
+        return StreamingEntry(
+          title: _pick(row, const ['title']).isEmpty
+              ? 'Clip'
+              : _pick(row, const ['title']),
+          // §956: canonical clip page is
+          // kick.com/<channel>/clips/<id>; the old
+          // kick.com/clips/<id> was read as the live
+          // channel named clips.
+          url: channel.isEmpty
+              ? 'https://kick.com/clips/${Uri.encodeComponent(_pick(row, const ['id']))}'
+              : 'https://kick.com/${Uri.encodeComponent(channel)}/clips/${Uri.encodeComponent(_pick(row, const ['id']))}',
+          thumbnailUrl: _pick(row, const ['thumbnail_url', 'thumbnail']),
+          author: author,
+          creatorId: creatorId,
+          category: 'Clip',
+          nsfw: source.nsfw || _truthy(row['is_mature']),
+        );
+      }(),
 ];
 
 /// §663 Anivexa self-hosted: base URL is the user's own
