@@ -227,3 +227,332 @@ List<Post> tumblrPostsFromDashboardHtml(String html) {
   }
   return posts;
 }
+
+/// §978 (Okami 2026-12-24, 15 HAR de Tumblr): the
+/// signed-in site answers its own JSON API with the
+/// saved website session — dashboard timeline,
+/// for_you, hubs (tags followed), explore trending
+/// and per-type explore (text/photos/gifs/quotes/
+/// audio/video), user likes, blog posts, following,
+/// followed tags and like/unlike + follow/unfollow
+/// writes with `x-csrf`. No API key invented; guest
+/// keeps the public blog RSS above.
+const String tumblrApiBase = 'https://www.tumblr.com/api/v2';
+const String tumblrBlogFields =
+    '?advertiser_name,?avatar,?blog_view_url,?can_be_followed,'
+    '?description_npf,?followed,?is_adult,?is_member,name,'
+    '?primary,?subscribed,?theme,?title,url,?uuid';
+
+/// Route for a Gallery tags query, or null when the
+/// captures prove no route (free-text search).
+({String path, Map<String, String> query})? tumblrApiRouteForTags(
+  String tags, {
+  String? username,
+}) {
+  final List<String> tokens = tags
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((t) => t.isNotEmpty)
+      .toList();
+  String? blog;
+  String? type;
+  bool hot = false;
+  bool likes = false;
+  bool mine = false;
+  String? section;
+  final List<String> rest = [];
+  for (final String token in tokens) {
+    if (token.startsWith('user:') || token.startsWith('artist:')) {
+      blog = token.split(':').last;
+    } else if (token.startsWith('type:')) {
+      type = token.substring(5);
+    } else if (token == 'order:score' ||
+        token == 'order:hot' ||
+        token == 'tumblr:hot' ||
+        token == 'tumblr:trending') {
+      hot = true;
+    } else if (token == 'fav:me' ||
+        token == 'my:likes' ||
+        token == 'tumblr:likes') {
+      likes = true;
+    } else if (token == 'me' ||
+        token == 'my_profile' ||
+        token == 'profile:me') {
+      mine = true;
+    } else if (token == 'tumblr:recommended' || token == 'tumblr:for_you') {
+      section = 'tabs/for_you';
+    } else if (token == 'tumblr:hubs' ||
+        token == 'tumblr:tags' ||
+        token == 'following:tags') {
+      section = 'timeline/hubs';
+    } else if (token == 'tumblr:following' || token == 'following:me') {
+      section = 'timeline/dashboard';
+    } else if (!token.contains(':')) {
+      rest.add(token);
+    }
+  }
+  final Map<String, String> base = {
+    'fields[blogs]': tumblrBlogFields,
+    'reblog_info': 'true',
+  };
+  if (likes) {
+    return (
+      path: 'user/likes',
+      query: {...base, 'sort_order': 'desc', 'limit': '21'},
+    );
+  }
+  if (mine) blog ??= username;
+  if (blog != null && blog.isNotEmpty) {
+    return (
+      path: 'blog/${normalizeTumblrBlogUsername(blog)}/posts',
+      query: {...base, 'npf': 'true', 'include_pinned_posts': 'true'},
+    );
+  }
+  const Map<String, String> types = {
+    'image': 'photos',
+    'photo': 'photos',
+    'photos': 'photos',
+    'gif': 'gifs',
+    'gifs': 'gifs',
+    'video': 'video',
+    'audio': 'audio',
+    'music': 'audio',
+    'reading': 'text',
+    'text': 'text',
+    'quote': 'quotes',
+    'quotes': 'quotes',
+  };
+  if (type != null && types.containsKey(type)) {
+    return (path: 'explore/posts/${types[type]}', query: base);
+  }
+  if (section != null) {
+    return (
+      path: section,
+      query: {...base, if (section == 'tabs/for_you') 'notes_info': 'false'},
+    );
+  }
+  if (rest.isNotEmpty) {
+    // §978 search HAR: timeline/search, mode top
+    // (order:score) or recent, cursor-paginated.
+    return (
+      path: 'timeline/search',
+      query: {
+        ...base,
+        'limit': '20',
+        'days': '0',
+        'query': rest.join(' '),
+        'mode': hot ? 'top' : 'recent',
+        'timeline_type': 'post',
+        'skip_component': 'blog_search',
+        'query_source': 'search_box_typed_query',
+        'post_role': 'any',
+      },
+    );
+  }
+  if (hot) return (path: 'explore/trending', query: base);
+  return (
+    path: 'timeline/dashboard',
+    query: {...base, 'wrapped-timeline': 'true'},
+  );
+}
+
+/// Like target registry: Post.id is a stable hash, the
+/// account write needs id/reblog_key/blog/placement.
+final Map<int, ({String id, String reblogKey, String blog, String placementId})>
+_tumblrLikeTargets = {};
+
+({String id, String reblogKey, String blog, String placementId})?
+tumblrLikeTargetForPost(int postId) => _tumblrLikeTargets[postId];
+
+String? _tbStr(Map<dynamic, dynamic> map, String key) {
+  final Object? value = map[key];
+  return value is String && value.trim().isNotEmpty ? value.trim() : null;
+}
+
+int _tbInt(Object? value) =>
+    value is int ? value : int.tryParse('${value ?? ''}') ?? 0;
+
+({List<Post> posts, String? nextHref}) tumblrPostsFromApiJson(Object? data) {
+  final List<Post> posts = [];
+  String? nextHref;
+  if (data is! Map) return (posts: posts, nextHref: null);
+  final Object? response = data['response'];
+  if (response is! Map) return (posts: posts, nextHref: null);
+  final Object? timeline = response['timeline'];
+  List<dynamic> elements = const [];
+  if (timeline is Map) {
+    if (timeline['elements'] is List) {
+      elements = timeline['elements'] as List;
+    }
+    final Object? links = timeline['links'];
+    if (links is Map && links['next'] is Map) {
+      nextHref = _tbStr(links['next'] as Map, 'href');
+    }
+  } else if (response['likedPosts'] is List) {
+    elements = response['likedPosts'] as List;
+    final Object? links = response['links'];
+    if (links is Map && links['next'] is Map) {
+      nextHref = _tbStr(links['next'] as Map, 'href');
+    }
+  } else if (response['posts'] is List) {
+    elements = response['posts'] as List;
+  }
+  for (final Object? raw in elements) {
+    if (raw is! Map || raw['objectType'] != 'post') continue;
+    final String blog = _tbStr(raw, 'blogName') ?? 'Tumblr';
+    final String idString = _tbStr(raw, 'idString') ?? '${raw['id'] ?? ''}';
+    String? file;
+    String? preview;
+    String ext = 'txt';
+    int width = 1000;
+    int height = 1000;
+    final List<String> texts = [];
+    void considerMedia(Object? media, {bool video = false}) {
+      if (media is! List) return;
+      Map<dynamic, dynamic>? best;
+      Map<dynamic, dynamic>? smallest;
+      for (final Object? m in media) {
+        if (m is! Map || _tbStr(m, 'url') == null) continue;
+        if (best == null || _tbInt(m['width']) > _tbInt(best['width'])) {
+          best = m;
+        }
+        if (smallest == null ||
+            _tbInt(m['width']) < _tbInt(smallest['width'])) {
+          smallest = m;
+        }
+      }
+      if (best == null || file != null) return;
+      file = _tbStr(best, 'url');
+      preview = _tbStr(smallest ?? best, 'url') ?? file;
+      width = _tbInt(best['width']) > 0 ? _tbInt(best['width']) : 1000;
+      height = _tbInt(best['height']) > 0 ? _tbInt(best['height']) : 1000;
+      final String type = _tbStr(best, 'type') ?? '';
+      ext = video
+          ? 'mp4'
+          : type.contains('gif')
+          ? 'gif'
+          : type.contains('png')
+          ? 'png'
+          : 'jpg';
+    }
+
+    void walkBlocks(Object? blocks) {
+      if (blocks is! List) return;
+      for (final Object? block in blocks) {
+        if (block is! Map) continue;
+        switch (block['type']) {
+          case 'text':
+            final String? text = _tbStr(block, 'text');
+            if (text != null) texts.add(text);
+          case 'image':
+            considerMedia(block['media']);
+          case 'video':
+            final Object? media = block['media'];
+            if (media is Map && file == null) {
+              file = _tbStr(media, 'url') ?? _tbStr(block, 'url');
+              final Object? poster = block['poster'];
+              preview =
+                  poster is List && poster.isNotEmpty && poster.first is Map
+                  ? _tbStr(poster.first as Map, 'url')
+                  : file;
+              width = _tbInt(media['width']) > 0
+                  ? _tbInt(media['width'])
+                  : 1000;
+              height = _tbInt(media['height']) > 0
+                  ? _tbInt(media['height'])
+                  : 1000;
+              ext = 'mp4';
+            }
+          case 'audio':
+            if (file == null) {
+              file = _tbStr(block, 'url');
+              final Object? poster = block['poster'];
+              preview =
+                  poster is List && poster.isNotEmpty && poster.first is Map
+                  ? _tbStr(poster.first as Map, 'url')
+                  : null;
+              ext = 'mp3';
+              final String? title = _tbStr(block, 'title');
+              if (title != null) texts.add(title);
+            }
+          case 'poll':
+            final String? question = _tbStr(block, 'question');
+            if (question != null) texts.add(question);
+        }
+      }
+    }
+
+    walkBlocks(raw['content']);
+    final Object? trail = raw['trail'];
+    if (trail is List) {
+      for (final Object? item in trail) {
+        if (item is Map) walkBlocks(item['content']);
+      }
+    }
+    final int id = 'tumblr:$idString'.hashCode.abs() % 900000000 + 100000000;
+    final String? reblogKey = _tbStr(raw, 'reblogKey');
+    if (idString.isNotEmpty && reblogKey != null) {
+      _tumblrLikeTargets[id] = (
+        id: idString,
+        reblogKey: reblogKey,
+        blog: blog,
+        placementId: _tbStr(raw, 'placementId') ?? '',
+      );
+    }
+    final int timestamp = _tbInt(raw['timestamp']);
+    posts.add(
+      Post(
+        id: id,
+        file: file,
+        sample: preview ?? file,
+        preview: preview ?? file,
+        width: width,
+        height: height,
+        ext: ext,
+        size: 0,
+        variants: null,
+        tags: {
+          'general': [
+            if (raw['tags'] is List)
+              for (final Object? tag in raw['tags'] as List)
+                '$tag'.replaceAll(' ', '_'),
+          ],
+          'artist': [blog],
+        },
+        uploaderId: 0,
+        uploaderName: blog,
+        createdAt: timestamp > 0
+            ? DateTime.fromMillisecondsSinceEpoch(timestamp * 1000, isUtc: true)
+            : DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        updatedAt: null,
+        score: _tbInt(raw['likeCount']),
+        vote: null,
+        isDeleted: false,
+        rating: raw['isNsfw'] == true ? Rating.e : Rating.q,
+        favCount: _tbInt(raw['likeCount']),
+        isFavorited: raw['liked'] == true,
+        commentCount: _tbInt(raw['noteCount']),
+        description: [
+          if (_tbStr(raw, 'summary') != null) _tbStr(raw, 'summary')!,
+          ...texts,
+        ].join('\n\n'),
+        sources: [
+          _tbStr(raw, 'postUrl') ?? 'https://www.tumblr.com/$blog/$idString',
+        ],
+        pools: null,
+        relationships: const Relationships(
+          parentId: null,
+          hasChildren: false,
+          hasActiveChildren: null,
+          children: [],
+        ),
+      ),
+    );
+  }
+  return (posts: posts, nextHref: nextHref);
+}
+
+/// §978: the like/follow writes carry `x-csrf`, whose
+/// token the dashboard page embeds as `csrfToken`.
+String? tumblrCsrfTokenFromHtml(String html) =>
+    RegExp(r'"csrfToken"\s*:\s*"([^"]+)"').firstMatch(html)?.group(1);

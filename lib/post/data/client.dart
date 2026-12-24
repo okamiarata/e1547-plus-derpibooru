@@ -330,6 +330,8 @@ class PostClient {
   final Map<String, Set<int>> _boothSeenIds = {};
   final Map<int, Post> _itchPosts = {};
   final Map<String, Set<int>> _itchSeenIds = {};
+  // §977 feed pagination cursor (next_page/from_event).
+  final Map<String, int> _itchFeedCursors = {};
 
   final Map<int, Post> _fListPosts = {};
   final Map<String, Set<int>> _fListSeenIds = {};
@@ -900,10 +902,20 @@ class PostClient {
   Future<void> _itchSetFavorite(int postId, {required bool favorite}) {
     final String? apiKey = itchApiKey(identity.headers);
     if (apiKey == null) {
+      // §977 HAR: the website session alone can heart into
+      // the Favorites collection; removal stays API-key.
+      if (favorite && hasItchSession(identity.headers)) {
+        final String? url =
+            itchGameRefUrl(postId) ?? _itchPosts[postId]?.sources.firstOrNull;
+        if (url != null) {
+          return itchWebAddToFavorites(dio, projectUrl: url);
+        }
+      }
       throw const ItchException(
-        'itch.io favorites need sign-in: add your username '
-        'and your own API key in Edit account. Favorites '
-        'sync as your itch.io collection titled Favorites.',
+        'itch.io favorites need sign-in: connect the '
+        'website session or add your username and your '
+        'own API key in Edit account. Favorites sync as '
+        'your itch.io collection titled Favorites.',
       );
     }
     final int gameId = itchDecodeScreenshotPostId(postId)?.gameId ?? postId;
@@ -4115,6 +4127,8 @@ class PostClient {
     if (_isPawchive) return _pawchiveSetFavorite(postId, favorite: true);
     // §965: PawPalz heart = account like (HAR like/unlike).
     if (_isPawpalz) return _pawpalzSetLike(postId, like: true);
+    // §978: Tumblr heart = account like (HAR like/unlike).
+    if (_isTumblr) return _tumblrSetLike(postId, like: true);
     _throwIfToonkotsu('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
@@ -4209,6 +4223,7 @@ class PostClient {
     _throwIfIwiftp('Removing server-side favorites');
     if (_isPawchive) return _pawchiveSetFavorite(postId, favorite: false);
     if (_isPawpalz) return _pawpalzSetLike(postId, like: false);
+    if (_isTumblr) return _tumblrSetLike(postId, like: false);
     _throwIfToonkotsu('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
@@ -9301,6 +9316,87 @@ class PostClient {
     return posts;
   }
 
+  final Map<String, List<String?>> _tumblrNextHrefs = {};
+
+  /// §978 account like (HAR like/unlike): POST with
+  /// the dashboard page csrfToken as `x-csrf`.
+  Future<void> _tumblrSetLike(int postId, {required bool like}) async {
+    final target = tumblrLikeTargetForPost(postId);
+    if (target == null) {
+      throw UnsupportedError(
+        'That Tumblr post is not loaded yet. Open it '
+        'from the feed first.',
+      );
+    }
+    if (!hasCustomHostSession(identity.headers)) {
+      throw UnsupportedError(
+        'Tumblr like needs the website session: sign '
+        'in on Tumblr in Edit account.',
+      );
+    }
+    final Logger logger = Logger('TumblrLike');
+    try {
+      final Response dash = await dio.get(
+        'https://www.tumblr.com/dashboard',
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {'Accept': 'text/html,application/xhtml+xml'},
+        ),
+      );
+      final String? csrf = tumblrCsrfTokenFromHtml(dash.data.toString());
+      if (csrf == null) {
+        logger.info('TumblrLike leg outcome=no-csrf like=$like');
+        throw UnsupportedError(
+          'Tumblr no entregó su token de sesión; '
+          'reconecta la sesión web y reintenta.',
+        );
+      }
+      final Response response = await dio.post(
+        '$tumblrApiBase/user/${like ? 'like' : 'unlike'}',
+        data: {
+          'id': target.id,
+          'placement_id': target.placementId,
+          'reblog_key': target.reblogKey,
+          'tumblelog_name': target.blog,
+          'context': 'dashboard',
+          'display_mode': 'regular',
+          'tab': 'following',
+        },
+        options: Options(
+          responseType: ResponseType.json,
+          headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+            'Origin': 'https://www.tumblr.com',
+            'Referer': 'https://www.tumblr.com/dashboard',
+            'x-csrf': csrf,
+          },
+        ),
+      );
+      final Object? data = response.data;
+      final bool ok =
+          data is Map &&
+          data['meta'] is Map &&
+          (data['meta'] as Map)['status'] == 200;
+      logger.info(
+        'TumblrLike leg outcome=${ok ? 'ok' : 'unconfirmed'} '
+        'like=$like csrf=present',
+      );
+      if (!ok) {
+        throw UnsupportedError(
+          'Tumblr did not confirm the like change; '
+          'check it on Tumblr.',
+        );
+      }
+    } on DioException catch (e) {
+      logger.info(
+        'TumblrLike leg outcome=error '
+        'status=${e.response?.statusCode} like=$like',
+      );
+      rethrow;
+    }
+  }
+
   /// §660 Tumblr guest: public blog RSS. No blog chosen is
   /// an honest prompt, never the generic route's HTTP 404.
   Future<List<Post>> _searchTumblr({
@@ -9309,36 +9405,68 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     final String tags = query?['tags'] ?? '';
-    // §763: with a saved session, Home (no user:
-    // search) is the dashboard feed, never the own
-    // blog RSS. user:<blog> still reads that blog.
-    final bool wantsBlog = RegExp(r'(?:^|\s)(?:user|artist):').hasMatch(tags);
-    if (!wantsBlog && hasCustomHostSession(identity.headers)) {
-      if ((page ?? 1) > 1) return const [];
-      try {
-        final Response dash = await dio.get(
-          'https://www.tumblr.com/dashboard',
-          options: Options(
-            responseType: ResponseType.plain,
-            headers: {'Accept': 'text/html,application/xhtml+xml'},
-          ),
-          cancelToken: cancelToken,
+    // §978 (Okami 2026-12-24, 15 HAR): signed-in reads
+    // the site JSON API exactly — dashboard Home,
+    // trending Hot, for_you, hubs, per-type explore,
+    // likes and blog posts, cursor-paginated. Guest
+    // keeps the public blog RSS below.
+    if (hasCustomHostSession(identity.headers)) {
+      final ({String path, Map<String, String> query})? route =
+          tumblrApiRouteForTags(tags, username: identity.username);
+      if (route != null) {
+        final int pageNumber = page ?? 1;
+        final String cacheKey = '${route.path}?${route.query}';
+        String? url;
+        if (pageNumber > 1) {
+          final List<String?> chain = _tumblrNextHrefs[cacheKey] ?? const [];
+          if (pageNumber - 2 >= chain.length || chain[pageNumber - 2] == null) {
+            return const [];
+          }
+          url = chain[pageNumber - 2];
+        }
+        try {
+          final Response response = await dio.get(
+            url ?? '$tumblrApiBase/${route.path}',
+            queryParameters: url == null ? route.query : null,
+            options: Options(
+              responseType: ResponseType.json,
+              headers: {'Accept': 'application/json'},
+            ),
+            cancelToken: cancelToken,
+          );
+          final ({List<Post> posts, String? nextHref}) parsed =
+              tumblrPostsFromApiJson(response.data);
+          final List<String?> chain = List.of(
+            _tumblrNextHrefs[cacheKey] ?? const [],
+          );
+          while (chain.length < pageNumber) {
+            chain.add(null);
+          }
+          chain[pageNumber - 1] = parsed.nextHref;
+          _tumblrNextHrefs[cacheKey] = chain;
+          Logger('TumblrFeed').info(
+            'TumblrFeed leg outcome='
+            '${parsed.posts.isEmpty ? 'empty' : 'ok'} '
+            'route=${route.path} page=$pageNumber '
+            'posts=${parsed.posts.length}',
+          );
+          if (parsed.posts.isNotEmpty || pageNumber > 1) {
+            return parsed.posts;
+          }
+        } on DioException catch (e) {
+          Logger('TumblrFeed').info(
+            'TumblrFeed leg outcome=error '
+            'status=${e.response?.statusCode} '
+            'route=${route.path} page=$pageNumber',
+          );
+        }
+        throw UnsupportedError(
+          'Tumblr no devolvió publicaciones legibles con '
+          'tu sesión guardada; no se borró. Reconecta la '
+          'sesión web en Editar cuenta y reintenta. '
+          'Buscar user:<blog> sigue leyendo ese blog.',
         );
-        final List<Post> posts = tumblrPostsFromDashboardHtml(
-          dash.data.toString(),
-        );
-        if (posts.isNotEmpty) return posts;
-      } on DioException {
-        // Honest error below, never own-blog fallback.
       }
-      throw UnsupportedError(
-        'Tumblr session is saved, but the dashboard '
-        'served no readable cards. Reconnect the '
-        'website session, or send a sanitized HAR of '
-        'the dashboard (no Cookie/Authorization/CSRF/'
-        'tokens) to wire it exactly. Search user:<blog> '
-        'still reads a blog by RSS.',
-      );
     }
     final String? blog = tumblrBlogName(
       username: identity.username,
@@ -9460,10 +9588,22 @@ class PostClient {
           cancelToken: cancelToken,
         );
         final List<Post> posts = pawpalzPostsFromFeedJson(data);
+        // §974: name the feed leg, never tokens.
+        Logger('PawPalzFeed').info(
+          'PawPalzFeed leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
+          'page=$pageNumber posts=${posts.length} '
+          'xsrf=${pawpalzXsrfTokenFromHeaders(identity.headers) != null}',
+        );
         if (posts.isNotEmpty || pageNumber > 1) return posts;
       }
-    } on DioException {
-      // Fall through to the §762 page read below.
+    } on DioException catch (e) {
+      // §974: a refused feed leg is named, then the
+      // §762 page read below still gets its chance.
+      Logger('PawPalzFeed').info(
+        'PawPalzFeed leg outcome=error '
+        'status=${e.response?.statusCode} page=$pageNumber '
+        'xsrf=${pawpalzXsrfTokenFromHeaders(identity.headers) != null}',
+      );
     }
     if (pageNumber > 1) return const [];
     final List<String> urls = [
@@ -9493,9 +9633,10 @@ class PostClient {
         ? lastError.response?.statusCode
         : null;
     throw UnsupportedError(
-      'PawPalz session is saved, but its feed served no '
-      'readable posts${status == null ? '' : ' (HTTP $status)'}. '
-      'Reconnect the website session in Edit account.',
+      'PawPalz no devolvió publicaciones legibles con tu '
+      'sesión guardada${status == null ? '' : ' (HTTP $status)'}; '
+      'no se borró. Reconecta la sesión web en Editar '
+      'cuenta y reintenta.',
     );
   }
 
@@ -10116,10 +10257,8 @@ class PostClient {
   /// Null form = guest/bot wall/layout change; the
   /// caller names that honestly instead of guessing a
   /// vote route the served listing HARs never showed.
-  Future<({String link, NewgroundsVoteForm? form})> _newgroundsVoteForm(
-    Post post, {
-    CancelToken? cancelToken,
-  }) async {
+  Future<({String link, NewgroundsVoteForm? form, String? cookie})>
+  _newgroundsVoteForm(Post post, {CancelToken? cancelToken}) async {
     final String link = post.sources.isEmpty ? '' : post.sources.first;
     if (link.isEmpty) {
       throw UnsupportedError(
@@ -10139,12 +10278,34 @@ class PostClient {
       ),
       cancelToken: cancelToken,
     );
+    // §975 (419): the page GET may rotate the session /
+    // XSRF cookies the form token is tied to; submitting
+    // with only the stale saved cookies mismatches the
+    // fresh token. Merge Set-Cookie names over the saved
+    // header (values never logged) for the submit.
+    final Map<String, String> jar = {};
+    void addPair(String pair) {
+      final int split = pair.indexOf('=');
+      if (split <= 0) return;
+      jar[pair.substring(0, split).trim()] = pair.substring(split + 1).trim();
+    }
+
+    for (final String pair in (cookie ?? '').split(';')) {
+      addPair(pair);
+    }
+    for (final String setCookie
+        in response.headers[HttpHeaders.setCookieHeader] ?? const <String>[]) {
+      addPair(setCookie.split(';').first);
+    }
     return (
       link: link,
       form: newgroundsVoteFormFromPageHtml(
         response.data.toString(),
         pageUrl: link,
       ),
+      cookie: jar.isEmpty
+          ? cookie
+          : jar.entries.map((e) => '${e.key}=${e.value}').join('; '),
     );
   }
 
@@ -10160,7 +10321,7 @@ class PostClient {
     if (known != null) return known;
     if (!newgroundsHasSessionCookie(identity.headers)) return null;
     try {
-      final ({String link, NewgroundsVoteForm? form}) found =
+      final ({String link, NewgroundsVoteForm? form, String? cookie}) found =
           await _newgroundsVoteForm(post, cancelToken: cancelToken);
       final double? current = found.form?.currentStars;
       _newgroundsVoteLogger.info('NewgroundsVote leg', {
@@ -10210,7 +10371,7 @@ class PostClient {
         'working; bookmarks stay local.',
       );
     }
-    final ({String link, NewgroundsVoteForm? form}) found =
+    final ({String link, NewgroundsVoteForm? form, String? cookie}) found =
         await _newgroundsVoteForm(post, cancelToken: cancelToken);
     final NewgroundsVoteForm? form = found.form;
     if (form == null) {
@@ -10239,30 +10400,57 @@ class PostClient {
         'for this work.',
       );
     }
-    final String? cookie = customHostCookieHeader(identity.headers);
-    final Options options = Options(
-      responseType: ResponseType.plain,
-      headers: {
-        'Accept': 'text/html,application/xhtml+xml,application/json',
-        'Referer': found.link,
-        'X-Requested-With': 'XMLHttpRequest',
-        if (cookie != null) HttpHeaders.cookieHeader: cookie,
-      },
-      validateStatus: (status) => status != null && status < 500,
-    );
-    final Response response = form.method == 'GET'
-        ? await dio.get(
-            form.action,
-            queryParameters: fields,
-            options: options,
-            cancelToken: cancelToken,
-          )
-        : await dio.post(
-            form.action,
-            data: FormData.fromMap(fields),
-            options: options,
-            cancelToken: cancelToken,
-          );
+    // §975: submit like the site form (urlencoded, not
+    // multipart), token also as X-CSRF-TOKEN header, with
+    // the page-rotated cookies; on 419 refetch the page
+    // once for a fresh token/cookies and retry bounded.
+    NewgroundsVoteForm activeForm = form;
+    Map<String, String> activeFields = fields;
+    String? activeCookie = found.cookie;
+    late Response response;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final Options options = Options(
+        responseType: ResponseType.plain,
+        contentType: Headers.formUrlEncodedContentType,
+        headers: {
+          'Accept': 'text/html,application/xhtml+xml,application/json',
+          'Referer': found.link,
+          'Origin': Uri.parse(found.link).origin,
+          'X-Requested-With': 'XMLHttpRequest',
+          if (activeForm.csrfToken != null)
+            'X-CSRF-TOKEN': activeForm.csrfToken,
+          if (activeCookie != null) HttpHeaders.cookieHeader: activeCookie,
+        },
+        validateStatus: (status) => status != null && status < 500,
+      );
+      response = activeForm.method == 'GET'
+          ? await dio.get(
+              activeForm.action,
+              queryParameters: activeFields,
+              options: options,
+              cancelToken: cancelToken,
+            )
+          : await dio.post(
+              activeForm.action,
+              data: activeFields,
+              options: options,
+              cancelToken: cancelToken,
+            );
+      if (response.statusCode != 419 || attempt == 1) break;
+      _newgroundsVoteLogger.info('NewgroundsVote leg', {
+        'leg': 'vote',
+        'outcome': 'http-419-retry',
+        'stars': stars,
+        'csrf': activeForm.csrfToken == null ? 'none' : 'present',
+      });
+      final ({String link, NewgroundsVoteForm? form, String? cookie}) fresh =
+          await _newgroundsVoteForm(post, cancelToken: cancelToken);
+      final Map<String, String>? freshFields = fresh.form?.fieldsFor(stars);
+      if (fresh.form == null || freshFields == null) break;
+      activeForm = fresh.form!;
+      activeFields = freshFields;
+      activeCookie = fresh.cookie;
+    }
     final int status = response.statusCode ?? 0;
     final String body = response.data.toString().toLowerCase();
     final bool challenged =
@@ -11288,15 +11476,39 @@ class PostClient {
         'working without it.',
       );
     }
-    final String url = itchListingUrl(translated, page: pageNumber);
     final String key = itchListingUrl(translated, page: 1);
     final Set<int> seen = _itchSeenIds.putIfAbsent(key, () => {});
-    if (pageNumber <= 1) seen.clear();
-    final String html = await itchHtmlGet(dio, url, cancelToken: cancelToken);
-    final List<Post> posts = itchPostsFromHtml(
-      html,
-      creator: translated.creator,
-    );
+    if (pageNumber <= 1) {
+      seen.clear();
+      _itchFeedCursors.remove(key);
+    }
+    // §977 HAR: page 2+ is JSON content (listings page=N,
+    // feed from_event=cursor), not a repeated document.
+    final List<Post> posts;
+    if (pageNumber > 1 && translated.kind != ItchQueryKind.creator) {
+      final String base = itchListingUrl(translated, page: 1);
+      final String sep = base.contains('?') ? '&' : '?';
+      final String url = translated.kind == ItchQueryKind.feed
+          ? '$base${sep}format=json&from_event=${_itchFeedCursors[key] ?? 0}'
+          : '$base${sep}format=json&page=$pageNumber';
+      final Object? data = await itchJsonGet(
+        dio,
+        url,
+        cancelToken: cancelToken,
+      );
+      final ({List<Post> posts, int? nextCursor}) parsed =
+          itchPostsFromListingJson(data, creator: translated.creator);
+      if (parsed.nextCursor != null) {
+        _itchFeedCursors[key] = parsed.nextCursor!;
+      }
+      posts = parsed.posts;
+    } else {
+      final String url = itchListingUrl(translated, page: pageNumber);
+      final String html = await itchHtmlGet(dio, url, cancelToken: cancelToken);
+      posts = itchPostsFromHtml(html, creator: translated.creator);
+      final int? cursor = itchFeedCursorFromHtml(html);
+      if (cursor != null) _itchFeedCursors[key] = cursor;
+    }
     for (final Post post in posts) {
       _itchPosts[post.id] = post;
     }

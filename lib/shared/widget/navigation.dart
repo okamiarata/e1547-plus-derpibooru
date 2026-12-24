@@ -424,6 +424,29 @@ class PlaybackShellPadding extends StatelessWidget {
   );
 }
 
+/// §971: bar-height reserve for a shell whose child
+/// carries the inline menu. The menu layout pads
+/// only its content by this height; the menu itself
+/// keeps the full height beside the bar (the bar
+/// lives in the content area only, §947/§968).
+class PlaybackBarHeightScope extends InheritedWidget {
+  const PlaybackBarHeightScope({
+    super.key,
+    required this.heightNotifier,
+    required super.child,
+  });
+
+  final ValueNotifier<double> heightNotifier;
+
+  static ValueNotifier<double>? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<PlaybackBarHeightScope>()
+      ?.heightNotifier;
+
+  @override
+  bool updateShouldNotify(PlaybackBarHeightScope oldWidget) =>
+      heightNotifier != oldWidget.heightNotifier;
+}
+
 class PlaybackBodyPadding extends StatelessWidget {
   const PlaybackBodyPadding({super.key, required this.child});
 
@@ -1604,27 +1627,53 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
               child: Stack(
                 children: [
                   Positioned.fill(
-                    child: Padding(
-                      padding: EdgeInsetsDirectional.only(
-                        start: collapsed ? effectiveRailWidth : 0,
-                      ),
-                      // §394: on desktop, dropping a mode icon
-                      // dragged out of the menu onto the content
-                      // activates split view with that mode.
-                      child: _SplitDropTarget(
-                        child: collapsed
-                            // §391: collapsed mode keeps the normal
-                            // content layout, scaled down beside the
-                            // rail; normal mode is untouched.
-                            ? CollapsedContentScale(
-                                screenSize: panelSize,
-                                railWidth: effectiveRailWidth,
-                                menuWidth: effectiveRailWidth,
-                                expansion: 0,
-                                child: widget.child,
-                              )
-                            : widget.child,
-                      ),
+                    child: ListenableBuilder(
+                      // §971: reserve the bar height under
+                      // the CONTENT only; the menu beside
+                      // it keeps the full height.
+                      listenable: Listenable.merge([
+                        PlaybackBarHeightScope.maybeOf(context) ??
+                            playbackBarHeight,
+                        fullscreenMenuHiddenCount,
+                        drawerExpandedSwitch,
+                      ]),
+                      builder: (context, _) {
+                        final bool barHidden =
+                            fullscreenMenuHiddenCount.value > 0 ||
+                            drawerExpandedSwitch.value;
+                        final double barReserve = barHidden
+                            ? 0
+                            : (PlaybackBarHeightScope.maybeOf(context) ??
+                                      playbackBarHeight)
+                                  .value;
+                        return Padding(
+                          padding: EdgeInsetsDirectional.only(
+                            start: collapsed ? effectiveRailWidth : 0,
+                            bottom: barReserve,
+                          ),
+                          // §394: on desktop, dropping a mode icon
+                          // dragged out of the menu onto the content
+                          // activates split view with that mode.
+                          child: _SplitDropTarget(
+                            child: collapsed
+                                // §391: collapsed mode keeps the normal
+                                // content layout, scaled down beside the
+                                // rail; normal mode is untouched.
+                                ? CollapsedContentScale(
+                                    screenSize: panelSize,
+                                    railWidth: effectiveRailWidth,
+                                    menuWidth: effectiveRailWidth,
+                                    expansion: 0,
+                                    // §971: content ends above
+                                    // the bar; menu full height.
+                                    contentHeight:
+                                        panelSize.height - barReserve,
+                                    child: widget.child,
+                                  )
+                                : widget.child,
+                          ),
+                        );
+                      },
                     ),
                   ),
                   // §418: tapping outside the unrolled menu
@@ -1776,9 +1825,17 @@ class CollapsedContentScale extends StatelessWidget {
     required this.menuWidth,
     required this.expansion,
     required this.child,
+    this.contentHeight,
   });
 
   final Size screenSize;
+
+  /// §971: painted content height when a playback
+  /// bar reserves the bottom of the content area;
+  /// the logical height follows it instead of the
+  /// full screen, so content ends above the bar
+  /// while the menu beside it stays full height.
+  final double? contentHeight;
   final double railWidth;
   final double menuWidth;
 
@@ -1805,9 +1862,10 @@ class CollapsedContentScale extends StatelessWidget {
     // Logical layout size: at rail form this is the full
     // normal screen size; while unrolling it eases to the
     // remaining width at normal density.
+    final double paintedHeight = contentHeight ?? screenSize.height;
     final Size logicalSize = Size(
       s > 0 ? availableWidth / s : availableWidth,
-      s > 0 ? screenSize.height / s : screenSize.height,
+      s > 0 ? paintedHeight / s : paintedHeight,
     );
     EdgeInsets unscale(EdgeInsets insets) => EdgeInsets.fromLTRB(
       insets.left / s,

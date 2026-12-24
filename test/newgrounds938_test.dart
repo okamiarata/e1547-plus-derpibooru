@@ -130,8 +130,9 @@ void main() {
       await client.newgroundsVote(post(), 5);
       final RequestOptions submit = adapter.requests.last;
       expect(submit.uri.path, '/portal/vote/1069442');
-      final FormData data = submit.data as FormData;
-      expect(Map.fromEntries(data.fields), containsPair('vote', '10'));
+      // §975: urlencoded like the site form, not multipart.
+      expect(submit.data, containsPair('vote', '10'));
+      expect(submit.contentType, Headers.formUrlEncodedContentType);
       expect(
         PostFavoriteState.instance.liked(
           host: 'https://www.newgrounds.com',

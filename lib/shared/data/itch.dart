@@ -207,12 +207,17 @@ class ItchSearchQuery {
     this.creator,
     this.path = '/games',
     this.collectionId,
+    this.feedFilter = 'new_games',
   });
   final ItchQueryKind kind;
   final String terms;
   final String? creator;
   final String path;
   final int? collectionId;
+
+  /// §977 HAR: /my-feed and /feed take filter=new_games |
+  /// posts | collections | ratings.
+  final String feedFilter;
 }
 
 const Map<String, String> _itchCategories = {
@@ -227,6 +232,12 @@ const Map<String, String> _itchCategories = {
   'physical-games': '/physical-games',
   'comics': '/comics',
   'books': '/books',
+  // §977 HAR home/hot: mods and misc are their own shops.
+  'mods': '/game-mods',
+  'game-mods': '/game-mods',
+  'misc': '/misc',
+  'other': '/misc',
+  'others': '/misc',
 };
 
 String _itchSlug(String value) => value
@@ -243,6 +254,7 @@ String _itchSlug(String value) => value
 /// Rating/type/order chips are local and dropped here.
 ItchSearchQuery itchSearchQuery(String tags) {
   final List<String> terms = [];
+  final List<String> tagSlugs = [];
   String? creator;
   String? path;
   ItchQueryKind kind = ItchQueryKind.browse;
@@ -258,7 +270,9 @@ ItchSearchQuery itchSearchQuery(String tags) {
           kind = ItchQueryKind.creator;
           continue;
         case 'tag':
-          path = '/games/tag-${_itchSlug(value)}';
+          // §977 HAR: multiple tags stack as
+          // /games/tag-a/tag-b/tag-c, never last-wins.
+          tagSlugs.add(_itchSlug(value));
           kind = ItchQueryKind.tag;
           continue;
         case 'genre':
@@ -275,8 +289,20 @@ ItchSearchQuery itchSearchQuery(String tags) {
         case 'fav':
           return const ItchSearchQuery(kind: ItchQueryKind.favorites);
         case 'itch':
-          if (value.toLowerCase() == 'feed') {
-            return const ItchSearchQuery(kind: ItchQueryKind.feed);
+          // §977 HAR filters: feed=new_games, plus posts,
+          // collections and ratings (hot) on /my-feed.
+          final String filter = switch (value.toLowerCase()) {
+            'feed' || 'new' || 'new_games' => 'new_games',
+            'posts' => 'posts',
+            'collections' => 'collections',
+            'ratings' || 'hot' => 'ratings',
+            _ => '',
+          };
+          if (filter.isNotEmpty) {
+            return ItchSearchQuery(
+              kind: ItchQueryKind.feed,
+              feedFilter: filter,
+            );
           }
           continue;
         case 'collection' || 'pool':
@@ -297,6 +323,10 @@ ItchSearchQuery itchSearchQuery(String tags) {
   if (creator != null && creator.isNotEmpty) {
     return ItchSearchQuery(kind: ItchQueryKind.creator, creator: creator);
   }
+  if (tagSlugs.isNotEmpty) {
+    final String base = path ?? '/games';
+    path = '$base/${tagSlugs.map((t) => 'tag-$t').join('/')}';
+  }
   if (terms.isNotEmpty) {
     return ItchSearchQuery(
       kind: ItchQueryKind.search,
@@ -312,7 +342,7 @@ String itchListingUrl(ItchSearchQuery query, {required int page}) {
     ItchQueryKind.creator => itchCreatorUrl(query.creator ?? ''),
     ItchQueryKind.search =>
       '$itchBaseUrl/search?q=${Uri.encodeQueryComponent(query.terms)}',
-    ItchQueryKind.feed => itchFeedUrl,
+    ItchQueryKind.feed => '$itchFeedUrl?filter=${query.feedFilter}',
     ItchQueryKind.collection => '$itchBaseUrl/c/${query.collectionId ?? 0}',
     ItchQueryKind.favorites => '$itchBaseUrl/my-collections',
     _ => '$itchBaseUrl${query.path}',

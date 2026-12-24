@@ -111,7 +111,7 @@ void main() {
       'Cookie': 'XSRF-TOKEN=tok',
     }, now: DateTime.utc(2026, 12, 24));
     expect(headers['x-xsrf-token'], 'tok');
-    expect(headers['x-date'], contains('2026-12-24'));
+    expect(headers['x-date'], contains('Dec 24 2026')); // §974 JS shape
     // Heart shows: like syncs with the account now.
     expect(supportsPostFavorite('https://www.pawpalz.us'), isTrue);
   });

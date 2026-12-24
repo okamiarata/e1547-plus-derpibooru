@@ -210,6 +210,13 @@ class PlaylistPlayback extends ChangeNotifier {
     if (!isEmbed) return;
     embedMuted = !embedMuted;
     notifyListeners();
+    // §971 (Okami 2026-12-24 13:48 CST Anikoto PC):
+    // drive the integrated native player directly
+    // too — the registered embed control can belong
+    // to a surface whose WebView JS never reaches
+    // the mpv player actually sounding, so the bar
+    // mute painted off and kept sounding.
+    setIntegratedPlayerMuted(playerKey!, embed: embedMuted);
     unawaited(_embedControl?.call(muted: embedMuted));
   }
 
@@ -872,7 +879,25 @@ class _PanelPlaybackShellState extends State<PanelPlaybackShell> {
     playback: _playback,
     child: Stack(
       children: [
-        PlaybackShellPadding(heightNotifier: _barHeight, child: widget.child),
+        // §971 (Okami 2026-12-24 13:48 CST Anikoto
+        // PC: «la barra de reproducción aun se
+        // encima en el menu, solo la imagen de la
+        // barra de reproducción se encaja
+        // correctamente dentro del contenido»):
+        // §968 inset the bar itself, but the shell
+        // reserve padded the whole child — menu
+        // included — so the rail still ended where
+        // the bar begins. With an inline menu the
+        // reserve travels by scope and the menu
+        // layout pads only its content; the menu
+        // keeps the full height beside the bar.
+        if (widget.hasInlineMenu)
+          PlaybackBarHeightScope(
+            heightNotifier: _barHeight,
+            child: widget.child,
+          )
+        else
+          PlaybackShellPadding(heightNotifier: _barHeight, child: widget.child),
         // §947 (Okami 2026-12-24 04:05 CST): «habra
         // manera de hacer que la barra de reproducción
         // sea parte solo de el contenido y que no se

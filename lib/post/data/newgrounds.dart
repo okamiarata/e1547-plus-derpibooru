@@ -723,6 +723,7 @@ class NewgroundsVoteForm {
     required this.voteField,
     required this.valuesByStars,
     required this.currentStars,
+    this.csrfToken,
   });
 
   final String action;
@@ -737,6 +738,10 @@ class NewgroundsVoteForm {
   /// The account's current vote when the page marks it
   /// checked; null when unvoted or unmarked.
   final double? currentStars;
+
+  /// §975: page CSRF token (hidden field or csrf-token
+  /// meta) for the X-CSRF-TOKEN header; never logged.
+  final String? csrfToken;
 
   Map<String, String>? fieldsFor(double stars) {
     final String? raw = valuesByStars[stars];
@@ -839,11 +844,52 @@ NewgroundsVoteForm? newgroundsVoteFormFromPageHtml(
       final String name = input['name'] ?? '';
       final String type = (input['type'] ?? '').toLowerCase();
       if (name.isEmpty || name == voteField) continue;
+      // §975: submit every successful control the form
+      // serves, not only hidden/checked — a text/select
+      // default the vote endpoint expects was dropped.
       if (type == 'hidden' ||
+          type == 'text' ||
+          type == 'search' ||
+          type == 'email' ||
+          type == 'url' ||
+          type == 'tel' ||
+          type == '' ||
           ((type == 'checkbox' || type == 'radio') &&
               input.containsKey('checked'))) {
         fields[name] = input['value'] ?? '';
       }
+    }
+    for (final RegExpMatch m in RegExp(
+      r'<textarea\b([^>]*)>(.*?)</textarea>',
+      dotAll: true,
+      caseSensitive: false,
+    ).allMatches(body)) {
+      final Map<String, String> a = _ngAttrs(m.group(1) ?? '');
+      final String name = a['name'] ?? '';
+      if (name.isNotEmpty && name != voteField) {
+        fields[name] = newgroundsDecodeEntities(m.group(2) ?? '');
+      }
+    }
+    for (final RegExpMatch m in RegExp(
+      r'<select\b([^>]*)>(.*?)</select>',
+      dotAll: true,
+      caseSensitive: false,
+    ).allMatches(body)) {
+      final Map<String, String> a = _ngAttrs(m.group(1) ?? '');
+      final String name = a['name'] ?? '';
+      if (name.isEmpty || name == voteField) continue;
+      String? chosen;
+      String? first;
+      for (final RegExpMatch o in RegExp(
+        r'<option\b([^>]*)>',
+        caseSensitive: false,
+      ).allMatches(m.group(2) ?? '')) {
+        final Map<String, String> oa = _ngAttrs(o.group(1) ?? '');
+        first ??= oa['value'] ?? '';
+        if (oa.containsKey('selected')) chosen = oa['value'] ?? '';
+      }
+      final String? value = chosen ?? first;
+      if (value != null) fields[name] = value;
     }
     final Map<String, String> attrs = _ngAttrs(formAttrs);
     final String rawAction =
@@ -851,6 +897,26 @@ NewgroundsVoteForm? newgroundsVoteFormFromPageHtml(
     final String action = rawAction.isEmpty
         ? pageUrl
         : Uri.parse(pageUrl).resolve(rawAction).toString();
+    // §975 (419 on vote): the token may live only in the
+    // page csrf-token meta (JS sends it as a header), not
+    // as a hidden input inside the vote form.
+    String? csrf =
+        fields['_token'] ??
+        fields['csrf_token'] ??
+        fields['authenticity_token'];
+    if (csrf == null || csrf.isEmpty) {
+      for (final RegExpMatch m in RegExp(
+        r'<meta\b[^>]*>',
+        caseSensitive: false,
+      ).allMatches(html)) {
+        final Map<String, String> a = _ngAttrs(m.group(0)!);
+        if ((a['name'] ?? '').toLowerCase() == 'csrf-token' &&
+            (a['content'] ?? '').isNotEmpty) {
+          csrf = a['content'];
+          break;
+        }
+      }
+    }
     return NewgroundsVoteForm(
       action: action,
       method: (attrs['method'] ?? 'post').toUpperCase(),
@@ -858,6 +924,7 @@ NewgroundsVoteForm? newgroundsVoteFormFromPageHtml(
       voteField: voteField,
       valuesByStars: valuesByStars,
       currentStars: currentStars,
+      csrfToken: (csrf == null || csrf.isEmpty) ? null : csrf,
     );
   }
   return null;

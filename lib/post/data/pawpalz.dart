@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:e1547/post/post.dart';
 
 /// §762 PawPalz Gallery: no public API and no API key
@@ -415,8 +417,16 @@ String pawpalzProfileSummary(Object? data) {
   return parts.join('\n');
 }
 
-/// `x-xsrf-token` rides the saved website session cookie
-/// (Laravel-style XSRF-TOKEN), never a stored API key.
+/// §974 (Okami 2026-12-24 14:51 CST: PawPalz feed
+/// served no readable posts with the saved session):
+/// §965 read `x-xsrf-token` only from an XSRF-TOKEN
+/// cookie and sent `x-date` as ISO. The HARs prove the
+/// site sends a long session token as `x-xsrf-token`
+/// with `x-date` in JS Date string shape
+/// (`Wed Dec 24 2025 12:00:00 GMT-0600`) and a browser
+/// Accept. The token is read from the saved session
+/// wherever it lives — cookie or Web Storage entries
+/// saved on the manual check — never an API key.
 String? pawpalzXsrfTokenFromHeaders(Map<String, String>? headers) {
   if (headers == null) return null;
   for (final MapEntry<String, String> entry in headers.entries) {
@@ -435,7 +445,60 @@ String? pawpalzXsrfTokenFromHeaders(Map<String, String>? headers) {
       }
     }
   }
+  // Web Storage session saved on the manual check
+  // (customHostWebStorageSessionHeader): prefer an
+  // xsrf-named entry, then any long token-shaped value.
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() != 'x-fluffyhoof-web-storage-session') {
+      continue;
+    }
+    try {
+      final Object? decoded = jsonDecode(entry.value);
+      if (decoded is! Map) continue;
+      String? fallback;
+      for (final MapEntry<Object?, Object?> item in decoded.entries) {
+        final String key = item.key.toString().toLowerCase();
+        final Object? value = item.value;
+        if (value is! String || value.trim().length < 20) continue;
+        if (key.contains('xsrf')) return value.trim();
+        if (key.contains('token') || key.contains('auth')) {
+          fallback ??= value.trim();
+        }
+      }
+      if (fallback != null) return fallback;
+    } on Object {
+      continue;
+    }
+  }
   return null;
+}
+
+/// JS `Date.toString()` shape the HARs carry in
+/// `x-date`, in local time with its GMT offset.
+String pawpalzXDate(DateTime now) {
+  const List<String> days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const List<String> months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  String two(int value) => value.toString().padLeft(2, '0');
+  final Duration offset = now.timeZoneOffset;
+  final String sign = offset.isNegative ? '-' : '+';
+  final int absMinutes = offset.inMinutes.abs();
+  return '${days[now.weekday - 1]} ${months[now.month - 1]} '
+      '${two(now.day)} ${now.year} '
+      '${two(now.hour)}:${two(now.minute)}:${two(now.second)} '
+      'GMT$sign${two(absMinutes ~/ 60)}${two(absMinutes % 60)}';
 }
 
 Map<String, String> pawpalzApiHeaders(
@@ -444,9 +507,9 @@ Map<String, String> pawpalzApiHeaders(
 }) {
   final String? xsrf = pawpalzXsrfTokenFromHeaders(sessionHeaders);
   return {
-    'Accept': 'application/json',
+    'Accept': 'application/json, text/plain, */*',
     'Referer': 'https://www.pawpalz.us/',
-    'x-date': (now ?? DateTime.now().toUtc()).toIso8601String(),
+    'x-date': pawpalzXDate(now ?? DateTime.now()),
     if (xsrf != null) 'x-xsrf-token': xsrf,
   };
 }

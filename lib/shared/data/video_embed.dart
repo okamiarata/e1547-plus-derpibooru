@@ -1813,6 +1813,23 @@ bool desktopEmbedNavigationAllowed({
     );
   }
   final String launchHost = launch.host.toLowerCase();
+  // §972: the desktop wrapper page is served from
+  // loopback so the iframe embed gets a real
+  // embedding referrer (top-level embed = Error
+  // 153). Navigation may reach the wrapper itself
+  // and the embed host it frames, nothing else.
+  if (launchHost == '127.0.0.1' || launchHost == 'localhost') {
+    final String requestHost = request.host.toLowerCase();
+    if (requestHost == launchHost) return true;
+    if (isEmbeddedAdHost(requestHost)) return false;
+    return requestHost.contains('youtube') ||
+        requestHost.contains('twitch.tv') ||
+        requestHost.contains('vimeo.com') ||
+        requestHost.contains('kick.com') ||
+        requestHost.contains('bilibili.com') ||
+        requestHost.contains('dailymotion.com') ||
+        requestHost.contains('tiktok.com');
+  }
   final List<String> segments = launch.pathSegments
       .where((segment) => segment.isNotEmpty)
       .toList();
@@ -1893,6 +1910,14 @@ String embeddedPlayerUrlFor(String url) {
       segments.first == 'watch' &&
       (uri.queryParameters['v'] ?? '').isNotEmpty) {
     return 'https://www.youtube.com/embed/${uri.queryParameters['v']}';
+  }
+  // §972: Shorts/live pages embed the same way, so
+  // they take the solo player instead of the whole
+  // watch page in the desktop window.
+  if (host.contains('youtube.com') &&
+      segments.length >= 2 &&
+      const {'shorts', 'live', 'v'}.contains(segments.first)) {
+    return 'https://www.youtube.com/embed/${segments[1]}';
   }
   // §833: live, VOD and clip each get their official
   // embed form (clips on clips.twitch.tv/embed, VOD ids

@@ -714,9 +714,9 @@ const List<StreamingPreset> streamingPresets = [
     name: 'AnimeOnsen',
     group: 'External',
     note:
-        'Backup anime source if Anikoto fails; guest page/embed with subtitles where the site offers them.',
+        'Backup anime source if Anikoto fails; sign-in required (its API answers 401 to guests), episodes open embedded.',
     defaultUrl: 'https://www.animeonsen.xyz',
-    authOptions: ['none', 'web'],
+    authOptions: ['web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.anipm,
@@ -838,9 +838,9 @@ const List<StreamingPreset> streamingPresets = [
     name: 'AnimeOnsen',
     group: 'Anime',
     note:
-        'Backup anime streaming if Anikoto fails; guest page/embed, episodes open embedded.',
+        'Backup anime streaming if Anikoto fails; sign-in required (its API answers 401 to guests), episodes open embedded.',
     defaultUrl: 'https://www.animeonsen.xyz',
-    authOptions: ['none', 'web'],
+    authOptions: ['web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.anipm,
@@ -2231,7 +2231,7 @@ Future<List<StreamingEntry>> browseStreamingSource(
     case StreamingSourceKind.ampache:
       return _browseAmpache(source, dio: dio);
     case StreamingSourceKind.youtube:
-      return _browseYouTube(source, dio: dio);
+      return _browseYouTube(source, dio: dio, path: path);
     case StreamingSourceKind.picarto:
       return _browsePicarto(source, dio: dio);
     case StreamingSourceKind.twitch:
@@ -6091,9 +6091,20 @@ List<StreamingEntry> parsePodcastSearchResults(
 Future<List<StreamingEntry>> _browseYouTube(
   StreamingSource source, {
   Dio? dio,
+  String? path,
 }) async {
   final Dio client = dio ?? streamingDio();
-  String input = source.baseUrl.trim();
+  // §972 (Okami 2026-12-24 14:45 CST: Home thumbnails
+  // load now, but clicking a Mix answered the «Add a
+  // YouTube creator or your API key» placeholder): an
+  // opened folder carries its playlist/channel URL as
+  // [path], and this route ignored it, browsing the
+  // bare source URL instead. The opened URL is the
+  // input; a Mix/playlist/channel lists its real
+  // videos through the signed Innertube session —
+  // no API key is invented or asked for.
+  String input =
+      (path != null && path.startsWith('http') ? path : source.baseUrl).trim();
   // §662: optional own YouTube Data API key. Search terms
   // (not a URL) use search.list; channel/playlist URLs keep
   // the keyless official RSS/embed route below.
@@ -6115,6 +6126,93 @@ Future<List<StreamingEntry>> _browseYouTube(
   // YouTube Music channel/playlist URLs map onto the same
   // official YouTube feed/embed ids.
   input = input.replaceFirst('music.youtube.com', 'www.youtube.com');
+  final Uri? inputUri = Uri.tryParse(input);
+  final String listId = inputUri?.queryParameters['list'] ?? '';
+  if (listId.isNotEmpty) {
+    // §972: Mix (RD…) has no RSS feed and its VL
+    // browse answers empty (verified live guest
+    // 2026-12-24); the watch-next endpoint with the
+    // playlistId names its videos. Plain playlists
+    // browse VL<list>. Both ride the saved session.
+    try {
+      final Object? data = listId.startsWith('RD')
+          ? await youTubeInnertubePost(source, 'next', {
+              'playlistId': listId,
+            }, dio: client)
+          : await youTubeInnertubePost(source, 'browse', {
+              'browseId': 'VL$listId',
+            }, dio: client);
+      final List<StreamingEntry> entries = parseYouTubeInnertubeCards(
+        data,
+        source,
+      ).where((entry) => !entry.isFolder).toList();
+      if (entries.isNotEmpty) return entries;
+    } on Object {
+      // RSS fallback below for plain playlists.
+    }
+    if (listId.startsWith('RD')) {
+      throw StateError(
+        'YouTube answered without videos for this Mix '
+        'with your saved session. Reconnect YouTube in '
+        'Edit account or try again; no API key is '
+        'needed.',
+      );
+    }
+  }
+  final List<String> segments =
+      inputUri?.pathSegments.where((part) => part.isNotEmpty).toList() ??
+      const [];
+  if (segments.length >= 2 && segments.first == 'channel') {
+    final Object? data = await youTubeInnertubePost(source, 'browse', {
+      'browseId': segments[1],
+    }, dio: client);
+    final List<StreamingEntry> entries = parseYouTubeInnertubeCards(
+      data,
+      source,
+    );
+    if (entries.isNotEmpty) return entries;
+  }
+  if (segments.isNotEmpty && segments.first.startsWith('@')) {
+    // §972: a handle folder resolves to its channel id
+    // through the site's own resolve route, then
+    // browses that channel — never the placeholder.
+    try {
+      final Object? resolved = await youTubeInnertubePost(
+        source,
+        'navigation/resolve_url',
+        {'url': input},
+        dio: client,
+      );
+      String browseId = '';
+      void find(Object? node) {
+        if (browseId.isNotEmpty) return;
+        if (node is Map) {
+          final Object? endpoint = node['browseEndpoint'];
+          if (endpoint is Map) {
+            browseId = '${endpoint['browseId'] ?? ''}';
+            if (browseId.isNotEmpty) return;
+          }
+          node.values.forEach(find);
+        } else if (node is List) {
+          node.forEach(find);
+        }
+      }
+
+      find(resolved);
+      if (browseId.startsWith('UC')) {
+        final Object? data = await youTubeInnertubePost(source, 'browse', {
+          'browseId': browseId,
+        }, dio: client);
+        final List<StreamingEntry> entries = parseYouTubeInnertubeCards(
+          data,
+          source,
+        );
+        if (entries.isNotEmpty) return entries;
+      }
+    } on Object {
+      // Feed fallback below.
+    }
+  }
   final String? feed = await FeedClient(dio: client).youTubeFeedUrl(input);
   if (feed != null) {
     final Response<String> response = await client.get<String>(
@@ -6142,10 +6240,20 @@ Future<List<StreamingEntry>> _browseYouTube(
   // RSS, guest) or the user's own API key — never a
   // youtube.com placeholder card that cannot play.
   final Uri? uri = Uri.tryParse(input);
+  final List<String> uriSegments =
+      uri?.pathSegments.where((part) => part.isNotEmpty).toList() ?? const [];
   final String? videoId =
       uri?.queryParameters['v'] ??
-      (uri != null && uri.host == 'youtu.be' && uri.pathSegments.isNotEmpty
-          ? uri.pathSegments.first
+      (uri != null && uri.host == 'youtu.be' && uriSegments.isNotEmpty
+          ? uriSegments.first
+          : uriSegments.length >= 2 &&
+                const {
+                  'shorts',
+                  'live',
+                  'embed',
+                  'v',
+                }.contains(uriSegments.first)
+          ? uriSegments[1]
           : null);
   if (videoId != null && videoId.isNotEmpty) {
     return [
@@ -6160,6 +6268,15 @@ Future<List<StreamingEntry>> _browseYouTube(
         nsfw: source.nsfw,
       ),
     ];
+  }
+  // §972: signed in, the bare source is Home (the
+  // defined section), never the guest placeholder.
+  if (source.isSignedIn && source.authKind != 'api-key') {
+    return browseYouTubeSection(
+      source,
+      StreamingBrowseMode.newStreams,
+      dio: client,
+    );
   }
   return [
     StreamingEntry(
@@ -7917,6 +8034,14 @@ Future<Object?> tiktokApiGet(
     'device_platform': 'web_pc',
     ...params,
   });
+  // §973 (Okami 2026-12-24 14:49 CST: TikTok Live
+  // and AnimeOnsen are the only sources not even
+  // reaching thumbnails): a hidden-session answer
+  // that decodes but carries no rows used to end the
+  // request, so the Dio leg with the saved session
+  // never ran. Both legs run; first payload with
+  // rows wins, each leg logged by name.
+  Object? empty;
   final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
   if (fetcher != null && dio == null) {
     try {
@@ -7926,9 +8051,20 @@ Future<Object?> tiktokApiGet(
         headers: const {},
       ).timeout(const Duration(seconds: 25));
       final Object? decoded = _jsonBody(text);
-      if (decoded != null) return decoded;
+      Logger('TikTokLive').info(
+        'TikTokApi leg path={path} leg=hidden outcome={outcome}',
+        {
+          'path': path,
+          'outcome': tiktokPayloadHasRows(decoded) ? 'ok' : 'empty',
+        },
+      );
+      if (tiktokPayloadHasRows(decoded)) return decoded;
+      empty = decoded;
     } on Object {
-      // Dio fallback below.
+      Logger('TikTokLive').info(
+        'TikTokApi leg path={path} leg=hidden outcome=error',
+        {'path': path},
+      );
     }
   }
   final Response<Object?> response = await (dio ?? streamingDio()).get<Object?>(
@@ -7941,7 +8077,35 @@ Future<Object?> tiktokApiGet(
       },
     ),
   );
-  return _jsonBody(response.data);
+  final Object? decoded = _jsonBody(response.data);
+  Logger('TikTokLive').info(
+    'TikTokApi leg path={path} leg=dio outcome={outcome} status={status}',
+    {
+      'path': path,
+      'outcome': tiktokPayloadHasRows(decoded) ? 'ok' : 'empty',
+      'status': response.statusCode ?? 0,
+    },
+  );
+  return tiktokPayloadHasRows(decoded) ? decoded : (empty ?? decoded);
+}
+
+/// §973: a TikTok payload counts only when it carries
+/// rows (data/itemList/events/sub_tabs non-empty) or
+/// an explicit ok status with a data map.
+bool tiktokPayloadHasRows(Object? data) {
+  if (data is! Map) return false;
+  for (final String key in const [
+    'data',
+    'itemList',
+    'events',
+    'sub_tabs',
+    'item_list',
+  ]) {
+    final Object? rows = data[key];
+    if (rows is List && rows.isNotEmpty) return true;
+    if (rows is Map && rows.isNotEmpty) return true;
+  }
+  return false;
 }
 
 Future<Object?> tiktokApiPost(
@@ -8297,13 +8461,20 @@ List<StreamingEntry> parseTikTokLiveFeed(Object? data, StreamingSource source) {
   if (rows is! List) return const [];
   for (final Object? row in rows) {
     if (row is! Map) continue;
-    final Object? inner = row['data'];
+    Object? inner = row['data'];
+    // §973: some channels nest the room one level
+    // deeper (data.data) or carry it on the row.
+    if (inner is Map && inner['data'] is Map && inner['title'] == null) {
+      inner = inner['data'];
+    }
+    if (inner is! Map) inner = row;
     if (inner is! Map) continue;
-    final String title = '${inner['title'] ?? ''}'.trim();
-    final Object? owner = inner['owner'];
+    final Map<dynamic, dynamic> room = inner;
+    final String title = '${room['title'] ?? ''}'.trim();
+    final Object? owner = room['owner'];
     String uniqueId = '';
     String nickname = '';
-    String userId = '${inner['owner_user_id'] ?? ''}';
+    String userId = '${room['owner_user_id'] ?? ''}';
     if (owner is Map) {
       uniqueId = _pick(owner, const ['unique_id', 'uniqueId']).trim();
       nickname = _pick(owner, const ['nickname']).trim();
@@ -8311,10 +8482,15 @@ List<StreamingEntry> parseTikTokLiveFeed(Object? data, StreamingSource source) {
     }
     if (title.isEmpty && uniqueId.isEmpty) continue;
     String cover = '';
-    final Object? coverRaw = inner['cover'];
+    final Object? coverRaw = room['cover'];
     if (coverRaw is Map) {
-      final Object? urls = coverRaw['url_list'];
+      final Object? urls = coverRaw['url_list'] ?? coverRaw['urlList'];
       if (urls is List && urls.isNotEmpty) cover = '${urls.first}';
+    } else if (coverRaw is String) {
+      cover = coverRaw;
+    }
+    if (cover.isEmpty) {
+      cover = _pick(room, const ['cover_url', 'coverUrl', 'image_url']);
     }
     final String url = uniqueId.isEmpty
         ? 'https://www.tiktok.com/live'
@@ -8336,9 +8512,9 @@ List<StreamingEntry> parseTikTokLiveFeed(Object? data, StreamingSource source) {
         thumbnailUrl: cover.startsWith('http') ? cover : '',
         nsfw: source.nsfw,
         isLive: true,
-        category: '${inner['user_count'] ?? ''} watching',
+        category: '${room['user_count'] ?? ''} watching',
         creatorId: userId,
-        originId: '${inner['id_str'] ?? inner['id'] ?? ''}',
+        originId: '${room['id_str'] ?? room['id'] ?? ''}',
       ),
     );
   }
@@ -15449,8 +15625,64 @@ Future<Response<Object?>> _animeOnsenRequest(
   String? url,
   Map<String, Object?>? postBody,
 }) async {
+  // §973 (Okami 2026-12-24 14:49 CST): AnimeOnsen
+  // 401 signed in and guest on PC while its hidden
+  // session answers ok. The site's own XHR from the
+  // hidden WebView (live cookies/token shape) is the
+  // first leg now, not the last retry; Dio with the
+  // saved session is the fallback. Each leg logged.
+  if (url != null &&
+      (websiteJsonFetcher != null || websiteJsonPoster != null)) {
+    final Map<String, String> sessionHeaders = animeOnsenHeaders(source);
+    final Map<String, String> extra = {
+      if (sessionHeaders['Authorization'] != null)
+        'Authorization': sessionHeaders['Authorization']!,
+    };
+    try {
+      final String? text = postBody == null
+          ? await websiteJsonFetcher
+                ?.call(
+                  pageUrl: 'https://www.animeonsen.xyz/',
+                  url: url,
+                  headers: extra,
+                )
+                .timeout(const Duration(seconds: 25))
+          : await websiteJsonPoster
+                ?.call(
+                  pageUrl: 'https://www.animeonsen.xyz/',
+                  url: url,
+                  body: jsonEncode(postBody),
+                )
+                .timeout(const Duration(seconds: 25));
+      final Object? data = text == null ? null : _jsonBody(text);
+      final bool hasRows =
+          data is Map &&
+          ((data['content'] is List && (data['content'] as List).isNotEmpty) ||
+              (data['hits'] is List && (data['hits'] as List).isNotEmpty) ||
+              data['metadata'] is Map);
+      Logger('AnimeOnsen').info('AnimeOnsen leg leg=hidden outcome={outcome}', {
+        'outcome': hasRows ? 'ok' : 'empty',
+      });
+      if (hasRows) {
+        return Response<Object?>(
+          requestOptions: RequestOptions(path: url),
+          statusCode: 200,
+          data: data,
+        );
+      }
+    } on Object {
+      Logger(
+        'AnimeOnsen',
+      ).info('AnimeOnsen leg leg=hidden outcome=error', const {});
+    }
+  }
   try {
-    return await send(animeOnsenHeaders(source));
+    final Response<Object?> response = await send(animeOnsenHeaders(source));
+    Logger('AnimeOnsen').info(
+      'AnimeOnsen leg leg=dio outcome=ok status={status}',
+      {'status': response.statusCode ?? 0},
+    );
+    return response;
   } on DioException catch (error) {
     final int? status = error.response?.statusCode;
     if (status != 401 && status != 403) rethrow;
@@ -15519,13 +15751,15 @@ Future<Response<Object?>> _animeOnsenRequest(
         }
       }
     }
+    Logger('AnimeOnsen').info(
+      'AnimeOnsen leg leg=dio outcome=refused status={status}',
+      {'status': status ?? 0},
+    );
     throw StateError(
-      'AnimeOnsen answered $status even as guest; your '
-      'saved sign-in was not blamed or cleared. '
-      'Reconnect in Edit account once so the app can '
-      'capture the site token (§805), then try again. '
-      'If it persists, a sanitized HAR of Home is '
-      'needed.',
+      'AnimeOnsen respondió $status aun con tu sesión '
+      'guardada; no se borró. Reconecta la sesión web '
+      'en Editar cuenta y confirma con la palomita, '
+      'luego reintenta.',
     );
   }
 }

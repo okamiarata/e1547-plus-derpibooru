@@ -47,7 +47,12 @@ class CommentDisplay extends StatelessWidget {
     // does not use: no comments button, no section below.
     // db.fursuit.me has no comments at all.
     final client = context.watch<Client>();
-    if (isAnthroArtHost(client.identity.host) ||
+    // §979: known non-booru sources without their own
+    // comment route (Newgrounds, Pawchive, Tumblr, …)
+    // get no button; thread sources keep theirs.
+    if ((!hostHasInAppComments(client.identity.host) &&
+            !isThreadCommentsHost(client.identity.host)) ||
+        isAnthroArtHost(client.identity.host) ||
         isInkbunnyHost(client.identity.host) ||
         isRule34Host(client.identity.host) ||
         isFursuitDbHost(client.identity.host) ||
@@ -108,6 +113,10 @@ class SliverPostCommentSection extends StatelessWidget {
     // Thread sources (Bluesky/Twitter/Reddit) show their
     // replies from the COMMENTS button, not inline below.
     if (isThreadCommentsHost(client.identity.host) ||
+        // §979: no inline section where the source has no
+        // comment route (it asked Newgrounds for the booru
+        // `/comments.json` and 404ed).
+        !hostHasInAppComments(client.identity.host) ||
         isPixivHost(client.identity.host) ||
         isAnthroArtHost(client.identity.host) ||
         isInkbunnyHost(client.identity.host) ||

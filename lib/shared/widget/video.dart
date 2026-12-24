@@ -641,6 +641,20 @@ class VideoService extends ChangeNotifier {
   set muteVideos(bool value) {
     _muteVideos = value;
     _videos.values.forEach((e) => e.setVolume(muteVideos ? 0 : 100));
+    // §971 (Okami 2026-12-24 13:48 CST Anikoto PC:
+    // «el boton de mute no funciona, sigue sonando
+    // aunque ponga mute»): the integrated native
+    // player lives in its own registry, never in
+    // this pool, so the detail/expanded VideoBar
+    // mute (this global toggle) never reached it.
+    // Drive every integrated player too, keeping
+    // the bar's embed mute as its own flag so
+    // unmuting one surface never unmutes the other.
+    for (final _DesktopIntegratedPlayer entry
+        in _desktopIntegratedPlayers.values) {
+      entry.mutedByGlobal = value;
+      entry.applyVolume();
+    }
     notifyListeners();
     _logger.debug('Videos muted: {muted}', {'muted': _muteVideos});
   }
@@ -1215,6 +1229,7 @@ class _DesktopEmbedWindow {
   bool userClosed = false;
   String? error;
   Timer? isolateTimer;
+  HttpServer? wrapperServer;
   final ValueNotifier<int> version = ValueNotifier<int>(0);
 
   void bump() => version.value++;
@@ -1235,6 +1250,19 @@ class _DesktopIntegratedPlayer {
   bool resolving = false;
   bool failed = false;
 
+  /// §971: two mute surfaces drive this player —
+  /// the bar's embed mute and the detail/expanded
+  /// VideoBar global mute. Either one silences it;
+  /// unmuting one never unmutes the other.
+  bool mutedByEmbed = false;
+  bool mutedByGlobal = false;
+
+  void applyVolume() {
+    final VideoPlayer? current = player;
+    if (current == null) return;
+    unawaited(current.setVolume(mutedByEmbed || mutedByGlobal ? 0 : 100));
+  }
+
   /// §896: load-error watch that falls back to the
   /// §852 window when a resolved stream never plays.
   StreamSubscription<String>? errorSub;
@@ -1252,6 +1280,35 @@ final Map<String, _DesktopIntegratedPlayer> _desktopIntegratedPlayers = {};
 /// Anikoto detail, Okami 2026-12-24 12:03 CST).
 VideoPlayer? integratedPlayerForUrl(String url) =>
     _desktopIntegratedPlayers[url]?.player;
+
+/// §971: drive the integrated player's mute flags
+/// directly (bar embed mute / global mute), so the
+/// button works even when the registered embed
+/// control belongs to a surface whose WebView
+/// controller exists and its JS never reaches the
+/// native player that is actually sounding.
+void setIntegratedPlayerMuted(String url, {bool? embed, bool? global}) {
+  final _DesktopIntegratedPlayer? entry = _desktopIntegratedPlayers[url];
+  if (entry == null) return;
+  if (embed != null) entry.mutedByEmbed = embed;
+  if (global != null) entry.mutedByGlobal = global;
+  entry.applyVolume();
+}
+
+/// §971 test seam: register a fake integrated
+/// player so mute routing is provable without a
+/// resolved stream.
+@visibleForTesting
+void debugRegisterIntegratedPlayer(String url, VideoPlayer player) {
+  final _DesktopIntegratedPlayer entry = _desktopIntegratedPlayers.putIfAbsent(
+    url,
+    _DesktopIntegratedPlayer.new,
+  );
+  entry.player = player;
+}
+
+@visibleForTesting
+void debugClearIntegratedPlayers() => _desktopIntegratedPlayers.clear();
 
 /// §904 (Okami 2026-12-22 00:23 CST probando §901,
 /// Anikoto Beastars ep. 1: «No me deja arrastrar la
@@ -1413,23 +1470,26 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// from here and keeps its own controls.
   late final EmbedPlayerControl _control = ({bool? play, bool? muted}) async {
     final WebViewController? controller = _controller;
-    if (controller == null) {
-      // §895: desktop bar play/pause/mute drives the
-      // integrated native player when it resolved.
-      final VideoPlayer? integrated = _desktopIntegrated?.player;
-      if (integrated != null) {
-        if (play != null) {
-          if (play) {
-            await integrated.play();
-          } else {
-            await integrated.pause();
-          }
+    // §971: the integrated native player is the one
+    // sounding whenever it resolved — drive it first,
+    // even when a WebView controller also exists on
+    // this surface (its JS mute never reached mpv,
+    // so the bar mute painted off and kept sounding).
+    final VideoPlayer? integrated = _desktopIntegrated?.player;
+    if (integrated != null) {
+      if (play != null) {
+        if (play) {
+          await integrated.play();
+        } else {
+          await integrated.pause();
         }
-        if (muted != null) {
-          await integrated.setVolume(muted ? 0 : 100);
-        }
-        return;
       }
+      if (muted != null) {
+        setIntegratedPlayerMuted(_url, embed: muted);
+      }
+      if (controller == null) return;
+    }
+    if (controller == null) {
       // §852: desktop bar play/pause/mute drives the
       // native player window's <video> elements.
       final Webview? window = _desktopWindow?.webview;
@@ -2846,9 +2906,17 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         return;
       }
       final bool shouldPlay = widget.embedShouldPlay?.call() ?? true;
-      if (widget.embedMuted?.call() ?? false) {
-        await player.setVolume(0);
+      // §971: a fresh integrated player starts at
+      // the mute state already chosen on either
+      // surface (bar embed mute or global VideoBar
+      // mute), never loud under an off icon.
+      entry.mutedByEmbed = widget.embedMuted?.call() ?? false;
+      try {
+        entry.mutedByGlobal = context.read<VideoService>().muteVideos;
+      } on Object {
+        // No service in scope (tests): embed flag only.
       }
+      entry.applyVolume();
       if (shouldPlay) await player.play();
       // §963: first-frame stall watchdog (see
       // integratedFirstFrameStalled) — a refused CDN
@@ -2916,6 +2984,8 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       entry.webview = window;
       window.onClose.then((_) {
         entry.isolateTimer?.cancel();
+        unawaited(entry.wrapperServer?.close(force: true));
+        entry.wrapperServer = null;
         if (entry.webview == window) {
           entry.webview = null;
           entry.open = false;
@@ -2931,7 +3001,30 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       // player host — its click surface must not
       // navigate the window to the watch page (login
       // modal instead of pause, Okami 2026-12-21).
-      final String launchUrl = desktopEmbedPlayerLaunchUrl(_url, embed);
+      String launchUrl = desktopEmbedPlayerLaunchUrl(_url, embed);
+      // §972 (Okami 2026-12-24 14:45 CST: non-Mix
+      // YouTube videos answered Error 153 in the
+      // desktop window): an official embed loaded
+      // top-level has no embedding page/referrer, so
+      // YouTube refuses it. Serve the §833 iframe
+      // wrapper from loopback and launch that — the
+      // embed gets a real referrer and plays solo,
+      // the same wrapper mobile loads in-app.
+      if (embeddedPlayerNeedsIframeWrapper(launchUrl)) {
+        final HttpServer server = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        entry.wrapperServer = server;
+        final String html = embeddedIframePlayerHtml(launchUrl);
+        server.listen((HttpRequest request) {
+          request.response
+            ..headers.contentType = ContentType.html
+            ..write(html);
+          request.response.close();
+        });
+        launchUrl = 'http://127.0.0.1:${server.port}/';
+      }
       await window.setOnUrlRequestCallback(
         (String requestUrl) => desktopEmbedNavigationAllowed(
           pageUrl: _url,

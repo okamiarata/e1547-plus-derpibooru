@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
+import 'package:e1547/comment/comment.dart';
 import 'package:e1547/markup/markup.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
@@ -1164,7 +1165,17 @@ class PostFeedTile extends StatelessWidget {
                   // Thread sources (Bluesky/Twitter/Reddit) open
                   // the comment-style thread view, not the
                   // generic comments page that throws for them.
-                  onPressed: () => pushPostComments(context, post),
+                  // §979: sources without their own comment
+                  // route (Newgrounds, …) get no dead button.
+                  onPressed:
+                      hostHasInAppComments(
+                            context.read<Client>().identity.host,
+                          ) ||
+                          isThreadCommentsHost(
+                            context.read<Client>().identity.host,
+                          )
+                      ? () => pushPostComments(context, post)
+                      : null,
                 ),
                 const SizedBox(width: 12),
                 Text(post.commentCount.toString()),

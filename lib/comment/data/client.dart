@@ -4,6 +4,20 @@ import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 
+/// §979: whether [host] serves comments the app can read:
+/// booru hosts (e621/Danbooru/custom, `/comments.json`),
+/// Philomena (its JSON search) and DeviantArt (OAuth).
+/// Every other known non-booru source (Newgrounds, Pawchive,
+/// Tumblr, FurAffinity, …) has no comment route wired, so
+/// asking it for `/comments.json` only 404s — the detail
+/// hides the section and the client throws honestly.
+/// Thread sources (Bluesky/Twitter/Reddit) are excluded:
+/// their replies open as a thread, not this client.
+bool hostHasInAppComments(String host) =>
+    !isKnownNonBooruHost(host) ||
+    isPhilomenaHost(host) ||
+    isDeviantArtHost(host);
+
 class CommentClient {
   CommentClient({
     required this.dio,
@@ -136,6 +150,15 @@ class CommentClient {
       throw UnsupportedError(
         'Comments are not available in the app for '
         '${customHostDisplayName(identity.host)}.',
+      );
+    }
+    // §979: known non-booru sources without their own
+    // comment route (Newgrounds asked for the booru
+    // `/comments.json` and 404ed) never fall through to
+    // the e621-shaped routes below.
+    if (!hostHasInAppComments(identity.host)) {
+      throw UnsupportedError(
+        'Comments are not available in the app for this source.',
       );
     }
   }

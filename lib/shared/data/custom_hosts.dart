@@ -1260,8 +1260,11 @@ JSON.stringify((() => {
   // keep the token under persist:/state keys and
   // the blob can exceed the old 8 KB cap, so the
   // AnimeOnsen capture never saw its Bearer token.
-  const wanted = /(token|auth|session|jwt|user|account|login|persist|redux|vuex|pinia|state|credential|bearer|access|refresh|profile)/i;
-  const blocked = /(csrf|xsrf|consent|locale|theme|language|analytics)/i;
+  // §974: PawPalz's session IS its long x-xsrf-token;
+  // blocking xsrf keys dropped it on save and its feed
+  // answered no posts. Csrf stays blocked.
+  const wanted = /(token|auth|session|jwt|user|account|login|persist|redux|vuex|pinia|state|credential|bearer|access|refresh|profile|xsrf)/i;
+  const blocked = /(csrf|consent|locale|theme|language|analytics)/i;
   for (const store of [window.localStorage, window.sessionStorage]) {
     try {
       for (let i = 0; i < store.length; i++) {
@@ -1329,8 +1332,9 @@ JSON.stringify((() => {
 
 bool _isCandidateWebStorageKey(String key) {
   final String lower = key.toLowerCase();
+  // §974: xsrf-named session token (PawPalz) is a
+  // candidate; plausibility still gates the value.
   if (lower.contains('csrf') ||
-      lower.contains('xsrf') ||
       lower.contains('consent') ||
       lower.contains('locale') ||
       lower.contains('theme') ||
@@ -1339,7 +1343,7 @@ bool _isCandidateWebStorageKey(String key) {
     return false;
   }
   return RegExp(
-    r'(token|auth|session|jwt|user|account|login|persist|redux|vuex|pinia|state|credential|bearer|access|refresh|profile)',
+    r'(token|auth|session|jwt|user|account|login|persist|redux|vuex|pinia|state|credential|bearer|access|refresh|profile|xsrf)',
   ).hasMatch(lower);
 }
 
@@ -2125,6 +2129,65 @@ bool customHostCaptureSessionReady({
       return true;
     }
     if (bareHost == 'twitch.tv' && !account && loginForm) return false;
+  }
+  // §976: Tumblr false positive (Okami 2026-12-24
+  // 14:55 CST: guest page with Regístrate/Inicia
+  // sesión, Confirm lit «Session detected» without
+  // signing in). The generic proof lit it: Tumblr's
+  // guest jar carries candidate-shaped cookies
+  // (logged_in among them) and its guest page/storage
+  // carries account-shaped markers/tokens, and the
+  // storage-token leg below bypasses the guest-prompt
+  // veto entirely. Terminal proof for this host, like
+  // Hentai Haven §897: Tumblr's own logged_in cookie
+  // reading 1, or the signed-only dashboard/inbox
+  // hrefs with Log out text, off the login page and
+  // with no guest prompt. Guest (logged_in 0/absent,
+  // Regístrate/Inicia sesión visible) never lights,
+  // whatever storage or hrefs say; §728 stays intact.
+  if (pageHost.endsWith('tumblr.com') || bareHost == 'tumblr.com') {
+    final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+    final bool loginPage =
+        path.contains('login') ||
+        path.contains('sign-in') ||
+        path.contains('signin') ||
+        path.contains('register') ||
+        html.contains('type="password"') ||
+        html.contains("type='password'");
+    final bool guestPrompt =
+        html.contains('log in') ||
+        html.contains('sign up') ||
+        html.contains('inicia sesión') ||
+        html.contains('iniciar sesión') ||
+        html.contains('regístrate') ||
+        html.contains('registrate') ||
+        html.contains('crear cuenta');
+    final bool logoutText =
+        html.contains('log out') ||
+        html.contains('cerrar sesión') ||
+        html.contains('cerrar sesion');
+    final bool signedHref =
+        html.contains('tumblr.com/dashboard') ||
+        html.contains('tumblr.com/inbox') ||
+        html.contains('/dashboard') ||
+        html.contains('/inbox');
+    final bool loggedInCookie = (cookies['logged_in'] ?? '').trim() == '1';
+    final bool realCookie = cookies.entries.any((entry) {
+      final String name = entry.key.toLowerCase();
+      return entry.value.isNotEmpty &&
+          name != 'logged_in' &&
+          !name.startsWith('cf_') &&
+          !name.startsWith('__cf') &&
+          !name.startsWith('_ga') &&
+          !name.startsWith('_gid') &&
+          !name.contains('csrf') &&
+          !name.contains('consent') &&
+          !name.contains('locale') &&
+          !name.contains('theme') &&
+          !name.contains('language');
+    });
+    if (loginPage || (guestPrompt && !logoutText)) return false;
+    return realCookie && (loggedInCookie || (signedHref && logoutText));
   }
   // §969: AnimeOnsen verified account / Watch List
   // visible, Confirm stayed opaque (Okami 2026-12-24

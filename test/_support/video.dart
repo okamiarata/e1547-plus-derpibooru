@@ -11,6 +11,9 @@ class FakePlatformPlayer extends PlatformPlayer {
   PlaylistMode? playlistMode;
   int openCount = 0;
 
+  /// §971: recorded so mute routing is provable.
+  double volume = 100;
+
   void _setPlaying(bool playing) {
     state = state.copyWith(playing: playing);
     playingController.add(playing);
@@ -64,7 +67,10 @@ class FakePlatformPlayer extends PlatformPlayer {
   }
 
   @override
-  Future<void> setVolume(double volume) async {}
+  Future<void> setVolume(double volume) async {
+    this.volume = volume;
+    state = state.copyWith(volume: volume);
+  }
 }
 
 VideoService fakeVideoService() => VideoService(

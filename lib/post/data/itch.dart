@@ -745,6 +745,190 @@ Future<void> itchSetFavorite(
   );
 }
 
+/// §977 HAR pagination: browse/tag/feed page 2+ answers
+/// JSON `{num_items, content, page|next_page}` where
+/// content is the same card HTML. Feed cursors ride
+/// `from_event=<next_page>`; listings ride `page=N`.
+({List<Post> posts, int? nextCursor}) itchPostsFromListingJson(
+  Object? json, {
+  String? creator,
+}) {
+  if (json is! Map) return (posts: const [], nextCursor: null);
+  final String content = json['content']?.toString() ?? '';
+  return (
+    posts: content.isEmpty
+        ? const []
+        : itchPostsFromHtml(content, creator: creator),
+    nextCursor: (json['next_page'] as num?)?.toInt(),
+  );
+}
+
+/// §977 feed document next-page cursor (`?from_event=N`).
+int? itchFeedCursorFromHtml(String html) {
+  final RegExpMatch? match = RegExp(r'from_event=(\d+)').firstMatch(html);
+  return match == null ? null : int.tryParse(match.group(1)!);
+}
+
+Future<Object?> itchJsonGet(Dio dio, String url, {CancelToken? cancelToken}) {
+  final String session =
+      '${dio.options.headers['cookie'] ?? dio.options.headers['Cookie'] ?? ''}';
+  return _itchRequest<Object?>('json|$url|${session.hashCode}', () async {
+    try {
+      final Response<dynamic> response = await dio.get<dynamic>(
+        url,
+        options: Options(responseType: ResponseType.json),
+        cancelToken: cancelToken,
+      );
+      return response.data;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      if (e.response?.statusCode == 429) throw _itch429(e);
+      throw ItchException(
+        'itch.io did not answer (${e.response?.statusCode ?? e.type.name}). '
+        'Check your connection and try again.',
+      );
+    }
+  });
+}
+
+/// §977 HAR add-to-collection form: csrf hidden field plus
+/// a collection select whose option text is the title with
+/// its count. Returns the Favorites collection id.
+({String csrf, int? favoritesId}) itchAddToCollectionForm(String content) {
+  final Document document = parse(content);
+  final String csrf =
+      document.querySelector('input[name="csrf_token"]')?.attributes['value'] ??
+      '';
+  int? favoritesId;
+  for (final Element option in document.querySelectorAll(
+    'select[name="collection[id]"] option',
+  )) {
+    final String title = option.text.trim().toLowerCase();
+    if (title.startsWith('favorites') || title.startsWith('favourites')) {
+      favoritesId = int.tryParse(option.attributes['value'] ?? '');
+    }
+  }
+  return (csrf: csrf, favoritesId: favoritesId);
+}
+
+/// §977 heart with the website session alone (no API key):
+/// GET the add-to-collection lightbox, POST add_to=existing
+/// with the Favorites collection id, exactly as the HAR.
+/// Removal has no captured route, so it stays API-key only.
+Future<void> itchWebAddToFavorites(
+  Dio dio, {
+  required String projectUrl,
+  CancelToken? cancelToken,
+}) async {
+  final String formUrl = '$projectUrl/add-to-collection?lightbox=1&source=game';
+  final Object? data = await itchJsonGet(
+    dio,
+    formUrl,
+    cancelToken: cancelToken,
+  );
+  final String content = data is Map ? data['content']?.toString() ?? '' : '';
+  final ({String csrf, int? favoritesId}) form = itchAddToCollectionForm(
+    content,
+  );
+  if (form.csrf.isEmpty || form.favoritesId == null) {
+    throw const ItchException(
+      'itch.io did not offer your Favorites collection. '
+      'Reconnect the website session in Edit account, or '
+      'add your API key there.',
+    );
+  }
+  await _itchRequest<Object?>(null, () async {
+    try {
+      final Response<dynamic> response = await dio.post<dynamic>(
+        '$projectUrl/add-to-collection',
+        data: {
+          'source': 'game',
+          'csrf_token': form.csrf,
+          'add_to': 'existing',
+          'collection[id]': '${form.favoritesId}',
+          'collection[title]': '',
+          'collection[blurb]': '',
+        },
+        options: Options(contentType: Headers.formUrlEncodedContentType),
+        cancelToken: cancelToken,
+      );
+      final Object? body = response.data;
+      if (body is Map && body['success'] == true) return body;
+      throw const ItchException(
+        'itch.io did not confirm the favorite. Reconnect '
+        'the website session in Edit account and try again.',
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      if (e.response?.statusCode == 429) throw _itch429(e);
+      throw ItchException(
+        'itch.io refused the favorite '
+        '(${e.response?.statusCode ?? e.type.name}). '
+        'Reconnect the website session and try again.',
+      );
+    }
+  });
+}
+
+/// §977 HAR follow/unfollow: POST /-/follow|/-/unfollow on
+/// the creator subdomain with game_id, source and the
+/// csrf_token meta from the project page. Answers
+/// `{following, success}`; never a local-only follow.
+Future<bool> itchSetFollowWeb(
+  Dio dio, {
+  required String projectUrl,
+  required int gameId,
+  required bool follow,
+  CancelToken? cancelToken,
+}) async {
+  final String html = await itchHtmlGet(
+    dio,
+    projectUrl,
+    cancelToken: cancelToken,
+  );
+  final String csrf =
+      parse(
+        html,
+      ).querySelector('meta[name="csrf_token"]')?.attributes['content'] ??
+      '';
+  final String? creator = itchCreatorOf(projectUrl);
+  if (csrf.isEmpty || creator == null) {
+    throw const ItchException(
+      'itch.io follow needs the website session: sign in '
+      'on itch.io in Edit account.',
+    );
+  }
+  final String url =
+      'https://$creator.itch.io/-/${follow ? 'follow' : 'unfollow'}'
+      '?game_id=$gameId&source=game';
+  return _itchRequest<bool>(null, () async {
+    try {
+      final Response<dynamic> response = await dio.post<dynamic>(
+        url,
+        data: {'csrf_token': csrf},
+        options: Options(contentType: Headers.formUrlEncodedContentType),
+        cancelToken: cancelToken,
+      );
+      final Object? body = response.data;
+      if (body is Map && body['success'] == true) {
+        return body['following'] == true;
+      }
+      throw const ItchException(
+        'itch.io did not confirm the follow. Reconnect '
+        'the website session in Edit account and try again.',
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      if (e.response?.statusCode == 429) throw _itch429(e);
+      throw ItchException(
+        'itch.io refused the follow '
+        '(${e.response?.statusCode ?? e.type.name}). '
+        'Reconnect the website session and try again.',
+      );
+    }
+  });
+}
+
 /// Followed creators parsed from signed-in feed/profile
 /// HTML: `/profile/<name>` links, excluding [self].
 /// Route shape is unverified without a HAR, so callers
