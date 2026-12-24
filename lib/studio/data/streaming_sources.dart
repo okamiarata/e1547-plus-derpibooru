@@ -1639,7 +1639,11 @@ class StreamingSourcesRepository {
           'SELECT * FROM multimedia_streaming_sources_table ORDER BY name',
         )
         .get();
-    return [for (final row in rows) StreamingSource.fromRow(row.data)];
+    return [
+      for (final row in rows)
+        if (!tiktokVideoSourceRemoved(StreamingSource.fromRow(row.data)))
+          StreamingSource.fromRow(row.data),
+    ];
   }
 
   Future<int> add(StreamingSource source) async {
@@ -6519,6 +6523,26 @@ typedef StreamingMenuItem = ({String label, StreamingBrowseMode? mode});
 /// apart. Live is the /live base URL (or the Live
 /// preset name, or a legacy streaming-category row
 /// with no URL); everything else is TikTok normal.
+/// §970 (Okami 2026-12-24 13:22 CST): TikTok Video
+/// leaves the desktop sources — its autoplay web
+/// session made ghost audio on PC from merely
+/// selecting the source, with nothing playing.
+/// TikTok Live stays everywhere; Android keeps
+/// TikTok Video. Saved desktop rows are hidden, not
+/// deleted, so nothing is lost on other platforms.
+bool get streamingIsDesktop =>
+    Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+
+bool tiktokVideoPresetRemoved(StreamingPreset preset, {bool? desktop}) =>
+    (desktop ?? streamingIsDesktop) &&
+    preset.kind == StreamingSourceKind.tiktok &&
+    preset.name == 'TikTok Video';
+
+bool tiktokVideoSourceRemoved(StreamingSource source, {bool? desktop}) =>
+    (desktop ?? streamingIsDesktop) &&
+    source.kind == StreamingSourceKind.tiktok &&
+    !tiktokIsLive(source);
+
 bool tiktokIsLive(StreamingSource source) {
   if (source.kind != StreamingSourceKind.tiktok) return false;
   final String path = Uri.tryParse(source.baseUrl)?.path ?? '';
@@ -8410,28 +8434,49 @@ Future<List<StreamingEntry>> browseTikTokLiveSection(
     final List<StreamingEntry> events = parseTikTokLiveEvents(data, source);
     if (events.isNotEmpty || page > 1) return events;
   }
-  final String channelId = switch (mode) {
-    StreamingBrowseMode.follows => '1111006',
-    StreamingBrowseMode.categories => '1111009',
-    _ => '86',
+  // §970 (Okami 2026-12-24 13:23 CST, TikTok Live
+  // Signed in «answered without cards» on PC): the
+  // HAR Home/Following surfaces ask more than one
+  // channel (86 then 42 Home, 1111006 then 88
+  // Following); one signed-out-shaped answer no
+  // longer ends the section. Each leg is logged by
+  // name, without values.
+  final List<String> channelIds = switch (mode) {
+    StreamingBrowseMode.follows => const ['1111006', '88'],
+    StreamingBrowseMode.categories => const ['1111009'],
+    _ => const ['86', '42'],
   };
-  final Object? data = await tiktokApiGet(
-    source,
-    '/webcast/feed/',
-    {
-      'channel_id': channelId,
-      'max_time': page > 1 ? (_tiktokLiveMaxTime[key] ?? '0') : '0',
-      if (mode == StreamingBrowseMode.follows) 'from_page': 'following',
-    },
-    dio: dio,
-    pageUrl: mode == StreamingBrowseMode.follows
-        ? 'https://www.tiktok.com/live/following'
-        : 'https://www.tiktok.com/live',
-  );
-  if (data is Map && data['extra'] is Map) {
-    _tiktokLiveMaxTime[key] = '${(data['extra'] as Map)['max_time'] ?? ''}';
+  List<StreamingEntry> entries = const [];
+  for (final String channelId in channelIds) {
+    final Object? data = await tiktokApiGet(
+      source,
+      '/webcast/feed/',
+      {
+        'channel_id': channelId,
+        'max_time': page > 1 ? (_tiktokLiveMaxTime[key] ?? '0') : '0',
+        if (mode == StreamingBrowseMode.follows) 'from_page': 'following',
+      },
+      dio: dio,
+      pageUrl: mode == StreamingBrowseMode.follows
+          ? 'https://www.tiktok.com/live/following'
+          : 'https://www.tiktok.com/live',
+    );
+    if (data is Map && data['extra'] is Map) {
+      _tiktokLiveMaxTime[key] = '${(data['extra'] as Map)['max_time'] ?? ''}';
+    }
+    entries = parseTikTokLiveFeed(data, source);
+    Logger('TikTokLive').info(
+      'TikTokLive leg mode={mode} channel={channel} '
+      'outcome={outcome} cards={cards}',
+      {
+        'mode': mode.name,
+        'channel': channelId,
+        'outcome': entries.isEmpty ? 'empty' : 'ok',
+        'cards': entries.length,
+      },
+    );
+    if (entries.isNotEmpty || page > 1) break;
   }
-  final List<StreamingEntry> entries = parseTikTokLiveFeed(data, source);
   if (entries.isNotEmpty || page > 1) return entries;
   // Embedded fallback first page.
   final String? url = urlOverride ?? streamingDefinedSectionUrl(source, mode);
@@ -10205,6 +10250,17 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
     // (gaming/lifestyle and their subcategories,
     // §721); folders open deeper, leaves open lives.
     if (source.kind == StreamingSourceKind.tiktok && tiktokIsLive(source)) {
+      // §970: drawer_tabs API first (HAR), page scrape
+      // only as fallback — the scrape alone answered
+      // without cards signed in on PC.
+      final List<StreamingEntry> api = await browseTikTokLiveSection(
+        source,
+        mode,
+        dio: dio,
+        page: page,
+        urlOverride: urlOverride,
+      );
+      if (api.isNotEmpty) return api;
       final String url = urlOverride ?? 'https://www.tiktok.com/live/category';
       final String html = await fetchAdultSiteHtml(source, url, dio: dio);
       final List<StreamingEntry> folders = parseTikTokLiveCategoryFolders(
@@ -10683,11 +10739,10 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
             source.kind == StreamingSourceKind.youtube) &&
         source.secret.contains('=')) {
       throw StateError(
-        '${source.name} answered without cards for this '
-        'section even with your saved session; it was '
-        'not deleted. Reconnect the website session in '
-        'Edit account, or send a sanitized HAR of this '
-        'section if it persists.',
+        '${source.name} respondió sin tarjetas en esta '
+        'sección aun con tu sesión guardada; no se '
+        'borró. Reintenta en un momento o reconecta la '
+        'sesión web en Editar cuenta si sigue.',
       );
     }
     throw StateError(

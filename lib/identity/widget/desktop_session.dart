@@ -310,6 +310,73 @@ class Rule34DesktopSessionCapturePage extends DesktopSessionCapturePage {
       );
 }
 
+/// §969: the session confirmador lives in the app. The login
+/// surface is still the native window §853 (no inline desktop
+/// WebView dependency without Okami's §927 decision), but
+/// readiness, the opaque check and the manual save tap are
+/// this in-app bar: opaque until a session is detected, and
+/// nothing saves until Okami taps Confirm here (or the same
+/// pill in the window).
+class DesktopSessionConfirmBar extends StatelessWidget {
+  const DesktopSessionConfirmBar({
+    super.key,
+    required this.ready,
+    required this.saving,
+    required this.onConfirm,
+    required this.onCancel,
+    required this.onShowSignIn,
+  });
+
+  final bool ready;
+  final bool saving;
+  final VoidCallback? onConfirm;
+  final VoidCallback? onCancel;
+  final VoidCallback? onShowSignIn;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(28),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            Icon(
+              ready ? Icons.check_circle : Icons.hourglass_top,
+              color: ready ? colors.primary : colors.onSurfaceVariant,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                ready
+                    ? context.tr('Session detected')
+                    : context.tr('Sign in here, then confirm'),
+              ),
+            ),
+            if (onShowSignIn != null)
+              TextButton(
+                onPressed: onShowSignIn,
+                child: Text(context.tr('Reopen sign-in window')),
+              ),
+            TextButton(onPressed: onCancel, child: Text(context.tr('Cancel'))),
+            const SizedBox(width: 8),
+            Opacity(
+              opacity: ready && !saving ? 1 : 0.35,
+              child: FilledButton.icon(
+                onPressed: ready && !saving ? onConfirm : null,
+                icon: const Icon(Icons.check),
+                label: Text(saving ? 'Saving…' : context.tr('Confirm session')),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   Webview? _webview;
   Timer? _poll;
@@ -854,7 +921,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                     const SizedBox(height: 8),
                     Text(
                       context.tr(
-                        'The sign-in window carries its own Back to FluffyHoofs and Confirm bar at the bottom; you can also confirm here.',
+                        'Confirm here in FluffyHoofs when the check lights up. Nothing is saved until you tap Confirm.',
                       ),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
@@ -940,22 +1007,17 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                       ),
                       const SizedBox(height: 8),
                     ],
-                    // Confirm indicator, same contract as the
-                    // mobile check button: opaque/disabled while
-                    // no valid session is detected, lit when it
-                    // is ready, and only the user's tap saves.
-                    Opacity(
-                      opacity: _confirmReady && !_saving ? 1 : 0.35,
-                      child: FilledButton.icon(
-                        onPressed: _confirmReady && !_saving ? _save : null,
-                        icon: const Icon(Icons.check),
-                        label: Text(_saving ? 'Saving…' : 'Confirm session'),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    OutlinedButton(
-                      onPressed: _saving ? null : _cancel,
-                      child: Text(context.tr('Cancel')),
+                    const Spacer(),
+                    // §969: confirmador inside the app, opaque
+                    // until detected, save only on the tap.
+                    DesktopSessionConfirmBar(
+                      ready: _confirmReady,
+                      saving: _saving,
+                      onConfirm: _save,
+                      onCancel: _saving ? null : _cancel,
+                      onShowSignIn: _browserClosed
+                          ? () => unawaited(_openBrowser())
+                          : null,
                     ),
                   ],
                 ),

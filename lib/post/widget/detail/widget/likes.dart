@@ -49,7 +49,8 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // through the form the work page serves; the
     // separate site fave is not the heart.
     !isTumblrHost(host) &&
-    !isPawpalzHost(host) &&
+    // §965: PawPalz heart = account like (HAR
+    // like/unlike POST/DELETE /api/v1/like).
     !isRedditHost(host) &&
     !isAnthroArtHost(host) &&
     // §687 Kurosearch heart = local favourite, shown.
@@ -96,6 +97,8 @@ bool postFavoriteSessionReady(Client client) {
   // §870: Pawchive sign-in is the website session; a
   // saved session may carry no username.
   if (isPawchiveHost(host)) return hasPawchiveSession(headers);
+  // §965: PawPalz like rides the website session.
+  if (isPawpalzHost(host)) return hasCustomHostSession(headers);
   // §938: Newgrounds vote rides the website session,
   // which may carry no username.
   if (isNewgroundsHost(host)) return newgroundsHasSessionCookie(headers);

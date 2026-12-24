@@ -2126,6 +2126,45 @@ bool customHostCaptureSessionReady({
     }
     if (bareHost == 'twitch.tv' && !account && loginForm) return false;
   }
+  // §969: AnimeOnsen verified account / Watch List
+  // visible, Confirm stayed opaque (Okami 2026-12-24
+  // 13:19 CST). Its Bearer lives in Web Storage; when
+  // the probe misses the token shape, the signed-only
+  // account markers plus any real cookie/storage entry
+  // prove it. Guest gets Sign in and no Watch List.
+  if (pageHost.endsWith('animeonsen.xyz') || bareHost == 'animeonsen.xyz') {
+    final bool loginForm =
+        html.contains('type="password"') ||
+        html.contains("type='password'") ||
+        (Uri.tryParse(pageUrl ?? '')?.path.toLowerCase().contains('login') ??
+            false);
+    final bool token = customHostWebStorageSessionEntries(
+      webStorage,
+    ).isNotEmpty;
+    final bool markers =
+        html.contains('watch list') ||
+        html.contains('watchlist') ||
+        html.contains('/account') ||
+        html.contains('verified') ||
+        html.contains('logout') ||
+        html.contains('sign out');
+    final bool realCookie = cookies.entries.any((entry) {
+      final String name = entry.key.toLowerCase();
+      return entry.value.isNotEmpty &&
+          !name.startsWith('cf_') &&
+          !name.startsWith('__cf') &&
+          !name.startsWith('_ga') &&
+          !name.contains('csrf') &&
+          !name.contains('consent') &&
+          !name.contains('locale') &&
+          !name.contains('theme');
+    });
+    if (!loginForm &&
+        (token || (markers && (realCookie || webStorage.isNotEmpty)))) {
+      return true;
+    }
+    if (bareHost == 'animeonsen.xyz' && loginForm) return false;
+  }
   final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
   final bool loginPage =
       path.contains('login') ||

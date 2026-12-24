@@ -122,3 +122,331 @@ List<Post> pawpalzPostsFromHtml(String html) {
   }
   return posts;
 }
+
+/// §965 (Okami 2026-12-24, HARs feed / like-unlike /
+/// user categories / user profile / my profile):
+/// PawPalz does answer its own signed-in JSON API —
+/// `GET /api/v1/feed?sort=recent&page=N`,
+/// `POST /api/v1/like {item_id,item_type,reaction_id:1}`,
+/// `DELETE /api/v1/like?item_id&item_type`,
+/// per-user categories (`/api/v1/photo|video|clip|group|
+/// page|marketplace|live-video|music/song|poll|event|
+/// forum-thread?user_id&page`) and profiles
+/// (`/api/v1/me`, `/api/v1/user/<id>`). Every API call in
+/// the captures carries `x-xsrf-token` + `x-date` with the
+/// website session; no API key (§721 stays true).
+const String pawpalzApiBase = 'https://www.pawpalz.us/api/v1';
+
+/// Like target registry: Post.id is a stable hash, the
+/// account write needs the real (item_type, item_id).
+final Map<int, ({String type, int itemId})> _pawpalzLikeTargets = {};
+
+({String type, int itemId})? pawpalzLikeTargetForPost(int postId) =>
+    _pawpalzLikeTargets[postId];
+
+int _pawpalzPostId(String type, Object? itemId) =>
+    'pawpalz:$type:$itemId'.hashCode.abs() % 900000000 + 100000000;
+
+String? _ppStr(Map<dynamic, dynamic> map, String key) {
+  final Object? value = map[key];
+  return value is String && value.trim().isNotEmpty ? value.trim() : null;
+}
+
+int _ppInt(Object? value) =>
+    value is int ? value : int.tryParse('${value ?? ''}') ?? 0;
+
+String? _ppImageUrl(Object? image) {
+  if (image is String && image.isNotEmpty) return image;
+  if (image is Map) {
+    for (final String size in ['origin', '1024', '500', '240', '150']) {
+      final Object? url = image[size];
+      if (url is String && url.isNotEmpty) return url;
+    }
+  }
+  return null;
+}
+
+String _ppLink(Map<dynamic, dynamic> item) {
+  final String? url = _ppStr(item, 'url');
+  if (url != null && url.startsWith('http')) return url;
+  final String? link = _ppStr(item, 'link');
+  if (link != null) {
+    return link.startsWith('http') ? link : 'https://www.pawpalz.us$link';
+  }
+  return 'https://www.pawpalz.us/';
+}
+
+String _ppAuthor(Map<dynamic, dynamic> item) {
+  for (final String key in ['user', 'owner', 'parent_user']) {
+    final Object? user = item[key];
+    if (user is Map) {
+      final String? name =
+          _ppStr(user, 'user_name') ??
+          _ppStr(user, 'display_name') ??
+          _ppStr(user, 'full_name');
+      if (name != null) return name;
+    }
+  }
+  return _ppStr(item, 'user_full_name') ??
+      _ppStr(item, 'owner_full_name') ??
+      'PawPalz';
+}
+
+int _ppAuthorId(Map<dynamic, dynamic> item) {
+  for (final String key in ['user', 'owner']) {
+    final Object? user = item[key];
+    if (user is Map && _ppInt(user['id']) > 0) return _ppInt(user['id']);
+  }
+  return _ppInt(item['owner_id']);
+}
+
+Post _ppPost({
+  required String likeType,
+  required int likeItemId,
+  required Map<dynamic, dynamic> item,
+  required String? file,
+  required String? preview,
+  required String ext,
+  required String description,
+  required List<String> tags,
+}) {
+  final int id = _pawpalzPostId(likeType, likeItemId);
+  if (likeItemId > 0) {
+    _pawpalzLikeTargets[id] = (type: likeType, itemId: likeItemId);
+  }
+  final Object? statistic = item['statistic'];
+  final bool nsfw = item['is_nsfw'] == true || _ppInt(item['mature']) > 0;
+  final String author = _ppAuthor(item);
+  return Post(
+    id: id,
+    file: file,
+    sample: preview ?? file,
+    preview: preview ?? file,
+    width: _ppInt(item['width']) > 0 ? _ppInt(item['width']) : 1000,
+    height: _ppInt(item['height']) > 0 ? _ppInt(item['height']) : 1000,
+    ext: ext,
+    size: 0,
+    variants: null,
+    tags: {
+      'general': tags,
+      'artist': [author],
+    },
+    uploaderId: _ppAuthorId(item),
+    uploaderName: author,
+    createdAt:
+        DateTime.tryParse('${item['creation_date'] ?? ''}') ??
+        DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+    updatedAt: DateTime.tryParse('${item['modification_date'] ?? ''}'),
+    score: statistic is Map ? _ppInt(statistic['total_like']) : 0,
+    vote: null,
+    isDeleted: false,
+    // 18+ source: never invent a Safe tier.
+    rating: nsfw ? Rating.e : Rating.q,
+    favCount: statistic is Map ? _ppInt(statistic['total_like']) : 0,
+    isFavorited: item['is_liked'] == true,
+    commentCount: statistic is Map ? _ppInt(statistic['total_comment']) : 0,
+    description: description,
+    sources: [_ppLink(item)],
+    pools: null,
+    relationships: const Relationships(
+      parentId: null,
+      hasChildren: false,
+      hasActiveChildren: null,
+      children: [],
+    ),
+  );
+}
+
+String _ppText(Map<dynamic, dynamic> item) {
+  final String raw =
+      _ppStr(item, 'status') ??
+      _ppStr(item, 'text') ??
+      _ppStr(item, 'description') ??
+      _ppStr(item, 'title') ??
+      _ppStr(item, 'question') ??
+      _ppStr(item, 'info') ??
+      '';
+  return raw
+      .replaceAll(RegExp(r'<[^>]+>'), ' ')
+      .replaceAll('&amp;', '&')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+}
+
+/// Feed page (`data` list) → posts. Media lives in
+/// `embed_object` (photo image, photo_set photos, link
+/// image, user avatar); activity posts are text.
+List<Post> pawpalzPostsFromFeedJson(Object? data) {
+  if (data is! List) return const [];
+  final List<Post> posts = [];
+  for (final Object? raw in data) {
+    if (raw is! Map) continue;
+    final Map<dynamic, dynamic> item = raw;
+    final String likeType =
+        _ppStr(item, 'like_type_id') ?? _ppStr(item, 'item_type') ?? 'feed';
+    final int likeItemId = _ppInt(item['like_item_id']) > 0
+        ? _ppInt(item['like_item_id'])
+        : _ppInt(item['item_id']);
+    final Object? embed = item['embed_object'];
+    String? file;
+    String? preview;
+    String ext = 'txt';
+    if (embed is Map) {
+      final Object? photos = embed['photos'];
+      final Map<dynamic, dynamic>? firstPhoto =
+          photos is List && photos.isNotEmpty && photos.first is Map
+          ? photos.first as Map<dynamic, dynamic>
+          : null;
+      final String? video =
+          _ppStr(embed, 'destination') ??
+          _ppStr(embed, 'video_url') ??
+          (firstPhoto == null
+              ? null
+              : _ppStr(firstPhoto, 'destination') ??
+                    _ppStr(firstPhoto, 'video_url'));
+      preview =
+          _ppImageUrl(embed['image']) ??
+          (firstPhoto == null ? null : _ppImageUrl(firstPhoto['image'])) ??
+          _ppImageUrl(embed['avatar']);
+      if (video != null && video.contains('.mp4')) {
+        file = video;
+        ext = 'mp4';
+      } else if (preview != null) {
+        file = preview;
+        ext = 'jpg';
+      }
+    }
+    posts.add(
+      _ppPost(
+        likeType: likeType,
+        likeItemId: likeItemId,
+        item: item,
+        file: file,
+        preview: preview,
+        ext: ext,
+        description: _ppText(item),
+        tags: [likeType],
+      ),
+    );
+  }
+  return posts;
+}
+
+/// One per-user category list (`data`) → posts. [kind] is
+/// the endpoint segment (photo/video/clip/group/…).
+List<Post> pawpalzPostsFromCategoryJson(Object? data, String kind) {
+  if (data is! List) return const [];
+  final List<Post> posts = [];
+  for (final Object? raw in data) {
+    if (raw is! Map) continue;
+    final Map<dynamic, dynamic> item = raw;
+    final String? video =
+        _ppStr(item, 'destination') ?? _ppStr(item, 'video_url');
+    final String? image =
+        _ppImageUrl(item['image']) ?? _ppImageUrl(item['cover']);
+    final bool isVideo = video != null && video.contains('.mp4');
+    posts.add(
+      _ppPost(
+        likeType: kind == 'music/song' ? 'song' : kind,
+        likeItemId: _ppInt(item['id']),
+        item: item,
+        file: isVideo ? video : image,
+        preview: image,
+        ext: isVideo ? 'mp4' : (image == null ? 'txt' : 'jpg'),
+        description: _ppText(item),
+        tags: [kind],
+      ),
+    );
+  }
+  return posts;
+}
+
+/// Profile categories the site itself serves per user
+/// (profile_menu_settings in the profile HARs), mapped to
+/// the proven list endpoint + extra query.
+const Map<String, ({String path, Map<String, String> query})>
+pawpalzProfileCategories = {
+  'photo': (path: 'photo', query: {'sort': 'latest'}),
+  'video': (path: 'video', query: {'limit': '12', 'sort': 'recent'}),
+  'clip': (path: 'clip', query: {'limit': '12', 'sort': 'recent'}),
+  'group': (path: 'group', query: {'view': 'profile'}),
+  'page': (path: 'page', query: {'limit': '12', 'sort': 'latest'}),
+  'marketplace': (path: 'marketplace', query: {'view': 'alive'}),
+  'live_video': (path: 'live-video', query: {'limit': '12', 'sort': 'recent'}),
+  'music': (path: 'music/song', query: {'limit': '6'}),
+  'poll': (path: 'poll', query: {'limit': '6'}),
+  'event': (path: 'event', query: {'when': 'upcoming'}),
+  'forum': (path: 'forum-thread', query: {}),
+  'friend': (path: 'friend', query: {'limit': '6', 'view': 'profile'}),
+};
+
+/// Short profile summary from `/api/v1/me` or
+/// `/api/v1/user/<id>` data — no email/phone/address,
+/// only what a profile page shows.
+String pawpalzProfileSummary(Object? data) {
+  if (data is! Map) return '';
+  final Map<dynamic, dynamic> user = data;
+  final String name =
+      _ppStr(user, 'display_name') ??
+      _ppStr(user, 'full_name') ??
+      _ppStr(user, 'user_name') ??
+      'PawPalz';
+  final Object? statistic = user['statistic'];
+  final List<String> parts = [name];
+  final String? summary = _ppStr(user, 'summary') ?? _ppStr(user, 'bio');
+  if (summary != null) parts.add(summary);
+  if (statistic is Map) {
+    parts.add(
+      '${_ppInt(statistic['total_friend'])} friends · '
+      '${_ppInt(statistic['total_follower'])} followers · '
+      '${_ppInt(statistic['total_following'])} following',
+    );
+  }
+  final Object? menu = user['profile_menu_settings'];
+  if (menu is Map) {
+    final List<String> categories = [
+      for (final MapEntry<dynamic, dynamic> entry in menu.entries)
+        if (entry.value == true) '${entry.key}',
+    ];
+    if (categories.isNotEmpty) {
+      parts.add('Categories: ${categories.join(', ')}');
+    }
+  }
+  return parts.join('\n');
+}
+
+/// `x-xsrf-token` rides the saved website session cookie
+/// (Laravel-style XSRF-TOKEN), never a stored API key.
+String? pawpalzXsrfTokenFromHeaders(Map<String, String>? headers) {
+  if (headers == null) return null;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() != 'cookie') continue;
+    for (final String part in entry.value.split(';')) {
+      final int eq = part.indexOf('=');
+      if (eq <= 0) continue;
+      if (part.substring(0, eq).trim().toLowerCase() == 'xsrf-token') {
+        final String value = part.substring(eq + 1).trim();
+        if (value.isEmpty) return null;
+        try {
+          return Uri.decodeComponent(value);
+        } on FormatException {
+          return value;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+Map<String, String> pawpalzApiHeaders(
+  Map<String, String>? sessionHeaders, {
+  DateTime? now,
+}) {
+  final String? xsrf = pawpalzXsrfTokenFromHeaders(sessionHeaders);
+  return {
+    'Accept': 'application/json',
+    'Referer': 'https://www.pawpalz.us/',
+    'x-date': (now ?? DateTime.now().toUtc()).toIso8601String(),
+    if (xsrf != null) 'x-xsrf-token': xsrf,
+  };
+}

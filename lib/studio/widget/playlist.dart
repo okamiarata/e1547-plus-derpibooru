@@ -769,6 +769,37 @@ class PlaylistPlaybackScope extends InheritedNotifier<PlaylistPlayback> {
       playback != oldWidget.playback;
 }
 
+/// §968 (Okami 2026-12-24 12:39 CST PC Bilibili
+/// flechita: «el reproductor aun sigue estando encima
+/// del menu y no solo en el area del contenido»):
+/// §947 inset only the bar; the expanded page route
+/// still covered the collapsed rail. One shared inset
+/// for bar and expanded stage alike.
+double playbackContentStartInset(
+  BuildContext context, {
+  required bool hasInlineMenu,
+  required bool collapsed,
+}) {
+  if (!hasInlineMenu) return 0;
+  final MediaQueryData media = MediaQuery.of(context);
+  // §968 (Okami 2026-12-24 12:40 CST: «No solo es al
+  // expandirse, de forma normal tambien esta encima
+  // del menu»): §947 only inset the collapsed rail;
+  // the expanded inline drawer (wide window, menu
+  // beside content) still had the normal bar under
+  // it. Content starts after whichever menu form is
+  // beside it; overlay drawer (narrow) insets nothing.
+  if (!collapsed) {
+    return media.size.width >= 1200
+        ? (DrawerTheme.of(context).width ?? RouterDrawerRail.fullWidth)
+        : 0;
+  }
+  final double startInset = Directionality.of(context) == TextDirection.ltr
+      ? media.viewPadding.left
+      : media.viewPadding.right;
+  return RouterDrawerRail.widthForSize(media.size) + startInset;
+}
+
 /// §653: a panel/tab/window with its OWN playback bar at
 /// its bottom: own [PlaylistPlayback] session (queue,
 /// origin account like, expand/minimize), own bar-height
@@ -858,14 +889,11 @@ class _PanelPlaybackShellState extends State<PanelPlaybackShell> {
         ValueListenableBuilder<bool>(
           valueListenable: drawerCollapsedSwitch,
           builder: (context, collapsed, _) {
-            final MediaQueryData media = MediaQuery.of(context);
-            final double startInset =
-                Directionality.of(context) == TextDirection.ltr
-                ? media.viewPadding.left
-                : media.viewPadding.right;
-            final double railInset = widget.hasInlineMenu && collapsed
-                ? RouterDrawerRail.widthForSize(media.size) + startInset
-                : 0;
+            final double railInset = playbackContentStartInset(
+              context,
+              hasInlineMenu: widget.hasInlineMenu,
+              collapsed: collapsed,
+            );
             return PositionedDirectional(
               start: railInset,
               end: 0,
@@ -875,6 +903,7 @@ class _PanelPlaybackShellState extends State<PanelPlaybackShell> {
                 navigatorKey: widget.navigatorKey,
                 heightNotifier: _barHeight,
                 mediaSession: widget.mediaSession,
+                hasInlineMenu: widget.hasInlineMenu,
               ),
             );
           },
@@ -2101,10 +2130,26 @@ class _MarqueeTitleState extends State<_MarqueeTitle>
 /// instead of up (expand).
 final ValueNotifier<bool> playbackExpanded = ValueNotifier<bool>(false);
 
-/// §648: generation guard so a stale fullscreen page
-/// disposing after a quick minimize->expand cannot flip
-/// the flag back to false under the new page.
-int _playbackExpandedGeneration = 0;
+/// §968: expanded surfaces alive (detail fullscreen
+/// marker + expanded page). The §648 generation guard
+/// stranded playbackExpanded=true when the detail
+/// marker disposed after the page had incremented the
+/// generation: bar stayed in expanded layout after
+/// enrollar — no title/author, no arrow, no X, black
+/// where the live video background belongs (Okami
+/// 2026-12-24 12:42 CST). Count owners; last out
+/// clears, a newer surface keeps it true.
+int _expandedSurfaceCount = 0;
+
+void _registerExpandedSurface() {
+  _expandedSurfaceCount++;
+  playbackExpanded.value = true;
+}
+
+void _unregisterExpandedSurface() {
+  if (_expandedSurfaceCount > 0) _expandedSurfaceCount--;
+  if (_expandedSurfaceCount == 0) playbackExpanded.value = false;
+}
 
 /// §626: marker for detail/fullscreen routes.
 class PlaybackExpandedMarker extends StatefulWidget {
@@ -2117,25 +2162,21 @@ class PlaybackExpandedMarker extends StatefulWidget {
 }
 
 class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker> {
-  late final int _generation = ++_playbackExpandedGeneration;
-
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_generation == _playbackExpandedGeneration) {
-        playbackExpanded.value = true;
-      }
+      if (mounted) _registerExpandedSurface();
     });
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_generation == _playbackExpandedGeneration) {
-        playbackExpanded.value = false;
-      }
-    });
+    // §968: post-frame so a quick minimize->expand
+    // registers the new page before this clears.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _unregisterExpandedSurface(),
+    );
     super.dispose();
   }
 
@@ -2153,6 +2194,7 @@ class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker> {
 void expandPlaybackFullscreen(
   BuildContext context, {
   NavigatorState? navigator,
+  bool hasInlineMenu = false,
 }) {
   final PlaylistPlayback playback = PlaylistPlayback.of(context);
   final PlaylistItem? item = playback.item;
@@ -2179,11 +2221,19 @@ void expandPlaybackFullscreen(
   // fullscreen instead of a plain page push.
   navigator.push(
     PageRouteBuilder<void>(
+      // §968: content-only stage — the rail strip stays
+      // the menu's own, never painted over by the route.
+      opaque: false,
+      barrierColor: Colors.transparent,
       transitionDuration: const Duration(milliseconds: 320),
       reverseTransitionDuration: const Duration(milliseconds: 260),
       pageBuilder: (_, _, _) => PlaylistPlaybackScope(
         playback: playback,
-        child: _PlaybackFullscreenPage(item: item, playerKey: key),
+        child: _PlaybackFullscreenPage(
+          item: item,
+          playerKey: key,
+          hasInlineMenu: hasInlineMenu,
+        ),
       ),
       transitionsBuilder: (_, animation, _, child) => SlideTransition(
         position: Tween<Offset>(begin: const Offset(0, 1), end: Offset.zero)
@@ -2197,10 +2247,18 @@ void expandPlaybackFullscreen(
 }
 
 class _PlaybackFullscreenPage extends StatefulWidget {
-  const _PlaybackFullscreenPage({required this.item, required this.playerKey});
+  const _PlaybackFullscreenPage({
+    required this.item,
+    required this.playerKey,
+    this.hasInlineMenu = false,
+  });
 
   final PlaylistItem item;
   final String playerKey;
+
+  /// §968: panel carries the inline collapsed rail;
+  /// the expanded stage lives in the content area only.
+  final bool hasInlineMenu;
 
   @override
   State<_PlaybackFullscreenPage> createState() =>
@@ -2209,7 +2267,6 @@ class _PlaybackFullscreenPage extends StatefulWidget {
 
 class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
     with DefaultRouteAware<_PlaybackFullscreenPage> {
-  late final int _generation = ++_playbackExpandedGeneration;
   double _dragDy = 0;
   bool? _flashPlaying;
   // §799: this page's counted hold on the hidden menu.
@@ -2261,9 +2318,7 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_generation == _playbackExpandedGeneration) {
-        playbackExpanded.value = true;
-      }
+      if (mounted) _registerExpandedSurface();
       _scheduleHide();
     });
   }
@@ -2278,11 +2333,9 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
     // when a newer fullscreen generation took over
     // (the generation guard only owns playbackExpanded).
     _menuHide.release();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_generation == _playbackExpandedGeneration) {
-        playbackExpanded.value = false;
-      }
-    });
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _unregisterExpandedSurface(),
+    );
     super.dispose();
   }
 
@@ -2438,7 +2491,24 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
       MediaQuery.viewPaddingOf(context).bottom;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: drawerCollapsedSwitch,
+    builder: (context, collapsed, _) => Padding(
+      // §968: stage (blur, title, frame) only in the
+      // content area; the collapsed rail keeps its
+      // own strip and menu above (§933/§947).
+      padding: EdgeInsetsDirectional.only(
+        start: playbackContentStartInset(
+          context,
+          hasInlineMenu: widget.hasInlineMenu,
+          collapsed: collapsed,
+        ),
+      ),
+      child: _buildStage(context),
+    ),
+  );
+
+  Widget _buildStage(BuildContext context) {
     final PlaylistPlayback session = PlaylistPlayback.of(context);
     // §946: never title the expanded page from a
     // session holding a different item than the page
@@ -2671,11 +2741,39 @@ class _FullscreenVideoState extends State<_FullscreenVideo> {
       // general background (_FullscreenBlurBackground,
       // full screen behind title/video/bar); here only
       // the contained frame, uncropped (§834).
-      return LeasedVideo(
-        key: const ValueKey('playback-fullscreen-video'),
-        player: widget.player,
-        controls: NoVideoControls,
-        fit: BoxFit.contain,
+      // §968 (Okami 2026-12-24 12:39 CST: «entre la
+      // barra de reproducción y la parte inferior del
+      // video hay un espacio grande vacio» + «el video
+      // se reproduce detras del titulo»): the frame is
+      // the largest box of the video's own aspect that
+      // fits the stage BELOW the title and ABOVE the
+      // bar reserve — it touches title/bar edges, never
+      // floats small with a black gap, never uncropped
+      // cover (§834).
+      final params = snapshot.data ?? widget.player.state.videoParams;
+      final double aspect = (params.dw ?? 0) > 0 && (params.dh ?? 0) > 0
+          ? params.dw! / params.dh!
+          : 16 / 9;
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final double width = constraints.maxWidth;
+          final double height = constraints.maxHeight;
+          final double frameWidth = width < height * aspect
+              ? width
+              : height * aspect;
+          return Center(
+            child: SizedBox(
+              width: frameWidth,
+              height: frameWidth / aspect,
+              child: LeasedVideo(
+                key: const ValueKey('playback-fullscreen-video'),
+                player: widget.player,
+                controls: NoVideoControls,
+                fit: BoxFit.contain,
+              ),
+            ),
+          );
+        },
       );
     },
   );
@@ -2697,28 +2795,51 @@ class _FullscreenBlurBackground extends StatelessWidget {
     final double blurSigma = MediaQuery.sizeOf(context).shortestSide < 600
         ? 16
         : 28;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        ClipRect(
-          child: Transform.scale(
-            scale: 1.25,
-            child: ImageFiltered(
-              imageFilter: ImageFilter.blur(
-                sigmaX: blurSigma,
-                sigmaY: blurSigma,
-              ),
-              child: LeasedVideo(
-                key: const ValueKey('playback-fullscreen-blurred-fill'),
-                player: player,
-                controls: NoVideoControls,
+    // §968 (Okami 2026-12-24 12:39 CST: «el blur no
+    // esta en toda la pantalla»): BoxFit.cover inside
+    // LeasedVideo still letterboxed the texture (blur
+    // columns, black top/bottom in the capture). Force
+    // a video-aspect box through FittedBox cover so the
+    // one general blur truly fills the whole content
+    // stage behind title, frame and bar (§951).
+    return StreamBuilder(
+      stream: player.stream.videoParams,
+      builder: (context, snapshot) {
+        final params = snapshot.data ?? player.state.videoParams;
+        final double aspect = (params.dw ?? 0) > 0 && (params.dh ?? 0) > 0
+            ? params.dw! / params.dh!
+            : 16 / 9;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ClipRect(
+              child: FittedBox(
                 fit: BoxFit.cover,
+                child: SizedBox(
+                  width: 1600,
+                  height: 1600 / aspect,
+                  child: Transform.scale(
+                    scale: 1.25,
+                    child: ImageFiltered(
+                      imageFilter: ImageFilter.blur(
+                        sigmaX: blurSigma,
+                        sigmaY: blurSigma,
+                      ),
+                      child: LeasedVideo(
+                        key: const ValueKey('playback-fullscreen-blurred-fill'),
+                        player: player,
+                        controls: NoVideoControls,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
-        const ColoredBox(color: Color(0x59000000)),
-      ],
+            const ColoredBox(color: Color(0x59000000)),
+          ],
+        );
+      },
     );
   }
 }
@@ -3005,6 +3126,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
     this.playback,
     this.heightNotifier,
     this.mediaSession = true,
+    this.hasInlineMenu = false,
   });
 
   /// §653: this panel/tab/window's own session; null uses
@@ -3015,6 +3137,10 @@ class PlaylistPlaybackBar extends StatelessWidget {
   /// §653: only the primary bar owns the system media
   /// session; split/tab bars keep theirs in-panel.
   final bool mediaSession;
+
+  /// §968: forwarded to the expanded stage so it, like
+  /// the bar §947, stays in the content area only.
+  final bool hasInlineMenu;
 
   /// §648: shell Navigator (bar is above it in builder).
   final GlobalKey<NavigatorState>? navigatorKey;
@@ -3195,6 +3321,20 @@ class PlaylistPlaybackBar extends StatelessWidget {
               key,
               live: item.isLive,
             );
+          } else {
+            // §968 (Okami 2026-12-24 12:46 CST HentaiLa:
+            // «no se esta reflejando la imagen en tiempo
+            // real del video en la barra de
+            // reproducción»): an integrated embed session
+            // keeps the page URL as its key, so the bar
+            // treated it as WebView-only and painted the
+            // static thumbnail. The resolved native
+            // player §963 is sounding — hand it to the
+            // bar so its background is the live video
+            // itself, every integrated source alike.
+            // True WebView fallback has none and keeps
+            // the thumbnail honestly.
+            player = integratedPlayerForUrl(key);
           }
         } on Object {
           // §386 anti-grey: honest error bar with Stop,
@@ -3459,6 +3599,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                             context,
                                             navigator:
                                                 navigatorKey?.currentState,
+                                            hasInlineMenu: hasInlineMenu,
                                           );
                                         }
                                       },

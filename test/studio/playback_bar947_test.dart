@@ -79,10 +79,13 @@ void main() {
     await pumpShell(tester, hasInlineMenu: true);
     expect(barLeft(tester), RouterDrawerRail.width);
 
-    // Not collapsed: no rail, full width as before.
+    // §968 supersedes: not collapsed on a wide window
+    // the expanded inline drawer is beside the
+    // content, so the normal bar insets by its width
+    // too — never over the menu in either form.
     drawerCollapsedSwitch.value = false;
     await tester.pump();
-    expect(barLeft(tester), 0);
+    expect(barLeft(tester), RouterDrawerRail.fullWidth);
 
     expect(tester.takeException(), isNull);
     await tester.pump(const Duration(seconds: 26));

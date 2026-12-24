@@ -4113,6 +4113,8 @@ class PostClient {
     _throwIfYerfVcl('Adding server-side favorites');
     _throwIfIwiftp('Adding server-side favorites');
     if (_isPawchive) return _pawchiveSetFavorite(postId, favorite: true);
+    // §965: PawPalz heart = account like (HAR like/unlike).
+    if (_isPawpalz) return _pawpalzSetLike(postId, like: true);
     _throwIfToonkotsu('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
@@ -4206,6 +4208,7 @@ class PostClient {
     _throwIfYerfVcl('Removing server-side favorites');
     _throwIfIwiftp('Removing server-side favorites');
     if (_isPawchive) return _pawchiveSetFavorite(postId, favorite: false);
+    if (_isPawpalz) return _pawpalzSetLike(postId, like: false);
     _throwIfToonkotsu('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
@@ -9368,15 +9371,41 @@ class PostClient {
   /// the saved website session showed Failed to load
   /// posts — the preset had no Gallery route, so the
   /// generic client asked pawpalz.us for a booru API.
-  /// PawPalz has no API key (§721): read the signed-in
-  /// feed page with the saved session and parse its
-  /// cards; no session = honest sign-in prompt.
+  /// §965 (Okami 2026-12-24 HARs feed/like/categories/
+  /// profiles): the signed-in JSON API is wired exactly —
+  /// feed with real pagination, per-user categories
+  /// (`photo user_id:<id>`, `video me`, …), profiles
+  /// (`me`, `user_id:<id>` → their photos) and the
+  /// account like. Free-text search keeps the §762 page
+  /// fallback (no search route in the captures).
+  Future<Object?> _pawpalzApiGet(
+    String path, {
+    Map<String, String>? query,
+    CancelToken? cancelToken,
+  }) async {
+    final Response response = await dio.get(
+      '$pawpalzApiBase/$path',
+      queryParameters: query,
+      options: Options(
+        responseType: ResponseType.json,
+        headers: pawpalzApiHeaders(identity.headers),
+      ),
+      cancelToken: cancelToken,
+    );
+    final Object? data = response.data;
+    return data is Map ? data['data'] : null;
+  }
+
+  Future<int?> _pawpalzMyId(CancelToken? cancelToken) async {
+    final Object? me = await _pawpalzApiGet('me', cancelToken: cancelToken);
+    return me is Map ? int.tryParse('${me['id'] ?? ''}') : null;
+  }
+
   Future<List<Post>> _searchPawpalz({
     int? page,
     QueryMap? query,
     CancelToken? cancelToken,
   }) async {
-    if ((page ?? 1) > 1) return const [];
     if (!hasCustomHostSession(identity.headers)) {
       throw UnsupportedError(
         'PawPalz needs sign-in: its feed only answers '
@@ -9384,7 +9413,59 @@ class PostClient {
         'and tap the check to save the session.',
       );
     }
-    final String tags = (query?['tags'] ?? '').trim();
+    final int pageNumber = page ?? 1;
+    final String tags = (query?['tags'] ?? '').trim().toLowerCase();
+    final List<String> words = tags
+        .split(RegExp(r'\s+'))
+        .where((String w) => w.isNotEmpty)
+        .toList();
+    int? userId;
+    bool mine = false;
+    String? category;
+    final List<String> rest = [];
+    for (final String word in words) {
+      if (word == 'me' || word == 'my_profile' || word == 'profile:me') {
+        mine = true;
+      } else if (word.startsWith('user_id:')) {
+        userId = int.tryParse(word.substring('user_id:'.length));
+      } else if (pawpalzProfileCategories.containsKey(word)) {
+        category = word;
+      } else if (word != 'profile') {
+        rest.add(word);
+      }
+    }
+    try {
+      if (mine && userId == null) {
+        userId = await _pawpalzMyId(cancelToken);
+      }
+      if (category != null || userId != null) {
+        final String kind = category ?? 'photo';
+        final ({String path, Map<String, String> query}) spec =
+            pawpalzProfileCategories[kind]!;
+        final Object? data = await _pawpalzApiGet(
+          spec.path,
+          query: {
+            ...spec.query,
+            if (userId != null) 'user_id': '$userId',
+            'page': '$pageNumber',
+          },
+          cancelToken: cancelToken,
+        );
+        return pawpalzPostsFromCategoryJson(data, spec.path);
+      }
+      if (rest.isEmpty) {
+        final Object? data = await _pawpalzApiGet(
+          'feed',
+          query: {'sort': 'recent', 'page': '$pageNumber'},
+          cancelToken: cancelToken,
+        );
+        final List<Post> posts = pawpalzPostsFromFeedJson(data);
+        if (posts.isNotEmpty || pageNumber > 1) return posts;
+      }
+    } on DioException {
+      // Fall through to the §762 page read below.
+    }
+    if (pageNumber > 1) return const [];
     final List<String> urls = [
       if (tags.isNotEmpty)
         'https://www.pawpalz.us/search?q=${Uri.encodeQueryComponent(tags)}',
@@ -9413,11 +9494,76 @@ class PostClient {
         : null;
     throw UnsupportedError(
       'PawPalz session is saved, but its feed served no '
-      'readable cards${status == null ? '' : ' (HTTP $status)'}. '
-      'Reconnect the website session, or send a '
-      'sanitized HAR of the feed (no Cookie/'
-      'Authorization/CSRF/tokens) to wire it exactly.',
+      'readable posts${status == null ? '' : ' (HTTP $status)'}. '
+      'Reconnect the website session in Edit account.',
     );
+  }
+
+  /// §965 account like (HAR like/unlike): POST reaction
+  /// 1, DELETE with query; the response confirms
+  /// `is_liked`. Log line names outcome, never tokens.
+  Future<void> _pawpalzSetLike(int postId, {required bool like}) async {
+    final ({String type, int itemId})? target = pawpalzLikeTargetForPost(
+      postId,
+    );
+    if (target == null) {
+      throw UnsupportedError(
+        'That PawPalz post is not loaded yet. Open it '
+        'from the feed first.',
+      );
+    }
+    if (!hasCustomHostSession(identity.headers)) {
+      throw UnsupportedError(
+        'PawPalz like needs the website session: sign in '
+        'on PawPalz in Edit account.',
+      );
+    }
+    final Logger logger = Logger('PawPalzLike');
+    try {
+      final Response response = like
+          ? await dio.post(
+              '$pawpalzApiBase/like',
+              data: {
+                'item_id': target.itemId,
+                'item_type': target.type,
+                'reaction_id': 1,
+              },
+              options: Options(
+                responseType: ResponseType.json,
+                headers: pawpalzApiHeaders(identity.headers),
+              ),
+            )
+          : await dio.delete(
+              '$pawpalzApiBase/like',
+              queryParameters: {
+                'item_id': target.itemId,
+                'item_type': target.type,
+              },
+              options: Options(
+                responseType: ResponseType.json,
+                headers: pawpalzApiHeaders(identity.headers),
+              ),
+            );
+      final Object? data = response.data;
+      final Object? inner = data is Map ? data['data'] : null;
+      final bool confirmed = inner is Map && inner['is_liked'] == like;
+      logger.info(
+        'PawPalzLike leg outcome=${confirmed ? 'ok' : 'unconfirmed'} '
+        'like=$like type=${target.type}',
+      );
+      if (!confirmed) {
+        throw UnsupportedError(
+          'PawPalz did not confirm the like change; '
+          'check it on PawPalz.',
+        );
+      }
+    } on DioException catch (e) {
+      logger.info(
+        'PawPalzLike leg outcome=error status=${e.response?.statusCode} '
+        'like=$like type=${target.type}',
+      );
+      rethrow;
+    }
   }
 
   Future<List<Post>> _searchNewgrounds({

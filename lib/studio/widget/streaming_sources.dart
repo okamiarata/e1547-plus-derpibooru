@@ -6,6 +6,7 @@ import 'package:e1547/account/account.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/logs/logs.dart' show Logger;
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -1563,7 +1564,8 @@ Future<bool> showAddMultimediaSourceSheet(
       (!streamingVideoOnly || preset.videoCompatibleStreaming) &&
       (!streamingMusicOnly || preset.musicCompatibleStreaming) &&
       (!streamingPodcastOnly || preset.podcastCompatibleStreaming) &&
-      (!preset.nsfw || !hideNsfw);
+      (!preset.nsfw || !hideNsfw) &&
+      !tiktokVideoPresetRemoved(preset);
   final List<StreamingPreset> presets = [
     for (final StreamingPreset preset in streamingPresets)
       if (visible(preset) &&
@@ -1694,9 +1696,10 @@ Future<bool> showAddStreamingSourceDialog(
 }) async {
   final List<StreamingPreset> presets = [
     for (final StreamingPreset item in streamingPresets)
-      if (category == null ||
-          item.category == category ||
-          item == initialPreset)
+      if ((category == null ||
+              item.category == category ||
+              item == initialPreset) &&
+          !tiktokVideoPresetRemoved(item))
         item,
   ];
   final StreamingSource? added = await Navigator.of(context)
@@ -3149,6 +3152,7 @@ class _StreamingDesktopWebSessionPageState
   // mobile already passes (§745) and Gallery desktop
   // now does.
   bool _sawExternalAuth = false;
+  bool? _lastDetectReady;
 
   // §853: Back/Confirm bar inside the sign-in window.
   DesktopCaptureBar? _captureBar;
@@ -3391,6 +3395,13 @@ class _StreamingDesktopWebSessionPageState
                   webStorage: probe.webStorage,
                 )
               : null,
+        );
+      }
+      // §969: named detection leg, no values.
+      if (_lastDetectReady != ready) {
+        _lastDetectReady = ready;
+        Logger('SessionDetect').info(
+          'SessionDetect leg host=$_host outcome=${ready ? 'ready' : 'waiting'}',
         );
       }
       unawaited(_captureBar?.setReady(webview, ready));

@@ -811,13 +811,43 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
     // preroll never even mounted. Hanime only: the
     // poster surface itself is the tap target.
     if (/(^|\.)hanime\.tv$/.test(location.hostname)) {
-      return root.querySelector(
-        'video[poster], [class*="poster" i], video');
+      // §967 (Okami 2026-12-24 12:33 CST PC, build
+      // §950-§964: «Hanime sigue igual», same dead
+      // poster window): querySelector returned the
+      // first poster-shaped node in document order
+      // — a related-video thumbnail or a hidden
+      // poster div — and the stage surface was
+      // never tapped. The poster is the largest
+      // visible candidate, never the first.
+      var cands = Array.prototype.slice.call(root.querySelectorAll(
+        'video[poster], [class*="poster" i], video'));
+      cands = cands.filter(function(el){
+        var r = el.getBoundingClientRect();
+        return r.width > 200 && r.height > 100 &&
+          el.style.display !== 'none';
+      });
+      cands.sort(function(a, b){
+        var ra = a.getBoundingClientRect();
+        var rb = b.getBoundingClientRect();
+        return rb.width * rb.height - ra.width * ra.height;
+      });
+      return cands[0] || null;
     }
     return null;
   }
   function posterVisible(btn){
     if (!btn) return false;
+    // §967: when the poster surface is the <video>
+    // itself, it stops being a poster once a source
+    // is attached and frames can move — counting it
+    // visible forever kept the passes clicking the
+    // playing video (toggling pause) and blocked
+    // «started» from ever reading true.
+    if (btn.tagName === 'VIDEO' &&
+        (btn.currentSrc || btn.src) &&
+        (!btn.paused || btn.readyState >= 2)) {
+      return false;
+    }
     var r = btn.getBoundingClientRect();
     return r.width > 0 && r.height > 0 &&
       btn.style.display !== 'none';
@@ -855,19 +885,36 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
       isPrimary: true,
       clientX: rect.left + rect.width / 2,
       clientY: rect.top + rect.height / 2};
+    // §967: a hand tap lands on the topmost element
+    // at the center — the play-circle overlay — not
+    // on the poster/video under it. Synthetic events
+    // dispatched to the surface bubble up, never
+    // sideways into that overlay sibling, so its
+    // handler never ran and the poster stayed dead
+    // (§964 tapped the surface, §967 taps what a
+    // hand would hit).
+    var target = btn;
     try {
-      btn.dispatchEvent(new PointerEvent('pointerdown', opts));
+      var hit = document.elementFromPoint(
+        opts.clientX, opts.clientY);
+      if (hit && hit !== document.body &&
+          hit !== document.documentElement) {
+        target = hit;
+      }
     } catch (e) {}
     try {
-      btn.dispatchEvent(new MouseEvent('mousedown', opts));
+      target.dispatchEvent(new PointerEvent('pointerdown', opts));
     } catch (e) {}
     try {
-      btn.dispatchEvent(new PointerEvent('pointerup', opts));
+      target.dispatchEvent(new MouseEvent('mousedown', opts));
     } catch (e) {}
     try {
-      btn.dispatchEvent(new MouseEvent('mouseup', opts));
+      target.dispatchEvent(new PointerEvent('pointerup', opts));
     } catch (e) {}
-    btn.click();
+    try {
+      target.dispatchEvent(new MouseEvent('mouseup', opts));
+    } catch (e) {}
+    target.click();
   }
   // §921 (Okami 2026-12-22 10:14 CST, §918 desktop
   // PC: «Hanime aparece asi» — uniform grey window,
@@ -1133,7 +1180,12 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
           return !isAd(v) && !inAdBox(v) && !v.paused && v.currentTime > 0;
         });
       var poster = posterButton();
-      if (playing && poster) poster.style.display = 'none';
+      // §967: the poster can be the playing <video>
+      // itself (§964 surface) — hiding it hid the
+      // video, audio behind a black stage.
+      if (playing && poster && poster.tagName !== 'VIDEO') {
+        poster.style.display = 'none';
+      }
     } catch (e) {}
     // §784: nudge playback once isolated — the
     // player's own play surface, never an ad/popup
@@ -1255,7 +1307,9 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
         v.style.opacity = '1';
       });
       var poster = posterIn(box);
-      if (poster) poster.style.display = 'none';
+      if (poster && poster.tagName !== 'VIDEO') {
+        poster.style.display = 'none';
+      }
     } catch (e) {}
   }, 1000);
   // §790: rotation/resize/fullscreen re-isolates so the
@@ -3168,7 +3222,15 @@ const m3u8In = (text) => {
   const name = match[0];
   return name.indexOf('preroll') === -1 ? name : '';
 };
-const findStream = () => {
+// §966 (Okami 2026-12-24 12:30-12:31 CST PC,
+// build §950-§964: «Anioto aun se reproduce por
+// fuera», log outcome=ReferenceError Can't find
+// variable: deep, fallback-window 8.0 s): §963
+// bounded the poll with findStream(i % 8 === 0)
+// and the body reads `deep`, but the definition
+// never took the parameter — every poll died by
+// ReferenceError, no stream ever posted, window.
+const findStream = (deep) => {
   try {
     const names = performance
       .getEntriesByType('resource')
@@ -3386,7 +3448,7 @@ String? anikotoStreamFromSources(Object? data) {
 /// manifest the main player already requested.
 const String hanimeStreamProbeJs =
     """
-const findStream = () => {
+const findStream = (deep) => {
   try {
     const names = performance
       .getEntriesByType('resource')
@@ -3403,6 +3465,23 @@ const findStream = () => {
       return master || names[0];
     }
   } catch (e) {}
+  // §967 (Okami log 2026-12-24 12:34 CST, build
+  // §950-§964: Hanime failed-timeout, fallback
+  // 45.0 s, no named outcome): §948 bounded the
+  // poll count but every poll still ran the deep
+  // scan below — whole-document innerHTML regex
+  // plus JSON.stringify over every window key —
+  // so the probe burned the 40 s run-script budget
+  // before posting. Deep scan every 8th poll
+  // (§963 Anikoto shape); cheap checks every poll,
+  // outcome posted inside the budget.
+  if (!deep) {
+    const v = document.querySelector('video');
+    const s = v && (v.currentSrc || v.src);
+    return s && s.indexOf('http') === 0 &&
+        (s.indexOf('.m3u8') !== -1 || s.indexOf('.mp4') !== -1)
+      ? s : '';
+  }
   // §923: the handshake-minted source can sit in
   // page state/DOM before any manifest request —
   // read it like HentaiLa's page-named stream.
@@ -3449,6 +3528,7 @@ const findStream = () => {
     ? src : '';
 };
 $hiddenProbeMutedPlayJs
+let tapCount = 0;
 const tapPoster = () => {
   // §948 (Okami 2026-12-24 04:11 CST, PC: «Hanime
   // sigue abriendo por fuera y no me deja
@@ -3476,22 +3556,49 @@ const tapPoster = () => {
   // no button/img shape §948 knew. Tap the video
   // poster surface / poster-class div at its
   // center, where the circle paints.
+  // §967: largest visible candidate, not the first
+  // in document order (related thumbnails/hidden
+  // poster divs won §964's querySelector), and the
+  // tap lands on the topmost element at the center
+  // — the play-circle overlay a hand would hit —
+  // never sideways-missing it from the surface.
   if (!btn) {
-    btn = document.querySelector(
-      'video[poster], [class*="poster" i], video');
+    const cands = Array.prototype.slice.call(
+      document.querySelectorAll(
+        'video[poster], [class*="poster" i], video'))
+      .filter((el) => {
+        const cr = el.getBoundingClientRect();
+        return cr.width > 200 && cr.height > 100 &&
+          el.style.display !== 'none';
+      });
+    cands.sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return rb.width * rb.height - ra.width * ra.height;
+    });
+    btn = cands[0] || null;
   }
   if (!btn) return;
+  if (btn.tagName === 'VIDEO' && !btn.paused) return;
   const r = btn.getBoundingClientRect();
   if (!r.width || !r.height || btn.style.display === 'none') return;
   const opts = {bubbles: true, cancelable: true, pointerId: 1,
     pointerType: 'mouse', isPrimary: true,
     clientX: r.left + r.width / 2,
     clientY: r.top + r.height / 2};
-  try { btn.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch (e) {}
-  try { btn.dispatchEvent(new MouseEvent('mousedown', opts)); } catch (e) {}
-  try { btn.dispatchEvent(new PointerEvent('pointerup', opts)); } catch (e) {}
-  try { btn.dispatchEvent(new MouseEvent('mouseup', opts)); } catch (e) {}
-  btn.click();
+  let target = btn;
+  try {
+    const hit = document.elementFromPoint(
+      opts.clientX, opts.clientY);
+    if (hit && hit !== document.body &&
+        hit !== document.documentElement) target = hit;
+  } catch (e) {}
+  tapCount++;
+  try { target.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch (e) {}
+  try { target.dispatchEvent(new MouseEvent('mousedown', opts)); } catch (e) {}
+  try { target.dispatchEvent(new PointerEvent('pointerup', opts)); } catch (e) {}
+  try { target.dispatchEvent(new MouseEvent('mouseup', opts)); } catch (e) {}
+  target.click();
 };
 const skipPreroll = () => {
   const btns = document.querySelectorAll('button');
@@ -3522,7 +3629,7 @@ let lastTap = 0;
 // 40 s leg timeout and died failed-timeout before
 // posting its named outcome (Okami log 41.5 s).
 for (let i = 0; i < 72; i++) {
-  const stream = findStream();
+  const stream = findStream(i % 8 === 0);
   if (stream) {
     post('stream:' + stream);
     return;
@@ -3581,7 +3688,8 @@ try {
     document.body ? document.body.innerText.slice(0, 4000) : '');
   post('error:none-' + (poster ? 'poster' : 'noposter') +
     (el ? '-video' + el.readyState + (el.paused ? 'p' : 'playing')
-        : '-novideo') + (guest ? '-guest' : ''));
+        : '-novideo') + '-taps' + tapCount +
+    (guest ? '-guest' : ''));
 } catch (e) { post('error:none'); }
 """;
 
