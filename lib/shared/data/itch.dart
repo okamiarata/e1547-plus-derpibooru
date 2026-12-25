@@ -31,8 +31,15 @@ String? itchApiKey(Map<String, String>? headers) {
 /// alone is not proof at capture time (see
 /// [itchCaptureSessionReady]); this only reports storage.
 bool hasItchSession(Map<String, String>? headers) {
-  final String? cookie = headers?['cookie'] ?? headers?['Cookie'];
-  return cookie != null && cookie.trim().isNotEmpty;
+  // §986: the saved website session may ride under any
+  // cookie-header casing; Follows must recognize it.
+  if (headers == null) return false;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'cookie' && entry.value.trim().isNotEmpty) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// Capture readiness (§477): signed-in itch.io pages link
@@ -208,6 +215,7 @@ class ItchSearchQuery {
     this.path = '/games',
     this.collectionId,
     this.feedFilter = 'new_games',
+    this.feedPath = '/my-feed',
   });
   final ItchQueryKind kind;
   final String terms;
@@ -218,6 +226,11 @@ class ItchSearchQuery {
   /// §977 HAR: /my-feed and /feed take filter=new_games |
   /// posts | collections | ratings.
   final String feedFilter;
+
+  /// §986 HAR: Home/Hot filters ride the public /feed;
+  /// following filters ride /my-feed. They are not the
+  /// same route and must never collapse into one.
+  final String feedPath;
 }
 
 const Map<String, String> _itchCategories = {
@@ -257,6 +270,7 @@ ItchSearchQuery itchSearchQuery(String tags) {
   final List<String> tagSlugs = [];
   String? creator;
   String? path;
+  bool hot = false;
   ItchQueryKind kind = ItchQueryKind.browse;
   for (final String token in tags.trim().split(RegExp(r'\s+'))) {
     if (token.isEmpty) continue;
@@ -314,7 +328,21 @@ ItchSearchQuery itchSearchQuery(String tags) {
             );
           }
           continue;
-        case 'rating' || 'order' || 'sort' || 'id':
+        case 'order' || 'sort':
+          // §986: Hot (order:score) was dropped here, so
+          // Hot repeated Home byte for byte.
+          if (const {
+            'score',
+            'rank',
+            'favcount',
+            'popularity',
+            'popular',
+            'hot',
+          }.contains(value.toLowerCase())) {
+            hot = true;
+          }
+          continue;
+        case 'rating' || 'id':
           continue;
       }
     }
@@ -334,6 +362,24 @@ ItchSearchQuery itchSearchQuery(String tags) {
       path: path ?? '/games',
     );
   }
+  if (tagSlugs.isEmpty && kind == ItchQueryKind.category && path != null) {
+    // §986 HAR: home-<category> is /<category>/new-and-popular,
+    // hot-<category> is the plain /<category> listing.
+    return ItchSearchQuery(
+      kind: kind,
+      path: hot ? path : '$path/new-and-popular',
+    );
+  }
+  if (tagSlugs.isEmpty && kind == ItchQueryKind.browse) {
+    // §986 HAR: Home is /feed?filter=new_games and Hot is
+    // /feed?filter=ratings (itchio-home/hot.har), distinct
+    // from the following /my-feed filters.
+    return ItchSearchQuery(
+      kind: ItchQueryKind.feed,
+      feedFilter: hot ? 'ratings' : 'new_games',
+      feedPath: '/feed',
+    );
+  }
   return ItchSearchQuery(kind: kind, path: path ?? '/games');
 }
 
@@ -342,7 +388,8 @@ String itchListingUrl(ItchSearchQuery query, {required int page}) {
     ItchQueryKind.creator => itchCreatorUrl(query.creator ?? ''),
     ItchQueryKind.search =>
       '$itchBaseUrl/search?q=${Uri.encodeQueryComponent(query.terms)}',
-    ItchQueryKind.feed => '$itchFeedUrl?filter=${query.feedFilter}',
+    ItchQueryKind.feed =>
+      '$itchBaseUrl${query.feedPath}?filter=${query.feedFilter}',
     ItchQueryKind.collection => '$itchBaseUrl/c/${query.collectionId ?? 0}',
     ItchQueryKind.favorites => '$itchBaseUrl/my-collections',
     _ => '$itchBaseUrl${query.path}',

@@ -125,7 +125,17 @@ class PostClient {
   /// is remembered briefly per client: sibling routes
   /// in the same chain skip straight to their plain
   /// attempts and the error surfaces.
-  DateTime? _toonkotsuWebViewRefusedAt;
+  // §983 (Okami 2026-12-24 16:25 CST, PC Manga:
+  // «Sigue dano error toonkotsu», guest bot-check
+  // error): the refusal was remembered for BOTH
+  // hidden legs, so the JSON leg's refusal also
+  // skipped the document leg — the top-level
+  // navigation that actually completes the
+  // challenge and rides the saved session. The
+  // cooldown is per leg kind now (rsc document vs
+  // JSON fetch): a refused JSON fetch never blocks
+  // the document read, and vice versa.
+  final Map<bool, DateTime> _toonkotsuWebViewRefusedAt = {};
 
   /// Whether this client talks to a Philomena host (Derpibooru, Furbooru,
   /// Ponybooru, Tantabus) instead of an e621/Danbooru host.
@@ -7165,7 +7175,7 @@ class PostClient {
     bool rsc = false,
     String? rscMarker,
   }) async {
-    final DateTime? refusedAt = _toonkotsuWebViewRefusedAt;
+    final DateTime? refusedAt = _toonkotsuWebViewRefusedAt[rsc];
     if (refusedAt != null &&
         DateTime.now().difference(refusedAt) < const Duration(minutes: 3)) {
       _toonkotsuLogger.info('ToonKotsuRead leg', {
@@ -7210,6 +7220,9 @@ class PostClient {
                   !lower.contains(r'\"first\"'))) {
             continue;
           }
+          // §983: a solved leg means clearance is
+          // live — forget both cooldowns.
+          _toonkotsuWebViewRefusedAt.clear();
           return Response(
             requestOptions: RequestOptions(path: uri.toString()),
             // §823: the flight payload inside the document
@@ -7232,6 +7245,7 @@ class PostClient {
           url: uri.toString(),
         ).timeout(const Duration(seconds: 15));
         final Object? data = jsonDecode(text);
+        _toonkotsuWebViewRefusedAt.clear();
         return Response(
           requestOptions: RequestOptions(path: uri.toString()),
           data: data,
@@ -7241,7 +7255,7 @@ class PostClient {
         continue;
       }
     }
-    _toonkotsuWebViewRefusedAt = DateTime.now();
+    _toonkotsuWebViewRefusedAt[rsc] = DateTime.now();
     return null;
   }
 
@@ -7894,29 +7908,35 @@ class PostClient {
       // §715/§838 fallback: the RSC payload of the
       // Latest document (plain, escaped flight data
       // or rendered DOM cards).
-      if (!homeBudgetSpent())
-        try {
-          final Response response = await _toonkotsuGet(
-            '/latest',
-            cancelToken: cancelToken,
-            rsc: true,
-            rscMarker: '"first":[',
-          );
-          final List<Post> raw = toonkotsuLatestPosts('${response.data ?? ''}');
-          final List<Post> posts = sliceOf(raw);
-          if (posts.isNotEmpty) {
-            for (final Post post in posts) {
-              registerToonkotsuKnownPost(post);
-            }
-            return posts;
+      // §983: always tried, budget or not — the
+      // refused /api/latest chain alone (two Dio
+      // attempts + two hidden passes) burns the
+      // whole 50 s budget, so gating this leg on it
+      // meant the document navigation that completes
+      // the bot check with the saved session never
+      // ran and Home ended in the guest error.
+      try {
+        final Response response = await _toonkotsuGet(
+          '/latest',
+          cancelToken: cancelToken,
+          rsc: true,
+          rscMarker: '"first":[',
+        );
+        final List<Post> raw = toonkotsuLatestPosts('${response.data ?? ''}');
+        final List<Post> posts = sliceOf(raw);
+        if (posts.isNotEmpty) {
+          for (final Post post in posts) {
+            registerToonkotsuKnownPost(post);
           }
-          if (raw.isNotEmpty && pageNumber > 1) return const [];
-        } on Object catch (error) {
-          if (error is DioException && CancelToken.isCancel(error)) {
-            rethrow;
-          }
-          latestError ??= error;
+          return posts;
         }
+        if (raw.isNotEmpty && pageNumber > 1) return const [];
+      } on Object catch (error) {
+        if (error is DioException && CancelToken.isCancel(error)) {
+          rethrow;
+        }
+        latestError ??= error;
+      }
       // §737 last fallback: the guest browse route.
       if (!homeBudgetSpent())
         try {
@@ -9424,18 +9444,68 @@ class PostClient {
           }
           url = chain[pageNumber - 2];
         }
+        // §985 (Okami 2026-12-24 16:28 CST: «tumblr
+        // tampoco»): Dio alone answered without posts
+        // on device. Like AnimeOnsen §982, the site's
+        // own XHR from the hidden session standing on
+        // the dashboard is the second leg — live
+        // cookies, Origin/Referer and sec-fetch shape
+        // the saved-header replay cannot mint. Dio
+        // also sends the dashboard Referer now.
+        final String fullUrl =
+            url ??
+            Uri.parse(
+              '$tumblrApiBase/${route.path}',
+            ).replace(queryParameters: route.query).toString();
+        ({List<Post> posts, String? nextHref})? parsed;
+        String leg = 'dio';
         try {
           final Response response = await dio.get(
-            url ?? '$tumblrApiBase/${route.path}',
-            queryParameters: url == null ? route.query : null,
+            fullUrl,
             options: Options(
               responseType: ResponseType.json,
-              headers: {'Accept': 'application/json'},
+              headers: const {
+                'Accept': 'application/json',
+                'Referer': 'https://www.tumblr.com/dashboard',
+                'Origin': 'https://www.tumblr.com',
+              },
             ),
             cancelToken: cancelToken,
           );
-          final ({List<Post> posts, String? nextHref}) parsed =
-              tumblrPostsFromApiJson(response.data);
+          parsed = tumblrPostsFromApiJson(response.data);
+        } on DioException catch (e) {
+          Logger('TumblrFeed').info(
+            'TumblrFeed leg=dio outcome=error '
+            'status=${e.response?.statusCode} '
+            'route=${route.path} page=$pageNumber',
+          );
+        }
+        if (parsed == null || parsed.posts.isEmpty) {
+          final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+          if (fetcher != null) {
+            leg = 'hidden';
+            try {
+              final String text = await fetcher(
+                pageUrl: 'https://www.tumblr.com/dashboard',
+                url: fullUrl.startsWith('http')
+                    ? fullUrl
+                    : 'https://www.tumblr.com$fullUrl',
+              ).timeout(const Duration(seconds: 25));
+              final ({List<Post> posts, String? nextHref}) hidden =
+                  tumblrPostsFromApiJson(jsonDecode(text));
+              if (hidden.posts.isNotEmpty || parsed == null) {
+                parsed = hidden;
+              }
+            } on Object catch (e) {
+              Logger('TumblrFeed').info(
+                'TumblrFeed leg=hidden '
+                'outcome=${hiddenSessionFailureOutcome(e)} '
+                'route=${route.path} page=$pageNumber',
+              );
+            }
+          }
+        }
+        if (parsed != null) {
           final List<String?> chain = List.of(
             _tumblrNextHrefs[cacheKey] ?? const [],
           );
@@ -9445,7 +9515,7 @@ class PostClient {
           chain[pageNumber - 1] = parsed.nextHref;
           _tumblrNextHrefs[cacheKey] = chain;
           Logger('TumblrFeed').info(
-            'TumblrFeed leg outcome='
+            'TumblrFeed leg=$leg outcome='
             '${parsed.posts.isEmpty ? 'empty' : 'ok'} '
             'route=${route.path} page=$pageNumber '
             'posts=${parsed.posts.length}',
@@ -9453,12 +9523,6 @@ class PostClient {
           if (parsed.posts.isNotEmpty || pageNumber > 1) {
             return parsed.posts;
           }
-        } on DioException catch (e) {
-          Logger('TumblrFeed').info(
-            'TumblrFeed leg outcome=error '
-            'status=${e.response?.statusCode} '
-            'route=${route.path} page=$pageNumber',
-          );
         }
         throw UnsupportedError(
           'Tumblr no devolvió publicaciones legibles con '
@@ -9592,7 +9656,8 @@ class PostClient {
         Logger('PawPalzFeed').info(
           'PawPalzFeed leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
           'page=$pageNumber posts=${posts.length} '
-          'xsrf=${pawpalzXsrfTokenFromHeaders(identity.headers) != null}',
+          'xsrf=${pawpalzXsrfTokenFromHeaders(identity.headers) != null} '
+          'cookie=${pawpalzSessionHasCookie(identity.headers)}',
         );
         if (posts.isNotEmpty || pageNumber > 1) return posts;
       }
@@ -9602,7 +9667,8 @@ class PostClient {
       Logger('PawPalzFeed').info(
         'PawPalzFeed leg outcome=error '
         'status=${e.response?.statusCode} page=$pageNumber '
-        'xsrf=${pawpalzXsrfTokenFromHeaders(identity.headers) != null}',
+        'xsrf=${pawpalzXsrfTokenFromHeaders(identity.headers) != null} '
+        'cookie=${pawpalzSessionHasCookie(identity.headers)}',
       );
     }
     if (pageNumber > 1) return const [];
@@ -11469,7 +11535,11 @@ class PostClient {
       return posts;
     }
     if (translated.kind == ItchQueryKind.feed &&
-        !hasItchSession(identity.headers)) {
+        translated.feedPath == '/my-feed' &&
+        !hasItchSession(identity.headers) &&
+        !hasItchSession(
+          dio.options.headers.map((key, value) => MapEntry(key, '$value')),
+        )) {
       throw const ItchException(
         'itch.io follows need the website session: sign in '
         'on itch.io in Edit account. Guest browsing keeps '
@@ -11485,7 +11555,12 @@ class PostClient {
     // §977 HAR: page 2+ is JSON content (listings page=N,
     // feed from_event=cursor), not a repeated document.
     final List<Post> posts;
-    if (pageNumber > 1 && translated.kind != ItchQueryKind.creator) {
+    // §986: search paginates as HTML (?q=…&page=N); the
+    // JSON listing form answers empty there, truncating
+    // search at page 1 (12 cards, then No more posts).
+    if (pageNumber > 1 &&
+        translated.kind != ItchQueryKind.creator &&
+        translated.kind != ItchQueryKind.search) {
       final String base = itchListingUrl(translated, page: 1);
       final String sep = base.contains('?') ? '&' : '?';
       final String url = translated.kind == ItchQueryKind.feed

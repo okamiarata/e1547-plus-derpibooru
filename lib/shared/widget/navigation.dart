@@ -447,6 +447,29 @@ class PlaybackBarHeightScope extends InheritedWidget {
       heightNotifier != oldWidget.heightNotifier;
 }
 
+/// §987 (Okami 2026-12-24 16:37 CST flechita:
+/// «sale recortado del lado izquierdo»): marks the
+/// Navigator/content subtree the menu layout already
+/// inset beside the rail (and above the playback
+/// bar reserve §971). Routes pushed inside it are
+/// already in the content area; the expanded stage
+/// §968 inset itself by the rail again, shifting
+/// right, cropping the left of the cover/frame and
+/// leaving a black strip where the one blur should
+/// run. The bar itself lives outside this scope
+/// (shell Stack over the whole panel) and keeps
+/// its §947/§968 inset.
+class PlaybackContentAreaScope extends InheritedWidget {
+  const PlaybackContentAreaScope({super.key, required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PlaybackContentAreaScope>() !=
+      null;
+
+  @override
+  bool updateShouldNotify(PlaybackContentAreaScope oldWidget) => false;
+}
+
 class PlaybackBodyPadding extends StatelessWidget {
   const PlaybackBodyPadding({super.key, required this.child});
 
@@ -1654,23 +1677,30 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
                           // §394: on desktop, dropping a mode icon
                           // dragged out of the menu onto the content
                           // activates split view with that mode.
-                          child: _SplitDropTarget(
-                            child: collapsed
-                                // §391: collapsed mode keeps the normal
-                                // content layout, scaled down beside the
-                                // rail; normal mode is untouched.
-                                ? CollapsedContentScale(
-                                    screenSize: panelSize,
-                                    railWidth: effectiveRailWidth,
-                                    menuWidth: effectiveRailWidth,
-                                    expansion: 0,
-                                    // §971: content ends above
-                                    // the bar; menu full height.
-                                    contentHeight:
-                                        panelSize.height - barReserve,
-                                    child: widget.child,
-                                  )
-                                : widget.child,
+                          // §987: this subtree (the Navigator)
+                          // already sits in the content area
+                          // beside the rail, above the bar
+                          // reserve; mark it so the expanded
+                          // stage does not inset a second time.
+                          child: PlaybackContentAreaScope(
+                            child: _SplitDropTarget(
+                              child: collapsed
+                                  // §391: collapsed mode keeps the normal
+                                  // content layout, scaled down beside the
+                                  // rail; normal mode is untouched.
+                                  ? CollapsedContentScale(
+                                      screenSize: panelSize,
+                                      railWidth: effectiveRailWidth,
+                                      menuWidth: effectiveRailWidth,
+                                      expansion: 0,
+                                      // §971: content ends above
+                                      // the bar; menu full height.
+                                      contentHeight:
+                                          panelSize.height - barReserve,
+                                      child: widget.child,
+                                    )
+                                  : widget.child,
+                            ),
                           ),
                         );
                       },

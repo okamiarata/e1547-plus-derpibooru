@@ -506,10 +506,28 @@ Map<String, String> pawpalzApiHeaders(
   DateTime? now,
 }) {
   final String? xsrf = pawpalzXsrfTokenFromHeaders(sessionHeaders);
+  // §984: the saved website-session cookie rides
+  // explicitly on every API call, not only as the Dio
+  // base header a transport can regenerate away.
+  String? cookie;
+  if (sessionHeaders != null) {
+    for (final MapEntry<String, String> entry in sessionHeaders.entries) {
+      if (entry.key.toLowerCase() == 'cookie' &&
+          entry.value.trim().isNotEmpty) {
+        cookie = entry.value.trim();
+      }
+    }
+  }
   return {
     'Accept': 'application/json, text/plain, */*',
     'Referer': 'https://www.pawpalz.us/',
     'x-date': pawpalzXDate(now ?? DateTime.now()),
     if (xsrf != null) 'x-xsrf-token': xsrf,
+    if (cookie != null) 'Cookie': cookie,
   };
 }
+
+/// §984: whether the saved session carries a cookie at
+/// all (presence only, for the PawPalzFeed log leg).
+bool pawpalzSessionHasCookie(Map<String, String>? headers) =>
+    pawpalzApiHeaders(headers).containsKey('Cookie');

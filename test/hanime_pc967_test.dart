@@ -5,11 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('§967 probe deep scan bounded, outcome named', () {
-    expect(hanimeStreamProbeJs, contains('findStream(i % 8 === 0)'));
+    // §981 superseded the §967 poll shape.
+    expect(hanimeStreamProbeJs, contains('findStream(i === 24 || i === 64)'));
     expect(hanimeStreamProbeJs, contains('elementFromPoint'));
     expect(hanimeStreamProbeJs, contains('-taps'));
     // §948/§932 kept.
-    expect(hanimeStreamProbeJs, contains('i < 72'));
+    expect(hanimeStreamProbeJs, contains('< 24000'));
     expect(hanimeStreamProbeJs, contains('close ad'));
   });
 

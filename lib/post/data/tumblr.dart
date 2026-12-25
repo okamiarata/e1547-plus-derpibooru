@@ -380,7 +380,16 @@ int _tbInt(Object? value) =>
   if (response is! Map) return (posts: posts, nextHref: null);
   final Object? timeline = response['timeline'];
   List<dynamic> elements = const [];
-  if (timeline is Map) {
+  // §985 (Okami 2026-12-24 16:28 CST: «tumblr
+  // tampoco», dashboard sin posts con sesión): the
+  // timeline can also arrive as a bare list or under
+  // response.elements — a 200 with rows the parser
+  // skipped read exactly like no session.
+  if (timeline is List) {
+    elements = timeline;
+  } else if (response['elements'] is List) {
+    elements = response['elements'] as List;
+  } else if (timeline is Map) {
     if (timeline['elements'] is List) {
       elements = timeline['elements'] as List;
     }
@@ -398,7 +407,17 @@ int _tbInt(Object? value) =>
     elements = response['posts'] as List;
   }
   for (final Object? raw in elements) {
-    if (raw is! Map || raw['objectType'] != 'post') continue;
+    if (raw is! Map) continue;
+    // §985: rows without objectType but with the post
+    // shape (blog + id + content/trail) are posts;
+    // ads/carousels carry neither and stay out.
+    final bool postShaped =
+        raw['objectType'] == 'post' ||
+        (raw['objectType'] == null &&
+            (_tbStr(raw, 'blogName') != null ||
+                _tbStr(raw, 'idString') != null) &&
+            (raw['content'] is List || raw['trail'] is List));
+    if (!postShaped) continue;
     final String blog = _tbStr(raw, 'blogName') ?? 'Tumblr';
     final String idString = _tbStr(raw, 'idString') ?? '${raw['id'] ?? ''}';
     String? file;

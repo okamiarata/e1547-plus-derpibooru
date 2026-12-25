@@ -1641,7 +1641,8 @@ class StreamingSourcesRepository {
         .get();
     return [
       for (final row in rows)
-        if (!tiktokVideoSourceRemoved(StreamingSource.fromRow(row.data)))
+        if (!tiktokVideoSourceRemoved(StreamingSource.fromRow(row.data)) &&
+            !tiktokLiveSourceRemoved(StreamingSource.fromRow(row.data)))
           StreamingSource.fromRow(row.data),
     ];
   }
@@ -6659,6 +6660,21 @@ bool tiktokVideoSourceRemoved(StreamingSource source, {bool? desktop}) =>
     (desktop ?? streamingIsDesktop) &&
     source.kind == StreamingSourceKind.tiktok &&
     !tiktokIsLive(source);
+
+/// §980 (Okami 2026-12-24 16:14 CST: «No funciona
+/// tiktok live, asi que va para afuera», decision
+/// 15:42 CST if this build still failed): TikTok
+/// Live leaves the sources on every platform — it
+/// never loaded cards even signed in (§970/§973).
+/// Preset and saved rows are hidden, not deleted;
+/// TikTok Video stays on Android (§970 desktop
+/// removal unchanged), so no TikTok web session is
+/// selected from a Live row and no ghost audio.
+bool tiktokLivePresetRemoved(StreamingPreset preset) =>
+    preset.kind == StreamingSourceKind.tiktok && preset.name == 'TikTok Live';
+
+bool tiktokLiveSourceRemoved(StreamingSource source) =>
+    source.kind == StreamingSourceKind.tiktok && tiktokIsLive(source);
 
 bool tiktokIsLive(StreamingSource source) {
   if (source.kind != StreamingSourceKind.tiktok) return false;
@@ -15560,9 +15576,27 @@ String animeOnsenWebSessionSecret(
   Map<String, String> webStorage,
 ) {
   final String? encoded = encodeCustomHostWebStorageSession(webStorage);
-  final String? token = encoded == null
-      ? null
-      : customHostBearerToken({customHostWebStorageSessionHeader: encoded});
+  // §982: prefer a JWT-shaped entry — storage also
+  // carries user/profile ids that rank like a token
+  // and 401 as Authorization.
+  String? token;
+  if (encoded != null) {
+    final Object? decoded = jsonDecode(encoded);
+    if (decoded is Map) {
+      final RegExp jwt = RegExp(
+        r'^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$',
+      );
+      for (final Object? value in decoded.values) {
+        if (value is String && jwt.hasMatch(value.trim())) {
+          token = value.trim();
+          break;
+        }
+      }
+    }
+    token ??= customHostBearerToken({
+      customHostWebStorageSessionHeader: encoded,
+    });
+  }
   if (token == null || token.isEmpty) return cookieHeader;
   return [
     if (cookieHeader.trim().isNotEmpty) cookieHeader.trim(),
@@ -15614,6 +15648,84 @@ Map<String, String> animeOnsenHeaders(
   };
 }
 
+/// §982 (Okami 2026-12-24 16:19 CST: «Animeonsen
+/// tampoco se deja», 401 aun con sesión guardada en
+/// build §971–§979): the §973 hidden leg was a raw
+/// fetch from the hidden page — the SPA attaches its
+/// Bearer <redacted> by interceptor, a raw fetch does not,
+/// and when the saved secret carries no bearer both
+/// legs went out guest and 401'd. Run the request as
+/// a page script instead: it reads the live token
+/// from the page's own Web Storage (never leaving
+/// the page except as its own Authorization header)
+/// and posts back only status + token presence +
+/// body. Saved bearer is the in-page fallback.
+String animeOnsenHiddenScript({
+  required String url,
+  Map<String, Object?>? postBody,
+  String savedAuthorization = '',
+}) =>
+    '''
+    const findToken = () => {
+      const jwt = /^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\$/;
+      const scan = (value, depth) => {
+        if (depth > 5 || value == null) return '';
+        if (typeof value === 'string') {
+          const t = value.trim().replace(/^Bearer\\s+/i, '');
+          if (jwt.test(t)) return t;
+          if ((t.startsWith('{') || t.startsWith('[')) && depth < 5) {
+            try { return scan(JSON.parse(t), depth + 1); } catch (e) {}
+          }
+          return '';
+        }
+        if (typeof value === 'object') {
+          for (const k of Object.keys(value)) {
+            const hit = scan(value[k], depth + 1);
+            if (hit) return hit;
+          }
+        }
+        return '';
+      };
+      for (const store of [window.localStorage, window.sessionStorage]) {
+        try {
+          for (let i = 0; i < store.length; i++) {
+            const key = store.key(i) || '';
+            if (!/(token|auth|session|jwt|persist|redux|vuex|pinia|state|user|account)/i.test(key)) continue;
+            const hit = scan(store.getItem(key), 0);
+            if (hit) return hit;
+          }
+        } catch (e) {}
+      }
+      return '';
+    };
+    let token = findToken();
+    if (!token) {
+      await new Promise((r) => setTimeout(r, 1500));
+      token = findToken();
+    }
+    const headers = {'accept': 'application/json, text/plain, */*'};
+    const saved = ${jsonEncode(savedAuthorization)};
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    else if (saved) headers['Authorization'] = saved;
+    ${postBody == null ? '' : "headers['content-type'] = 'application/json';"}
+    try {
+      const res = await fetch(${jsonEncode(url)}, {
+        method: ${jsonEncode(postBody == null ? 'GET' : 'POST')},
+        credentials: 'include',
+        headers: headers,
+        ${postBody == null ? '' : 'body: ${jsonEncode(jsonEncode(postBody))},'}
+      });
+      const text = await res.text();
+      post(JSON.stringify({
+        status: res.status,
+        hasToken: !!token,
+        body: text,
+      }));
+    } catch (e) {
+      post(JSON.stringify({status: 0, hasToken: !!token, body: ''}));
+    }
+    ''';
+
 Future<Response<Object?>> _animeOnsenRequest(
   StreamingSource source,
   Dio client,
@@ -15632,37 +15744,75 @@ Future<Response<Object?>> _animeOnsenRequest(
   // first leg now, not the last retry; Dio with the
   // saved session is the fallback. Each leg logged.
   if (url != null &&
-      (websiteJsonFetcher != null || websiteJsonPoster != null)) {
+      (websitePageScriptRunner != null ||
+          websiteJsonFetcher != null ||
+          websiteJsonPoster != null)) {
     final Map<String, String> sessionHeaders = animeOnsenHeaders(source);
     final Map<String, String> extra = {
       if (sessionHeaders['Authorization'] != null)
         'Authorization': sessionHeaders['Authorization']!,
     };
     try {
-      final String? text = postBody == null
-          ? await websiteJsonFetcher
-                ?.call(
-                  pageUrl: 'https://www.animeonsen.xyz/',
-                  url: url,
-                  headers: extra,
-                )
-                .timeout(const Duration(seconds: 25))
-          : await websiteJsonPoster
-                ?.call(
-                  pageUrl: 'https://www.animeonsen.xyz/',
-                  url: url,
-                  body: jsonEncode(postBody),
-                )
-                .timeout(const Duration(seconds: 25));
+      // §982: page script first (live token from the
+      // page's own storage); raw fetcher only where no
+      // runner is registered.
+      String? text;
+      int hiddenStatus = 0;
+      bool hasToken = extra.isNotEmpty;
+      final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+      if (runner != null) {
+        final String envelope = await runner(
+          pageUrl: 'https://www.animeonsen.xyz/',
+          script: animeOnsenHiddenScript(
+            url: url,
+            postBody: postBody,
+            savedAuthorization: extra['Authorization'] ?? '',
+          ),
+        ).timeout(const Duration(seconds: 30));
+        final Object? decoded = _jsonBody(envelope);
+        if (decoded is Map) {
+          hiddenStatus = decoded['status'] is num
+              ? (decoded['status'] as num).round()
+              : 0;
+          hasToken = decoded['hasToken'] == true || hasToken;
+          text = decoded['body']?.toString();
+        }
+      } else {
+        text = postBody == null
+            ? await websiteJsonFetcher
+                  ?.call(
+                    pageUrl: 'https://www.animeonsen.xyz/',
+                    url: url,
+                    headers: extra,
+                  )
+                  .timeout(const Duration(seconds: 25))
+            : await websiteJsonPoster
+                  ?.call(
+                    pageUrl: 'https://www.animeonsen.xyz/',
+                    url: url,
+                    body: jsonEncode(postBody),
+                  )
+                  .timeout(const Duration(seconds: 25));
+      }
       final Object? data = text == null ? null : _jsonBody(text);
       final bool hasRows =
           data is Map &&
           ((data['content'] is List && (data['content'] as List).isNotEmpty) ||
               (data['hits'] is List && (data['hits'] as List).isNotEmpty) ||
               data['metadata'] is Map);
-      Logger('AnimeOnsen').info('AnimeOnsen leg leg=hidden outcome={outcome}', {
-        'outcome': hasRows ? 'ok' : 'empty',
-      });
+      Logger('AnimeOnsen').info(
+        'AnimeOnsen leg leg=hidden outcome={outcome} '
+        'status={status} token={token}',
+        {
+          'outcome': hasRows
+              ? 'ok'
+              : hiddenStatus != 0 && hiddenStatus != 200
+              ? 'refused'
+              : 'empty',
+          'status': hiddenStatus,
+          'token': hasToken ? 'present' : 'none',
+        },
+      );
       if (hasRows) {
         return Response<Object?>(
           requestOptions: RequestOptions(path: url),

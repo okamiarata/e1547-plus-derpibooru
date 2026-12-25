@@ -6,11 +6,11 @@ void main() {
   test('§977 mods/misc categories and stacked tags', () {
     expect(
       itchListingUrl(itchSearchQuery('category:mods'), page: 1),
-      'https://itch.io/game-mods',
+      'https://itch.io/game-mods/new-and-popular',
     );
     expect(
       itchListingUrl(itchSearchQuery('category:other'), page: 1),
-      'https://itch.io/misc',
+      'https://itch.io/misc/new-and-popular',
     );
     expect(
       itchListingUrl(itchSearchQuery('tag:adult tag:furry tag:lgbt'), page: 1),

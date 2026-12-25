@@ -2522,12 +2522,21 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
       // §968: stage (blur, title, frame) only in the
       // content area; the collapsed rail keeps its
       // own strip and menu above (§933/§947).
+      // §987: in the real shell this route already
+      // lives inside the menu layout's content area
+      // (PlaybackContentAreaScope), so insetting by
+      // the rail again shifted the stage right and
+      // cropped its left; only a stage pushed
+      // outside that scope (split/test harness)
+      // insets itself.
       padding: EdgeInsetsDirectional.only(
-        start: playbackContentStartInset(
-          context,
-          hasInlineMenu: widget.hasInlineMenu,
-          collapsed: collapsed,
-        ),
+        start: PlaybackContentAreaScope.of(context)
+            ? 0
+            : playbackContentStartInset(
+                context,
+                hasInlineMenu: widget.hasInlineMenu,
+                collapsed: collapsed,
+              ),
       ),
       child: _buildStage(context),
     ),
@@ -3437,6 +3446,54 @@ class PlaylistPlaybackBar extends StatelessWidget {
             color: Colors.transparent,
             child: Stack(
               children: [
+                // §987 (Okami 2026-12-24 16:37 CST:
+                // «en la barra de reproducción no se
+                // esta agregando el fondo con blur»):
+                // §951 made the expanded bar transparent
+                // over the stage's one general blur, but
+                // the §971 reserve ends the content
+                // (stage included) above the bar, so the
+                // transparent bar sat on black. The bar
+                // paints the continuation of that same
+                // blur — same source, sigma and darkening
+                // as the stage (§951/§936), never a
+                // second fondo of its own.
+                if (expanded)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Stack(
+                        key: const ValueKey('playback-bar-expanded-blur'),
+                        fit: StackFit.expand,
+                        children: [
+                          const ColoredBox(color: Colors.black),
+                          ClipRect(
+                            child: Transform.scale(
+                              scale: 1.25,
+                              child: ImageFiltered(
+                                imageFilter: ImageFilter.blur(
+                                  sigmaX:
+                                      MediaQuery.sizeOf(context).shortestSide <
+                                          600
+                                      ? 16
+                                      : 28,
+                                  sigmaY:
+                                      MediaQuery.sizeOf(context).shortestSide <
+                                          600
+                                      ? 16
+                                      : 28,
+                                ),
+                                child: _PlaybackBarBackground(
+                                  item: item,
+                                  player: player,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const ColoredBox(color: Color(0x59000000)),
+                        ],
+                      ),
+                    ),
+                  ),
                 if (!expanded) ...[
                   // §534: opaque grey base under the artwork —
                   // without it the page content showed through

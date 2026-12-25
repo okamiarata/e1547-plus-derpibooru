@@ -200,7 +200,17 @@ class PostDetail extends StatelessWidget {
         ? size.width / post.safeAspectRatio
         : size.width;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      // §987 (Okami 2026-12-24 16:36 CST Newgrounds
+      // podcast: «El reproductor debajo del thumbnail
+      // esta muy pegado a el artista»): a player bar
+      // under the cover/frame needs clear separation
+      // before the artist/Subscribe row, not the
+      // plain-image 10.
+      padding: EdgeInsets.only(
+        bottom: post.type == PostType.audio || post.type == PostType.video
+            ? 24
+            : 10,
+      ),
       child: ConstrainedBox(
         constraints: BoxConstraints(
           // Text posts: compact cover/icon, no huge black area.

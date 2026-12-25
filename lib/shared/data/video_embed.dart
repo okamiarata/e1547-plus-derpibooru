@@ -866,7 +866,11 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
     var now = Date.now();
     if (window.__fluffyPosterClickAt &&
         now - window.__fluffyPosterClickAt < 1800) return;
-    if ((window.__fluffyPosterClicks || 0) >= 20) return;
+    // §981: auto-taps every 1.8 s up to 20 fought
+    // the player (and any hand tap) toggling the
+    // poster. Six auto-taps, then the isolated
+    // stage is left alone for a hand tap.
+    if ((window.__fluffyPosterClicks || 0) >= 6) return;
     window.__fluffyPosterClickAt = now;
     window.__fluffyPosterClicks =
       (window.__fluffyPosterClicks || 0) + 1;
@@ -1272,7 +1276,15 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
       // §921: never strand a blank isolated stage —
       // hand the whole page back (poster, dialog and
       // chrome reachable) when nothing ever started.
-      if (!started && !anyPlaying(document)) unisolate();
+      // §981: a visible poster on an isolated stage
+      // is hand-tappable — never hand back the whole
+      // page around it (Okami 2026-12-24 16:17 CST
+      // full dead poster). Only a blank stage
+      // unisolates §921.
+      if (!started && !anyPlaying(document) &&
+          !(ok && posterVisible(posterNow))) {
+        unisolate();
+      }
     }
   }, 500);
   // §952: post-ad watchdog. Hanime's preroll plays in
@@ -3510,15 +3522,32 @@ const findStream = (deep) => {
   // §923: the handshake-minted source can sit in
   // page state/DOM before any manifest request —
   // read it like HentaiLa's page-named stream.
+  // §981: scan around the first .m3u8/.mp4
+  // mention only — regexing the whole multi-MB
+  // innerHTML nine times burned the budget.
   try {
-    const match = document.documentElement.innerHTML.match(
-      /https?:\\/\\/[^\\s"'<>\\\\]+\\.(?:m3u8|mp4)[^\\s"'<>\\\\]*/);
-    if (match && match[0].indexOf('preroll') === -1) return match[0];
+    const html = document.documentElement.innerHTML;
+    for (const ext of ['.m3u8', '.mp4']) {
+      const at = html.indexOf(ext);
+      if (at === -1) continue;
+      const slice = html.slice(
+        Math.max(0, at - 600), at + 600);
+      const match = slice.match(
+        /https?:\\/\\/[^\\s"'<>\\\\]+\\.(?:m3u8|mp4)[^\\s"'<>\\\\]*/);
+      if (match && match[0].indexOf('preroll') === -1) {
+        return match[0].replace(/&amp;/g, '&');
+      }
+    }
   } catch (e) {}
   try {
-    for (const key of Object.keys(window)) {
+    for (const key of Object.keys(window).slice(0, 300)) {
       let value;
       try { value = window[key]; } catch (e) { continue; }
+      if (value && typeof value === 'object') {
+        try {
+          if (Object.keys(value).length > 40) continue;
+        } catch (e) { continue; }
+      }
       const text = typeof value === 'string'
         ? value
         : (value && typeof value === 'object'
@@ -3653,8 +3682,23 @@ let lastTap = 0;
 // fresh-window warm-up the 30 s poll outlived the
 // 40 s leg timeout and died failed-timeout before
 // posting its named outcome (Okami log 41.5 s).
-for (let i = 0; i < 72; i++) {
-  const stream = findStream(i % 8 === 0);
+// §981 (Okami 2026-12-24 16:17 CST PC, build
+// §971-§979: «Hanime aun no deja reproducir»,
+// log probe failed-timeout fallback 45.0 s,
+// session ready): hard 24 s deadline inside the
+// 40 s run-script budget, tap first (poll 0
+// deep-scanned before any tap §967), cheap
+// checks every poll, deep scan only ~6 s/~16 s,
+// named outcome with -taps always posts.
+const probeStart = Date.now();
+for (let i = 0;
+    i < 96 && Date.now() - probeStart < 24000; i++) {
+  if (i === 0) {
+    lastTap = Date.now();
+    closeAd();
+    tapPoster();
+  }
+  const stream = findStream(i === 24 || i === 64);
   if (stream) {
     post('stream:' + stream);
     return;
@@ -3688,7 +3732,7 @@ for (let i = 0; i < 72; i++) {
     post('error:session-modal');
     return;
   }
-  if (Date.now() - lastTap > 1800) {
+  if (Date.now() - lastTap > 2600 && tapCount < 8) {
     lastTap = Date.now();
     closeAd();
     tapPoster();

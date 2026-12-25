@@ -968,7 +968,13 @@ class MediaAudioPlayer extends StatelessWidget {
                   ),
                 ),
               ),
-              if (showBar) VideoBar(player: player, showFullscreen: false),
+              // §987: seek row clear of the cover above
+              // it (barReserve 72 already budgets the
+              // bar plus this gap).
+              if (showBar) ...[
+                const SizedBox(height: 8),
+                VideoBar(player: player, showFullscreen: false),
+              ],
             ],
           ),
         );

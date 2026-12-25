@@ -196,6 +196,10 @@ Dio createDefaultDio(
             : isPhilomenaHost(identity.host) ||
                   isFurAffinityHost(identity.host) ||
                   isFListHost(identity.host) ||
+                  // §984: PawPalz session was minted under
+                  // the captured browser agent; the app
+                  // agent answered no readable posts.
+                  isPawpalzHost(identity.host) ||
                   isCustomHostWebsiteSessionHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   AppInfo.instance.userAgent
@@ -266,7 +270,16 @@ Dio createDefaultDio(
       // dart:io like the other bot-walled sources, and
       // the saved website-session cookie rides as the
       // manual header it is.
-      isNewgroundsHost(identity.host)) {
+      isNewgroundsHost(identity.host) ||
+      // §984 (Okami 2026-12-24 16:26 CST): PawPalz feed
+      // still served no posts with the saved session.
+      // Its API auth is the saved website-session cookie
+      // plus the x-xsrf-token header (HAR §965/§974);
+      // PawPalz was in neither list above, so Cronet
+      // regenerated the Cookie header from its own store
+      // and the manual session never reached the API —
+      // the Philomena failure. dart:io sends it verbatim.
+      isPawpalzHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();
