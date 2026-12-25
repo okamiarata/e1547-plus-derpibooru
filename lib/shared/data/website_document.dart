@@ -100,7 +100,31 @@ const String hiddenWebSessionSilenceJs = r"""
   var silence = function(){
     try {
       document.querySelectorAll('video, audio').forEach(function(v){
-        try { v.muted = true; v.volume = 0; v.pause(); } catch(e) {}
+        try {
+          v.muted = true; v.volume = 0;
+          // §990 (Okami 2026-12-24 19:16 CST PC,
+          // build §980-§987: «Hanime sigue sin
+          // dejar»; 19:17 CST: «Debe haber algo
+          // que este evitando que se reproduzca
+          // y que se integre como las demas»):
+          // the integrated sisters stand their
+          // probe on an embed/player page whose
+          // manifest mints on load, so pausing
+          // every 500 ms never gated them.
+          // Hanime alone stands on the full
+          // episode page, where the preroll ad
+          // gates the signed handshake: this
+          // interval (and the MutationObserver)
+          // paused the preroll within 500 ms of
+          // every poster tap, it never finished
+          // or skipped, and the main stream was
+          // never minted. While a probe holds
+          // __fluffyProbeMuted, media stays
+          // muted at volume 0 (never sounds)
+          // but is not paused, so the preroll
+          // can complete muted like Android's.
+          if (!window.__fluffyProbeMuted) v.pause();
+        } catch(e) {}
       });
     } catch(e) {}
   };

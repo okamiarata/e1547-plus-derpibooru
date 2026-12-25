@@ -29,6 +29,9 @@ class _MangaRandomPageState extends State<MangaRandomPage> {
 
   Future<Post> _load() {
     final Client client = context.read<Client>();
+    if (isNhentaiHost(client.identity.host)) {
+      return client.posts.nhentaiRandomClient();
+    }
     return isToonkotsuHost(client.identity.host)
         ? client.posts.toonkotsuRandom()
         : client.posts.mangaDexRandom();
@@ -59,6 +62,7 @@ class _MangaRandomPageState extends State<MangaRandomPage> {
   Widget build(BuildContext context) {
     final Client client = context.watch<Client>();
     if (!isMangaDexHost(client.identity.host) &&
+        !isNhentaiHost(client.identity.host) &&
         !isToonkotsuHost(client.identity.host)) {
       return const PostsPage(params: PostParams(tags: 'order:random'));
     }

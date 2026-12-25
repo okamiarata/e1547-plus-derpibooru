@@ -70,6 +70,16 @@ class PoolClient {
   /// through to the generic `/pools.json`).
   bool get _isPawchive => isPawchiveHost(identity.host);
 
+  bool get _isVerComicsPorno => isVerComicsPornoHost(identity.host);
+
+  bool get _isNhentai => isNhentaiHost(identity.host);
+
+  bool get _isTmoHentai => isTmoHentaiHost(identity.host);
+
+  bool get _isComix => isComixHost(identity.host);
+
+  bool get _isHentaiDb => isHentaiDbHost(identity.host);
+
   /// §679 IWIFTP folders are browsed with folder:<path>
   /// search, not pools.
   bool get _isIwiftp => isIwiftpHost(identity.host);
@@ -206,6 +216,21 @@ class PoolClient {
     }
     if (_isToonkotsu) {
       return _getToonkotsuPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isVerComicsPorno) {
+      return _getVerComicsPornoPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isNhentai) {
+      return _getNhentaiPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isTmoHentai) {
+      return _getTmoHentaiPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isHentaiDb) {
+      return _getHentaiDbPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isComix) {
+      return _getComixPool(id: id, cancelToken: cancelToken);
     }
     if (_isFursuitDb) {
       throw UnsupportedError('Pools are not available on db.fursuit.me.');
@@ -346,6 +371,42 @@ class PoolClient {
       return _pageToonkotsuPools(
         page: page,
         limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isVerComicsPorno) {
+      return _pageVerComicsPornoPools(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isNhentai) {
+      return _pageNhentaiPools(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isTmoHentai) {
+      return _pageTmoHentaiPools(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isHentaiDb) {
+      return _pageHentaiDbPools(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isComix) {
+      return _pageComixPools(
+        page: page,
         query: query,
         cancelToken: cancelToken,
       );
@@ -530,7 +591,15 @@ class PoolClient {
     required List<int> ids,
     CancelToken? cancelToken,
   }) async {
-    if (_isKomga || _isMangaDex || _isToonkotsu || _isPawchive) {
+    if (_isKomga ||
+        _isMangaDex ||
+        _isToonkotsu ||
+        _isVerComicsPorno ||
+        _isNhentai ||
+        _isTmoHentai ||
+        _isComix ||
+        _isHentaiDb ||
+        _isPawchive) {
       final List<Pool> pools = [];
       for (final int id in ids) {
         try {
@@ -1510,6 +1579,255 @@ class PoolClient {
 
   /// §694 ToonKotsu pool: one manga, chapters in
   /// reading order, scanlation group credited.
+  Pool _verComicsPornoPool(Post comic, List<Post> pages) => Pool(
+    id: comic.id,
+    name: comic.description.split('\n').first,
+    createdAt: comic.createdAt,
+    updatedAt: comic.createdAt,
+    description: comic.sources.firstOrNull ?? '',
+    postIds: [for (final Post p in pages) p.id],
+    postCount: pages.length,
+    active: true,
+  );
+
+  Future<Pool> _getVerComicsPornoPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final String? slug = verComicsPornoSlugForId(id);
+    if (slug == null) {
+      throw UnsupportedError(
+        'That VerComicsPorno pool is not loaded yet. '
+        'Open it from Manga Home or search first.',
+      );
+    }
+    try {
+      final detail = await verComicsPornoDetail(
+        dio,
+        slug,
+        cancelToken: cancelToken,
+      );
+      return _verComicsPornoPool(detail.post, detail.pages);
+    } on VerComicsPornoException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Pool>> _pageVerComicsPornoPools({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final List<Post> comics = await verComicsPornoSearch(
+        dio,
+        tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return [
+        for (final Post c in comics) _verComicsPornoPool(c, [c]),
+      ];
+    } on VerComicsPornoException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §994 nhentai pool: one gallery, pages in order.
+  Pool _nhentaiPool(Post gallery, List<Post> pages) => Pool(
+    id: gallery.id,
+    name: gallery.description.split('\n').first,
+    createdAt: gallery.createdAt,
+    updatedAt: gallery.createdAt,
+    description: gallery.sources.firstOrNull ?? '',
+    postIds: [for (final Post p in pages) p.id],
+    postCount: pages.length,
+    active: true,
+  );
+
+  Future<Pool> _getNhentaiPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final detail = await nhentaiDetail(dio, id, cancelToken: cancelToken);
+      return _nhentaiPool(detail.post, detail.pages);
+    } on NhentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Pool>> _pageNhentaiPools({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final List<Post> galleries = await nhentaiSearch(
+        dio,
+        tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return [
+        for (final Post g in galleries) _nhentaiPool(g, [g]),
+      ];
+    } on NhentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Pool _tmoHentaiPool(Post comic, List<Post> pages) => Pool(
+    id: comic.id,
+    name: comic.description.split('\n').first,
+    createdAt: comic.createdAt,
+    updatedAt: comic.createdAt,
+    description: comic.sources.firstOrNull ?? '',
+    postIds: [for (final Post p in pages) p.id],
+    postCount: pages.length,
+    active: true,
+  );
+
+  Future<Pool> _getTmoHentaiPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final String? slug = tmoHentaiSlugForId(id);
+    if (slug == null) {
+      throw UnsupportedError(
+        'That TMOHentai pool is not loaded yet. '
+        'Open it from Manga Home or search first.',
+      );
+    }
+    try {
+      final detail = await tmoHentaiDetail(dio, slug, cancelToken: cancelToken);
+      return _tmoHentaiPool(detail.post, detail.pages);
+    } on TmoHentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Pool>> _pageTmoHentaiPools({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final List<Post> comics = await tmoHentaiSearch(
+        dio,
+        tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return [
+        for (final Post c in comics) _tmoHentaiPool(c, [c]),
+      ];
+    } on TmoHentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Pool _hentaiDbPool(Post book, List<Post> pages) => Pool(
+    id: book.id,
+    name: book.description.split('\n').first,
+    createdAt: book.createdAt,
+    updatedAt: book.createdAt,
+    description: book.sources.firstOrNull ?? '',
+    postIds: [for (final Post p in pages) p.id],
+    postCount: pages.length,
+    active: true,
+  );
+
+  Future<Pool> _getHentaiDbPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final String? path = hentaiDbPathForId(id);
+    if (path == null) {
+      throw UnsupportedError(
+        'That HentaiDB pool is not loaded yet. '
+        'Open it from Manga Home or search first.',
+      );
+    }
+    try {
+      final detail = await hentaiDbDetail(dio, path, cancelToken: cancelToken);
+      return _hentaiDbPool(detail.post, detail.pages);
+    } on HentaiDbException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Pool>> _pageHentaiDbPools({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final List<Post> books = await hentaiDbMangaSearch(
+        dio,
+        tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return [
+        for (final Post b in books) _hentaiDbPool(b, [b]),
+      ];
+    } on HentaiDbException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Pool _comixPool(Post title, List<Post> chapters) => Pool(
+    id: title.id,
+    name: title.description.split('\n').first,
+    createdAt: title.createdAt,
+    updatedAt: title.createdAt,
+    description: title.sources.firstOrNull ?? '',
+    postIds: [for (final Post p in chapters) p.id],
+    postCount: chapters.length,
+    active: true,
+  );
+
+  Future<Pool> _getComixPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final ComixRef? ref = comixRefForId(id);
+    if (ref == null) {
+      throw UnsupportedError(
+        'That Comix pool is not loaded yet. '
+        'Open it from Manga Home or search first.',
+      );
+    }
+    try {
+      final detail = await comixDetail(dio, ref, cancelToken: cancelToken);
+      return _comixPool(detail.post, detail.chapters);
+    } on ComixException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Pool>> _pageComixPools({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final List<Post> titles = await comixSearch(
+        dio,
+        tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return [
+        for (final Post c in titles) _comixPool(c, [c]),
+      ];
+    } on ComixException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
   Future<Pool> _getToonkotsuPool({
     required int id,
     CancelToken? cancelToken,

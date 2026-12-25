@@ -42,12 +42,12 @@ void main() {
     );
     expect(
       desktopIntegratedKind('https://hentaihaven.xxx/watch/example/'),
-      DesktopIntegratedKind.episodeHtml,
+      DesktopIntegratedKind.hentaiHaven,
     );
-    // Ciphered formats / watch rooms keep the window.
+    // §988: YouTube joined the integrated stage.
     expect(
-      desktopIntegratedKind('https://www.youtube.com/watch?v=abc'),
-      isNull,
+      desktopIntegratedKind('https://www.youtube.com/watch?v=abcdefghijk'),
+      DesktopIntegratedKind.youtube,
     );
     expect(desktopIntegratedKind('https://www.tiktok.com/@a/video/1'), isNull);
     expect(desktopIntegratedIsLive('https://kick.com/somechannel'), isTrue);
@@ -206,7 +206,7 @@ void main() {
     expect(video, contains('_acquireDesktopIntegrated'));
     expect(video, contains('_resolveIntegratedStream'));
     expect(video, contains('_desktopIntegratedPlayers'));
-    expect(video, contains('LeasedVideo(player: player'));
+    expect(video, contains('LeasedVideo('));
     // Fallback retained, never a black stage.
     expect(video, contains('_acquireDesktopWindow'));
     expect(video, contains('The video is playing in a separate window'));

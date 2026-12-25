@@ -212,12 +212,15 @@ bool sourceHasProfileSection(String host, {Map<String, String>? headers}) {
   if (isCustomHostGalleryHost(host) && !isEhentaiFamilyHost(host)) {
     return false;
   }
+  // §994: nhentai account favourites/profile are not
+  // wired; Bookmarks replaces them, no dead section.
   return !isTwitterHost(host) &&
       !isYerfHost(host) &&
       !isAnthroArtHost(host) &&
       !isFursuitDbHost(host) &&
       !isFurPicHost(host) &&
       !isRule34Host(host) &&
+      !isNhentaiHost(host) &&
       !isRedditHost(host);
 }
 
@@ -232,6 +235,8 @@ bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
   // 2026-12-19) — no Favourites section; Bookmarks and
   // the Library Status button replace it.
   if (isMangaDexHost(host)) return false;
+  // §994: nhentai favourites not wired; Bookmarks.
+  if (isNhentaiHost(host)) return false;
   // §703: Rule34/Kurosearch favourites are local in the
   // app (§687) — the menu entry must show (Okami
   // 2026-12-18 20:57 CST: no Favourites in the menu).
@@ -254,6 +259,7 @@ bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
 bool sourceHasAudioVideoContent(String host, {Map<String, String>? headers}) {
   if (isKomgaIdentity(headers)) return false;
   if (isEhentaiFamilyHost(host) ||
+      isNhentaiHost(host) ||
       isTailspaceHost(host) ||
       isFanboxHost(host) ||
       isBoothHost(host) ||

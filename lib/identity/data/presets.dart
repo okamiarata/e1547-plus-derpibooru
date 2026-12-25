@@ -169,6 +169,32 @@ class SourcePreset {
   /// reads plus optional website session; manga pools
   /// with chapters/pages like MangaDex, read-only.
   bool get isToonkotsu => isToonkotsuHost(host);
+
+  /// VerComicsPorno (§993): adult comics in Spanish,
+  /// Manga/Series only, guest reads plus optional
+  /// website session, NSFW always, read-only.
+  bool get isVerComicsPorno => isVerComicsPornoHost(host);
+
+  /// HentaiDB (§996): new-domain adult host, guest
+  /// only — Manga reading face here, Streaming video
+  /// face in Streaming, never mixed, no password,
+  /// account or website session, NSFW always.
+  bool get isHentaiDb => isHentaiDbHost(host);
+
+  /// nhentai (§994): adult doujinshi/manga archive,
+  /// Manga/Series only, guest API v2 reads plus
+  /// optional website session, NSFW always, read-only.
+  bool get isNhentai => isNhentaiHost(host);
+
+  /// TMOHentai (§997): doujinshi hentai en español,
+  /// Manga/Series only, guest reads plus optional
+  /// website session, NSFW always, read-only.
+  bool get isTmoHentai => isTmoHentaiHost(host);
+
+  /// Comix (§995): manga/manhwa/manhua reader,
+  /// Manga/Series only, guest reads plus optional
+  /// website session for the library, read-only.
+  bool get isComix => isComixHost(host);
 }
 
 /// The sites offered in the picker, in picker order.
@@ -347,6 +373,38 @@ const List<SourcePreset> sourcePresets = [
   // pages reader children (AES-CTR page blobs decrypted
   // in the app). Read-only, out of Submit.
   SourcePreset(name: 'ToonKotsu', host: 'https://toonkotsu.com'),
+  // VerComicsPorno (§993, Okami): adult comics in
+  // Spanish, translated cartoon/furry/western. Manga/
+  // Series only (never Gallery), guest HTML reads,
+  // optional website session for Cloudflare, no API
+  // key, NSFW always, read-only, Bookmarks not likes.
+  SourcePreset(name: 'VerComicsPorno', host: 'https://vercomicsporno.com'),
+  // HentaiDB (§996, Okami): adult manga/doujinshi in
+  // English plus hentai OVAs. Two faces, never mixed:
+  // this preset is the Manga/Series reading face, the
+  // Streaming preset is the video face. Guest only —
+  // new domain with low trust signals, so no password,
+  // account or website session is offered, no API key.
+  // NSFW always, read-only, Bookmarks not likes.
+  SourcePreset(name: 'HentaiDB', host: 'https://hentaidb.xyz'),
+  // nhentai (§994, Okami): adult doujinshi/manga
+  // archive. Manga/Series only (never Gallery),
+  // guest API v2 reads, optional website session,
+  // no API key offered, NSFW always, read-only,
+  // Bookmarks not likes, hard minor block.
+  SourcePreset(name: 'nhentai', host: 'https://nhentai.net'),
+  // TMOHentai (§997, Okami): doujinshi hentai en
+  // español. Manga/Series only (never Gallery),
+  // guest HTML reads, optional website session, no
+  // API key, NSFW always, read-only, Bookmarks not
+  // likes, hard minor block (site lists lolicon/
+  // shotacon categories, never offered).
+  SourcePreset(name: 'TMOHentai', host: 'https://tmohentai.app'),
+  // Comix (§995, Okami): manga/manhwa/manhua reader.
+  // Manga/Series only (never Gallery), guest reads,
+  // optional website session for the account library,
+  // no API key, read-only, Bookmarks/Status local.
+  SourcePreset(name: 'Comix', host: 'https://comix.ws'),
 ];
 
 /// §660 guest matrix (Okami rule): a source whose sign-in
@@ -404,6 +462,10 @@ bool sourceWebsiteSessionOnly(String host) =>
     isHanimeHost(host) ||
     isPawchiveHost(host) ||
     isToonkotsuHost(host) ||
+    isVerComicsPornoHost(host) ||
+    isNhentaiHost(host) ||
+    isTmoHentaiHost(host) ||
+    isComixHost(host) ||
     isMangaDexHost(host) ||
     isSheezyHost(host) ||
     isTumblrHost(host) ||
@@ -452,6 +514,7 @@ bool sourceOffersApiKeyField(String host) =>
     !isFursuitDbHost(host) &&
     !isFurPicHost(host) &&
     !isMangaDexHost(host) &&
+    !isHentaiDbHost(host) &&
     !isTwitterHost(host);
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`
@@ -612,6 +675,11 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   'hanime.tv': SourceCategory.general,
   'pawchive.pw': SourceCategory.general,
   'toonkotsu.com': SourceCategory.general,
+  'vercomicsporno.com': SourceCategory.general,
+  'hentaidb.xyz': SourceCategory.general,
+  'nhentai.net': SourceCategory.general,
+  'tmohentai.app': SourceCategory.general,
+  'comix.ws': SourceCategory.general,
 };
 
 String _bareHost(String host) {
@@ -640,6 +708,14 @@ bool isNsfwClassifiedSourceHost(String host) =>
     _bareHost(host) == 'hanime.tv' ||
     // §689: adult creator archive, NSFW by default.
     _bareHost(host) == 'pawchive.pw' ||
+    // §993: adult comics, NSFW by default.
+    _bareHost(host) == 'vercomicsporno.com' ||
+    // §996: adult archive, NSFW by default.
+    _bareHost(host) == 'hentaidb.xyz' ||
+    // §994: adult archive, NSFW by default.
+    _bareHost(host) == 'nhentai.net' ||
+    // §997: adult doujinshi, NSFW by default.
+    _bareHost(host) == 'tmohentai.app' ||
     // §679: adult file archive, NSFW by default.
     _bareHost(host) == 'iwiftp.yerf.org' ||
     // Almost everything is adult except Non-H (§212/§213):
@@ -756,19 +832,37 @@ String sourceMarksLabel(String host, {bool? nsfw, bool? ai}) {
 String sourceDefaultClassLabel(String host, {bool? nsfw, bool? ai}) =>
     sourceMarksLabel(host, nsfw: nsfw, ai: ai);
 
+/// §992 (Okami 2026-12-24 19:24 CST): E-Hentai,
+/// ExHentai and Tailspace centre on community manga and
+/// comics, so they appear in Manga/Series too, not only
+/// in Gallery. Dual membership, not a move: the same
+/// saved identity lists in both variants. They stay
+/// Custom Host only — no preset entry is added here.
+bool isDualGalleryMangaSource(String host) =>
+    isEhentaiFamilyHost(host) || isTailspaceHost(host);
+
 /// §707 (Okami 2026-12-18 22:27-22:32 CST): Gallery is
 /// the community variant; Manga/Series is the publishers
 /// variant. A source belongs to Manga/Series when it is a
 /// manga/comic series source: MangaDex, ToonKotsu, the
 /// user's own Komga server (manga and American comics),
 /// own Nextcloud/WebDAV series folders, the IWIFTP file
-/// archive, or an official publisher host. Publisher
+/// archive, an official publisher host, or a §992 dual
+/// community manga/comic source. Publisher
 /// hosts are classified here so a saved/future identity
 /// lands in Manga/Series; no preset/adapter is invented
 /// for a publisher without a verified route/HAR.
 bool isMangaSeriesSource(String host, {Map<String, String>? headers}) {
   if (isKomgaIdentity(headers)) return true;
-  if (isMangaDexHost(host) || isToonkotsuHost(host) || isIwiftpHost(host)) {
+  if (isDualGalleryMangaSource(host) ||
+      isMangaDexHost(host) ||
+      isToonkotsuHost(host) ||
+      isVerComicsPornoHost(host) ||
+      isNhentaiHost(host) ||
+      isTmoHentaiHost(host) ||
+      isComixHost(host) ||
+      isHentaiDbHost(host) ||
+      isIwiftpHost(host)) {
     return true;
   }
   final String lower = host.trim().toLowerCase();
@@ -801,6 +895,21 @@ bool isMangaSeriesSource(String host, {Map<String, String>? headers}) {
   );
 }
 
-/// §707: community Gallery source = not Manga/Series.
+/// §707: community Gallery source = not Manga/Series,
+/// except the §992 dual sources, which are community
+/// Gallery sources and Manga/Series sources at once.
 bool isCommunityGallerySource(String host, {Map<String, String>? headers}) =>
+    isDualGalleryMangaSource(host) ||
     !isMangaSeriesSource(host, headers: headers);
+
+/// §992: whether [host] lists in the Gallery variant
+/// ([mangaMode] false) or the Manga/Series variant
+/// (true). Dual sources answer true to both; every
+/// other source keeps its §707 single variant.
+bool galleryVariantSourceVisible(
+  String host, {
+  Map<String, String>? headers,
+  required bool mangaMode,
+}) => mangaMode
+    ? isMangaSeriesSource(host, headers: headers)
+    : isCommunityGallerySource(host, headers: headers);

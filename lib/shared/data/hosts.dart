@@ -30,6 +30,18 @@ const Set<String> faviconHosts = {
   'pawpalz.us',
   'mangadex.org',
   'toonkotsu.com',
+  'vercomicsporno.com',
+  'nhentai.net',
+  'comix.ws',
+  'comix.li',
+  'comix.st',
+  'comix.to',
+  'hentaidb.xyz',
+  'tmohentai.app',
+  'myhentaigallery.com',
+  'readcomicsonline.ru',
+  'batcave.biz',
+  'manga.bilibili.com',
   'hanime.tv',
   'yiff.life',
   'weasyl.com',
@@ -241,6 +253,18 @@ const Set<String> knownNonBooruDomains = {
   'picarto.tv',
   'pawchive.pw',
   'toonkotsu.com',
+  'vercomicsporno.com',
+  'nhentai.net',
+  'comix.ws',
+  'comix.li',
+  'comix.st',
+  'comix.to',
+  'hentaidb.xyz',
+  'tmohentai.app',
+  'myhentaigallery.com',
+  'readcomicsonline.ru',
+  'batcave.biz',
+  'manga.bilibili.com',
   'e-hentai.org',
   'exhentai.org',
   'reddit.com',
@@ -397,6 +421,69 @@ bool isToonkotsuHost(String input) {
   if (name.startsWith('www.')) name = name.substring(4);
   return name == 'toonkotsu.com' || name.endsWith('.toonkotsu.com');
 }
+
+/// §993 VerComicsPorno host (adult comics in Spanish,
+/// Manga/Series only: guest HTML reads, optional
+/// website session for Cloudflare, no API key).
+bool isVerComicsPornoHost(String input) {
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split('?').first.split('#').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return name == 'vercomicsporno.com' || name.endsWith('.vercomicsporno.com');
+}
+
+/// §998 Manga sources proposed/added 2026-12-24. Host
+/// recognition lives here before each dedicated client
+/// so the hard sexual-minor block already applies on
+/// every surface (grid, detail, pools, bookmarks,
+/// downloads) with no unlock.
+bool _isDomainFamily(String input, List<String> domains) {
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split('?').first.split('#').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return domains.any((d) => name == d || name.endsWith('.$d'));
+}
+
+bool isNhentaiHost(String input) => _isDomainFamily(input, ['nhentai.net']);
+bool isComixHost(String input) =>
+    _isDomainFamily(input, ['comix.ws', 'comix.li', 'comix.st', 'comix.to']);
+bool isHentaiDbHost(String input) => _isDomainFamily(input, ['hentaidb.xyz']);
+bool isTmoHentaiHost(String input) => _isDomainFamily(input, ['tmohentai.app']);
+bool isMyHentaiGalleryHost(String input) =>
+    _isDomainFamily(input, ['myhentaigallery.com']);
+bool isReadComicsOnlineHost(String input) =>
+    _isDomainFamily(input, ['readcomicsonline.ru']);
+bool isBatCaveHost(String input) => _isDomainFamily(input, ['batcave.biz']);
+bool isBilibiliMangaHost(String input) =>
+    _isDomainFamily(input, ['manga.bilibili.com']);
+
+/// Adult-only manga archives: a minor signal alone is
+/// enough, whatever rating a parser assigns.
+bool isAdultMangaArchiveHost(String input) =>
+    isVerComicsPornoHost(input) ||
+    isNhentaiHost(input) ||
+    isHentaiDbHost(input) ||
+    isTmoHentaiHost(input) ||
+    isMyHentaiGalleryHost(input);
+
+/// Mixed-rating manga/comic sources: minor signal plus
+/// sexual context (rating q/e or sexual tag) blocks;
+/// safe works stay.
+bool isMixedMangaHost(String input) =>
+    isComixHost(input) ||
+    isReadComicsOnlineHost(input) ||
+    isBatCaveHost(input) ||
+    isBilibiliMangaHost(input);
 
 /// §669 Hanime host (NSFW Gallery images + Streaming).
 bool isHanimeHost(String input) {

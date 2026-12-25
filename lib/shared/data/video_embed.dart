@@ -1281,8 +1281,19 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
       // page around it (Okami 2026-12-24 16:17 CST
       // full dead poster). Only a blank stage
       // unisolates §921.
+      // §990: Hanime's isolated poster stayed
+      // dead even to a hand tap (19:16 CST
+      // capture) — its preroll/dialog gate sits
+      // in the chrome isolation hid, unlike the
+      // sisters' embed stages. Hand the real
+      // page back for Hanime only, so the ad,
+      // session dialog and poster are reachable
+      // as in a normal browser; other hosts
+      // keep the §981 isolated stage.
+      var hanimeDead = /(^|\.)hanime\.tv$/.test(location.hostname) &&
+        posterVisible(posterNow);
       if (!started && !anyPlaying(document) &&
-          !(ok && posterVisible(posterNow))) {
+          (!(ok && posterVisible(posterNow)) || hanimeDead)) {
         unisolate();
       }
     }
@@ -2206,6 +2217,169 @@ class EmbedPlayerControls {
   }
 }
 
+/// §988: the video id a YouTube watch/shorts/live/embed/
+/// youtu.be/music URL names, null for anything else
+/// (channel, playlist, search — folders, not playback).
+String? youTubePlaybackVideoId(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = uri.host.toLowerCase();
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  bool valid(String? id) =>
+      id != null && RegExp(r'^[A-Za-z0-9_-]{6,}$').hasMatch(id);
+  if (host == 'youtu.be') {
+    return segments.isNotEmpty && valid(segments.first) ? segments.first : null;
+  }
+  if (host != 'youtube.com' &&
+      !host.endsWith('.youtube.com') &&
+      host != 'youtube-nocookie.com' &&
+      !host.endsWith('.youtube-nocookie.com')) {
+    return null;
+  }
+  if (segments.isNotEmpty && segments.first == 'watch') {
+    final String? id = uri.queryParameters['v'];
+    return valid(id) ? id : null;
+  }
+  if (segments.length >= 2 &&
+      const {'shorts', 'live', 'v', 'embed'}.contains(segments.first)) {
+    return valid(segments[1]) ? segments[1] : null;
+  }
+  return null;
+}
+
+const String youTubeIosUserAgent =
+    'com.google.ios.youtube/20.10.4 (iPhone16,2; U; '
+    'CPU iOS 18_3_2 like Mac OS X;)';
+
+/// §988: Innertube player request in the iOS client
+/// shape (guest-verified live 2026-12-24: direct
+/// adaptive urls + HLS when offered, where the WEB
+/// client answers UNPLAYABLE/ciphered) or the Android
+/// VR shape (muxed format fallback). No session, no
+/// API key invented.
+Map<String, Object?> youTubePlayerRequestBody(
+  String videoId, {
+  bool androidVr = false,
+}) => {
+  'context': {
+    'client': androidVr
+        ? {
+            'clientName': 'ANDROID_VR',
+            'clientVersion': '1.65.10',
+            'deviceMake': 'Oculus',
+            'deviceModel': 'Quest 3',
+            'osName': 'Android',
+            'osVersion': '12L',
+            'androidSdkVersion': 32,
+            'hl': 'es-419',
+            'gl': 'MX',
+          }
+        : {
+            'clientName': 'IOS',
+            'clientVersion': '20.10.4',
+            'deviceMake': 'Apple',
+            'deviceModel': 'iPhone16,2',
+            'osName': 'iPhone',
+            'osVersion': '18.3.2.22D82',
+            'hl': 'es-419',
+            'gl': 'MX',
+          },
+  },
+  'videoId': videoId,
+};
+
+/// §988: the integrated stream an Innertube player
+/// answer names: HLS manifest first (live and some
+/// VOD), else the best avc1 video at or under 1080p
+/// paired with the best mp4a audio (the app player
+/// loads it as external audio, in place), else a
+/// muxed format. Ciphered-only or UNPLAYABLE answers
+/// name nothing — the §972 window stays the fallback.
+/// Captions ride as a vtt subtitle when offered
+/// (Spanish first, then English).
+({String stream, String? audio, String? subtitle, String outcome})?
+youTubeStreamFromPlayerData(Object? data) {
+  if (data is! Map) return null;
+  final Object? status = data['playabilityStatus'];
+  if (status is Map && status['status'] != 'OK') return null;
+  final Object? streaming = data['streamingData'];
+  if (streaming is! Map) return null;
+  String? subtitle;
+  final Object? captions = data['captions'];
+  final Object? renderer = captions is Map
+      ? captions['playerCaptionsTracklistRenderer']
+      : null;
+  final Object? tracks = renderer is Map ? renderer['captionTracks'] : null;
+  if (tracks is List) {
+    Map? pick;
+    for (final String prefix in const ['es', 'en']) {
+      for (final Object? track in tracks) {
+        if (track is Map &&
+            '${track['languageCode'] ?? ''}'.startsWith(prefix)) {
+          pick = track;
+          break;
+        }
+      }
+      if (pick != null) break;
+    }
+    pick ??= tracks.whereType<Map>().firstOrNull;
+    final String base = '${pick?['baseUrl'] ?? ''}'.trim();
+    if (base.startsWith('https://')) {
+      subtitle = base.contains('fmt=') ? base : '$base&fmt=vtt';
+    }
+  }
+  final String hls = '${streaming['hlsManifestUrl'] ?? ''}'.trim();
+  if (hls.startsWith('https://')) {
+    return (stream: hls, audio: null, subtitle: subtitle, outcome: 'hls');
+  }
+  List<Map> formats(Object? raw) => raw is List
+      ? raw.whereType<Map>().where((f) {
+          final String url = '${f['url'] ?? ''}'.trim();
+          return url.startsWith('https://');
+        }).toList()
+      : const [];
+  int height(Map f) => f['height'] is num ? (f['height'] as num).toInt() : 0;
+  int bitrate(Map f) => f['bitrate'] is num ? (f['bitrate'] as num).toInt() : 0;
+  final List<Map> adaptive = formats(streaming['adaptiveFormats']);
+  final List<Map> videos =
+      adaptive
+          .where(
+            (f) =>
+                '${f['mimeType'] ?? ''}'.contains('video/mp4') &&
+                '${f['mimeType'] ?? ''}'.contains('avc1') &&
+                height(f) > 0 &&
+                height(f) <= 1080,
+          )
+          .toList()
+        ..sort((a, b) => height(b).compareTo(height(a)));
+  final List<Map> audios =
+      adaptive
+          .where((f) => '${f['mimeType'] ?? ''}'.contains('audio/mp4'))
+          .toList()
+        ..sort((a, b) => bitrate(b).compareTo(bitrate(a)));
+  if (videos.isNotEmpty && audios.isNotEmpty) {
+    return (
+      stream: '${videos.first['url']}',
+      audio: '${audios.first['url']}',
+      subtitle: subtitle,
+      outcome: 'adaptive',
+    );
+  }
+  final List<Map> muxed = formats(streaming['formats'])
+    ..sort((a, b) => height(b).compareTo(height(a)));
+  if (muxed.isNotEmpty) {
+    return (
+      stream: '${muxed.first['url']}',
+      audio: null,
+      subtitle: subtitle,
+      outcome: 'muxed',
+    );
+  }
+  return null;
+}
+
 /// §895 (Okami 2026-12-21 20:20-20:21 CST, desktop
 /// Bilibili capture: «si reproduce el video pero en
 /// una ventana a parte y no embeded» / «el chiste es
@@ -2227,6 +2401,7 @@ class EmbedPlayerControls {
 /// keeps the §852 separate window as fallback —
 /// never a black stage, never a faked stream.
 enum DesktopIntegratedKind {
+  youtube,
   bilibili,
   kick,
   picarto,
@@ -2250,6 +2425,11 @@ enum DesktopIntegratedKind {
 /// sends the site player's shape for the kind,
 /// whatever CDN host the stream names.
 Map<String, String> integratedStreamHeaders(DesktopIntegratedKind? kind) {
+  // §988: googlevideo answers the iOS-client shape the
+  // player leg resolved with (range-verified live).
+  if (kind == DesktopIntegratedKind.youtube) {
+    return const {'User-Agent': youTubeIosUserAgent};
+  }
   if (kind != DesktopIntegratedKind.anikoto) return const {};
   return const {
     'Referer': 'https://megaplay.buzz/',
@@ -2282,6 +2462,17 @@ DesktopIntegratedKind? desktopIntegratedKind(String url) {
   final String host = uri.host.toLowerCase();
   bool hostIs(String domain) => host == domain || host.endsWith('.$domain');
   if (isWatchRoomUrl(url)) return null;
+  // §988 (Okami 2026-12-24 19:14 CST PC: «Youtube sigue
+  // reproduciendose por fuera», §972 loopback wrapper
+  // window playing): YouTube joins the integrated stage.
+  // The Innertube player leg (iOS client shape, guest)
+  // names direct formats — HLS when offered, else an
+  // avc1 video + mp4a audio pair the app player muxes
+  // in place — verified live guest 2026-12-24. Failure
+  // keeps the §972 wrapper window, never black.
+  if (youTubePlaybackVideoId(url) != null) {
+    return DesktopIntegratedKind.youtube;
+  }
   if (hostIs('bilibili.com')) {
     return bilibiliOfficialEmbedUrl(url) == null
         ? null
@@ -2463,6 +2654,12 @@ bool mobileNativeIntegratedUrl(String url) {
 /// buffered fragment (same rule as §438 live radio).
 bool desktopIntegratedIsLive(String url) {
   switch (desktopIntegratedKind(url)) {
+    case DesktopIntegratedKind.youtube:
+      final List<String> segments =
+          (Uri.tryParse(url.trim())?.pathSegments ?? const <String>[])
+              .where((segment) => segment.isNotEmpty)
+              .toList();
+      return segments.isNotEmpty && segments.first == 'live';
     case DesktopIntegratedKind.kick:
       return kickPlaybackParts(url)?.kind == 'live';
     case DesktopIntegratedKind.picarto:
@@ -3581,6 +3778,11 @@ const findStream = (deep) => {
       (src.indexOf('.m3u8') !== -1 || src.indexOf('.mp4') !== -1)
     ? src : '';
 };
+// §990: hold the §902 silence pause off while
+// probing (muted, volume 0) so the preroll that
+// gates the handshake can finish; see
+// hiddenWebSessionSilenceJs.
+try { window.__fluffyProbeMuted = true; } catch (e) {}
 $hiddenProbeMutedPlayJs
 let tapCount = 0;
 const tapPoster = () => {
@@ -3755,9 +3957,19 @@ try {
     'video[poster], [class*="poster" i]');
   const guest = /sign in|create account/i.test(
     document.body ? document.body.innerText.slice(0, 4000) : '');
+  // §990: name the handshake leg itself — its
+  // resource-timing status separates a refused
+  // handshake (401) from a preroll that never
+  // let it fire (hsnone) in the exported log.
+  let hs = 'none';
+  try {
+    const hits = performance.getEntriesByType('resource')
+      .filter((e) => e.name.indexOf('handshake') !== -1);
+    if (hits.length) hs = String(hits[hits.length - 1].responseStatus || 'seen');
+  } catch (e) {}
   post('error:none-' + (poster ? 'poster' : 'noposter') +
     (el ? '-video' + el.readyState + (el.paused ? 'p' : 'playing')
-        : '-novideo') + '-taps' + tapCount +
+        : '-novideo') + '-taps' + tapCount + '-hs' + hs +
     (guest ? '-guest' : ''));
 } catch (e) { post('error:none'); }
 """;

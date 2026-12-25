@@ -81,6 +81,25 @@ const Set<String> _minorTagTokens = {
   'preadolescente',
   'preadolescentes',
   'infantil',
+  // §998 manga/comic tag taxonomies (EN/ES).
+  'teen',
+  'teens',
+  'teenager',
+  'teenagers',
+  'adolescent',
+  'adolescents',
+  'adolescente',
+  'adolescentes',
+  'schoolgirl',
+  'schoolgirls',
+  'schoolboy',
+  'schoolboys',
+  'colegiala',
+  'colegialas',
+  'colegial',
+  'colegiales',
+  'toddlercon',
+  'kodomo',
 };
 
 /// Strong signals that also count in title/description
@@ -102,6 +121,13 @@ const Set<String> _minorProseTokens = {
   'menores',
   'preadolescente',
   'preadolescentes',
+  'adolescente',
+  'adolescentes',
+  'schoolgirl',
+  'schoolboy',
+  'colegiala',
+  'colegialas',
+  'toddlercon',
 };
 
 /// CJK minor signals, matched as substrings (no word
@@ -153,6 +179,9 @@ const Set<String> _sexualTokens = {
   'yiff',
   'fetish',
   'kink',
+  'porno',
+  'erotic',
+  'ecchi',
 };
 
 const List<String> _sexualJapanese = ['18禁', '成人向け', 'エロ'];
@@ -242,6 +271,9 @@ bool prohibitedSignals({
   final bool rule34 = isRule34Host(host);
   final bool weasyl = isWeasylHost(host);
   final bool ehentai = isEhentaiFamilyHost(host);
+  // §992: Tailspace joins E-Hentai/ExHentai in Manga;
+  // same hard block, no unlock, in both variants.
+  final bool tailspace = isTailspaceHost(host);
   final bool itaku = isItakuHost(host);
   // §289 Komga: arbitrary server host, marker in headers.
   final bool komga = isKomgaIdentity(headers);
@@ -254,25 +286,49 @@ bool prohibitedSignals({
   // §694: ToonKotsu manga archive, same hard block as
   // MangaDex.
   final bool toonkotsu = isToonkotsuHost(host);
+  // §993: VerComicsPorno adult archive, same hard block.
+  final bool verComicsPorno = isVerComicsPornoHost(host);
+  // §996: HentaiDB adult archive, same hard block in
+  // both its Manga and Streaming faces.
+  final bool hentaiDb = isHentaiDbHost(host);
+  // §997: TMOHentai lists lolicon/shotacon categories;
+  // same hard block, no unlock, every surface.
+  final bool tmoHentai = isTmoHentaiHost(host);
+  // §995: Comix manga archive, same hard block.
+  final bool comix = isComixHost(host);
+  // §998: every proposed/added Manga source, same hard
+  // block on every surface, no unlock. Adult archives
+  // block on minor signal alone; mixed sources need
+  // sexual context so safe comics stay.
+  final bool adultManga = isAdultMangaArchiveHost(host);
+  final bool mixedManga = isMixedMangaHost(host);
   // §677: adult streaming hosts (HentaiLa/Hanime/Hentai
   // Haven) carry the same hard block.
   final String bare = host.toLowerCase();
   final bool adultStreaming =
       bare.contains('hentaila') ||
       bare.contains('hanime') ||
-      bare.contains('hentaihaven');
+      bare.contains('hentaihaven') ||
+      bare.contains('hentaidb');
   if (!pixiv &&
       !fList &&
       !inkbunny &&
       !rule34 &&
       !weasyl &&
       !ehentai &&
+      !tailspace &&
       !itaku &&
       !komga &&
       !mangaDex &&
       !yerfVcl &&
       !pawchive &&
       !toonkotsu &&
+      !verComicsPorno &&
+      !hentaiDb &&
+      !tmoHentai &&
+      !comix &&
+      !adultManga &&
+      !mixedManga &&
       !adultStreaming) {
     return false;
   }
@@ -282,7 +338,8 @@ bool prohibitedSignals({
       hasMinorSignal(description, prose: true);
   if (!minor) return false;
   if (rating == Rating.e) return true;
-  if (fList) return true;
+  if (fList || adultManga) return true;
+  if (mixedManga && rating == Rating.q) return true;
   // Rule34 questionable is a sexual context too.
   if (rule34 && rating == Rating.q) return true;
   // §334: Inkbunny cub + mature/adult (q or e, or a

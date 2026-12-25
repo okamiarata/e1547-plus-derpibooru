@@ -1566,7 +1566,8 @@ Future<bool> showAddMultimediaSourceSheet(
       (!streamingPodcastOnly || preset.podcastCompatibleStreaming) &&
       (!preset.nsfw || !hideNsfw) &&
       !tiktokVideoPresetRemoved(preset) &&
-      !tiktokLivePresetRemoved(preset);
+      !tiktokLivePresetRemoved(preset) &&
+      !animeOnsenPresetRemoved(preset);
   final List<StreamingPreset> presets = [
     for (final StreamingPreset preset in streamingPresets)
       if (visible(preset) &&
@@ -1701,7 +1702,8 @@ Future<bool> showAddStreamingSourceDialog(
               item.category == category ||
               item == initialPreset) &&
           !tiktokVideoPresetRemoved(item) &&
-          !tiktokLivePresetRemoved(item))
+          !tiktokLivePresetRemoved(item) &&
+          !animeOnsenPresetRemoved(item))
         item,
   ];
   final StreamingSource? added = await Navigator.of(context)

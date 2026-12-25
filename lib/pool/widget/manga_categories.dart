@@ -96,6 +96,19 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
           ),
       ];
     }
+    if (isNhentaiHost(client.identity.host)) {
+      // §994: site categories/languages/tags; the
+      // prohibited tags are never listed.
+      return [
+        for (final category in nhentaiCategories)
+          _Category(
+            name: category.name,
+            groupLabel: category.group,
+            query: category.query,
+            hiddenWithNsfw: true,
+          ),
+      ];
+    }
     if (isMangaDexHost(client.identity.host)) {
       final List<MangaDexCategory> categories = await client.posts
           .mangaDexCategoryList();
@@ -220,15 +233,13 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
     final Client client = context.watch<Client>();
     final bool toonkotsu = isToonkotsuHost(client.identity.host);
     final bool mangaDex = isMangaDexHost(client.identity.host);
+    final bool nhentai = isNhentaiHost(client.identity.host);
     // §718: same buttons on both sources; MangaDex
     // adds the extra Content column.
-    final List<String> groups = [
-      'Genres',
-      'Themes',
-      'Formats',
-      if (mangaDex) 'Content',
-    ];
-    if (!groups.contains(_group)) _group = 'Genres';
+    final List<String> groups = nhentai
+        ? const ['Categories', 'Languages', 'Tags']
+        : ['Genres', 'Themes', 'Formats', if (mangaDex) 'Content'];
+    if (!groups.contains(_group)) _group = groups.first;
     return RouterDrawerEntry<MangaCategoriesPage>(
       child: AdaptiveScaffold(
         appBar: DefaultAppBar(
@@ -258,7 +269,7 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
               ),
             ),
             Expanded(
-              child: !toonkotsu && !mangaDex
+              child: !toonkotsu && !mangaDex && !nhentai
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),

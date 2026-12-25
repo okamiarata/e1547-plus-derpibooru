@@ -137,6 +137,14 @@ class PostClient {
   // the document read, and vice versa.
   final Map<bool, DateTime> _toonkotsuWebViewRefusedAt = {};
 
+  /// §991: resolved chapter page bundles per chapter
+  /// id, registered as known posts (MangaDex §735
+  /// pattern). Opening a chapter pool asked byIds for
+  /// every page and each page re-ran series+chapter
+  /// on its own, so the grid sat on placeholders
+  /// behind the cover (Okami 2026-12-24 19:21 CST).
+  final Map<String, List<Post>> _toonkotsuChapterPagesCache = {};
+
   /// Whether this client talks to a Philomena host (Derpibooru, Furbooru,
   /// Ponybooru, Tantabus) instead of an e621/Danbooru host.
   bool get _isPhilomena => isPhilomenaHost(identity.host);
@@ -300,6 +308,21 @@ class PostClient {
   /// §694 ToonKotsu manga reader: guest JSON API,
   /// optional website session, pools/chapters/pages.
   bool get _isToonkotsu => isToonkotsuHost(identity.host);
+
+  /// §993 VerComicsPorno manga adult Spanish.
+  bool get _isVerComicsPorno => isVerComicsPornoHost(identity.host);
+
+  /// §994 nhentai adult doujinshi/manga archive.
+  bool get _isNhentai => isNhentaiHost(identity.host);
+
+  /// §997 TMOHentai manga adult Spanish.
+  bool get _isTmoHentai => isTmoHentaiHost(identity.host);
+
+  /// §995 Comix manga/manhwa/manhua reader.
+  bool get _isComix => isComixHost(identity.host);
+
+  /// §996 HentaiDB manga face (guest only).
+  bool get _isHentaiDb => isHentaiDbHost(identity.host);
 
   static final Map<String, String> _pawchiveCreatorNames = {};
 
@@ -789,6 +812,56 @@ class PostClient {
         '$action is not supported on ToonKotsu: reads '
         'only in the app. Use local bookmarks or '
         'Subscribe, or do it on the site.',
+      );
+    }
+  }
+
+  void _throwIfVerComicsPorno(String action) {
+    if (_isVerComicsPorno) {
+      throw UnsupportedError(
+        '$action is not supported on VerComicsPorno: '
+        'reads only in the app. Use local bookmarks, '
+        'or do it on the site.',
+      );
+    }
+  }
+
+  void _throwIfNhentai(String action) {
+    if (_isNhentai) {
+      throw UnsupportedError(
+        '$action is not supported on nhentai: reads '
+        'only in the app. Use local bookmarks, or do '
+        'it on the site.',
+      );
+    }
+  }
+
+  void _throwIfTmoHentai(String action) {
+    if (_isTmoHentai) {
+      throw UnsupportedError(
+        '$action is not supported on TMOHentai: '
+        'reads only in the app. Use local bookmarks, '
+        'or do it on the site.',
+      );
+    }
+  }
+
+  void _throwIfHentaiDb(String action) {
+    if (_isHentaiDb) {
+      throw UnsupportedError(
+        '$action is not supported on HentaiDB: '
+        'guest reads only in the app. Use local '
+        'bookmarks; never create an account there.',
+      );
+    }
+  }
+
+  void _throwIfComix(String action) {
+    if (_isComix) {
+      throw UnsupportedError(
+        '$action is not supported on Comix: '
+        'reads only in the app. Use local bookmarks, '
+        'or do it on the site.',
       );
     }
   }
@@ -1898,6 +1971,41 @@ class PostClient {
     if (_isPawchive) {
       return _getPawchive(id, cancelToken: cancelToken);
     }
+    if (_isVerComicsPorno) {
+      final Post post = await _getVerComicsPorno(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
+    if (_isNhentai) {
+      final Post post = await _getNhentai(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
+    if (_isHentaiDb) {
+      final Post post = await _getHentaiDb(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
+    if (_isTmoHentai) {
+      final Post post = await _getTmoHentai(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
+    if (_isComix) {
+      final Post post = await _getComix(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
     if (_isToonkotsu) {
       final Post post = await _getToonkotsu(id, cancelToken: cancelToken);
       if (postIsProhibited(
@@ -2409,6 +2517,11 @@ class PostClient {
         _isTumblr ||
         _isMangaDex ||
         _isToonkotsu ||
+        _isVerComicsPorno ||
+        _isNhentai ||
+        _isTmoHentai ||
+        _isComix ||
+        _isHentaiDb ||
         _isHanime ||
         _isPicarto ||
         _isYerfVcl ||
@@ -2471,6 +2584,33 @@ class PostClient {
         query: query,
         cancelToken: cancelToken,
       );
+    }
+    if (_isVerComicsPorno) {
+      return _searchVerComicsPorno(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isNhentai) {
+      return _searchNhentai(page: page, query: query, cancelToken: cancelToken);
+    }
+    if (_isHentaiDb) {
+      return _searchHentaiDb(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isTmoHentai) {
+      return _searchTmoHentai(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isComix) {
+      return _searchComix(page: page, query: query, cancelToken: cancelToken);
     }
     if (_isHanime) {
       return _searchHanime(page: page, query: query, cancelToken: cancelToken);
@@ -2995,6 +3135,117 @@ class PostClient {
       }
       found.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
       return found;
+    }
+    if (_isVerComicsPorno) {
+      final List<Post> found = [];
+      for (final int id in ids) {
+        final Post? known = verComicsPornoKnownPost(id);
+        if (known != null && known.relationships.children.isNotEmpty) {
+          found.add(known);
+          continue;
+        }
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      // Page children resolve through the detail fetch.
+      final List<Post> resolved = [
+        for (final int id in ids)
+          if (verComicsPornoKnownPost(id) case final Post post) post,
+      ];
+      resolved.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
+      return resolved.isEmpty ? found : resolved;
+    }
+    if (_isNhentai) {
+      final List<Post> found = [];
+      for (final int id in ids) {
+        final Post? known = nhentaiKnownPost(id);
+        if (known != null && known.relationships.children.isNotEmpty) {
+          found.add(known);
+          continue;
+        }
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      final List<Post> resolved = [
+        for (final int id in ids)
+          if (nhentaiKnownPost(id) case final Post post) post,
+      ];
+      resolved.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
+      return resolved.isEmpty ? found : resolved;
+    }
+    if (_isTmoHentai) {
+      final List<Post> found = [];
+      for (final int id in ids) {
+        final Post? known = tmoHentaiKnownPost(id);
+        if (known != null && known.relationships.children.isNotEmpty) {
+          found.add(known);
+          continue;
+        }
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      final List<Post> resolved = [
+        for (final int id in ids)
+          if (tmoHentaiKnownPost(id) case final Post post) post,
+      ];
+      resolved.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
+      return resolved.isEmpty ? found : resolved;
+    }
+    if (_isHentaiDb) {
+      final List<Post> found = [];
+      for (final int id in ids) {
+        final Post? known = hentaiDbKnownPost(id);
+        if (known != null && known.relationships.children.isNotEmpty) {
+          found.add(known);
+          continue;
+        }
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      final List<Post> resolved = [
+        for (final int id in ids)
+          if (hentaiDbKnownPost(id) case final Post post) post,
+      ];
+      resolved.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
+      return resolved.isEmpty ? found : resolved;
+    }
+    if (_isComix) {
+      final List<Post> found = [];
+      for (final int id in ids) {
+        final Post? known = comixKnownPost(id);
+        if (known != null && known.relationships.children.isNotEmpty) {
+          found.add(known);
+          continue;
+        }
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      final List<Post> resolved = [
+        for (final int id in ids)
+          if (comixKnownPost(id) case final Post post) post,
+      ];
+      resolved.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
+      return resolved.isEmpty ? found : resolved;
     }
     if (_isToonkotsu) {
       // §694: pool postIds are synthetic chapter ids;
@@ -3521,6 +3772,11 @@ class PostClient {
     _throwIfIwiftp('Editing posts');
     _throwIfPawchive('Editing posts');
     _throwIfToonkotsu('Editing posts');
+    _throwIfVerComicsPorno('Editing posts');
+    _throwIfNhentai('Editing posts');
+    _throwIfTmoHentai('Editing posts');
+    _throwIfHentaiDb('Editing posts');
+    _throwIfComix('Editing posts');
     _throwIfBluesky('Editing posts');
     _throwIfPixiv('Editing posts');
     _throwIfReddit('Editing posts');
@@ -3554,6 +3810,11 @@ class PostClient {
     _throwIfHanime('Voting');
     _throwIfNewgrounds('Voting');
     _throwIfToonkotsu('Voting');
+    _throwIfVerComicsPorno('Voting');
+    _throwIfNhentai('Voting');
+    _throwIfTmoHentai('Voting');
+    _throwIfHentaiDb('Voting');
+    _throwIfComix('Voting');
     // Bluesky has likes (the heart), not up/down votes.
     _throwIfBluesky('Voting');
     _throwIfPixiv('Voting');
@@ -4140,6 +4401,11 @@ class PostClient {
     // §978: Tumblr heart = account like (HAR like/unlike).
     if (_isTumblr) return _tumblrSetLike(postId, like: true);
     _throwIfToonkotsu('Adding server-side favorites');
+    _throwIfVerComicsPorno('Adding server-side favorites');
+    _throwIfNhentai('Adding server-side favorites');
+    _throwIfTmoHentai('Adding server-side favorites');
+    _throwIfHentaiDb('Adding server-side favorites');
+    _throwIfComix('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
     if (_isRule34) {
@@ -4235,6 +4501,11 @@ class PostClient {
     if (_isPawpalz) return _pawpalzSetLike(postId, like: false);
     if (_isTumblr) return _tumblrSetLike(postId, like: false);
     _throwIfToonkotsu('Removing server-side favorites');
+    _throwIfVerComicsPorno('Removing server-side favorites');
+    _throwIfNhentai('Removing server-side favorites');
+    _throwIfTmoHentai('Removing server-side favorites');
+    _throwIfHentaiDb('Removing server-side favorites');
+    _throwIfComix('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
     _throwIfItch('Removing server-side favorites');
@@ -7694,6 +7965,307 @@ class PostClient {
   /// API, pool chapters (`pool:<id>`), single synthetic
   /// ids; local author/tag/rating/exclusion filters and
   /// NSFW-off explicit drop, prohibited filter on top.
+  /// §994 nhentai search: Home recent, Hot popular,
+  /// site search syntax; pool:<id> lists its pages.
+  Future<List<Post>> _searchNhentai({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final RegExpMatch? pool = RegExp(r'pool:(\d+)').firstMatch(tags);
+    if (pool != null) {
+      if ((page ?? 1) > 1) return const [];
+      final Post gallery = await _getNhentai(
+        int.parse(pool.group(1)!),
+        cancelToken: cancelToken,
+      );
+      return [
+        gallery,
+        for (final int child in gallery.relationships.children)
+          if (nhentaiKnownPost(child) case final Post p) p,
+      ];
+    }
+    try {
+      return await nhentaiSearch(
+        dio,
+        tags: tags,
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+    } on NhentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<Post> _getNhentai(int id, {CancelToken? cancelToken}) async {
+    final Post? known = nhentaiKnownPost(id);
+    if (known != null && known.relationships.parentId != null) {
+      return known;
+    }
+    if (known != null && known.relationships.children.isNotEmpty) {
+      return known;
+    }
+    final int galleryId = nhentaiGalleryIdForPage(id) ?? id;
+    try {
+      final detail = await nhentaiDetail(
+        dio,
+        galleryId,
+        cancelToken: cancelToken,
+      );
+      return id == detail.post.id
+          ? detail.post
+          : (nhentaiKnownPost(id) ?? detail.post);
+    } on NhentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §994 nhentai Random: site random draw, one
+  /// gallery, prohibited draws redrawn in the adapter.
+  Future<Post> nhentaiRandomClient() async {
+    try {
+      return await nhentaiRandom(dio);
+    } on NhentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Post>> _searchVerComicsPorno({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    // pool:<id> lists that comic's pages.
+    final RegExpMatch? pool = RegExp(r'pool:(\d+)').firstMatch(tags);
+    if (pool != null) {
+      if ((page ?? 1) > 1) return const [];
+      final Post comic = await _getVerComicsPorno(
+        int.parse(pool.group(1)!),
+        cancelToken: cancelToken,
+      );
+      return [
+        comic,
+        for (final int child in comic.relationships.children)
+          if (verComicsPornoKnownPost(child) case final Post p) p,
+      ];
+    }
+    try {
+      return await verComicsPornoSearch(
+        dio,
+        tags: tags,
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+    } on VerComicsPornoException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<Post> _getVerComicsPorno(int id, {CancelToken? cancelToken}) async {
+    final Post? known = verComicsPornoKnownPost(id);
+    if (known != null && known.relationships.parentId != null) {
+      return known;
+    }
+    final String? slug = verComicsPornoSlugForId(id);
+    if (slug == null) {
+      if (known != null) return known;
+      throw UnsupportedError(
+        'That VerComicsPorno comic is not loaded yet. '
+        'Open it from Manga search or Home first.',
+      );
+    }
+    try {
+      final detail = await verComicsPornoDetail(
+        dio,
+        slug,
+        cancelToken: cancelToken,
+      );
+      return id == detail.post.id
+          ? detail.post
+          : (verComicsPornoKnownPost(id) ?? detail.post);
+    } on VerComicsPornoException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Post>> _searchHentaiDb({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final RegExpMatch? pool = RegExp(r'pool:(\d+)').firstMatch(tags);
+    if (pool != null) {
+      if ((page ?? 1) > 1) return const [];
+      final Post book = await _getHentaiDb(
+        int.parse(pool.group(1)!),
+        cancelToken: cancelToken,
+      );
+      return [
+        book,
+        for (final int child in book.relationships.children)
+          if (hentaiDbKnownPost(child) case final Post p) p,
+      ];
+    }
+    try {
+      return await hentaiDbMangaSearch(
+        dio,
+        tags: tags,
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+    } on HentaiDbException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<Post> _getHentaiDb(int id, {CancelToken? cancelToken}) async {
+    final Post? known = hentaiDbKnownPost(id);
+    if (known != null && known.relationships.parentId != null) {
+      return known;
+    }
+    final String? path = hentaiDbPathForId(id);
+    if (path == null) {
+      if (known != null) return known;
+      throw UnsupportedError(
+        'That HentaiDB book is not loaded yet. '
+        'Open it from Manga search or Home first.',
+      );
+    }
+    try {
+      final detail = await hentaiDbDetail(dio, path, cancelToken: cancelToken);
+      return id == detail.post.id
+          ? detail.post
+          : (hentaiDbKnownPost(id) ?? detail.post);
+    } on HentaiDbException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Post>> _searchTmoHentai({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final RegExpMatch? pool = RegExp(r'pool:(\d+)').firstMatch(tags);
+    if (pool != null) {
+      if ((page ?? 1) > 1) return const [];
+      final Post comic = await _getTmoHentai(
+        int.parse(pool.group(1)!),
+        cancelToken: cancelToken,
+      );
+      return [
+        comic,
+        for (final int child in comic.relationships.children)
+          if (tmoHentaiKnownPost(child) case final Post p) p,
+      ];
+    }
+    try {
+      return await tmoHentaiSearch(
+        dio,
+        tags: tags,
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+    } on TmoHentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<Post> _getTmoHentai(int id, {CancelToken? cancelToken}) async {
+    final Post? known = tmoHentaiKnownPost(id);
+    if (known != null && known.relationships.parentId != null) {
+      return known;
+    }
+    final String? slug = tmoHentaiSlugForId(id);
+    if (slug == null) {
+      if (known != null) return known;
+      throw UnsupportedError(
+        'That TMOHentai work is not loaded yet. '
+        'Open it from Manga search or Home first.',
+      );
+    }
+    try {
+      final detail = await tmoHentaiDetail(dio, slug, cancelToken: cancelToken);
+      return id == detail.post.id
+          ? detail.post
+          : (tmoHentaiKnownPost(id) ?? detail.post);
+    } on TmoHentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Post>> _searchComix({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final RegExpMatch? pool = RegExp(r'pool:(\d+)').firstMatch(tags);
+    if (pool != null) {
+      if ((page ?? 1) > 1) return const [];
+      final int poolId = int.parse(pool.group(1)!);
+      // Chapter pool: reader pages. Title pool: chapters.
+      final String? chapter = comixChapterPathForId(poolId);
+      final ComixRef? ref = comixRefForId(poolId);
+      if (chapter != null && ref != null) {
+        try {
+          return await comixReaderPages(
+            dio,
+            ref: ref,
+            chapter: chapter,
+            rating: comixKnownPost(poolId)?.rating ?? Rating.q,
+            cancelToken: cancelToken,
+          );
+        } on ComixException catch (e) {
+          throw UnsupportedError(e.message);
+        }
+      }
+      final Post title = await _getComix(poolId, cancelToken: cancelToken);
+      return [
+        title,
+        for (final int child in title.relationships.children)
+          if (comixKnownPost(child) case final Post p) p,
+      ];
+    }
+    try {
+      return await comixSearch(
+        dio,
+        tags: tags,
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+    } on ComixException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<Post> _getComix(int id, {CancelToken? cancelToken}) async {
+    final Post? known = comixKnownPost(id);
+    if (known != null && known.relationships.parentId != null) {
+      return known;
+    }
+    final ComixRef? ref = comixRefForId(id);
+    if (ref == null) {
+      if (known != null) return known;
+      throw UnsupportedError(
+        'That Comix title is not loaded yet. '
+        'Open it from Manga search or Home first.',
+      );
+    }
+    try {
+      final detail = await comixDetail(dio, ref, cancelToken: cancelToken);
+      return id == detail.post.id
+          ? detail.post
+          : (comixKnownPost(id) ?? detail.post);
+    } on ComixException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
   Future<List<Post>> _searchToonkotsu({
     int? page,
     int? limit,
@@ -7737,10 +8309,17 @@ class PostClient {
         if (chapter == null || !_toonkotsuVisible(chapter)) {
           return const [];
         }
-        final List<Post> pages = await byIds(
-          ids: [chapter.id, ...chapter.relationships.children],
+        // §991: one bundle resolves every page post;
+        // byIds per page re-ran series+chapter each.
+        final Post resolved = await _getToonkotsu(
+          chapter.id,
           cancelToken: cancelToken,
         );
+        final List<Post> pages = [
+          resolved,
+          for (final int child in resolved.relationships.children)
+            if (toonkotsuKnownPost(child) case final Post page) page,
+        ];
         return pages.where(_toonkotsuVisible).toList();
       }
       return series.chapters.where(_toonkotsuVisible).toList();
@@ -8131,47 +8710,44 @@ class PostClient {
         'the chapter page would wire it.',
       );
     }
-    if (ref.kind == 'page') {
-      final int pageNumber = ref.page ?? 1;
-      if (pageNumber < 1 || pageNumber > pages.length) {
-        throw UnsupportedError(
-          'That ToonKotsu chapter page is no longer '
-          'available.',
-        );
-      }
-      final String file = await _toonkotsuPageFile(
-        pages[pageNumber - 1],
-        chapterKey: chapterId,
-        pageNumber: pageNumber,
-        cancelToken: cancelToken,
-      );
-      final Post pagePost = chapterPost.copyWith(
-        id: toonkotsuPagePostId(chapterId, pageNumber),
-        file: file,
-        sample: file,
-        preview: file,
-        ext: file.split('.').last.toLowerCase(),
-        description: '${chapterPost.description}\n\nPage $pageNumber',
-        relationships: Relationships(
-          parentId: chapterPost.id,
-          hasChildren: false,
-          hasActiveChildren: false,
-          children: const [],
-        ),
-      );
-      registerToonkotsuKnownPost(pagePost);
-      return pagePost;
+    // §991: register the whole page bundle as known
+    // posts in this one resolution (plain page URLs
+    // directly; encrypted blobs decrypt on open, their
+    // grid preview stays the chapter cover until then).
+    // Page image URLs carry no extension
+    // (img…/api/page/<slug>/data/<n>), so ext is jpg,
+    // never the URL tail.
+    String pageExt(String file) {
+      final String tail = file.split('?').first.split('.').last.toLowerCase();
+      return const {'jpg', 'jpeg', 'png', 'webp', 'avif', 'gif'}.contains(tail)
+          ? tail
+          : 'jpg';
     }
+
+    final List<int> children = [
+      for (int page = 2; page <= pages.length; page++)
+        toonkotsuPagePostId(chapterId, page),
+    ];
     final String firstFile = await _toonkotsuPageFile(
       pages.first,
       chapterKey: chapterId,
       pageNumber: 1,
       cancelToken: cancelToken,
     );
-    final List<int> children = [
-      for (int page = 2; page <= pages.length; page++)
-        toonkotsuPagePostId(chapterId, page),
-    ];
+    final Post resolved = chapterPost.copyWith(
+      file: firstFile,
+      sample: firstFile,
+      preview: firstFile,
+      ext: pageExt(firstFile),
+      relationships: Relationships(
+        parentId: null,
+        hasChildren: children.isNotEmpty,
+        hasActiveChildren: children.isNotEmpty,
+        children: children,
+      ),
+    );
+    registerToonkotsuKnownPost(resolved);
+    final List<Post> bundle = [resolved];
     for (int page = 2; page <= pages.length; page++) {
       registerToonkotsuRef(
         toonkotsuPagePostId(chapterId, page),
@@ -8187,18 +8763,69 @@ class PostClient {
           chapterLabel: chapterPost.description.split('\n').first,
         ),
       );
+      final ToonkotsuPage entry = pages[page - 1];
+      if (entry.encrypted) continue;
+      final Post pagePost = chapterPost.copyWith(
+        id: toonkotsuPagePostId(chapterId, page),
+        file: entry.url,
+        sample: entry.url,
+        preview: entry.url,
+        ext: pageExt(entry.url),
+        description: '${chapterPost.description}\n\nPage $page',
+        relationships: Relationships(
+          parentId: chapterPost.id,
+          hasChildren: false,
+          hasActiveChildren: false,
+          children: const [],
+        ),
+      );
+      registerToonkotsuKnownPost(pagePost);
+      bundle.add(pagePost);
     }
-    final Post resolved = chapterPost.copyWith(
-      file: firstFile,
-      ext: firstFile.split('.').last.toLowerCase(),
-      relationships: Relationships(
-        parentId: null,
-        hasChildren: children.isNotEmpty,
-        hasActiveChildren: children.isNotEmpty,
-        children: children,
-      ),
-    );
-    registerToonkotsuKnownPost(resolved);
+    _toonkotsuChapterPagesCache[chapterId] = bundle;
+    _toonkotsuLogger.info('ToonKotsuRead leg', {
+      'path': '/chapter-pages',
+      'leg': 'bundle',
+      'outcome': 'ok',
+      'pages': pages.length,
+      'hasSession': hasCustomHostSession(identity.headers),
+    });
+    if (ref.kind == 'page') {
+      final int pageNumber = ref.page ?? 1;
+      if (pageNumber < 1 || pageNumber > pages.length) {
+        throw UnsupportedError(
+          'That ToonKotsu chapter page is no longer '
+          'available.',
+        );
+      }
+      final Post? known = toonkotsuKnownPost(
+        toonkotsuPagePostId(chapterId, pageNumber),
+      );
+      if (known != null && pageNumber > 1) return known;
+      if (pageNumber == 1) return resolved;
+      final String file = await _toonkotsuPageFile(
+        pages[pageNumber - 1],
+        chapterKey: chapterId,
+        pageNumber: pageNumber,
+        cancelToken: cancelToken,
+      );
+      final Post pagePost = chapterPost.copyWith(
+        id: toonkotsuPagePostId(chapterId, pageNumber),
+        file: file,
+        sample: file,
+        preview: file,
+        ext: pageExt(file),
+        description: '${chapterPost.description}\n\nPage $pageNumber',
+        relationships: Relationships(
+          parentId: chapterPost.id,
+          hasChildren: false,
+          hasActiveChildren: false,
+          children: const [],
+        ),
+      );
+      registerToonkotsuKnownPost(pagePost);
+      return pagePost;
+    }
     return resolved;
   }
 

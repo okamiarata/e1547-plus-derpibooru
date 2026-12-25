@@ -524,7 +524,8 @@ Future<void> showAddSourceSheet(BuildContext context) {
         (preset) =>
             // §707: Gallery = community sources only;
             // Manga/Series = publishers/series only.
-            isMangaSeriesSource(preset.host) == mangaMode &&
+            // §992 dual sources list in both variants.
+            galleryVariantSourceVisible(preset.host, mangaMode: mangaMode) &&
             (settings.aiEnabled.value || !sourceAiChecked(preset.host)) &&
             // Sources with the NSFW checkbox on (default or
             // by hand) only appear while NSFW is on
@@ -603,10 +604,14 @@ Future<void> showAddSourceSheet(BuildContext context) {
             },
           ),
         ],
-        if (!mangaMode && settings.customHostsEnabled.value) ...[
+        if (settings.customHostsEnabled.value) ...[
           const Divider(),
           // §252 (Okami 2026-12-13): recommended links of
           // compatible Custom Hosts may appear here.
+          // §992: in Manga/Series only the dual community
+          // manga/comic Custom Hosts (E-Hentai, ExHentai,
+          // Tailspace) appear; the rest stay Gallery-only
+          // and no other Custom Host leaks into Manga.
           const SourceMenuSection('Compatible Custom Hosts'),
           // §482: Sheezy.Art is a preset above, not a
           // compatible Custom Host link.
@@ -616,6 +621,7 @@ Future<void> showAddSourceSheet(BuildContext context) {
           for (final CustomHostSource source in customHostGallerySources.where(
             (source) =>
                 source.id != CustomHostSourceId.sheezy &&
+                (!mangaMode || isDualGalleryMangaSource(source.baseUrl)) &&
                 (!sourceHiddenWhenNsfwOff(source.baseUrl) ||
                     !settings.hideNsfwPublished.value),
           ))
@@ -633,17 +639,43 @@ Future<void> showAddSourceSheet(BuildContext context) {
                 );
               },
             ),
-          SourceMenuTile(
-            leading: const Icon(Icons.language),
-            title: customHostTitle,
-            subtitle: customHostSubtitle,
-            onTap: () {
-              Navigator.of(sheetContext).pop();
-              (navigator ?? Navigator.of(sheetContext)).push(
-                MaterialPageRoute(builder: (context) => const IdentityPage()),
-              );
-            },
-          ),
+          // §992: Tailspace has no registry entry (its
+          // adapter is dedicated), so its Manga tile is
+          // named here; Gallery keeps the manual Custom
+          // Host route below, unchanged.
+          if (mangaMode &&
+              (!sourceHiddenWhenNsfwOff('https://tailspace.com') ||
+                  !settings.hideNsfwPublished.value))
+            SourceMenuTile(
+              leading: const SiteFavicon(
+                url: 'https://tailspace.com',
+                size: 32,
+              ),
+              title: 'Tailspace',
+              subtitle: 'tailspace.com',
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                (navigator ?? Navigator.of(sheetContext)).push(
+                  MaterialPageRoute(
+                    builder: (context) => const IdentityPage(
+                      initialHost: 'https://tailspace.com',
+                    ),
+                  ),
+                );
+              },
+            ),
+          if (!mangaMode)
+            SourceMenuTile(
+              leading: const Icon(Icons.language),
+              title: customHostTitle,
+              subtitle: customHostSubtitle,
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                (navigator ?? Navigator.of(sheetContext)).push(
+                  MaterialPageRoute(builder: (context) => const IdentityPage()),
+                );
+              },
+            ),
         ],
       ],
     ),
@@ -817,13 +849,14 @@ class IdentitySwitcherSheet extends StatelessWidget {
         .where(
           (identity) =>
               // §707: switcher lists only this variant's
-              // sources (community vs Manga/Series).
+              // sources (community vs Manga/Series);
+              // §992 dual sources list in both.
               (!listMode.isGalleryVariant ||
-                  isMangaSeriesSource(
-                        identity.host,
-                        headers: identity.headers,
-                      ) ==
-                      (listMode == DrawerMode.manga)) &&
+                  galleryVariantSourceVisible(
+                    identity.host,
+                    headers: identity.headers,
+                    mangaMode: listMode == DrawerMode.manga,
+                  )) &&
               (settings.aiEnabled.value || !sourceAiChecked(identity.host)) &&
               (!sourceHiddenWhenNsfwOff(identity.host) ||
                   !settings.hideNsfwPublished.value),

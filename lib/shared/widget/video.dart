@@ -2243,14 +2243,60 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// desktop stage plays, per source guest route.
   /// Null = no honest stream; caller falls back to
   /// the §852 separate window.
-  Future<({String stream, String? subtitle})?> _resolveIntegratedStream(
-    String url,
-  ) async {
+  Future<({String stream, String? subtitle, String? audio})?>
+  _resolveIntegratedStream(String url) async {
     final DesktopIntegratedKind? kind = desktopIntegratedKind(url);
     if (kind == null) return null;
     String? stream;
     String? subtitle;
+    String? audio;
     switch (kind) {
+      case DesktopIntegratedKind.youtube:
+        // §988 (Okami 2026-12-24 19:14 CST PC: «Youtube
+        // sigue reproduciendose por fuera»): Innertube
+        // player, iOS shape first (HLS or avc1+mp4a
+        // pair), Android VR muxed as second leg. Guest,
+        // no API key; failure keeps the §972 wrapper
+        // window. Outcome logged, never a stream URL.
+        final String? videoId = youTubePlaybackVideoId(url);
+        if (videoId == null) return null;
+        String outcome = 'no-stream';
+        for (final bool androidVr in const [false, true]) {
+          final String? body = await _fetchEmbedBody(
+            'https://www.youtube.com/youtubei/v1/player'
+            '?prettyPrint=false',
+            referer: 'https://www.youtube.com/',
+            userAgent: androidVr
+                ? 'com.google.android.apps.youtube.vr.oculus/'
+                      '1.65.10 (Linux; U; Android 12L; Quest 3) gzip'
+                : youTubeIosUserAgent,
+            extraHeaders: {
+              'X-YouTube-Client-Name': androidVr ? '28' : '5',
+              'X-YouTube-Client-Version': androidVr ? '1.65.10' : '20.10.4',
+              'Origin': 'https://www.youtube.com',
+            },
+            postBody: youTubePlayerRequestBody(videoId, androidVr: androidVr),
+          );
+          Object? data;
+          try {
+            data = body == null ? null : jsonDecode(body);
+          } on Object {
+            data = null;
+          }
+          final resolved = youTubeStreamFromPlayerData(data);
+          if (resolved != null) {
+            stream = resolved.stream;
+            audio = resolved.audio;
+            subtitle = resolved.subtitle;
+            outcome = androidVr ? '${resolved.outcome}-vr' : resolved.outcome;
+            break;
+          }
+          outcome = data == null ? 'error' : 'unplayable';
+        }
+        _aniPmLogger.info('YouTubeIntegrated leg', {
+          'leg': 'innertube-player',
+          'outcome': outcome,
+        });
       case DesktopIntegratedKind.bilibili:
         final String? api = bilibiliViewApiUrl(url);
         if (api == null) return null;
@@ -2617,7 +2663,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         });
     }
     if (stream == null) return null;
-    return (stream: stream, subtitle: subtitle);
+    return (stream: stream, subtitle: subtitle, audio: audio);
   }
 
   /// §843: a Bilibili card/bookmark/template link
@@ -2859,6 +2905,19 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         live: desktopIntegratedIsLive(_url),
         extraHeaders: integratedStreamHeaders(desktopIntegratedKind(_url)),
       );
+      // §988: adaptive YouTube pairs its avc1 video
+      // with an external mp4a track, muxed in place by
+      // the app player — integrated, never a window.
+      if (resolved.audio != null) {
+        try {
+          await player.setAudioTrack(
+            AudioTrack.uri(resolved.audio!, title: 'YouTube'),
+          );
+        } on Object {
+          // Audio track refused: video still paints and
+          // the §946/§963 watchdogs judge playback.
+        }
+      }
       logTiming(
         'integrated',
         resolveMs: resolveMs,

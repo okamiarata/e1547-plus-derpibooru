@@ -8,6 +8,8 @@ import 'package:drift/drift.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/logs/logs.dart' show Logger;
 import 'package:e1547/post/data/post.dart' show Rating;
+import 'package:e1547/post/data/hentaidb.dart'
+    show HentaiDbCard, HentaiDbException, hentaiDbBaseUrl, hentaiDbVideoSearch;
 import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/shared/data/file_listing.dart';
 import 'package:e1547/shared/data/custom_hosts.dart'
@@ -76,6 +78,9 @@ enum StreamingSourceKind {
   hentaila,
   hanime,
   hentaiHaven,
+  // §996: HentaiDB video face (guest only, new
+  // domain: no password/account/session ever).
+  hentaiDb,
   // §690: AnimeFenix is gone (Okami: no longer active) —
   // no preset in any list. The kind stays only so a
   // saved account row still loads instead of breaking.
@@ -588,6 +593,17 @@ const List<StreamingPreset> streamingPresets = [
     authOptions: ['none', 'web'],
   ),
   StreamingPreset(
+    kind: StreamingSourceKind.hentaiDb,
+    category: MultimediaSourceCategory.video,
+    name: 'HentaiDB',
+    defaultUrl: 'https://hentaidb.xyz',
+    group: 'Adult / NSFW',
+    note:
+        'Guest only. New domain: never create an account or give a password. Manga face lives in Manga/Series.',
+    nsfw: true,
+    authOptions: ['none'],
+  ),
+  StreamingPreset(
     kind: StreamingSourceKind.hentaiHaven,
     category: MultimediaSourceCategory.video,
     name: 'Hentai Haven',
@@ -617,6 +633,17 @@ const List<StreamingPreset> streamingPresets = [
         'Guest streaming page/embed; optional web session. Hanime has no API key.',
     nsfw: true,
     authOptions: ['none', 'web'],
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.hentaiDb,
+    category: MultimediaSourceCategory.streaming,
+    name: 'HentaiDB',
+    defaultUrl: 'https://hentaidb.xyz',
+    group: 'Adult / NSFW',
+    note:
+        'Guest streaming only. New domain: never create an account or give a password. Manga face lives in Manga/Series.',
+    nsfw: true,
+    authOptions: ['none'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.ampache,
@@ -1174,6 +1201,7 @@ bool streamingKindIsAnime(StreamingSourceKind kind) => switch (kind) {
 bool streamingKindIsHentaiSeries(StreamingSourceKind kind) => switch (kind) {
   StreamingSourceKind.hanime ||
   StreamingSourceKind.hentaila ||
+  StreamingSourceKind.hentaiDb ||
   StreamingSourceKind.hentaiHaven => true,
   _ => false,
 };
@@ -1642,7 +1670,8 @@ class StreamingSourcesRepository {
     return [
       for (final row in rows)
         if (!tiktokVideoSourceRemoved(StreamingSource.fromRow(row.data)) &&
-            !tiktokLiveSourceRemoved(StreamingSource.fromRow(row.data)))
+            !tiktokLiveSourceRemoved(StreamingSource.fromRow(row.data)) &&
+            !animeOnsenSourceRemoved(StreamingSource.fromRow(row.data)))
           StreamingSource.fromRow(row.data),
     ];
   }
@@ -1800,7 +1829,8 @@ bool streamingUrlIsNsfwService(String raw) {
       host.contains('murrtube') ||
       host.contains('jable') ||
       host.contains('missav') ||
-      host.contains('supjav');
+      host.contains('supjav') ||
+      host.contains('hentaidb');
 }
 
 String _basicAuthUrl(String url, String username, String secret) {
@@ -2278,6 +2308,8 @@ Future<List<StreamingEntry>> browseStreamingSource(
         dio: dio,
         query: folderUri?.queryParameters ?? const {},
       );
+    case StreamingSourceKind.hentaiDb:
+      return _browseHentaiDb(source, dio: dio);
     case StreamingSourceKind.hanime:
     case StreamingSourceKind.hentaiHaven:
       // §706: Hanime Popular = HAR /browse/trending.
@@ -2313,6 +2345,34 @@ Future<List<StreamingEntry>> browseStreamingSource(
           },
         ),
       ];
+  }
+}
+
+/// §996 HentaiDB video face: guest home listing,
+/// video cards only (manga cards never enter
+/// Streaming), NSFW, prohibited titles already out in
+/// the parser. Playback opens the episode page/embed
+/// honestly; no account, password or session ever.
+Future<List<StreamingEntry>> _browseHentaiDb(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  try {
+    final List<HentaiDbCard> cards = await hentaiDbVideoSearch(
+      dio ?? streamingDio(),
+    );
+    return [
+      for (final HentaiDbCard card in cards)
+        StreamingEntry(
+          title: card.title,
+          url: '$hentaiDbBaseUrl${card.path}',
+          author: 'HentaiDB',
+          thumbnailUrl: card.cover ?? '',
+          nsfw: true,
+        ),
+    ];
+  } on HentaiDbException catch (e) {
+    throw StateError(e.message);
   }
 }
 
@@ -6675,6 +6735,21 @@ bool tiktokLivePresetRemoved(StreamingPreset preset) =>
 
 bool tiktokLiveSourceRemoved(StreamingSource source) =>
     source.kind == StreamingSourceKind.tiktok && tiktokIsLive(source);
+
+/// §989 (Okami 2026-12-24 19:15 CST: «Lastima,
+/// animeonsen si va para afuera», discard build
+/// §980-§987 still answered 401 signed in, no
+/// thumbnails; decision 16:39 CST same as TikTok
+/// Live §980): AnimeOnsen leaves the sources on
+/// every platform. Preset and saved rows are
+/// hidden, not deleted; Anikoto/AniPM stay, and
+/// AnimeFenix is not added yet (investigation
+/// only, Okami 19:02 CST).
+bool animeOnsenPresetRemoved(StreamingPreset preset) =>
+    preset.kind == StreamingSourceKind.animeonsen;
+
+bool animeOnsenSourceRemoved(StreamingSource source) =>
+    source.kind == StreamingSourceKind.animeonsen;
 
 bool tiktokIsLive(StreamingSource source) {
   if (source.kind != StreamingSourceKind.tiktok) return false;
@@ -11239,6 +11314,7 @@ List<StreamingWatchStatus> streamingStatusesFor(StreamingSourceKind kind) =>
     switch (kind) {
       StreamingSourceKind.hentaila ||
       StreamingSourceKind.hanime ||
+      StreamingSourceKind.hentaiDb ||
       StreamingSourceKind.hentaiHaven ||
       StreamingSourceKind.animeonsen ||
       StreamingSourceKind.animeav1 ||

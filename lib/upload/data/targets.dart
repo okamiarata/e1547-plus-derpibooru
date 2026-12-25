@@ -28,6 +28,10 @@ bool isUploadTargetListed(Identity identity) =>
     !isPawchiveHost(identity.host) &&
     // §694: ToonKotsu only reads in the app.
     !isToonkotsuHost(identity.host) &&
+    // §994: nhentai only reads in the app.
+    !isNhentaiHost(identity.host) &&
+    // §995: Comix only reads in the app.
+    !isComixHost(identity.host) &&
     // §678: Yerf VCL's API only reads; uploading happens
     // on the site, so it never implies publishing here.
     !isYerfVclHost(identity.host) &&

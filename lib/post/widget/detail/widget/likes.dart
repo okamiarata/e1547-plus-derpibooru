@@ -36,6 +36,8 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // get the sign-in hint, tile bubble is session-only.
     // §694: ToonKotsu reads are read-only; no heart.
     !isToonkotsuHost(host) &&
+    // §994: nhentai reads only; no heart, Bookmarks.
+    !isNhentaiHost(host) &&
     // §814: Hanime community images have no like on the
     // site (the card only links the full image, HAR
     // hanime-gallery); the heart fell through to the
