@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
@@ -25,6 +27,9 @@ class PoolClient {
 
   final Dio dio;
   final Identity identity;
+
+  // §1002: same ToonKotsuRead log as the post client.
+  static final Logger _toonkotsuLogger = Logger('ToonKotsuRead');
 
   /// The DeviantArt OAuth session for this identity (the Pools
   /// page lists collections/gallery folders through it).
@@ -72,11 +77,17 @@ class PoolClient {
 
   bool get _isVerComicsPorno => isVerComicsPornoHost(identity.host);
 
+  bool get _isVerMangaPorno => isVerMangaPornoHost(identity.host);
+
   bool get _isNhentai => isNhentaiHost(identity.host);
 
   bool get _isTmoHentai => isTmoHentaiHost(identity.host);
 
   bool get _isComix => isComixHost(identity.host);
+
+  bool get _isBatCave => isBatCaveHost(identity.host);
+
+  bool get _isMyGallery => isMyGalleryHost(identity.host);
 
   bool get _isHentaiDb => isHentaiDbHost(identity.host);
 
@@ -217,6 +228,9 @@ class PoolClient {
     if (_isToonkotsu) {
       return _getToonkotsuPool(id: id, cancelToken: cancelToken);
     }
+    if (_isVerMangaPorno) {
+      return _getVerMangaPornoPool(id: id, cancelToken: cancelToken);
+    }
     if (_isVerComicsPorno) {
       return _getVerComicsPornoPool(id: id, cancelToken: cancelToken);
     }
@@ -228,6 +242,12 @@ class PoolClient {
     }
     if (_isHentaiDb) {
       return _getHentaiDbPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isMyGallery) {
+      return _getMyGalleryPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isBatCave) {
+      return _getBatCavePool(id: id, cancelToken: cancelToken);
     }
     if (_isComix) {
       return _getComixPool(id: id, cancelToken: cancelToken);
@@ -375,6 +395,13 @@ class PoolClient {
         cancelToken: cancelToken,
       );
     }
+    if (_isVerMangaPorno) {
+      return _pageVerMangaPornoPools(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isVerComicsPorno) {
       return _pageVerComicsPornoPools(
         page: page,
@@ -399,6 +426,21 @@ class PoolClient {
     }
     if (_isHentaiDb) {
       return _pageHentaiDbPools(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isMyGallery) {
+      return _pageMyGalleryPools(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isBatCave) {
+      return _pageBatCavePools(
         page: page,
         query: query,
         cancelToken: cancelToken,
@@ -595,9 +637,12 @@ class PoolClient {
         _isMangaDex ||
         _isToonkotsu ||
         _isVerComicsPorno ||
+        _isVerMangaPorno ||
         _isNhentai ||
         _isTmoHentai ||
         _isComix ||
+        _isBatCave ||
+        _isMyGallery ||
         _isHentaiDb ||
         _isPawchive) {
       final List<Pool> pools = [];
@@ -1440,11 +1485,18 @@ class PoolClient {
   /// §694 ToonKotsu read headers (non-browser agent;
   /// optional website session only to toonkotsu.com).
   Map<String, String> get _toonkotsuHeaders {
-    final String? cookie = identity.headers?['cookie']?.trim();
+    // §1002 (Okami 2026-12-24 21:49 CST, Android:
+    // «Toonkotsu da error al abrir el manga»): the
+    // pool client still read only lowercase 'cookie'
+    // — §926 fixed that in the post client, so the
+    // detail loaded with the saved session while
+    // opening its pool went guest and hit the bot
+    // check. Same helper, same header name.
+    final String? cookie = customHostCookieHeader(identity.headers)?.trim();
     return {
       'User-Agent': toonkotsuUserAgent,
       'Accept': 'application/json',
-      if (cookie != null && cookie.isNotEmpty) 'cookie': cookie,
+      if (cookie != null && cookie.isNotEmpty) HttpHeaders.cookieHeader: cookie,
     };
   }
 
@@ -1470,19 +1522,21 @@ class PoolClient {
     Future<Response> attempt(
       Map<String, String> headers, {
       bool documentShape = false,
-    }) => dio.get(
-      '$toonkotsuBaseUrl$path',
-      queryParameters: queryParameters,
-      options: Options(
-        headers: {
-          ...headers,
-          if (rsc && !documentShape) 'Accept': 'text/x-component',
-          if (rsc && !documentShape) 'RSC': '1',
-        },
-        responseType: rsc ? ResponseType.plain : null,
-      ),
-      cancelToken: cancelToken,
-    );
+    }) => dio
+        .get(
+          '$toonkotsuBaseUrl$path',
+          queryParameters: queryParameters,
+          options: Options(
+            headers: {
+              ...headers,
+              if (rsc && !documentShape) 'Accept': 'text/x-component',
+              if (rsc && !documentShape) 'RSC': '1',
+            },
+            responseType: rsc ? ResponseType.plain : null,
+          ),
+          cancelToken: cancelToken,
+        )
+        .timeout(const Duration(seconds: 12));
     int? refusalStatus;
     try {
       final Response first = await attempt(_toonkotsuHeaders);
@@ -1491,6 +1545,8 @@ class PoolClient {
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
       refusalStatus = error.response?.statusCode;
+    } on TimeoutException {
+      refusalStatus = null;
     }
     if (refusalStatus != 401 && refusalStatus != 403) {
       throw UnsupportedError(
@@ -1501,7 +1557,7 @@ class PoolClient {
       );
     }
     final Map<String, String> headers = Map.of(_toonkotsuHeaders)
-      ..remove('cookie');
+      ..remove(HttpHeaders.cookieHeader);
     headers['Referer'] = '$toonkotsuBaseUrl/';
     headers['Accept'] = rsc
         ? 'text/html,application/xhtml+xml,*/*;q=0.8'
@@ -1514,6 +1570,8 @@ class PoolClient {
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
       retryStatus = error.response?.statusCode;
+    } on TimeoutException {
+      retryStatus = null;
     }
     final Uri uri = Uri.parse('$toonkotsuBaseUrl$path').replace(
       queryParameters: queryParameters?.map(
@@ -1528,13 +1586,23 @@ class PoolClient {
           final String html = await reader(
             host: '$toonkotsuBaseUrl/',
             url: uri.toString(),
-          );
+          ).timeout(const Duration(seconds: 15));
+          final String lower = html.toLowerCase();
           if (html.trim().isEmpty ||
               (rscMarker != null &&
                   !toonkotsuRscPayloadPresent(html, rscMarker) &&
-                  !html.contains('/manga/'))) {
+                  !html.contains('/manga/')) ||
+              (lower.contains('just a moment') &&
+                  !lower.contains('"first"') &&
+                  !lower.contains(r'\"first\"'))) {
             continue;
           }
+          _toonkotsuLogger.info('ToonKotsuRead leg', {
+            'path': path,
+            'leg': 'hidden-webview',
+            'outcome': 'ok',
+            'hasSession': hasCustomHostSession(identity.headers),
+          });
           return Response(
             requestOptions: RequestOptions(path: uri.toString()),
             data: html
@@ -1551,7 +1619,13 @@ class PoolClient {
         final String text = await fetcher(
           pageUrl: '$toonkotsuBaseUrl/',
           url: uri.toString(),
-        );
+        ).timeout(const Duration(seconds: 15));
+        _toonkotsuLogger.info('ToonKotsuRead leg', {
+          'path': path,
+          'leg': 'hidden-webview',
+          'outcome': 'ok',
+          'hasSession': hasCustomHostSession(identity.headers),
+        });
         return Response(
           requestOptions: RequestOptions(path: uri.toString()),
           data: jsonDecode(text),
@@ -1561,6 +1635,13 @@ class PoolClient {
         continue;
       }
     }
+    _toonkotsuLogger.info('ToonKotsuRead leg', {
+      'path': path,
+      'leg': 'hidden-webview',
+      'outcome': 'refused',
+      'hasSession': hasCustomHostSession(identity.headers),
+      if (retryStatus != null) 'status': retryStatus,
+    });
     throw UnsupportedError(
       toonkotsuErrorMessage(
         retryStatus,
@@ -1609,6 +1690,60 @@ class PoolClient {
       );
       return _verComicsPornoPool(detail.post, detail.pages);
     } on VerComicsPornoException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Pool _verMangaPornoPool(Post manga, List<Post> pages) => Pool(
+    id: manga.id,
+    name: manga.description.split('\n').first,
+    createdAt: manga.createdAt,
+    updatedAt: manga.createdAt,
+    description: manga.sources.firstOrNull ?? '',
+    postIds: [for (final Post p in pages) p.id],
+    postCount: pages.length,
+    active: true,
+  );
+
+  Future<Pool> _getVerMangaPornoPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final String? slug = verMangaPornoSlugForId(id);
+    if (slug == null) {
+      throw UnsupportedError(
+        'That VerMangaPorno pool is not loaded yet. '
+        'Open it from Manga Home or search first.',
+      );
+    }
+    try {
+      final detail = await verMangaPornoDetail(
+        dio,
+        slug,
+        cancelToken: cancelToken,
+      );
+      return _verMangaPornoPool(detail.post, detail.pages);
+    } on VerMangaPornoException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Pool>> _pageVerMangaPornoPools({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final List<Post> mangas = await verMangaPornoSearch(
+        dio,
+        tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return [
+        for (final Post c in mangas) _verMangaPornoPool(c, [c]),
+      ];
+    } on VerMangaPornoException catch (e) {
       throw UnsupportedError(e.message);
     }
   }
@@ -1728,6 +1863,64 @@ class PoolClient {
     }
   }
 
+  Pool _myGalleryPool(Post comic, List<Post> pages) => Pool(
+    id: comic.id,
+    name: comic.description.split('\n').first,
+    createdAt: comic.createdAt,
+    updatedAt: comic.createdAt,
+    description: comic.sources.firstOrNull ?? '',
+    postIds: [for (final Post p in pages) p.id],
+    postCount: pages.length,
+    active: true,
+  );
+
+  Future<Pool> _getMyGalleryPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final ref = myGalleryRefForId(id);
+    if (ref == null) {
+      throw UnsupportedError(
+        'That ${myGalleryConfig(identity.host).name} '
+        'pool is not loaded yet. Open it from Manga '
+        'Home or search first.',
+      );
+    }
+    try {
+      final detail = await myGalleryDetail(
+        dio,
+        identity.host,
+        ref.workId,
+        cancelToken: cancelToken,
+      );
+      return _myGalleryPool(detail.post, detail.pages);
+    } on MyGalleryException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Pool>> _pageMyGalleryPools({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final List<Post> comics = await myGallerySearch(
+        dio,
+        identity.host,
+        tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return [
+        for (final Post c in comics) _myGalleryPool(c, [c]),
+      ];
+    } on MyGalleryException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
   Pool _hentaiDbPool(Post book, List<Post> pages) => Pool(
     id: book.id,
     name: book.description.split('\n').first,
@@ -1774,6 +1967,64 @@ class PoolClient {
         for (final Post b in books) _hentaiDbPool(b, [b]),
       ];
     } on HentaiDbException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Pool _batCavePool(Post comic, List<Post> chapters) => Pool(
+    id: comic.id,
+    name: comic.description.split('\n').first,
+    createdAt: comic.createdAt,
+    updatedAt: comic.createdAt,
+    description: comic.sources.firstOrNull ?? '',
+    postIds: [for (final Post p in chapters) p.id],
+    postCount: chapters.length,
+    active: true,
+  );
+
+  Future<Pool> _getBatCavePool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final String? key = batCaveKeyForId(id);
+    final RegExpMatch? comic = key == null
+        ? null
+        : RegExp(r'^comic:(\d+)-(.+)$').firstMatch(key);
+    if (comic == null) {
+      throw UnsupportedError(
+        'That BatCave pool is not loaded yet. '
+        'Open it from Manga Home or search first.',
+      );
+    }
+    try {
+      final detail = await batCaveDetail(
+        dio,
+        int.parse(comic.group(1)!),
+        comic.group(2)!,
+        cancelToken: cancelToken,
+      );
+      return _batCavePool(detail.post, detail.chapters);
+    } on BatCaveException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Pool>> _pageBatCavePools({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final List<Post> comics = await batCaveSearch(
+        dio,
+        tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return [
+        for (final Post c in comics) _batCavePool(c, [c]),
+      ];
+    } on BatCaveException catch (e) {
       throw UnsupportedError(e.message);
     }
   }

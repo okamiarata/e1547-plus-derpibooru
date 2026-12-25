@@ -100,6 +100,10 @@ const Set<String> _minorTagTokens = {
   'colegiales',
   'toddlercon',
   'kodomo',
+  // §1010 Comix HAR: the site lists a Pedophilia tag.
+  'pedophilia',
+  'pedophile',
+  'pedophiles',
 };
 
 /// Strong signals that also count in title/description
@@ -128,6 +132,7 @@ const Set<String> _minorProseTokens = {
   'colegiala',
   'colegialas',
   'toddlercon',
+  'pedophilia',
 };
 
 /// CJK minor signals, matched as substrings (no word

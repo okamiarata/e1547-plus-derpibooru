@@ -9,7 +9,12 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/logs/logs.dart' show Logger;
 import 'package:e1547/post/data/post.dart' show Rating;
 import 'package:e1547/post/data/hentaidb.dart'
-    show HentaiDbCard, HentaiDbException, hentaiDbBaseUrl, hentaiDbVideoSearch;
+    show
+        HentaiDbCard,
+        HentaiDbException,
+        hentaiDbBaseUrl,
+        hentaiDbSeriesEpisodes,
+        hentaiDbVideoSearch;
 import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/shared/data/file_listing.dart';
 import 'package:e1547/shared/data/custom_hosts.dart'
@@ -2309,7 +2314,7 @@ Future<List<StreamingEntry>> browseStreamingSource(
         query: folderUri?.queryParameters ?? const {},
       );
     case StreamingSourceKind.hentaiDb:
-      return _browseHentaiDb(source, dio: dio);
+      return _browseHentaiDb(source, dio: dio, path: path);
     case StreamingSourceKind.hanime:
     case StreamingSourceKind.hentaiHaven:
       // §706: Hanime Popular = HAR /browse/trending.
@@ -2348,25 +2353,35 @@ Future<List<StreamingEntry>> browseStreamingSource(
   }
 }
 
-/// §996 HentaiDB video face: guest home listing,
-/// video cards only (manga cards never enter
-/// Streaming), NSFW, prohibited titles already out in
-/// the parser. Playback opens the episode page/embed
-/// honestly; no account, password or session ever.
+/// §996/§1009 HentaiDB streaming face: anime h
+/// episodes, R34 videos and 3D animations (HAR
+/// routes), manga cards never enter Streaming.
+/// Guest only; no account, password or session.
 Future<List<StreamingEntry>> _browseHentaiDb(
   StreamingSource source, {
   Dio? dio,
+  String? path,
+  String query = '',
 }) async {
   try {
-    final List<HentaiDbCard> cards = await hentaiDbVideoSearch(
-      dio ?? streamingDio(),
-    );
+    final Dio client = dio ?? streamingDio();
+    final List<HentaiDbCard> cards;
+    if (path != null && path.contains('/s/')) {
+      cards = await hentaiDbSeriesEpisodes(client, Uri.parse(path).path);
+    } else {
+      cards = await hentaiDbVideoSearch(
+        client,
+        section: path == 'popular' ? 'popular' : 'home',
+        query: query,
+      );
+    }
     return [
       for (final HentaiDbCard card in cards)
         StreamingEntry(
           title: card.title,
           url: '$hentaiDbBaseUrl${card.path}',
           author: 'HentaiDB',
+          category: card.section,
           thumbnailUrl: card.cover ?? '',
           nsfw: true,
         ),
@@ -5278,6 +5293,8 @@ Future<List<StreamingEntry>> searchStreamingSource(
         );
       }
       return found;
+    case StreamingSourceKind.hentaiDb:
+      return _browseHentaiDb(source, dio: dio, query: q);
     case StreamingSourceKind.hentaiHaven:
       // §835: never the latest rail as «results».
       return searchHentaiHaven(source, q, dio: dio);
@@ -11315,7 +11332,7 @@ List<StreamingWatchStatus> streamingStatusesFor(StreamingSourceKind kind) =>
       StreamingSourceKind.hentaila ||
       StreamingSourceKind.hanime ||
       StreamingSourceKind.hentaiDb ||
-      StreamingSourceKind.hentaiHaven ||
+          StreamingSourceKind.hentaiHaven ||
       StreamingSourceKind.animeonsen ||
       StreamingSourceKind.animeav1 ||
       StreamingSourceKind.anivexa => const [
@@ -11767,7 +11784,12 @@ bool streamingLikeSyncsWithAccount(StreamingSource source) =>
         source.kind == StreamingSourceKind.youtube ||
         // §856: TikTok heart = digg/collect writes
         // (HARs like/favourite), account only.
-        (source.kind == StreamingSourceKind.tiktok && !tiktokIsLive(source)));
+        (source.kind == StreamingSourceKind.tiktok && !tiktokIsLive(source)) ||
+        // §1003: Hanime heart = liked_videos_reaction
+        // on the account (HAR hanime-play like/
+        // dislike/playlist), written by the site's
+        // own signed page script, never local.
+        source.kind == StreamingSourceKind.hanime);
 
 String twitchOAuthAuthorizeUrl({String state = ''}) =>
     Uri.https('id.twitch.tv', '/oauth2/authorize', {
@@ -16884,6 +16906,125 @@ Future<void> hentaiHavenSetAction(
       (data is Map && data['success'] == false)) {
     throw StateError(
       'Hentai Haven refused the change; reconnect its website session and try again.',
+    );
+  }
+}
+
+/// §1003 (HAR hanime-play, Okami 2026-12-25 11:02
+/// CST: abrir, play, like, dislike y guardar en
+/// playlist): like/dislike/save all POST
+/// auth.hanime.tv/api/v11/playlist_hentai_videos
+/// {csrf_token, add_playlist_ids,
+/// remove_playlist_ids, hentai_video_id,
+/// liked_videos_reaction 1|-1} signed with the
+/// site's x-signature/x-time/x-csrf-token headers.
+/// Dart cannot mint that signature, so the write
+/// runs as the site's own control inside the
+/// hidden web session standing on the episode
+/// page: the bundle's VideoLikeDislikeControls
+/// button carries iconify-icon boxicons:like /
+/// like-filled (dislike likewise) with label
+/// Likes/Dislikes, and its click posts the signed
+/// request and updates window.S.session. Toggling
+/// the same reaction off posts remove_playlist_ids
+/// (bundle-proven), so un-heart is a real account
+/// write too, never a local like. The script
+/// clicks only when the current reaction (icon
+/// filled state) differs from the wanted one,
+/// then waits for the playlist_hentai_videos
+/// resource / session state to confirm.
+String hanimeReactionScript({required bool liked}) =>
+    '''
+try { window.__fluffyProbeMuted = true; } catch (e) {}
+const wantFilled = ${liked ? 'true' : 'false'};
+const findBtn = () => {
+  const icons = document.querySelectorAll(
+    'iconify-icon[icon="boxicons:like"], ' +
+    'iconify-icon[icon="boxicons:like-filled"]');
+  for (const icon of icons) {
+    const btn = icon.closest('button');
+    if (btn) return {btn: btn,
+      filled: icon.getAttribute('icon') ===
+        'boxicons:like-filled'};
+  }
+  const btns = document.querySelectorAll('button');
+  for (const btn of btns) {
+    if (/^\\s*Likes\\b/.test(btn.textContent || '')) {
+      return {btn: btn, filled: null};
+    }
+  }
+  return null;
+};
+const before = performance.getEntriesByType('resource')
+  .filter((e) => e.name.indexOf(
+    'playlist_hentai_videos') !== -1).length;
+let hit = null;
+for (let i = 0; i < 40 && !hit; i++) {
+  hit = findBtn();
+  if (!hit) {
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+if (!hit) { post('error:no-button'); return; }
+if (hit.filled === wantFilled) {
+  post('ok:already'); return;
+}
+hit.btn.click();
+for (let i = 0; i < 48; i++) {
+  await new Promise((r) => setTimeout(r, 250));
+  const hits = performance.getEntriesByType('resource')
+    .filter((e) => e.name.indexOf(
+      'playlist_hentai_videos') !== -1);
+  if (hits.length > before) {
+    const status = hits[hits.length - 1].responseStatus;
+    post(status && status < 400
+      ? 'ok:posted' : 'error:http-' + (status || 'seen'));
+    return;
+  }
+  const now = findBtn();
+  if (now && now.filled === wantFilled && i > 8) {
+    post('ok:state'); return;
+  }
+}
+post('error:unconfirmed');
+''';
+
+/// §1003: heart on/off for a Hanime episode,
+/// synced with the account through the page
+/// script above. Throws honestly when no runner
+/// or the site does not confirm; the caller only
+/// then keeps the local heart state, so a failed
+/// write never paints as liked (§800).
+Future<void> hanimeSetReaction(
+  StreamingSource source,
+  StreamingEntry entry, {
+  required bool liked,
+}) async {
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  if (runner == null) {
+    throw StateError(
+      'Hanime like needs the website session; '
+      'sign in inside FluffyHoofs and try again.',
+    );
+  }
+  String outcome = 'error';
+  try {
+    final String answer = await runner(
+      pageUrl: entry.url,
+      script: hanimeReactionScript(liked: liked),
+    ).timeout(const Duration(seconds: 30));
+    outcome = answer.trim();
+  } on Object {
+    outcome = 'error:runner';
+  }
+  Logger('HanimeLike').info('HanimeLike leg outcome={outcome} liked={liked}', {
+    'outcome': outcome,
+    'liked': liked,
+  });
+  if (!outcome.startsWith('ok:')) {
+    throw StateError(
+      'Hanime did not confirm the like; reconnect '
+      'its website session and try again.',
     );
   }
 }

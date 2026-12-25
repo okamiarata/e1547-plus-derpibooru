@@ -2409,6 +2409,7 @@ enum DesktopIntegratedKind {
   anikoto,
   hanime,
   hentaiHaven,
+  hentaiDb,
   twitch,
   vimeo,
   dailymotion,
@@ -2429,6 +2430,33 @@ Map<String, String> integratedStreamHeaders(DesktopIntegratedKind? kind) {
   // player leg resolved with (range-verified live).
   if (kind == DesktopIntegratedKind.youtube) {
     return const {'User-Agent': youTubeIosUserAgent};
+  }
+  // §1003 HAR: manifest on hanime.tv, AES key on
+  // ct.htv-services.com and segments on
+  // *.htv-shadowkeeper.com all rode Referer/
+  // Origin hanime.tv + desktop agent; mpv sends
+  // these headers on every leg of the playlist.
+  if (kind == DesktopIntegratedKind.hanime) {
+    return const {
+      'Referer': 'https://hanime.tv/',
+      'Origin': 'https://hanime.tv',
+      'User-Agent':
+          'Mozilla/5.0 (X11; Linux x86_64) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) '
+          'Chrome/131.0 Safari/537.36',
+    };
+  }
+  // §1015 HAR: the direct mp4 rode Referer/Origin
+  // hentaidb.xyz + desktop agent.
+  if (kind == DesktopIntegratedKind.hentaiDb) {
+    return const {
+      'Referer': 'https://hentaidb.xyz/',
+      'Origin': 'https://hentaidb.xyz',
+      'User-Agent':
+          'Mozilla/5.0 (X11; Linux x86_64) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) '
+          'Chrome/131.0 Safari/537.36',
+    };
   }
   if (kind != DesktopIntegratedKind.anikoto) return const {};
   return const {
@@ -2544,6 +2572,27 @@ DesktopIntegratedKind? desktopIntegratedKind(String url) {
   // Failure falls back to the §852 window.
   if (hostIs('hentaihaven.xxx') && isEpisodePageUrl(url)) {
     return DesktopIntegratedKind.hentaiHaven;
+  }
+  // §1015 (Okami 2026-12-25 14:21 CST: «Recuerda
+  // intentar integrar el reproductor de hentaidb en
+  // pc como lo hiciste en las demas fuentes de
+  // streaming»): §1009 HAR proves a direct mp4 on
+  // /watch/<id> episodes, /r34/<id> videos and
+  // /3d/<id> animations, guest only. Those pages
+  // join the integrated stage like the references;
+  // series /s/<id> and manga /comics never do.
+  // Failure keeps the §852 window, never black.
+  if (hostIs('hentaidb.xyz')) {
+    final List<String> segments = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.length >= 2 &&
+        (segments.first == 'watch' ||
+            segments.first == 'r34' ||
+            segments.first == '3d')) {
+      return DesktopIntegratedKind.hentaiDb;
+    }
+    return null;
   }
   if (isEpisodePageUrl(url)) return DesktopIntegratedKind.episodeHtml;
   return null;
@@ -3688,7 +3737,14 @@ const findStream = (deep) => {
       .getEntriesByType('resource')
       .map((entry) => entry.name)
       .filter((name) =>
-        name.indexOf('.m3u8') !== -1 &&
+        // §1003 (HAR hanime-play 2026-12-25): the
+        // minted manifest is hanime.tv/hls/<id>/
+        // <token> with NO .m3u8 extension, so every
+        // earlier probe watched it load and still
+        // posted none-…-hs200. Accept the /hls/
+        // shape beside .m3u8.
+        (name.indexOf('.m3u8') !== -1 ||
+          /hanime\\.tv\\/hls\\//.test(name)) &&
         name.indexOf('preroll') === -1);
     if (names.length) {
       const master = names.find(
@@ -3713,7 +3769,8 @@ const findStream = (deep) => {
     const v = document.querySelector('video');
     const s = v && (v.currentSrc || v.src);
     return s && s.indexOf('http') === 0 &&
-        (s.indexOf('.m3u8') !== -1 || s.indexOf('.mp4') !== -1)
+        (s.indexOf('.m3u8') !== -1 || s.indexOf('.mp4') !== -1 ||
+          /hanime\\.tv\\/hls\\//.test(s))
       ? s : '';
   }
   // §923: the handshake-minted source can sit in
@@ -3775,7 +3832,8 @@ const findStream = (deep) => {
   const video = document.querySelector('video');
   const src = video && (video.currentSrc || video.src);
   return src && src.indexOf('http') === 0 &&
-      (src.indexOf('.m3u8') !== -1 || src.indexOf('.mp4') !== -1)
+      (src.indexOf('.m3u8') !== -1 || src.indexOf('.mp4') !== -1 ||
+        /hanime\\.tv\\/hls\\//.test(src))
     ? src : '';
 };
 // §990: hold the §902 silence pause off while
@@ -3984,7 +4042,14 @@ String? hanimeStreamFromProbe(String? answer) {
   if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
     return null;
   }
-  return stream.contains('.m3u8') || stream.contains('.mp4') ? stream : null;
+  // §1003 HAR: extensionless /hls/<id>/<token>
+  // manifest on hanime.tv itself.
+  final bool hanimeHls =
+      (uri.host == 'hanime.tv' || uri.host.endsWith('.hanime.tv')) &&
+      uri.path.startsWith('/hls/');
+  return stream.contains('.m3u8') || stream.contains('.mp4') || hanimeHls
+      ? stream
+      : null;
 }
 
 /// §918: script run inside the hidden web session
@@ -4882,6 +4947,35 @@ String? dailymotionStreamFromMetadata(Object? data) {
 /// in the page is usually an ad/preview, so it is
 /// accepted only inside <source>/<video> or a
 /// file/src/source assignment. Ad hosts never win.
+/// §1015: direct mp4 the HentaiDB page itself names
+/// (video/source src or download anchor, HAR form),
+/// resolved against the page; ad hosts never win.
+String? hentaiDbStreamFromHtml(String html, String pageUrl) {
+  final String? absolute = embeddedStreamFromHtml(html);
+  if (absolute != null) return absolute;
+  final String unescaped = html.replaceAll(r'\/', '/');
+  for (final RegExp pattern in [
+    RegExp(
+      r'''<(?:source|video)[^>]+src=["']([^"']+\.mp4[^"']*)["']''',
+      caseSensitive: false,
+    ),
+    RegExp(
+      r'''<a[^>]+href=["']([^"']+\.mp4[^"']*)["']''',
+      caseSensitive: false,
+    ),
+  ]) {
+    for (final RegExpMatch match in pattern.allMatches(unescaped)) {
+      final Uri? resolved = Uri.tryParse(pageUrl)?.resolve(match.group(1)!);
+      if (resolved != null &&
+          resolved.host.isNotEmpty &&
+          !isEmbeddedAdHost(resolved.host.toLowerCase())) {
+        return resolved.toString();
+      }
+    }
+  }
+  return null;
+}
+
 String? embeddedStreamFromHtml(String html) {
   final String unescaped = html.replaceAll(r'\/', '/');
   String? accept(String? candidate) {

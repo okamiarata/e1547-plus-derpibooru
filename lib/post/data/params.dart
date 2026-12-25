@@ -285,10 +285,105 @@ abstract class PostParams with _$PostParams {
     icon: Icon(Icons.question_mark),
   );
 
+  /// §1013 (Okami 2026-12-25 14:11-14:12 CST): nhentai's
+  /// own advanced search — the site functions tag:/
+  /// artist:/parody:/character:/group:/language:/
+  /// category:/pages:N/favorites:N/uploaded:Nd/
+  /// title:"..."/jtitle:"...", applied in the search bar
+  /// as e.g. `tag:"furry"`. Only controls the nhentai
+  /// translator really sends; no booru score/rating/
+  /// pool/status controls the site does not answer.
+  static const _nhentaiSortFilter = ChoiceFilterTag(
+    tag: 'order',
+    name: 'Sort by',
+    options: [
+      ChoiceFilterTagValue(value: null, name: 'Default'),
+      ChoiceFilterTagValue(value: 'score', name: 'Popular'),
+      ChoiceFilterTagValue(value: 'popular-today', name: 'Popular today'),
+      ChoiceFilterTagValue(value: 'popular-week', name: 'Popular week'),
+    ],
+    icon: Icon(Icons.sort),
+  );
+
+  static const _nhentaiLanguageFilter = ChoiceFilterTag(
+    tag: 'language',
+    name: 'Language',
+    options: [
+      ChoiceFilterTagValue(value: null, name: 'All'),
+      ChoiceFilterTagValue(value: 'english', name: 'English'),
+      ChoiceFilterTagValue(value: 'japanese', name: 'Japanese'),
+      ChoiceFilterTagValue(value: 'chinese', name: 'Chinese'),
+    ],
+    icon: Icon(Icons.language),
+  );
+
+  static const _nhentaiCategoryFilter = ChoiceFilterTag(
+    tag: 'category',
+    name: 'Category',
+    options: [
+      ChoiceFilterTagValue(value: null, name: 'All'),
+      ChoiceFilterTagValue(value: 'doujinshi', name: 'Doujinshi'),
+      ChoiceFilterTagValue(value: 'manga', name: 'Manga'),
+      ChoiceFilterTagValue(value: 'artist cg', name: 'Artist CG'),
+      ChoiceFilterTagValue(value: 'game cg', name: 'Game CG'),
+    ],
+    icon: Icon(Icons.category),
+  );
+
+  static const _nhentaiPagesFilter = NumberRangeFilterTag(
+    tag: 'pages',
+    name: 'Pages',
+    min: 0,
+    max: 500,
+    division: 50,
+    initial: NumberRange(20, comparison: NumberComparison.greaterThanOrEqual),
+    icon: Icon(Icons.menu_book),
+  );
+
+  static const _nhentaiFavoritesFilter = NumberRangeFilterTag(
+    tag: 'favorites',
+    name: 'Favorites',
+    min: 0,
+    max: 10000,
+    division: 100,
+    initial: NumberRange(100, comparison: NumberComparison.greaterThanOrEqual),
+    icon: Icon(Icons.favorite),
+  );
+
+  static const _nhentaiUploadedFilter = ChoiceFilterTag(
+    tag: 'uploaded',
+    name: 'Uploaded',
+    options: [
+      ChoiceFilterTagValue(value: null, name: 'All'),
+      ChoiceFilterTagValue(value: '<1d', name: 'Last day'),
+      ChoiceFilterTagValue(value: '<7d', name: 'Last week'),
+      ChoiceFilterTagValue(value: '<30d', name: 'Last Month'),
+      ChoiceFilterTagValue(value: '<365d', name: 'Last Year'),
+    ],
+    icon: Icon(Icons.date_range),
+  );
+
   static NestedFilterTag? tagsFilterFor(
     String host, {
     Map<String, String>? headers,
   }) {
+    if (isNhentaiHost(host)) {
+      return _nested([
+        _nhentaiSortFilter,
+        const TextFilterTag(tag: 'tag', name: 'Tag'),
+        const TextFilterTag(tag: 'artist', name: 'Artist'),
+        const TextFilterTag(tag: 'parody', name: 'Parody'),
+        const TextFilterTag(tag: 'character', name: 'Character'),
+        const TextFilterTag(tag: 'group', name: 'Group'),
+        _nhentaiLanguageFilter,
+        _nhentaiCategoryFilter,
+        _nhentaiPagesFilter,
+        _nhentaiFavoritesFilter,
+        _nhentaiUploadedFilter,
+        const TextFilterTag(tag: 'title', name: 'Title'),
+        const TextFilterTag(tag: 'jtitle', name: 'Japanese title'),
+      ]);
+    }
     if (isPhilomenaHost(host)) {
       return _nested([
         _scoreFilter,

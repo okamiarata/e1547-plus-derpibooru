@@ -5616,6 +5616,12 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       // §856: heart = digg + collect (HARs).
       await tiktokSetLike(_source, entry, liked: liked);
     }
+    if (_source.kind == StreamingSourceKind.hanime && _source.isSignedIn) {
+      // §1003: heart = liked_videos_reaction on
+      // the account (HAR hanime-play), written by
+      // the site's own signed page control.
+      await hanimeSetReaction(_source, entry, liked: liked);
+    }
     final List<String> next = List.of(settings.likedStreamingEntries.value);
     if (liked) {
       if (!next.contains(key)) next.add(key);
@@ -5655,6 +5661,8 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                 ? (nowLiked ? 'Liked on YouTube' : 'Removed YouTube like')
                 : _source.kind == StreamingSourceKind.tiktok
                 ? (nowLiked ? 'Liked on TikTok' : 'Removed TikTok like')
+                : _source.kind == StreamingSourceKind.hanime
+                ? (nowLiked ? 'Liked on Hanime' : 'Removed Hanime like')
                 : 'Liked on Hentai Haven',
           ),
         ),

@@ -45,6 +45,7 @@ const Set<String> _explicitCategoryNames = {
   'erotica',
   'hentai',
   'smut',
+  'mature',
   'gore',
   'sexual violence',
   'loli',
@@ -106,6 +107,49 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
             groupLabel: category.group,
             query: category.query,
             hiddenWithNsfw: true,
+          ),
+      ];
+    }
+    if (isMyGalleryHost(client.identity.host)) {
+      // §1008: the site's own categories (HAR
+      // /tag/category); all explicit, hidden with
+      // NSFW off, minor categories never listed.
+      final categories = await client.posts.myGalleryCategoryList();
+      return [
+        for (final category in categories)
+          _Category(
+            name: category.name,
+            groupLabel: 'Categories',
+            query: 'category:${category.id}',
+            hiddenWithNsfw: true,
+          ),
+      ];
+    }
+    if (isComixHost(client.identity.host)) {
+      // §1004: the site's own genre checkboxes
+      // (Okami capture 2026-12-25); explicit genres
+      // leave the column while NSFW is hidden.
+      return [
+        for (final String genre in comixGenres)
+          _Category(
+            name: genre,
+            groupLabel: 'Genres',
+            query: comixGenreQuery(genre),
+            hiddenWithNsfw: _hiddenWithNsfw(genre),
+          ),
+      ];
+    }
+    if (isBatCaveHost(client.identity.host)) {
+      // §1011: Characters A-Z from the site page
+      // proven by HAR; opening one lists its comics.
+      final categories = await client.posts.batCaveCategoryList();
+      return [
+        for (final category in categories)
+          _Category(
+            name: category.name,
+            groupLabel: 'Characters',
+            query: category.query,
+            hiddenWithNsfw: false,
           ),
       ];
     }
@@ -234,10 +278,19 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
     final bool toonkotsu = isToonkotsuHost(client.identity.host);
     final bool mangaDex = isMangaDexHost(client.identity.host);
     final bool nhentai = isNhentaiHost(client.identity.host);
+    final bool comix = isComixHost(client.identity.host);
+    final bool batCave = isBatCaveHost(client.identity.host);
+    final bool myGallery = isMyGalleryHost(client.identity.host);
     // §718: same buttons on both sources; MangaDex
     // adds the extra Content column.
     final List<String> groups = nhentai
         ? const ['Categories', 'Languages', 'Tags']
+        : comix
+        ? const ['Genres']
+        : batCave
+        ? const ['Characters']
+        : myGallery
+        ? const ['Categories']
         : ['Genres', 'Themes', 'Formats', if (mangaDex) 'Content'];
     if (!groups.contains(_group)) _group = groups.first;
     return RouterDrawerEntry<MangaCategoriesPage>(
@@ -269,7 +322,13 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
               ),
             ),
             Expanded(
-              child: !toonkotsu && !mangaDex && !nhentai
+              child:
+                  !toonkotsu &&
+                      !mangaDex &&
+                      !nhentai &&
+                      !comix &&
+                      !batCave &&
+                      !myGallery
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),

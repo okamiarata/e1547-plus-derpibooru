@@ -1,4 +1,4 @@
-/// Comix (§995, Okami 2026-12-24 19:28 CST: «Y tambien
+/// Comix (§995, §1001 guest fix, §1004 genres, Okami 2026-12-24 19:28 CST: «Y tambien
 /// hay que meter nhentai y comix»). Manga/manhwa/manhua
 /// reader, Manga/Series only. Guest reads, optional
 /// website session for the account library, no API key
@@ -120,7 +120,13 @@ bool _isContentImage(String url) {
       lower.contains('gravatar')) {
     return false;
   }
-  return RegExp(r'\.(jpe?g|png|webp|gif|avif)(\?|$)').hasMatch(lower);
+  if (RegExp(r'\.(jpe?g|png|webp|gif|avif)(\?|$)').hasMatch(lower)) {
+    return true;
+  }
+  // §1001: cover CDN URLs can be extensionless.
+  return lower.contains('/covers/') ||
+      lower.contains('/poster') ||
+      lower.contains('cover');
 }
 
 /// `/title/<hid>-<slug>` and chapter
@@ -188,11 +194,202 @@ Post _titlePost({
   return post;
 }
 
+/// §1004 (Okami 2026-12-25 11:19 CST capture:
+/// «Esos son los generos de comix»): the site's own
+/// browse genre checkboxes, verbatim. No minor
+/// category exists in the list; cards still pass
+/// the hard prohibited block.
+const List<String> comixGenres = [
+  'Action',
+  'Adult',
+  'Adventure',
+  'Boys Love',
+  'Comedy',
+  'Crime',
+  'Drama',
+  'Ecchi',
+  'Fantasy',
+  'Girls Love',
+  'Harem',
+  'Hentai',
+  'Historical',
+  'Horror',
+  'Isekai',
+  'Magical Girls',
+  'Mature',
+  'Mecha',
+  'Medical',
+  'Mystery',
+  'Philosophical',
+  'Psychological',
+  'Romance',
+  'Sci-Fi',
+  'Slice of Life',
+  'Smut',
+  'Sports',
+  'Superhero',
+  'Thriller',
+  'Tragedy',
+  'Wuxia',
+];
+
+String comixGenreQuery(String genre) => 'genre:${_tag(genre)}';
+
+String? comixGenreFromQuery(String tags) {
+  for (final String word in tags.trim().split(RegExp(r'\s+'))) {
+    if (!word.toLowerCase().startsWith('genre:')) continue;
+    final String slug = word.substring(6).toLowerCase();
+    for (final String genre in comixGenres) {
+      if (_tag(genre) == slug) return genre;
+    }
+  }
+  return null;
+}
+
+/// §1005 (Okami 2026-12-25 11:21 CST:
+/// https://comix.ws/browse?genres_in=98953 «Asi es la
+/// url de un tag o genero»): the real genre route is
+/// browse?genres_in=<id>. Which genre 98953 is was not
+/// named, so no id is assigned by guess: ids are
+/// discovered from the site itself (browse links,
+/// checkbox values, initial-data genre objects) and
+/// cached for the session; until discovered, §1004's
+/// checkbox tick stays the first-open path.
+final Map<String, int> _comixGenreIds = {};
+
+/// §1010 (Okami 2026-12-25 14:00 CST HARs de comix,
+/// search-categories + detail genres): every genre id
+/// verified from the site's own responses, so the
+/// first open navigates browse?genres_in=<id>
+/// directly, no checkbox tick. 98953 is the tag
+/// Anthropomorphism, not a genre; genres_in also
+/// accepts tag ids, explicit query stays as given.
+const Map<String, int> comixGenreIdsHar = {
+  'action': 6,
+  'adult': 87264,
+  'adventure': 7,
+  'boys_love': 8,
+  'comedy': 9,
+  'crime': 10,
+  'drama': 11,
+  'ecchi': 87265,
+  'fantasy': 12,
+  'girls_love': 13,
+  'harem': 40,
+  'hentai': 87266,
+  'historical': 14,
+  'horror': 15,
+  'isekai': 16,
+  'magical_girls': 17,
+  'mature': 87267,
+  'mecha': 18,
+  'medical': 19,
+  'mystery': 20,
+  'philosophical': 21,
+  'psychological': 22,
+  'romance': 23,
+  'sci_fi': 24,
+  'slice_of_life': 25,
+  'smut': 87268,
+  'sports': 26,
+  'superhero': 27,
+  'thriller': 28,
+  'tragedy': 29,
+  'wuxia': 30,
+};
+
+int? comixGenreId(String genre) =>
+    _comixGenreIds[_tag(genre)] ?? comixGenreIdsHar[_tag(genre)];
+
+void registerComixGenreIds(Map<String, int> ids) {
+  ids.forEach((String label, int id) {
+    for (final String genre in comixGenres) {
+      if (_tag(genre) == _tag(label)) _comixGenreIds[_tag(genre)] = id;
+    }
+  });
+}
+
+/// Explicit id in a query: `genres_in:98953` /
+/// `genre_id:98953` (the form Okami pasted).
+int? comixGenreIdFromQuery(String tags) {
+  final RegExpMatch? m = RegExp(
+    r'(?:genres_in|genre_id):([0-9]+)',
+  ).firstMatch(tags.toLowerCase());
+  return m == null ? null : int.tryParse(m.group(1)!);
+}
+
+/// Discover label -> id from a browse/detail document:
+/// anchors to browse?genres_in=<id> with the genre as
+/// text, checkbox inputs whose value is the id beside
+/// its label, and initial-data genre objects.
+Map<String, int> parseComixGenreIds(String html) {
+  final Document doc = parse(html);
+  final Map<String, int> found = {};
+  void add(String label, int? id) {
+    if (id == null) return;
+    for (final String genre in comixGenres) {
+      if (_tag(genre) == _tag(label.trim())) found[genre] = id;
+    }
+  }
+
+  for (final Element a in doc.querySelectorAll('a[href]')) {
+    final String href = a.attributes['href'] ?? '';
+    final RegExpMatch? m = RegExp(r'genres_in=([0-9]+)').firstMatch(href);
+    if (m != null) add(a.text, int.tryParse(m.group(1)!));
+  }
+  for (final Element input in doc.querySelectorAll(
+    'input[type=checkbox][value]',
+  )) {
+    final int? id = int.tryParse(input.attributes['value'] ?? '');
+    if (id == null) continue;
+    Element? node = input.parent;
+    for (int i = 0; i < 3 && node != null; i++) {
+      add(node.text, id);
+      node = node.parent;
+    }
+    final String? inputId = input.attributes['id'];
+    if (inputId != null) {
+      final Element? label = doc.querySelector('label[for="$inputId"]');
+      if (label != null) add(label.text, id);
+    }
+  }
+  final String? initial = doc.querySelector('script#initial-data')?.text.trim();
+  if (initial != null && initial.isNotEmpty) {
+    try {
+      void walk(Object? node, bool inGenres) {
+        if (node is List) {
+          for (final Object? v in node) {
+            walk(v, inGenres);
+          }
+        } else if (node is Map) {
+          if (inGenres) {
+            final Object? rawId = node['id'] ?? node['genre_id'];
+            final int? id = rawId is num
+                ? rawId.toInt()
+                : int.tryParse('${rawId ?? ''}');
+            add('${node['title'] ?? node['name'] ?? ''}', id);
+          }
+          node.forEach((Object? k, Object? v) {
+            walk(v, '$k'.toLowerCase().contains('genre'));
+          });
+        }
+      }
+
+      walk(jsonDecode(initial), false);
+    } on Object {
+      // Links/checkboxes above already read.
+    }
+  }
+  registerComixGenreIds(found);
+  return found;
+}
+
 bool _prohibited(Post post) => postIsProhibited(host: comixBaseUrl, post: post);
 
 /// Title cards from a listing page (home/browse): anchors
 /// to `/title/<hid>-<slug>` carrying a cover image.
 List<Post> parseComixList(String html) {
+  parseComixGenreIds(html);
   final Document doc = parse(html);
   final Map<String, Post> byHid = {};
   for (final Element a in doc.querySelectorAll('a[href]')) {
@@ -212,12 +409,89 @@ List<Post> parseComixList(String html) {
     if (_prohibited(post)) continue;
     byHid.putIfAbsent(parsed.ref.hid, () => post);
   }
+  // §1001 (Okami 2026-12-24 21:46 CST Android Search
+  // Failed to load posts: «Comix no carga»): the guest
+  // listing is an SPA shell whose cards live in the
+  // initial-data JSON, not anchors, so Dio read zero.
+  final String? initial = doc.querySelector('script#initial-data')?.text.trim();
+  if (initial != null && initial.isNotEmpty) {
+    try {
+      _collectComixInitialTitles(jsonDecode(initial), byHid);
+    } on Object {
+      // Anchors above already read; shell JSON optional.
+    }
+  }
   return byHid.values.toList();
+}
+
+void _collectComixInitialTitles(Object? node, Map<String, Post> byHid) {
+  if (node is List) {
+    for (final Object? v in node) {
+      _collectComixInitialTitles(v, byHid);
+    }
+    return;
+  }
+  if (node is! Map) return;
+  final String hid = (node['hid'] ?? '').toString().trim();
+  // §1010 HAR: real items carry no slug field; the
+  // slug lives in url /title/<hid>-<slug>, rating is
+  // contentRating and poster is {medium, large}.
+  String slug = (node['slug'] ?? '').toString().trim();
+  if (slug.isEmpty) {
+    final parsed = comixParseTitlePath((node['url'] ?? '').toString());
+    if (parsed != null) slug = parsed.ref.slug;
+  }
+  final String title = (node['title'] ?? '').toString().trim();
+  Object? poster = node['poster'] ?? node['cover'] ?? node['thumbnail'];
+  String? cover;
+  if (poster is Map) {
+    cover =
+        (poster['large'] ??
+                poster['medium'] ??
+                poster['small'] ??
+                poster['url'])
+            ?.toString();
+  } else if (poster != null) {
+    cover = poster.toString();
+  }
+  if (hid.isNotEmpty &&
+      slug.isNotEmpty &&
+      title.isNotEmpty &&
+      cover != null &&
+      cover.isNotEmpty) {
+    final String resolved = Uri.parse(comixBaseUrl).resolve(cover).toString();
+    if (_isContentImage(resolved)) {
+      final Post post = _titlePost(
+        ref: ComixRef(hid: hid, slug: slug),
+        title: title,
+        cover: resolved,
+        rating: comixRating(node['contentRating'] ?? node['content_rating']),
+        description: (node['synopsis'] ?? '').toString(),
+      );
+      if (!_prohibited(post)) byHid.putIfAbsent(hid, () => post);
+    }
+  }
+  for (final Object? v in node.values) {
+    _collectComixInitialTitles(v, byHid);
+  }
 }
 
 /// Cards the hidden page script read from the rendered
 /// DOM (the site's own client signed/decrypted).
 List<Post> parseComixDomCards(Object? decoded) {
+  // §1005: the genre script posts {cards, genreIds}.
+  if (decoded is Map) {
+    final Object? ids = decoded['genreIds'];
+    if (ids is Map) {
+      registerComixGenreIds(
+        {
+          for (final MapEntry<dynamic, dynamic> e in ids.entries)
+            '${e.key}': int.tryParse('${e.value}') ?? 0,
+        }..removeWhere((String k, int v) => v <= 0),
+      );
+    }
+    decoded = decoded['cards'];
+  }
   if (decoded is! List) return const [];
   final Map<String, Post> byHid = {};
   for (final Object? row in decoded) {
@@ -250,17 +524,44 @@ List<Post> parseComixDomCards(Object? decoded) {
   String? author;
   final List<String> tags = [];
   Rating rating = Rating.q;
+  final Map<String, String> _detailChapterUrls = {};
 
   final String? initial = doc.querySelector('script#initial-data')?.text.trim();
   if (initial != null && initial.isNotEmpty) {
     try {
       final Object? decoded = jsonDecode(initial);
-      final Map? detail = _findDetailMap(decoded);
+      // §1010 HAR: queries["manga","detail",<hid>] is
+      // the real detail (genres/tags/authors objects);
+      // recommended items also match title+poster.
+      Map? detail;
+      if (decoded is Map && decoded['queries'] is Map) {
+        for (final MapEntry<dynamic, dynamic> e
+            in (decoded['queries'] as Map).entries) {
+          if ('${e.key}'.contains('"detail"') && e.value is Map) {
+            detail = e.value as Map;
+          }
+        }
+      }
+      detail ??= _findDetailMap(decoded);
       if (detail != null) {
         title = detail['title']?.toString().trim().isNotEmpty == true
             ? detail['title'].toString().trim()
             : title;
         description = detail['synopsis']?.toString() ?? '';
+        for (final String key in ['firstChapterUrl', 'latestChapterUrl']) {
+          final String? value = detail[key]?.toString();
+          if (value != null && value.isNotEmpty) {
+            _detailChapterUrls[key] = value;
+          }
+        }
+        final Object? genreList = detail['genres'];
+        if (genreList is List) {
+          registerComixGenreIds({
+            for (final Object? g in genreList)
+              if (g is Map && g['id'] is num)
+                '${g['title'] ?? g['label'] ?? ''}': (g['id'] as num).toInt(),
+          });
+        }
         rating = comixRating(
           detail['content_rating'] ?? detail['contentRating'],
         );
@@ -281,12 +582,14 @@ List<Post> parseComixDomCards(Object? decoded) {
           'formats',
           'demographics',
           'themes',
+          'tags',
         ]) {
           final Object? list = detail[key];
           if (list is List) {
             for (final Object? item in list) {
               final String label = item is Map
-                  ? (item['title'] ?? item['name'] ?? '').toString()
+                  ? (item['title'] ?? item['name'] ?? item['label'] ?? '')
+                        .toString()
                   : item.toString();
               if (label.trim().isNotEmpty && !tags.contains(label)) {
                 tags.add(label);
@@ -364,6 +667,59 @@ List<Post> parseComixDomCards(Object? decoded) {
     registerComixPost(post, ref);
     byChapter.putIfAbsent(chapter, () => post);
   }
+  // §1010 HAR: detail carries firstChapterUrl /
+  // latestChapterUrl even when chapter anchors are
+  // not rendered yet (chapters API is x-enc).
+  for (final String key in ['firstChapterUrl', 'latestChapterUrl']) {
+    final String? href = _detailChapterUrls[key];
+    if (href == null) continue;
+    final parsed = comixParseTitlePath(href);
+    if (parsed == null || parsed.chapter == null) continue;
+    if (byChapter.containsKey(parsed.chapter)) continue;
+    final String chapter = parsed.chapter!;
+    final RegExpMatch? num = RegExp(
+      r'chapter-([0-9]+(?:\.[0-9]+)?)',
+    ).firstMatch(chapter);
+    final int id = comixId('chapter:${ref.hid}:$chapter');
+    _chapterPathById[id] = chapter;
+    byChapter[chapter] = Post(
+      id: id,
+      file: cover,
+      sample: cover,
+      preview: cover,
+      width: 0,
+      height: 0,
+      ext: 'jpg',
+      size: 0,
+      variants: null,
+      tags: {
+        'general': [for (final String t in tags) _tag(t)],
+        if (author != null) 'artist': [_tag(author)],
+      },
+      uploaderId: 0,
+      uploaderName: author,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+      updatedAt: null,
+      score: 0,
+      vote: null,
+      isDeleted: false,
+      rating: rating,
+      favCount: 0,
+      isFavorited: false,
+      commentCount: 0,
+      description:
+          '$title — ${num == null ? chapter : 'Chapter ${num.group(1)}'}',
+      sources: ['${ref.url}/$chapter'],
+      pools: [comixId('title:${ref.hid}')],
+      relationships: Relationships(
+        parentId: comixId('title:${ref.hid}'),
+        hasChildren: false,
+        hasActiveChildren: false,
+        children: const [],
+      ),
+    );
+    registerComixPost(byChapter[chapter]!, ref);
+  }
   final List<Post> chapters = byChapter.values.toList();
   final Post post = _titlePost(
     ref: ref,
@@ -414,7 +770,11 @@ List<Post> parseComixReader(
     }
     // Covers/thumbnails are small variants; reader pages
     // are the large images the chapter rendered.
-    if (url.contains('/covers/') || url.contains('@280')) continue;
+    if (url.contains('/covers/') ||
+        url.contains('/avatars/') ||
+        url.contains('@280')) {
+      continue;
+    }
     images.add(url);
   }
   return [
@@ -498,19 +858,43 @@ Future<String> _fetchHtml(
 
 /// Listing route: empty = Home, plain words = browse
 /// keyword, `order:score` = browse (popular order is
-/// the site's own; no sort invented), genre words stay
-/// keyword until a HAR proves genre ids.
-String comixListUrl(String tags, int page) {
+/// the site's own; no sort invented). §1005: a genre
+/// with a discovered/explicit id uses the real
+/// browse?genres_in=<id> route Okami pasted; an
+/// undiscovered genre keeps the §1004 keyword fallback
+/// for Dio while the hidden page ticks its checkbox
+/// and harvests the id.
+/// §1005 update (Okami 2026-12-25 11:22 CST:
+/// browse?genres_in=98953&content_rating=safe,
+/// suggestive,erotica,pornographic «Y asi se ve con
+/// el contenido nsfw activado»): NSFW on carries all
+/// four ratings, NSFW off only safe,suggestive.
+String comixContentRating({bool? nsfwHidden}) =>
+    (nsfwHidden ?? nsfwHiddenSwitch.value)
+    ? 'safe,suggestive'
+    : 'safe,suggestive,erotica,pornographic';
+
+String comixListUrl(String tags, int page, {bool? nsfwHidden}) {
   final List<String> words = tags
       .trim()
       .split(RegExp(r'\s+'))
       .where((w) => w.isNotEmpty)
       .toList();
   bool hot = false;
+  int? genreId = comixGenreIdFromQuery(tags);
   final List<String> text = [];
   for (final String word in words) {
     final String lower = word.toLowerCase();
-    if (lower == 'order:score' || lower == 'order:popular') {
+    if (lower.startsWith('genre:')) {
+      // §1004: keyword fallback on the real browse
+      // route; the hidden page ticks the site's own
+      // genre checkbox first (comixGenreScript).
+      final String? genre = comixGenreFromQuery(word);
+      if (genre != null) {
+        genreId ??= comixGenreId(genre);
+        if (genreId == null) text.add(genre);
+      }
+    } else if (lower == 'order:score' || lower == 'order:popular') {
       hot = true;
     } else if (lower.contains(':') || word.startsWith('-')) {
       continue;
@@ -518,8 +902,13 @@ String comixListUrl(String tags, int page) {
       text.add(word.replaceAll('_', ' '));
     }
   }
-  if (text.isEmpty && !hot && page <= 1) return '$comixBaseUrl/';
+  if (text.isEmpty && !hot && genreId == null && page <= 1) {
+    return '$comixBaseUrl/';
+  }
   final Map<String, String> query = {
+    if (genreId != null) 'genres_in': '$genreId',
+    if (genreId != null)
+      'content_rating': comixContentRating(nsfwHidden: nsfwHidden),
     if (text.isNotEmpty) 'keyword': text.join(' '),
     if (page > 1) 'page': '$page',
   };
@@ -527,7 +916,7 @@ String comixListUrl(String tags, int page) {
       .map(
         (e) =>
             '${Uri.encodeQueryComponent(e.key)}='
-            '${Uri.encodeQueryComponent(e.value)}',
+            '${Uri.encodeQueryComponent(e.value).replaceAll('%2C', ',')}',
       )
       .join('&');
   return qs.isEmpty ? '$comixBaseUrl/browse' : '$comixBaseUrl/browse?$qs';
@@ -542,11 +931,13 @@ String comixDomCardsScript() => r'''
   var read = function(){
     var seen = {}, cards = [];
     document.querySelectorAll('a[href*="/title/"]').forEach(function(a){
-      var href = a.getAttribute('href') || '';
-      if (!/^\/title\/[a-z0-9]+-[^\/]+$/.test(href)) return;
+      var href = a.href || a.getAttribute('href') || '';
+      // §1001: rendered anchors carry absolute URLs;
+      // the old ^/title test discarded every card.
+      if (!/\/title\/[a-z0-9]+-[^\/?#]+\/?(\?[^#]*)?$/.test(href)) return;
       if (seen[href]) return;
       var img = a.querySelector('img');
-      var cover = img ? (img.currentSrc || img.src || '') : '';
+      var cover = img ? (img.currentSrc || img.src || img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || '') : '';
       if (!cover) return;
       seen[href] = true;
       cards.push({
@@ -581,6 +972,7 @@ String comixDomReaderScript() => r'''
       var url = img.currentSrc || img.src || '';
       if (!url || url.indexOf('data:') === 0) return;
       if (url.indexOf('/covers/') >= 0) return;
+      if (url.indexOf('/avatars/') >= 0) return;
       if (!/\.(jpe?g|png|webp|gif|avif)(\?|$)/i.test(url)) return;
       if (seen[url]) return;
       seen[url] = true;
@@ -600,6 +992,41 @@ String comixDomReaderScript() => r'''
 })();
 ''';
 
+/// §1004: tick the site's own genre checkbox on
+/// /browse (label text verbatim from Okami's
+/// capture), let its client sign/filter, then read
+/// the rendered cards. No genre route invented.
+String comixGenreScript(String genre) => comixDomCardsScript()
+    .replaceFirst(
+      'post(JSON.stringify(cards));',
+      'var genreIds = {};'
+          'document.querySelectorAll("a[href*=genres_in]")'
+          '.forEach(function(a){'
+          'var m = /genres_in=([0-9]+)/.exec(a.href || "");'
+          'if (m) genreIds[(a.textContent || "").trim()] = m[1]; });'
+          'document.querySelectorAll("input[type=checkbox][value]")'
+          '.forEach(function(box){'
+          'if (!/^[0-9]+\$/.test(box.value)) return;'
+          'var node = box.parentElement;'
+          'for (var i = 0; i < 3 && node; i++) {'
+          'genreIds[(node.textContent || "").trim()] = box.value;'
+          'node = node.parentElement; } });'
+          'post(JSON.stringify({cards: cards, genreIds: genreIds}));',
+    )
+    .replaceFirst(
+      'var deadline',
+      'var genre = ${jsonEncode(genre)};'
+          'var ticked = false;'
+          'document.querySelectorAll("label,button,span,div")'
+          '.forEach(function(el){'
+          'if (ticked) return;'
+          'if ((el.textContent || "").trim() === genre) {'
+          'var box = el.querySelector("input[type=checkbox]") ||'
+          ' (el.htmlFor && document.getElementById(el.htmlFor));'
+          '(box || el).click(); ticked = true; }});'
+          'var deadline',
+    );
+
 Future<List<Post>> comixSearch(
   Dio dio, {
   String tags = '',
@@ -607,18 +1034,29 @@ Future<List<Post>> comixSearch(
   CancelToken? cancelToken,
 }) async {
   final String url = comixListUrl(tags, page);
+  final String? genre = page <= 1 ? comixGenreFromQuery(tags) : null;
+  // §1005: discovered/explicit id navigates the real
+  // browse?genres_in=<id> route directly, any page.
+  final int? genreId =
+      comixGenreIdFromQuery(tags) ??
+      (genre == null ? null : comixGenreId(genre));
   // Hidden page first: its client signs the API itself.
   final WebsitePageScriptRunner? runner = websitePageScriptRunner;
   if (runner != null) {
     try {
       final String text = await runner(
-        pageUrl: url,
-        script: comixDomCardsScript(),
+        pageUrl: genre == null || genreId != null
+            ? url
+            : '$comixBaseUrl/browse',
+        script: genre == null || genreId != null
+            ? comixDomCardsScript()
+            : comixGenreScript(genre),
       ).timeout(const Duration(seconds: 25));
       final List<Post> posts = parseComixDomCards(jsonDecode(text));
       _logger.info(
         'Comix leg leg=hidden outcome=${posts.isEmpty ? 'empty' : 'ok'} '
-        'page=$page posts=${posts.length}',
+        'page=$page posts=${posts.length} genre=${genre ?? 'none'} '
+        'genreId=${genreId == null ? 'none' : 'present'}',
       );
       if (posts.isNotEmpty) return posts;
     } on Object {

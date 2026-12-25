@@ -36,8 +36,13 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // get the sign-in hint, tile bubble is session-only.
     // §694: ToonKotsu reads are read-only; no heart.
     !isToonkotsuHost(host) &&
-    // §994: nhentai reads only; no heart, Bookmarks.
-    !isNhentaiHost(host) &&
+    // §1014: nhentai heart = account favourite (HAR
+    // POST/DELETE favorite); guest taps get the
+    // sign-in hint, tile bubble is session-only.
+    // §993/§1007: read-only archives; no heart,
+    // Bookmarks.
+    !isVerComicsPornoHost(host) &&
+    !isVerMangaPornoHost(host) &&
     // §814: Hanime community images have no like on the
     // site (the card only links the full image, HAR
     // hanime-gallery); the heart fell through to the
@@ -101,6 +106,12 @@ bool postFavoriteSessionReady(Client client) {
   if (isPawchiveHost(host)) return hasPawchiveSession(headers);
   // §965: PawPalz like rides the website session.
   if (isPawpalzHost(host)) return hasCustomHostSession(headers);
+  // §1014: nhentai favourite rides the website session.
+  if (isNhentaiHost(host)) {
+    return hasCustomHostSession(headers) &&
+        (identity.username?.trim().isNotEmpty ?? false) &&
+        identity.username?.trim().toLowerCase() != 'anonymous';
+  }
   // §938: Newgrounds vote rides the website session,
   // which may carry no username.
   if (isNewgroundsHost(host)) return newgroundsHasSessionCookie(headers);

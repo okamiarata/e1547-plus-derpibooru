@@ -1,7 +1,9 @@
 import 'package:e1547/client/client.dart';
-import 'package:e1547/shared/shared.dart';
 // ignore: feature_layering
 import 'package:e1547/pool/pool.dart';
+// ignore: feature_layering
+import 'package:e1547/post/data/nhentai.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 // ignore: feature_layering
 import 'package:e1547/user/user.dart';
@@ -43,6 +45,40 @@ Future<List<TagSuggestion>> suggestTerm(
         count: tag.count,
       ),
   ];
+  // §1013 nhentai: the site's own search functions
+  // (tag:/artist:/pages:N/title:"..." …) suggested by
+  // name while typing. §1014 (HAR tags/search): field
+  // values autocomplete from the site's own endpoint,
+  // written back in the applied quoted form
+  // (`tag:"furry"`); prohibited names never suggest.
+  if (isNhentaiHost(client.identity.host)) {
+    final RegExpMatch? field = RegExp(
+      r'^(tag|artist|parody|character|group|language|category):"?([^"]*)$',
+    ).firstMatch(value.toLowerCase());
+    if (field != null) {
+      final String type = field.group(1)!;
+      final String typedValue = field.group(2)!.trim();
+      if (typedValue.length < 2) return const [];
+      final rows = await nhentaiTagSearch(
+        client.dio,
+        type: type,
+        query: typedValue,
+      );
+      return [
+        for (final row in rows)
+          TagSuggestion(
+            name: '$prefix$type:"${row.name}"',
+            category: TagCategory.meta.id,
+            count: row.count,
+          ),
+      ];
+    }
+    if (typed.metatag != null || value.contains(':')) return const [];
+    return [
+      for (final String match in nhentaiSearchFunctionMatches(value))
+        named(match, complete: false),
+    ];
+  }
   // §688 Kurosearch supertags: `super:<name>` (count =
   // member tags, per help), suggested by name too.
   if (isRule34Host(client.identity.host)) {

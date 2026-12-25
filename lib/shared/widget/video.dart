@@ -2599,6 +2599,31 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           'leg': 'hidden-web-session',
           'outcome': outcome,
         });
+      case DesktopIntegratedKind.hentaiDb:
+        // §1015: direct mp4 named by the page itself
+        // (HAR §1009), guest only; direct Dart first,
+        // hidden session retry like episodeHtml §911.
+        String? html = await _fetchEmbedText(url, url);
+        String leg = 'direct';
+        if (html == null || hentaiDbStreamFromHtml(html, url) == null) {
+          final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+          if (fetcher != null) {
+            try {
+              html = await fetcher(
+                pageUrl: url,
+                url: url,
+              ).timeout(const Duration(seconds: 20));
+              leg = 'hidden-web-session';
+            } on Object catch (error) {
+              leg = 'hidden-web-session-${hiddenSessionFailureOutcome(error)}';
+            }
+          }
+        }
+        stream = html == null ? null : hentaiDbStreamFromHtml(html, url);
+        _episodeHtmlLogger.info('HentaiDbIntegrated leg', {
+          'leg': leg,
+          'outcome': stream != null ? 'stream' : 'no-stream',
+        });
       case DesktopIntegratedKind.twitch:
         final Map<String, Object?>? body = twitchGqlBody(url);
         if (body == null) return null;

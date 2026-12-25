@@ -19,21 +19,24 @@ void main() {
 
   test('§997 list parser: cards, filter routes out, prohibited out', () {
     final List<Post> posts = parseTmoHentaiList('''
-      <a href="/manga/wolf-tales-espanol" title="Wolf Tales">
+      <a href="/library/comic/19093/wolf-tales-espanol" title="Wolf Tales">
         <img src="https://tmohentai.app/uploads/wolf.jpg" alt="Wolf Tales">
       </a>
       <a href="/filter/vanilla"><img src="https://x.test/v.jpg"></a>
       <a href="/filter/lolicon"><img src="https://x.test/a.jpg"></a>
-      <a href="/manga/comic-lolicon">
+      <a href="/library/comic/19094/comic-lolicon">
         <img src="https://x.test/b.jpg" alt="lolicon comic">
       </a>
-      <a href="/manga/wolf-tales-espanol"><img src="https://x.test/d.jpg"></a>
+      <a href="/library/comic/19093/wolf-tales-espanol"><img src="https://x.test/d.jpg"></a>
     ''');
     expect(posts, hasLength(1));
     expect(posts.single.rating, Rating.e);
     expect(posts.single.description, contains('Wolf Tales'));
     expect(posts.single.pools, [posts.single.id]);
-    expect(tmoHentaiSlugForId(posts.single.id), 'manga/wolf-tales-espanol');
+    expect(
+      tmoHentaiSlugForId(posts.single.id),
+      'library/comic/19093/wolf-tales-espanol',
+    );
   });
 
   test('§997 detail parser: filter tags, autor, pages as children', () {
@@ -45,7 +48,7 @@ void main() {
       <img data-src="https://tmohentai.app/uploads/p2.jpg">
       <img src="https://tmohentai.app/logo.png">
       </article>
-    ''', 'manga/wolf-tales-espanol');
+    ''', 'library/comic/19093/wolf-tales-espanol');
     expect(detail.pages, hasLength(2));
     expect(detail.post.allTags, contains('vanilla'));
     expect(detail.post.uploaderName, 'Mr E');
@@ -56,10 +59,12 @@ void main() {
 
   test('§997 routes: home, filter tag, thematic, pagination', () {
     expect(tmoHentaiListUrl('', 1), 'https://tmohentai.app/');
-    expect(tmoHentaiListUrl('', 2), 'https://tmohentai.app/page/2/');
+    // §1000: no invented /page/N/; page 2 follows the
+    // listing's own next link, so page one is returned.
+    expect(tmoHentaiListUrl('', 2), 'https://tmohentai.app/');
     expect(
       tmoHentaiListUrl('tag:vanilla', 2),
-      'https://tmohentai.app/filter/vanilla/page/2/',
+      'https://tmohentai.app/filter/vanilla/',
     );
     expect(
       tmoHentaiListUrl('vanilla', 1),

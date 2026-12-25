@@ -352,7 +352,12 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
   } else if (host == 'hanime-cdn.com' ||
       host.endsWith('.hanime-cdn.com') ||
       host == 'hanime.tv' ||
-      host.endsWith('.hanime.tv')) {
+      host.endsWith('.hanime.tv') ||
+      // §1003 HAR hanime-play: AES key host and
+      // segment host family of the /hls/ manifest.
+      host == 'ct.htv-services.com' ||
+      host.endsWith('.htv-services.com') ||
+      host.endsWith('.htv-shadowkeeper.com')) {
     // §917: Hanime media (poster/storyboard and the
     // HLS the integrated stage resolves through the
     // player's own handshake) is only hotlinked from
@@ -424,6 +429,8 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
         host.endsWith('.hanime-cdn.com') ||
         host == 'hanime.tv' ||
         host.endsWith('.hanime.tv') ||
+        host.endsWith('.htv-services.com') ||
+        host.endsWith('.htv-shadowkeeper.com') ||
         host == 'megaplay.buzz' ||
         host.endsWith('.megaplay.buzz'))
       'User-Agent':

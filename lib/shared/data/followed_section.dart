@@ -221,6 +221,8 @@ bool sourceHasProfileSection(String host, {Map<String, String>? headers}) {
       !isFurPicHost(host) &&
       !isRule34Host(host) &&
       !isNhentaiHost(host) &&
+      !isVerComicsPornoHost(host) &&
+      !isVerMangaPornoHost(host) &&
       !isRedditHost(host);
 }
 
@@ -235,8 +237,16 @@ bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
   // 2026-12-19) — no Favourites section; Bookmarks and
   // the Library Status button replace it.
   if (isMangaDexHost(host)) return false;
-  // §994: nhentai favourites not wired; Bookmarks.
-  if (isNhentaiHost(host)) return false;
+  // §1014: nhentai account favourites wired (HAR
+  // `GET /api/v2/favorites`); section shows, guest
+  // gets the sign-in hint from the read.
+  // §993/§1007: no account favourites wired.
+  if (isVerComicsPornoHost(host) || isVerMangaPornoHost(host)) {
+    return false;
+  }
+  // §1008: account favourites list not wired;
+  // heart writes, Bookmarks lists.
+  if (isMyGalleryHost(host)) return false;
   // §703: Rule34/Kurosearch favourites are local in the
   // app (§687) — the menu entry must show (Okami
   // 2026-12-18 20:57 CST: no Favourites in the menu).
@@ -260,6 +270,8 @@ bool sourceHasAudioVideoContent(String host, {Map<String, String>? headers}) {
   if (isKomgaIdentity(headers)) return false;
   if (isEhentaiFamilyHost(host) ||
       isNhentaiHost(host) ||
+      isVerComicsPornoHost(host) ||
+      isVerMangaPornoHost(host) ||
       isTailspaceHost(host) ||
       isFanboxHost(host) ||
       isBoothHost(host) ||

@@ -15,9 +15,10 @@ void main() {
     expect(sourceWebsiteSessionOnly(host), isTrue);
     expect(sourceOffersApiKeyField(host), isFalse);
     expect(isKnownNonBooruHost(host), isTrue);
-    // No heart / no Favourites / no Profile / no Submit.
-    expect(supportsPostFavorite(host), isFalse);
-    expect(sourceHasFavouritesSection(host), isFalse);
+    // §1014 HAR: heart + Favourites wired; still no
+    // Profile / no Submit.
+    expect(supportsPostFavorite(host), isTrue);
+    expect(sourceHasFavouritesSection(host), isTrue);
     expect(sourceHasProfileSection(host), isFalse);
     expect(sourceHasAudioVideoContent(host), isFalse);
   });
@@ -108,7 +109,8 @@ void main() {
     expect(hot.query['sort'], 'popular');
     expect(hot.query['query'], contains('-lolicon'));
     final search = nhentaiListRoute('tag:furry language:english', 3)!;
-    expect(search.query['query'], contains('tag:furry'));
+    // §1013: applied form is tag:"furry" (Okami example).
+    expect(search.query['query'], contains('tag:"furry"'));
     expect(search.query['query'], contains('-shotacon'));
     expect(search.query['page'], 3);
     // Prohibited category never navigable.

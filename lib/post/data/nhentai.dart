@@ -6,9 +6,13 @@
 /// `/api/v2/search` with booru-like query and sort,
 /// `/api/v2/galleries/<id>` detail with pages,
 /// `/api/v2/galleries/random`), optional website
-/// session for the account, no API key offered (the
-/// optional key third parties use for favourites is
-/// not verified here), no local like (Bookmarks).
+/// session for the account, no API key offered.
+/// §1014 (HAR 2026-12-25): account favourites read
+/// (`GET /api/v2/favorites`), heart writes
+/// (`POST|DELETE /api/v2/galleries/<id>/favorite`,
+/// confirmed by `favorited`), detail `is_favorited`
+/// and value autocomplete (`POST /api/v2/tags/search`)
+/// are proven; no local like (Bookmarks guest).
 /// NSFW always. Hard prohibited block in every
 /// surface: search always excludes the minor tags
 /// server-side and list/detail filter them again by
@@ -32,6 +36,122 @@ const String _pageBase = 'https://i.nhentai.net';
 const Set<int> nhentaiProhibitedTagIds = {19440, 32341, 159421};
 
 const List<String> _exclusions = ['-lolicon', '-shotacon', '-toddlercon'];
+
+/// §1013 (Okami 2026-12-25 14:11 CST, captura: «Estas
+/// son las funciones de busqueda de nhentai»): the
+/// site's own search functions, verbatim. [insert] is
+/// what picking the suggestion writes; the value is
+/// typed after it. No value autocomplete route is
+/// verified, so none is invented (§962).
+const List<({String name, String template, String insert})>
+nhentaiSearchFunctions = [
+  (name: 'tag', template: 'tag:...', insert: 'tag:'),
+  (name: 'artist', template: 'artist:...', insert: 'artist:'),
+  (name: 'parody', template: 'parody:...', insert: 'parody:'),
+  (name: 'character', template: 'character:...', insert: 'character:'),
+  (name: 'group', template: 'group:...', insert: 'group:'),
+  (name: 'language', template: 'language:...', insert: 'language:'),
+  (name: 'category', template: 'category:...', insert: 'category:'),
+  (name: 'pages', template: 'pages:N', insert: 'pages:'),
+  (name: 'favorites', template: 'favorites:N', insert: 'favorites:'),
+  (name: 'uploaded', template: 'uploaded:Nd', insert: 'uploaded:'),
+  (name: 'title', template: 'title:"..."', insert: 'title:"'),
+  (name: 'jtitle', template: 'jtitle:"..."', insert: 'jtitle:"'),
+];
+
+/// Function suggestions for a term being typed (no
+/// modifier prefix, no value yet): matching inserts,
+/// in the site's order. A term already carrying a
+/// value (`tag:fur`) suggests nothing.
+List<String> nhentaiSearchFunctionMatches(String typed) {
+  final String value = typed.trim().toLowerCase();
+  if (value.isEmpty || value.contains(':')) return const [];
+  return [
+    for (final function in nhentaiSearchFunctions)
+      if (function.name.startsWith(value)) function.insert,
+  ];
+}
+
+const Set<String> _nhentaiFieldNames = {
+  'tag',
+  'artist',
+  'parody',
+  'character',
+  'group',
+  'language',
+  'category',
+  'title',
+  'jtitle',
+};
+
+/// Minor signals that make a positive nhentai query
+/// answer empty, never the category (§998/§1006
+/// loli/shota included). Negated exclusions stay.
+const Set<String> _nhentaiBlockedTerms = {
+  'loli',
+  'lolicon',
+  'shota',
+  'shotacon',
+  'toddlercon',
+  'kodomo',
+};
+
+/// Split a query into terms, keeping quoted phrases
+/// (`title:"wolf tales"`, `tag:"full color"`) whole.
+List<String> _nhentaiTerms(String tags) {
+  final List<String> terms = [];
+  final StringBuffer current = StringBuffer();
+  bool quoted = false;
+  for (final int rune in tags.runes) {
+    final String char = String.fromCharCode(rune);
+    if (char == '"') quoted = !quoted;
+    if (!quoted && char.trim().isEmpty) {
+      if (current.isNotEmpty) terms.add(current.toString());
+      current.clear();
+    } else {
+      current.write(char);
+    }
+  }
+  if (current.isNotEmpty) terms.add(current.toString());
+  return terms;
+}
+
+/// One term in site syntax: field values take the
+/// quoted form Okami showed applied in the search bar
+/// (`tag:"furry"`, 2026-12-25 14:12 CST), underscores
+/// becoming spaces inside the quotes
+/// (`artist:mr_e` -> `artist:"mr e"`); already-quoted
+/// and numeric terms (`pages:>20`, `uploaded:<7d`)
+/// pass verbatim, plain underscores become spaces.
+String _nhentaiTerm(String word) {
+  final String sign = word.startsWith('-') ? '-' : '';
+  final String body = sign.isEmpty ? word : word.substring(1);
+  final int colon = body.indexOf(':');
+  if (colon > 0) {
+    final String field = body.substring(0, colon).toLowerCase();
+    final String value = body.substring(colon + 1);
+    if (_nhentaiFieldNames.contains(field) &&
+        value.isNotEmpty &&
+        !value.contains('"')) {
+      return '$sign$field:"${value.replaceAll('_', ' ')}"';
+    }
+    return word;
+  }
+  return word.replaceAll('_', ' ');
+}
+
+bool _nhentaiQueryBlocked(List<String> terms) {
+  for (final String term in terms) {
+    if (term.startsWith('-')) continue;
+    final Set<String> tokens = term
+        .toLowerCase()
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((token) => token.isNotEmpty)
+        .toSet();
+    if (tokens.any(_nhentaiBlockedTerms.contains)) return true;
+  }
+  return false;
+}
 
 class NhentaiException implements Exception {
   const NhentaiException(this.message);
@@ -238,7 +358,7 @@ List<Post> parseNhentaiList(Object? data) {
     isDeleted: false,
     rating: Rating.e,
     favCount: (data['num_favorites'] as num?)?.toInt() ?? 0,
-    isFavorited: false,
+    isFavorited: data['is_favorited'] == true,
     commentCount: 0,
     description: title,
     sources: ['$nhentaiBaseUrl/g/$id/'],
@@ -257,23 +377,20 @@ List<Post> parseNhentaiList(Object? data) {
 /// Query translation: empty = Home recent; `order:score`
 /// (Hot) and `order:favcount` = popular search;
 /// `order:random` = random draw handled by the caller;
-/// plain words and `tag:`/`artist:`/`parody:`/
-/// `character:`/`language:`/`category:`/`group:` pass
-/// to the site search syntax, exclusions always added.
-/// A query naming a prohibited tag answers empty,
-/// never the category.
+/// plain words and the §1013 site functions (`tag:`,
+/// `artist:`, `parody:`, `character:`, `group:`,
+/// `language:`, `category:`, `pages:N`, `favorites:N`,
+/// `uploaded:Nd`, `title:"..."`, `jtitle:"..."`) pass
+/// to the site search syntax, quoted phrases whole,
+/// exclusions always added. A query naming a
+/// prohibited tag answers empty, never the category.
 ({String path, Map<String, dynamic> query})? nhentaiListRoute(
   String tags,
   int page,
 ) {
-  final List<String> words = tags
-      .trim()
-      .split(RegExp(r'\s+'))
-      .where((w) => w.isNotEmpty)
-      .toList();
   String? sort;
   final List<String> terms = [];
-  for (final String word in words) {
+  for (final String word in _nhentaiTerms(tags.trim())) {
     final String lower = word.toLowerCase();
     if (lower == 'order:score' || lower == 'order:favcount') {
       sort = 'popular';
@@ -286,16 +403,10 @@ List<Post> parseNhentaiList(Object? data) {
         lower.startsWith('pool:')) {
       continue;
     } else {
-      terms.add(word.replaceAll('_', ' '));
+      terms.add(_nhentaiTerm(word));
     }
   }
-  final String joined = terms.join(' ').toLowerCase();
-  for (final String blocked in ['lolicon', 'shotacon', 'toddlercon']) {
-    if (RegExp('(^|\\s|:)-?$blocked(\\s|\$)').hasMatch(joined) &&
-        !joined.contains('-$blocked')) {
-      return null;
-    }
-  }
+  if (_nhentaiQueryBlocked(terms)) return null;
   if (terms.isEmpty && sort == null) {
     return (path: '/api/v2/galleries', query: {'page': page, 'per_page': 25});
   }
@@ -430,3 +541,167 @@ const List<({String name, String group, String query})> nhentaiCategories = [
   (name: 'Yuri', group: 'Tags', query: 'tag:yuri'),
   (name: 'Yaoi', group: 'Tags', query: 'tag:yaoi'),
 ];
+
+/// §1014 account favourites (HAR nhentai-favourites:
+/// `GET /api/v2/favorites?page=N`, same list rows as
+/// Home). Session only: guest gets the sign-in hint,
+/// never a local list dressed as the account's.
+Future<List<Post>> nhentaiFavorites(
+  Dio dio, {
+  int page = 1,
+  required bool hasSession,
+  CancelToken? cancelToken,
+}) async {
+  if (!hasSession) {
+    throw const NhentaiException(
+      'Inicia sesión en nhentai (Editar cuenta, sesión '
+      'web y palomita) para ver tus favoritos de la '
+      'cuenta. Sin sesión usa Bookmarks.',
+    );
+  }
+  final Object? data = await _getJson(
+    dio,
+    '/api/v2/favorites',
+    query: {'page': page},
+    cancelToken: cancelToken,
+  );
+  final List<Post> posts = [
+    for (final Post post in parseNhentaiList(data))
+      post.copyWith(isFavorited: true),
+  ];
+  _logger.info(
+    'Nhentai leg outcome=favorites page=$page posts=${posts.length}',
+  );
+  return posts;
+}
+
+/// §1014 heart = account favourite (HAR
+/// favourite-unfavourite: POST adds, DELETE removes,
+/// both answer `{favorited, num_favorites}` with the
+/// saved website session; no CSRF header in the
+/// capture). Confirmed by the answered state; guest
+/// never writes a local like.
+Future<void> nhentaiSetFavorite(
+  Dio dio,
+  int galleryId, {
+  required bool favorite,
+  required bool hasSession,
+  CancelToken? cancelToken,
+}) async {
+  if (!hasSession) {
+    throw const NhentaiException(
+      'Inicia sesión en nhentai (Editar cuenta, sesión '
+      'web y palomita) para guardar favoritos en tu '
+      'cuenta. Sin sesión usa Bookmarks.',
+    );
+  }
+  try {
+    final Response<dynamic> response = favorite
+        ? await dio.post<dynamic>(
+            '$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite',
+            cancelToken: cancelToken,
+          )
+        : await dio.delete<dynamic>(
+            '$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite',
+            cancelToken: cancelToken,
+          );
+    final Object? data = response.data;
+    final bool? state = data is Map ? data['favorited'] as bool? : null;
+    _logger.info(
+      'NhentaiLike leg outcome=${state == favorite ? 'ok' : 'unconfirmed'}',
+    );
+    if (state != favorite) {
+      throw const NhentaiException(
+        'nhentai no confirmó el favorito. Reconecta la '
+        'sesión web y reintenta.',
+      );
+    }
+  } on DioException catch (e) {
+    _logger.info(
+      'NhentaiLike leg outcome=error status=${e.response?.statusCode}',
+    );
+    if (e.response?.statusCode == 401 || e.response?.statusCode == 403) {
+      throw const NhentaiException(
+        'nhentai rechazó el favorito: la sesión guardada '
+        'no vale. Reconecta la sesión web en Editar '
+        'cuenta, confirma con la palomita y reintenta.',
+      );
+    }
+    rethrow;
+  }
+}
+
+/// §1014 value autocomplete (HAR search/search-filters:
+/// `POST /api/v2/tags/search {limit, type?, query}`
+/// answers rows `{id, type, name, slug, count}`).
+/// Types proven: tag/artist/group/parody lists and
+/// tag search; the same endpoint serves the other
+/// field types the site filters by. Prohibited names
+/// never suggest.
+const Set<String> nhentaiAutocompleteTypes = {
+  'tag',
+  'artist',
+  'parody',
+  'character',
+  'group',
+  'language',
+  'category',
+};
+
+List<({int id, String type, String name, int count})> parseNhentaiTagSearch(
+  Object? data,
+) {
+  if (data is! List) return const [];
+  final List<({int id, String type, String name, int count})> rows = [];
+  for (final dynamic raw in data) {
+    if (raw is! Map) continue;
+    final String name = (raw['name'] ?? '').toString().trim();
+    if (name.isEmpty) continue;
+    final Set<String> tokens = name
+        .toLowerCase()
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((token) => token.isNotEmpty)
+        .toSet();
+    if (tokens.any(_nhentaiBlockedTerms.contains)) continue;
+    if (raw['id'] is num &&
+        nhentaiProhibitedTagIds.contains((raw['id'] as num).toInt())) {
+      continue;
+    }
+    rows.add((
+      id: (raw['id'] as num?)?.toInt() ?? 0,
+      type: (raw['type'] ?? 'tag').toString(),
+      name: name,
+      count: (raw['count'] as num?)?.toInt() ?? 0,
+    ));
+  }
+  return rows;
+}
+
+Future<List<({int id, String type, String name, int count})>> nhentaiTagSearch(
+  Dio dio, {
+  required String type,
+  required String query,
+  CancelToken? cancelToken,
+}) async {
+  final String value = query.trim();
+  if (value.length < 2 || !nhentaiAutocompleteTypes.contains(type)) {
+    return const [];
+  }
+  try {
+    final Response<dynamic> response = await dio.post<dynamic>(
+      '$nhentaiBaseUrl/api/v2/tags/search',
+      data: {'limit': 10, 'type': type, 'query': value},
+      cancelToken: cancelToken,
+    );
+    final rows = parseNhentaiTagSearch(response.data);
+    _logger.info(
+      'Nhentai leg outcome=tag-search type=$type rows=${rows.length}',
+    );
+    return rows;
+  } on DioException catch (e) {
+    _logger.info(
+      'Nhentai leg outcome=tag-search-error status=${e.response?.statusCode}',
+    );
+    return const [];
+  }
+}

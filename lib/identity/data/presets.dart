@@ -175,6 +175,11 @@ class SourcePreset {
   /// website session, NSFW always, read-only.
   bool get isVerComicsPorno => isVerComicsPornoHost(host);
 
+  /// VerMangaPorno (§1007): adult manga/doujinshi in
+  /// Spanish, Manga/Series only, guest reads plus
+  /// optional website session, NSFW always, read-only.
+  bool get isVerMangaPorno => isVerMangaPornoHost(host);
+
   /// HentaiDB (§996): new-domain adult host, guest
   /// only — Manga reading face here, Streaming video
   /// face in Streaming, never mixed, no password,
@@ -191,10 +196,22 @@ class SourcePreset {
   /// website session, NSFW always, read-only.
   bool get isTmoHentai => isTmoHentaiHost(host);
 
+  /// BatCave (§1011): western comics, Manga/Series
+  /// only, guest reads plus optional website
+  /// session, mixed rating, read-only.
+  bool get isBatCave => isBatCaveHost(host);
+
   /// Comix (§995): manga/manhwa/manhua reader,
   /// Manga/Series only, guest reads plus optional
   /// website session for the library, read-only.
   bool get isComix => isComixHost(host);
+
+  /// MyHentaiGallery/MyMangaGallery (§1008): adult
+  /// comic/manga archives, Manga/Series only, guest
+  /// reads plus optional website session (favourite
+  /// heart syncs), NSFW always.
+  bool get isMyGallery => isMyGalleryHost(host);
+
 }
 
 /// The sites offered in the picker, in picker order.
@@ -379,6 +396,12 @@ const List<SourcePreset> sourcePresets = [
   // optional website session for Cloudflare, no API
   // key, NSFW always, read-only, Bookmarks not likes.
   SourcePreset(name: 'VerComicsPorno', host: 'https://vercomicsporno.com'),
+  // VerMangaPorno (§1007, Okami HAR): adult manga/
+  // doujinshi in Spanish, same PanelPress family.
+  // Manga/Series only (never Gallery), guest HTML
+  // reads, optional website session, no API key,
+  // NSFW always, read-only, Bookmarks not likes.
+  SourcePreset(name: 'VerMangaPorno', host: 'https://vermangasporno.com'),
   // HentaiDB (§996, Okami): adult manga/doujinshi in
   // English plus hentai OVAs. Two faces, never mixed:
   // this preset is the Manga/Series reading face, the
@@ -405,6 +428,19 @@ const List<SourcePreset> sourcePresets = [
   // optional website session for the account library,
   // no API key, read-only, Bookmarks/Status local.
   SourcePreset(name: 'Comix', host: 'https://comix.ws'),
+  // BatCave (§1011, Okami HARs): western comics.
+  // Manga/Series only (never Gallery), guest reads
+  // proven by HAR, optional website session, no API
+  // key, mixed rating, read-only, Bookmarks not
+  // likes, hard minor block (mixed).
+  SourcePreset(name: 'BatCave', host: 'https://batcave.biz'),
+  // MyHentaiGallery + MyMangaGallery (§1008, HARs):
+  // Manga/Series only (never Gallery), guest reads,
+  // optional website session, heart = account
+  // favourite, no API key, NSFW always, hard minor
+  // block.
+  SourcePreset(name: 'MyHentaiGallery', host: 'https://myhentaigallery.com'),
+  SourcePreset(name: 'MyMangaGallery', host: 'https://mymangagallery.com'),
 ];
 
 /// §660 guest matrix (Okami rule): a source whose sign-in
@@ -463,9 +499,12 @@ bool sourceWebsiteSessionOnly(String host) =>
     isPawchiveHost(host) ||
     isToonkotsuHost(host) ||
     isVerComicsPornoHost(host) ||
+    isVerMangaPornoHost(host) ||
     isNhentaiHost(host) ||
     isTmoHentaiHost(host) ||
     isComixHost(host) ||
+    isBatCaveHost(host) ||
+    isMyGalleryHost(host) ||
     isMangaDexHost(host) ||
     isSheezyHost(host) ||
     isTumblrHost(host) ||
@@ -676,10 +715,14 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   'pawchive.pw': SourceCategory.general,
   'toonkotsu.com': SourceCategory.general,
   'vercomicsporno.com': SourceCategory.general,
+  'vermangasporno.com': SourceCategory.general,
   'hentaidb.xyz': SourceCategory.general,
   'nhentai.net': SourceCategory.general,
   'tmohentai.app': SourceCategory.general,
   'comix.ws': SourceCategory.general,
+  'batcave.biz': SourceCategory.general,
+  'myhentaigallery.com': SourceCategory.general,
+  'mymangagallery.com': SourceCategory.general,
 };
 
 String _bareHost(String host) {
@@ -710,12 +753,16 @@ bool isNsfwClassifiedSourceHost(String host) =>
     _bareHost(host) == 'pawchive.pw' ||
     // §993: adult comics, NSFW by default.
     _bareHost(host) == 'vercomicsporno.com' ||
+    // §1007: adult manga, NSFW by default.
+    _bareHost(host) == 'vermangasporno.com' ||
     // §996: adult archive, NSFW by default.
     _bareHost(host) == 'hentaidb.xyz' ||
     // §994: adult archive, NSFW by default.
     _bareHost(host) == 'nhentai.net' ||
     // §997: adult doujinshi, NSFW by default.
     _bareHost(host) == 'tmohentai.app' ||
+    // §1008: adult archives, NSFW by default.
+    isMyGalleryHost(host) ||
     // §679: adult file archive, NSFW by default.
     _bareHost(host) == 'iwiftp.yerf.org' ||
     // Almost everything is adult except Non-H (§212/§213):
@@ -858,10 +905,13 @@ bool isMangaSeriesSource(String host, {Map<String, String>? headers}) {
       isMangaDexHost(host) ||
       isToonkotsuHost(host) ||
       isVerComicsPornoHost(host) ||
+      isVerMangaPornoHost(host) ||
       isNhentaiHost(host) ||
       isTmoHentaiHost(host) ||
       isComixHost(host) ||
-      isHentaiDbHost(host) ||
+      isBatCaveHost(host) ||
+      isMyGalleryHost(host) ||
+        isHentaiDbHost(host) ||
       isIwiftpHost(host)) {
     return true;
   }

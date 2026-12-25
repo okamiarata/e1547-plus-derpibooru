@@ -203,6 +203,15 @@ Dio createDefaultDio(
                   isCustomHostWebsiteSessionHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   AppInfo.instance.userAgent
+            // §1007: VerComicsPorno/VerMangaPorno HAR guest
+            // reads answer 200 under a browser agent with
+            // no cookies; the app agent got Cloudflare 403
+            // on the phone. Captured agent wins, browser
+            // agent otherwise.
+            : isVerComicsPornoHost(identity.host) ||
+                  isVerMangaPornoHost(identity.host)
+            ? philomenaBrowserUserAgent(identity.headers) ??
+                  browserUserAgentForPlatform
             : AppInfo.instance.userAgent,
         ...headers,
       },
@@ -279,7 +288,12 @@ Dio createDefaultDio(
       // regenerated the Cookie header from its own store
       // and the manual session never reached the API —
       // the Philomena failure. dart:io sends it verbatim.
-      isPawpalzHost(identity.host)) {
+      isPawpalzHost(identity.host) ||
+      // §1007: PanelPress adult archives behind
+      // Cloudflare; dart:io like the other HTML sources
+      // it scores, manual session cookie verbatim.
+      isVerComicsPornoHost(identity.host) ||
+      isVerMangaPornoHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();

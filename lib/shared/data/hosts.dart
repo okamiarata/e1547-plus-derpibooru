@@ -31,6 +31,7 @@ const Set<String> faviconHosts = {
   'mangadex.org',
   'toonkotsu.com',
   'vercomicsporno.com',
+  'vermangasporno.com',
   'nhentai.net',
   'comix.ws',
   'comix.li',
@@ -39,6 +40,7 @@ const Set<String> faviconHosts = {
   'hentaidb.xyz',
   'tmohentai.app',
   'myhentaigallery.com',
+  'mymangagallery.com',
   'readcomicsonline.ru',
   'batcave.biz',
   'manga.bilibili.com',
@@ -254,6 +256,7 @@ const Set<String> knownNonBooruDomains = {
   'pawchive.pw',
   'toonkotsu.com',
   'vercomicsporno.com',
+  'vermangasporno.com',
   'nhentai.net',
   'comix.ws',
   'comix.li',
@@ -262,6 +265,7 @@ const Set<String> knownNonBooruDomains = {
   'hentaidb.xyz',
   'tmohentai.app',
   'myhentaigallery.com',
+  'mymangagallery.com',
   'readcomicsonline.ru',
   'batcave.biz',
   'manga.bilibili.com',
@@ -461,20 +465,33 @@ bool isHentaiDbHost(String input) => _isDomainFamily(input, ['hentaidb.xyz']);
 bool isTmoHentaiHost(String input) => _isDomainFamily(input, ['tmohentai.app']);
 bool isMyHentaiGalleryHost(String input) =>
     _isDomainFamily(input, ['myhentaigallery.com']);
+bool isMyMangaGalleryHost(String input) =>
+    _isDomainFamily(input, ['mymangagallery.com']);
+
+/// §1008 both galleries share one engine/client.
+bool isMyGalleryHost(String input) =>
+    isMyHentaiGalleryHost(input) || isMyMangaGalleryHost(input);
 bool isReadComicsOnlineHost(String input) =>
     _isDomainFamily(input, ['readcomicsonline.ru']);
 bool isBatCaveHost(String input) => _isDomainFamily(input, ['batcave.biz']);
 bool isBilibiliMangaHost(String input) =>
     _isDomainFamily(input, ['manga.bilibili.com']);
 
+
+/// §1007 VerMangaPorno host (adult manga/doujinshi in
+/// Spanish, Manga/Series only, guest HTML reads).
+bool isVerMangaPornoHost(String input) =>
+    _isDomainFamily(input, ['vermangasporno.com']);
+
 /// Adult-only manga archives: a minor signal alone is
 /// enough, whatever rating a parser assigns.
 bool isAdultMangaArchiveHost(String input) =>
     isVerComicsPornoHost(input) ||
+    isVerMangaPornoHost(input) ||
     isNhentaiHost(input) ||
     isHentaiDbHost(input) ||
     isTmoHentaiHost(input) ||
-    isMyHentaiGalleryHost(input);
+    isMyGalleryHost(input);
 
 /// Mixed-rating manga/comic sources: minor signal plus
 /// sexual context (rating q/e or sexual tag) blocks;

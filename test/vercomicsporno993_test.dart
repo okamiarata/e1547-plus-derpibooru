@@ -51,15 +51,21 @@ void main() {
   });
 
   test('§993 routes: home, tag, search, pagination distinct', () {
-    expect(verComicsPornoListUrl('', 1), 'https://vercomicsporno.com/');
-    expect(verComicsPornoListUrl('', 2), 'https://vercomicsporno.com/page/2/');
+    expect(
+      verComicsPornoListUrl('', 1),
+      'https://vercomicsporno.com/sex-comixxx',
+    );
+    expect(
+      verComicsPornoListUrl('', 2),
+      'https://vercomicsporno.com/sex-comixxx/page/2/',
+    );
     expect(
       verComicsPornoListUrl('tag:furry', 2),
-      'https://vercomicsporno.com/etiquetas/furry/page/2/',
+      'https://vercomicsporno.com/tags/furry/page/2/',
     );
     expect(
       verComicsPornoListUrl('wolf tales', 1),
-      'https://vercomicsporno.com/?s=wolf%20tales',
+      'https://vercomicsporno.com/sex-comixxx/?s=wolf%20tales',
     );
   });
 }

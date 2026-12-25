@@ -50,6 +50,8 @@ export 'hentaidb.dart';
 export 'nhentai.dart';
 export 'comix.dart';
 export 'tmohentai.dart';
+export 'batcave.dart';
+export 'mygallery.dart';
 export 'hanime.dart';
 export 'iwiftp.dart';
 export 'twitter.dart';

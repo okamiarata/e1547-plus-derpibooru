@@ -15,6 +15,8 @@
 /// HAR, never fake cards.
 library;
 
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
@@ -138,8 +140,17 @@ HentaiDbFace? hentaiDbFaceFor(String path, String text) {
       lower.contains('capítulo') ||
       lower.contains('capitulo') ||
       lower.contains('doujinshi');
+  // §1009 HAR routes: /comics/<id> books, /watch/<id>
+  // and /s/<id> anime episodes/series, /3d/<id> clips.
+  // /r34/<id> carries both galleries and animations
+  // (API row v flag), so text decides there.
+  if (seg.first == 'comics') return HentaiDbFace.manga;
+  if (const {'watch', 's', '3d'}.contains(seg.first)) {
+    return HentaiDbFace.video;
+  }
   if (videoText && !mangaText) return HentaiDbFace.video;
   if (mangaText && !videoText) return HentaiDbFace.manga;
+  if (seg.first == 'r34') return HentaiDbFace.manga;
   if (seg.any(_videoSegments.contains)) return HentaiDbFace.video;
   if (seg.any(_mangaSegments.contains)) return HentaiDbFace.manga;
   return null;
@@ -152,7 +163,15 @@ String _tag(String value) => value
     .replaceAll(RegExp(r'^_+|_+$'), '');
 
 String? _imgUrl(Element img) {
-  for (final String attr in ['data-src', 'data-lazy-src', 'src']) {
+  for (final String attr in [
+    'data-src',
+    'data-lazy-src',
+    'data-original',
+    'data-url',
+    'data-image',
+    'data-full',
+    'src',
+  ]) {
     final String? value = img.attributes[attr]?.trim();
     if (value != null && value.isNotEmpty && !value.startsWith('data:')) {
       return Uri.parse(hentaiDbBaseUrl).resolve(value).toString();
@@ -177,7 +196,95 @@ bool _isContentImage(String url) {
       lower.contains('gravatar')) {
     return false;
   }
-  return RegExp(r'\.(jpe?g|png|webp|gif|avif)(\?|$)').hasMatch(lower);
+  if (RegExp(r'\.(jpe?g|png|webp|gif|avif)(\?|$)').hasMatch(lower)) {
+    return true;
+  }
+  // §999 reader pages can be extensionless CDN URLs
+  // (cover .jpg loaded, pool pages did not): accept the
+  // page/image-shaped paths, never logos/avatars above.
+  return RegExp(
+    r'/(pages?|images?|img|comics?|galler(y|ies)|uploads?|media|cdn)/',
+  ).hasMatch(lower);
+}
+
+/// Every reader page image URL a detail/reader document
+/// carries (§999): img lazy attrs, picture srcset,
+/// image anchors, background-image styles and image URLs
+/// embedded in script JSON, in document order, deduped.
+List<String> parseHentaiDbPageImages(String html) {
+  final Document doc = parse(html);
+  final List<String> images = [];
+  void add(String? url) {
+    if (url == null || !_isContentImage(url) || images.contains(url)) return;
+    images.add(url);
+  }
+
+  for (final Element img in doc.querySelectorAll('img')) {
+    add(_imgUrl(img));
+  }
+  for (final Element source in doc.querySelectorAll('picture source')) {
+    final String? srcset = source.attributes['srcset'];
+    if (srcset != null && srcset.trim().isNotEmpty) {
+      add(
+        Uri.parse(
+          hentaiDbBaseUrl,
+        ).resolve(srcset.split(',').first.trim().split(' ').first).toString(),
+      );
+    }
+  }
+  for (final Element a in doc.querySelectorAll('a[href]')) {
+    final String href = a.attributes['href'] ?? '';
+    if (RegExp(
+      r'\.(jpe?g|png|webp|gif|avif)(\?|$)',
+    ).hasMatch(href.toLowerCase())) {
+      add(Uri.parse(hentaiDbBaseUrl).resolve(href).toString());
+    }
+  }
+  for (final Element el in doc.querySelectorAll('[style]')) {
+    final String style = el.attributes['style'] ?? '';
+    for (final RegExpMatch m in RegExp(
+      r'url\(["\x27]?([^"\x27)]+)',
+    ).allMatches(style)) {
+      add(Uri.parse(hentaiDbBaseUrl).resolve(m.group(1)!).toString());
+    }
+  }
+  for (final Element script in doc.querySelectorAll('script')) {
+    final String text = script.text.replaceAll(r'\/', '/');
+    for (final RegExpMatch m in RegExp(
+      r'https?://[^\s"\x27]+\.(?:jpe?g|png|webp|gif|avif)(?:\?[^\s"\x27]*)?',
+    ).allMatches(text)) {
+      add(m.group(0));
+    }
+  }
+  return images;
+}
+
+/// Reader route the detail page itself links to (§999),
+/// discovered from its own anchors, never invented:
+/// same comic id plus a read/reader/page segment.
+String? parseHentaiDbReaderPath(String html, String path) {
+  final Document doc = parse(html);
+  final String id = path.split('/').lastWhere((s) => s.isNotEmpty);
+  for (final Element a in doc.querySelectorAll('a[href]')) {
+    final Uri? uri = Uri.tryParse(
+      Uri.parse(hentaiDbBaseUrl).resolve(a.attributes['href'] ?? '').toString(),
+    );
+    if (uri == null || !isHentaiDbHost(uri.host)) continue;
+    final String candidate = uri.path;
+    if (candidate == path || !candidate.contains(id)) continue;
+    final List<String> seg = candidate
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .map((s) => s.toLowerCase())
+        .toList();
+    if (seg.any(
+          const {'read', 'reader', 'page', 'pages', 'chapter'}.contains,
+        ) ||
+        uri.queryParameters.containsKey('page')) {
+      return uri.hasQuery ? '$candidate?${uri.query}' : candidate;
+    }
+  }
+  return null;
 }
 
 Post _bookPost({
@@ -237,7 +344,20 @@ typedef HentaiDbCard = ({
   String title,
   String? cover,
   HentaiDbFace face,
+  String section,
 });
+
+/// §1009 streaming/manga section of a real route:
+/// anime episodes, R34 videos, 3D animations, comics.
+String hentaiDbSectionForPath(String path) {
+  final List<String> seg = path.split('/').where((s) => s.isNotEmpty).toList();
+  return switch (seg.firstOrNull) {
+    'watch' || 's' => 'Anime H',
+    'r34' => 'R34',
+    '3d' => '3D',
+    _ => 'Comics',
+  };
+}
 
 /// Cards from a listing page: anchors carrying a cover
 /// image, classified by face. Reserved/account routes
@@ -278,7 +398,13 @@ List<HentaiDbCard> parseHentaiDbCards(String html) {
     }
     byPath.putIfAbsent(
       path,
-      () => (path: path, title: title, cover: cover, face: face),
+      () => (
+        path: path,
+        title: title,
+        cover: cover,
+        face: face,
+        section: hentaiDbSectionForPath(path),
+      ),
     );
   }
   return byPath.values.toList();
@@ -321,22 +447,33 @@ List<HentaiDbCard> parseHentaiDbVideoList(String html) => [
       final String label = a.text.trim().isEmpty ? seg[1] : a.text.trim();
       if (!tags.contains(label)) tags.add(label);
     }
+    // §1009 HAR detail tags are ?tag=/?parody= links
+    // on the listing route, not /tag/<name> paths.
+    final Uri? link = Uri.tryParse(
+      Uri.parse(hentaiDbBaseUrl).resolve(href).toString(),
+    );
+    final String? tagParam =
+        link?.queryParameters['tag'] ?? link?.queryParameters['parody'];
+    if (tagParam != null && tagParam.isNotEmpty && !tags.contains(tagParam)) {
+      tags.add(tagParam);
+    }
     if (seg.length >= 2 && const {'artist', 'artists'}.contains(seg.first)) {
       artist ??= a.text.trim().isEmpty ? seg[1] : a.text.trim();
     }
   }
-  final Element scope =
-      doc.querySelector('article') ??
-      doc.querySelector('main') ??
-      doc.body ??
-      doc.documentElement!;
-  final List<String> images = [];
-  for (final Element img in scope.querySelectorAll('img')) {
-    final String? url = _imgUrl(img);
-    if (url == null || !_isContentImage(url) || images.contains(url)) {
-      continue;
-    }
-    images.add(url);
+  List<String> images = parseHentaiDbPageImages(html);
+  // §1009: reader pages share the cover /cm/<key>/
+  // folder; related covers (/i/320/cm/…) are not pages.
+  final RegExp cmKey = RegExp(r'/cm/([^/]+)/');
+  final String? key = images
+      .map((String u) => cmKey.firstMatch(u)?.group(1))
+      .whereType<String>()
+      .firstOrNull;
+  if (key != null) {
+    final List<String> own = images
+        .where((String u) => u.contains('/cm/$key/') && !u.contains('/i/'))
+        .toList();
+    if (own.isNotEmpty) images = own;
   }
   final int bookId = hentaiDbId('book:$path');
   final List<Post> pages = [
@@ -452,70 +589,253 @@ Future<String> _fetchHtml(
   }
 }
 
-/// Guest home listing, split by face by the parsers.
-/// Search terms filter the guest listing locally (no
-/// verified search route; never invented), and page 2+
-/// answers empty instead of repeating page 1.
+/// §1009 HAR API rows: comics/r34 rows carry
+/// k/s/t/a/n/c/h (r34 adds v=1 for animations);
+/// 3d rows carry id/s/t/p/d/m/v. Prohibited titles
+/// never show, in either face.
+List<HentaiDbCard> parseHentaiDbApiCards(
+  String body, {
+  required String section,
+}) {
+  final Object? decoded = jsonDecode(body);
+  final List<dynamic> rows = decoded is Map && decoded['rows'] is List
+      ? decoded['rows'] as List<dynamic>
+      : const [];
+  final List<HentaiDbCard> cards = [];
+  for (final dynamic row in rows) {
+    if (row is! Map) continue;
+    final String title = '${row['t'] ?? ''}'.trim();
+    if (title.isEmpty) continue;
+    final bool isVideoRow = row['v'] == 1 || section == '3D';
+    if (section == 'R34' && !isVideoRow) continue;
+    String path = '${row['h'] ?? ''}'.trim();
+    if (path.isEmpty && section == '3D') continue;
+    final String? coverRaw = (row['c'] ?? row['p'])?.toString();
+    if (prohibitedSignals(
+      host: hentaiDbBaseUrl,
+      tags: [title, '${row['a'] ?? ''}'],
+      description: title,
+      rating: Rating.e,
+    )) {
+      continue;
+    }
+    cards.add((
+      path: path,
+      title: title,
+      cover: coverRaw == null
+          ? null
+          : Uri.parse(hentaiDbBaseUrl).resolve(coverRaw).toString(),
+      face: section == 'Comics' ? HentaiDbFace.manga : HentaiDbFace.video,
+      section: section,
+    ));
+  }
+  return cards;
+}
+
+Future<String> _fetchApi(
+  Dio dio,
+  String path,
+  Map<String, String> query, {
+  CancelToken? cancelToken,
+}) async {
+  final Response<dynamic> response = await dio.get<dynamic>(
+    '$hentaiDbBaseUrl$path',
+    queryParameters: query,
+    options: Options(responseType: ResponseType.plain),
+    cancelToken: cancelToken,
+  );
+  return response.data?.toString() ?? '';
+}
+
+/// §1009 manga face from the HAR routes: Home is
+/// /comics?sort=new, Hot is the default popular
+/// /comics, search /comics?q=, tags /comics?tag= and
+/// pagination /api/comics?o=&n=60. Guest only.
 Future<List<Post>> hentaiDbMangaSearch(
   Dio dio, {
   String tags = '',
   int page = 1,
   CancelToken? cancelToken,
 }) async {
-  if (page > 1) return const [];
-  final String html = await _fetchHtml(
-    dio,
-    '$hentaiDbBaseUrl/',
-    cancelToken: cancelToken,
-  );
-  List<Post> posts = parseHentaiDbMangaList(html);
-  final List<String> words = tags
-      .trim()
-      .toLowerCase()
-      .split(RegExp(r'\s+'))
-      .where((w) => w.isNotEmpty && !w.contains(':') && !w.startsWith('-'))
-      .map((w) => w.replaceAll('_', ' '))
-      .toList();
-  if (words.isNotEmpty) {
-    posts = posts
-        .where(
-          (Post p) => words.every(
-            (String w) =>
-                p.description.toLowerCase().contains(w) ||
-                p.allTags.any((String t) => t.replaceAll('_', ' ') == w),
-          ),
-        )
-        .toList();
+  final Map<String, String> query = {'o': '${(page - 1) * 60}', 'n': '60'};
+  final List<String> words = [];
+  for (final String token in tags.trim().split(RegExp(r'\s+'))) {
+    if (token.isEmpty) continue;
+    final String lower = token.toLowerCase();
+    if (lower.startsWith('tag:')) {
+      query['tag'] = token.substring(4).replaceAll('_', ' ');
+    } else if (lower.startsWith('parody:')) {
+      query['parody'] = token.substring(7).replaceAll('_', ' ');
+    } else if (lower.startsWith('order:')) {
+      if (!lower.contains('score') && !lower.contains('popular')) {
+        query['sort'] = 'new';
+      }
+    } else if (!token.contains(':') && !token.startsWith('-')) {
+      words.add(token.replaceAll('_', ' '));
+    }
+  }
+  if (words.isNotEmpty) query['q'] = words.join(' ');
+  if (!query.containsKey('sort') && query.length == 2) {
+    query['sort'] = 'new';
+  }
+  if (prohibitedSignals(
+    host: hentaiDbBaseUrl,
+    tags: [query['tag'] ?? '', query['q'] ?? ''],
+    description: '',
+    rating: Rating.e,
+  )) {
+    _logger.info('HentaiDb leg face=manga outcome=blocked page=$page');
+    return const [];
+  }
+  List<Post> posts = const [];
+  try {
+    final String body = await _fetchApi(
+      dio,
+      '/api/comics',
+      query,
+      cancelToken: cancelToken,
+    );
+    posts = [
+      for (final HentaiDbCard card in parseHentaiDbApiCards(
+        body,
+        section: 'Comics',
+      ))
+        _bookPost(path: card.path, title: card.title, cover: card.cover),
+    ].where((Post p) => !_prohibited(p)).toList();
+  } on DioException catch (e) {
+    _logger.info(
+      'HentaiDb leg face=manga outcome=api-error '
+      'status=${e.response?.statusCode}',
+    );
+  }
+  if (posts.isEmpty && page == 1) {
+    final Uri uri = Uri.parse('$hentaiDbBaseUrl/comics').replace(
+      queryParameters: {
+        for (final MapEntry<String, String> e in query.entries)
+          if (e.key != 'o' && e.key != 'n') e.key: e.value,
+      },
+    );
+    final String html = await _fetchHtml(
+      dio,
+      uri.toString(),
+      cancelToken: cancelToken,
+    );
+    posts = parseHentaiDbMangaList(html);
   }
   _logger.info(
     'HentaiDb leg face=manga outcome=${posts.isEmpty ? 'empty' : 'ok'} '
     'page=$page posts=${posts.length}',
   );
-  if (posts.isEmpty && words.isEmpty) {
+  if (posts.isEmpty && words.isEmpty && !query.containsKey('tag')) {
     throw const HentaiDbException(_wallMessage);
   }
   return posts;
 }
 
-/// Guest video listing for Streaming, video face only.
+/// §1009 streaming face (Okami 2026-12-25 14:02 CST):
+/// anime h episodes (/watch, series /s), R34 videos
+/// (/api/r34 rows v=1) and 3D animations (/3d), never
+/// mixed with the manga face. Guest only.
 Future<List<HentaiDbCard>> hentaiDbVideoSearch(
   Dio dio, {
+  String section = 'home',
+  String query = '',
   CancelToken? cancelToken,
 }) async {
-  final String html = await _fetchHtml(
-    dio,
-    '$hentaiDbBaseUrl/',
-    cancelToken: cancelToken,
-  );
-  final List<HentaiDbCard> cards = parseHentaiDbVideoList(html);
+  final bool popular = section == 'popular';
+  final String q = query.trim();
+  if (q.isNotEmpty &&
+      prohibitedSignals(
+        host: hentaiDbBaseUrl,
+        tags: [q],
+        description: '',
+        rating: Rating.e,
+      )) {
+    _logger.info('HentaiDb leg face=video outcome=blocked');
+    return const [];
+  }
+  final List<HentaiDbCard> cards = [];
+  // Anime h: home/search HTML cards (/s, /watch).
+  try {
+    final Uri animeUri = Uri.parse('$hentaiDbBaseUrl/').replace(
+      queryParameters: {
+        if (q.isNotEmpty) 'q': q,
+        if (popular && q.isEmpty) 'sort': 'popular',
+      },
+    );
+    final String html = await _fetchHtml(
+      dio,
+      animeUri.toString(),
+      cancelToken: cancelToken,
+    );
+    cards.addAll(
+      parseHentaiDbVideoList(
+        html,
+      ).where((HentaiDbCard c) => c.section == 'Anime H'),
+    );
+  } on Object {
+    _logger.info('HentaiDb leg face=video section=anime outcome=error');
+  }
+  // R34 videos only (v=1), never galleries.
+  try {
+    final String body = await _fetchApi(dio, '/api/r34', {
+      'o': '0',
+      'n': '60',
+      if (popular || q.isNotEmpty) 'sort': 'popular',
+      if (q.isNotEmpty) 'q': q,
+    }, cancelToken: cancelToken);
+    cards.addAll(parseHentaiDbApiCards(body, section: 'R34'));
+  } on Object {
+    _logger.info('HentaiDb leg face=video section=r34 outcome=error');
+  }
+  // 3D animations listing HTML (detail short codes
+  // live only in its anchors).
+  try {
+    final Uri uri3d = Uri.parse('$hentaiDbBaseUrl/3d').replace(
+      queryParameters: {
+        if (q.isNotEmpty) 'q': q,
+        if (popular && q.isEmpty) 'sort': 'popular',
+      },
+    );
+    final String html = await _fetchHtml(
+      dio,
+      uri3d.toString(),
+      cancelToken: cancelToken,
+    );
+    cards.addAll(
+      parseHentaiDbVideoList(html).where((HentaiDbCard c) => c.section == '3D'),
+    );
+  } on Object {
+    _logger.info('HentaiDb leg face=video section=3d outcome=error');
+  }
   _logger.info(
     'HentaiDb leg face=video outcome=${cards.isEmpty ? 'empty' : 'ok'} '
-    'cards=${cards.length}',
+    'section=$section cards=${cards.length}',
   );
   if (cards.isEmpty) {
     throw const HentaiDbException(_wallMessage);
   }
   return cards;
+}
+
+/// §1009 series page (/s/<id>): its episode cards.
+Future<List<HentaiDbCard>> hentaiDbSeriesEpisodes(
+  Dio dio,
+  String path, {
+  CancelToken? cancelToken,
+}) async {
+  final String html = await _fetchHtml(
+    dio,
+    '$hentaiDbBaseUrl$path',
+    cancelToken: cancelToken,
+  );
+  final List<HentaiDbCard> episodes = parseHentaiDbVideoList(
+    html,
+  ).where((HentaiDbCard c) => c.path.startsWith('/watch/')).toList();
+  _logger.info(
+    'HentaiDb leg face=video outcome=series episodes=${episodes.length}',
+  );
+  return episodes;
 }
 
 Future<({Post post, List<Post> pages})> hentaiDbDetail(
@@ -528,13 +848,55 @@ Future<({Post post, List<Post> pages})> hentaiDbDetail(
     '$hentaiDbBaseUrl$path',
     cancelToken: cancelToken,
   );
-  final ({Post post, List<Post> pages}) detail = parseHentaiDbDetail(
-    html,
-    path,
-  );
+  ({Post post, List<Post> pages}) detail = parseHentaiDbDetail(html, path);
+  String reader = 'none';
+  if (detail.pages.length <= 1) {
+    final String? readerPath = parseHentaiDbReaderPath(html, path);
+    if (readerPath != null) {
+      reader = 'present';
+      try {
+        final String readerHtml = await _fetchHtml(
+          dio,
+          '$hentaiDbBaseUrl$readerPath',
+          cancelToken: cancelToken,
+        );
+        final ({Post post, List<Post> pages}) read = parseHentaiDbDetail(
+          readerHtml,
+          path,
+        );
+        if (read.pages.length > detail.pages.length) {
+          detail = (
+            post: _bookPost(
+              path: path,
+              title: detail.post.description,
+              cover: detail.post.preview ?? read.pages.first.preview,
+              tags: detail.post.allTags.toList(),
+              artist: detail.post.uploaderName,
+              children: [for (final Post p in read.pages) p.id],
+            ),
+            pages: read.pages,
+          );
+        }
+      } on HentaiDbException {
+        // Reader wall: keep whatever the detail carried.
+        reader = 'wall';
+      }
+    }
+  }
   if (_prohibited(detail.post)) {
     throw UnsupportedError(prohibitedContentMessage);
   }
-  _logger.info('HentaiDb leg outcome=detail pages=${detail.pages.length}');
+  _logger.info(
+    'HentaiDb leg outcome=detail pages=${detail.pages.length} '
+    'reader=$reader',
+  );
+  if (detail.pages.isEmpty) {
+    throw const HentaiDbException(
+      'HentaiDB cargó la portada pero no entregó las '
+      'páginas guest del lector. No crees cuenta en ese '
+      'dominio nuevo; hace falta un HAR sanitizado guest '
+      'de abrir un cómic y su lector.',
+    );
+  }
   return detail;
 }

@@ -30,8 +30,15 @@ bool isUploadTargetListed(Identity identity) =>
     !isToonkotsuHost(identity.host) &&
     // §994: nhentai only reads in the app.
     !isNhentaiHost(identity.host) &&
+    // §993/§1007: PanelPress archives only read.
+    !isVerComicsPornoHost(identity.host) &&
+    !isVerMangaPornoHost(identity.host) &&
     // §995: Comix only reads in the app.
     !isComixHost(identity.host) &&
+    // §1011: BatCave only reads in the app.
+    !isBatCaveHost(identity.host) &&
+    // §1008: galleries only read + favourite.
+    !isMyGalleryHost(identity.host) &&
     // §678: Yerf VCL's API only reads; uploading happens
     // on the site, so it never implies publishing here.
     !isYerfVclHost(identity.host) &&

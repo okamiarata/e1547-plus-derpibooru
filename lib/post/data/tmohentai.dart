@@ -13,6 +13,27 @@
 /// not reachable from the VM, so routes are the
 /// proposal/third-party ones (`/filter/<tag>`) and
 /// a wall answers honestly asking for the HAR.
+/// §1000 (Okami 2026-12-24 21:43 CST Android
+/// Search, mixed cards + Failed to load posts:
+/// «Tmohentai no funciona bien»): the §997 parser
+/// accepted any root slug with an image, so scan
+/// groups, characters and authors from the page
+/// chrome became cards, and invented `/page/N/`
+/// pagination failed under them. Real works live
+/// at `/library/<type>/<id>/<slug>` (public links)
+/// and the reader at `/view_uploads/<id>`; only
+/// those routes are cards now, pagination follows
+/// the next-page link the listing itself serves
+/// (never an invented route, end = empty), and
+/// detail follows its first reader link for pages.
+/// §1006 (Okami 2026-12-25 12:32 CST: «en tmo
+/// hentai bloquea el tag loli», «y el tag shota
+/// tambien»): the bare `loli` and `shota` tags
+/// themselves are hard-blocked — a card carrying one
+/// (tag links beside the cover in the listing)
+/// never paints, searching it never navigates to
+/// its `/filter/` route, and a detail tagged with
+/// it never opens. No unlock; safe works stay.
 library;
 
 import 'package:dio/dio.dart';
@@ -190,11 +211,32 @@ Post _comicPost({
 bool _prohibited(Post post) =>
     postIsProhibited(host: tmoHentaiBaseUrl, post: post);
 
+/// Work types under `/library/<type>/<id>/<slug>`.
+const Set<String> _libraryTypes = {
+  'comic',
+  'manga',
+  'doujinshi',
+  'manhwa',
+  'manhua',
+  'one_shot',
+  'one-shot',
+};
+
+bool _isLibraryWork(List<String> seg) =>
+    seg.length == 4 &&
+    seg.first == 'library' &&
+    _libraryTypes.contains(seg[1]) &&
+    int.tryParse(seg[2]) != null &&
+    _isComicSlug(seg[3]);
+
 /// Comic cards from a listing page (home/tag/search):
-/// anchors to a root slug carrying a cover image.
+/// only real works `/library/<type>/<id>/<slug>`
+/// carrying a cover image. Groups, characters,
+/// authors, tags and other chrome anchors with
+/// avatars are never cards (§1000 screenshot).
 List<Post> parseTmoHentaiList(String html) {
   final Document doc = parse(html);
-  final Map<String, Post> bySlug = {};
+  final Map<String, Post> byWorkId = {};
   for (final Element a in doc.querySelectorAll('a[href]')) {
     final String? href = a.attributes['href'];
     if (href == null) continue;
@@ -205,72 +247,138 @@ List<Post> parseTmoHentaiList(String html) {
     final List<String> seg = uri.pathSegments
         .where((s) => s.isNotEmpty)
         .toList();
-    if (seg.isEmpty || seg.length > 3 || _reservedSlugs.contains(seg.first)) {
-      continue;
-    }
-    final String slug = seg.join('/');
-    if (!_isComicSlug(seg.last)) continue;
+    if (!_isLibraryWork(seg)) continue;
     final Element? img = a.querySelector('img');
     final String? cover = img == null ? null : _imgUrl(img);
     if (cover == null || !_isContentImage(cover)) continue;
     String title =
         a.attributes['title']?.trim() ??
         img?.attributes['alt']?.trim() ??
-        a.text.trim();
+        a.text.trim().split('\n').first.trim();
     if (title.isEmpty) title = seg.last.replaceAll('-', ' ');
-    final Post post = _comicPost(slug: slug, title: title, cover: cover);
+    final String slug = seg.join('/');
+    // §1006: tag links rendered beside the cover in
+    // the card container are the work's tags; a card
+    // tagged `loli` (or any minor signal) is dropped
+    // before it paints, not only at detail.
+    final List<String> cardTags = [];
+    Element? scope = a.parent;
+    for (int depth = 0; scope != null && depth < 4; depth++) {
+      // A container holding several works is the
+      // listing itself; its tag links belong to
+      // sibling cards, never to this one.
+      int works = 0;
+      for (final Element link in scope.querySelectorAll('a[href]')) {
+        final List<String> linkSeg =
+            Uri.tryParse(
+              Uri.parse(
+                tmoHentaiBaseUrl,
+              ).resolve(link.attributes['href'] ?? '').toString(),
+            )?.pathSegments.where((e) => e.isNotEmpty).toList() ??
+            const [];
+        if (_isLibraryWork(linkSeg)) works++;
+      }
+      if (works > 1) break;
+      for (final Element link in scope.querySelectorAll('a[href]')) {
+        final List<String> linkSeg =
+            Uri.tryParse(
+              Uri.parse(
+                tmoHentaiBaseUrl,
+              ).resolve(link.attributes['href'] ?? '').toString(),
+            )?.pathSegments.where((e) => e.isNotEmpty).toList() ??
+            const [];
+        if (linkSeg.length >= 2 &&
+            (linkSeg.first == 'filter' ||
+                linkSeg.first == 'tag' ||
+                linkSeg.first == 'categoria')) {
+          final String label = link.text.trim().isEmpty
+              ? linkSeg[1]
+              : link.text.trim();
+          if (!cardTags.contains(label)) cardTags.add(label);
+          if (!cardTags.contains(linkSeg[1])) cardTags.add(linkSeg[1]);
+        }
+      }
+      if (cardTags.isNotEmpty) break;
+      scope = scope.parent;
+    }
+    final Post post = _comicPost(
+      slug: slug,
+      title: title,
+      cover: cover,
+      tags: cardTags,
+    );
     if (_prohibited(post)) continue;
-    bySlug.putIfAbsent(slug, () => post);
+    byWorkId.putIfAbsent(seg[2], () => post);
   }
-  return bySlug.values.toList();
+  return byWorkId.values.toList();
 }
 
-/// Detail: title, tags, artist and reader page images.
-({Post post, List<Post> pages}) parseTmoHentaiDetail(String html, String slug) {
+/// Next-page URL the listing itself serves: rel=next,
+/// a pagination anchor labelled next/siguiente, or a
+/// page parameter greater than the current one.
+/// Null = last page; pagination never invents a
+/// route (§1000: invented `/page/N/` failed).
+String? parseTmoHentaiNextPageUrl(String html, String currentUrl) {
   final Document doc = parse(html);
-  final String title =
-      doc.querySelector('h1')?.text.trim() ??
-      doc
-          .querySelector('meta[property="og:title"]')
-          ?.attributes['content']
-          ?.trim() ??
-      slug.replaceAll('-', ' ');
-  final List<String> tags = [];
-  String? artist;
+  final Uri current = Uri.parse(currentUrl);
+  final int currentPage =
+      int.tryParse(
+        current.queryParameters['page'] ?? current.queryParameters['_pg'] ?? '',
+      ) ??
+      1;
+  String? best;
+  int bestPage = 1 << 30;
   for (final Element a in doc.querySelectorAll('a[href]')) {
     final String href = a.attributes['href'] ?? '';
-    final List<String> seg =
-        Uri.tryParse(
-          Uri.parse(tmoHentaiBaseUrl).resolve(href).toString(),
-        )?.pathSegments.where((s) => s.isNotEmpty).toList() ??
-        const [];
-    if (seg.length >= 2 && seg.first == 'filter' ||
-        seg.first == 'tag' ||
-        seg.first == 'categoria') {
-      final String label = a.text.trim().isEmpty ? seg[1] : a.text.trim();
-      if (!tags.contains(label)) tags.add(label);
-    }
-    if (seg.length >= 2 &&
-        (seg.first == 'autor' ||
-            seg.first == 'artista' ||
-            seg.first == 'artist')) {
-      artist ??= a.text.trim().isEmpty ? seg[1] : a.text.trim();
-    }
-  }
-  final Element scope =
-      doc.querySelector('article') ??
-      doc.querySelector('.entry-content') ??
-      doc.querySelector('main') ??
-      doc.body ??
-      doc.documentElement!;
-  final List<String> images = [];
-  for (final Element img in scope.querySelectorAll('img')) {
-    final String? url = _imgUrl(img);
-    if (url == null || !_isContentImage(url) || images.contains(url)) {
+    if (href.isEmpty || href.startsWith('#')) continue;
+    final Uri uri = current.resolve(href);
+    if (!isTmoHentaiHost(uri.host)) continue;
+    // §1006: pagination never leads into a
+    // prohibited tag route.
+    final List<String> uriSeg = uri.pathSegments
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (uriSeg.length >= 2 &&
+        (uriSeg.first == 'filter' ||
+            uriSeg.first == 'tag' ||
+            uriSeg.first == 'categoria') &&
+        isProhibitedTag(uriSeg[1].replaceAll('-', ' '))) {
       continue;
     }
-    images.add(url);
+    final String rel = a.attributes['rel'] ?? '';
+    final String label = '${a.attributes['aria-label'] ?? ''} ${a.text}'
+        .trim()
+        .toLowerCase();
+    final int? pageParam = int.tryParse(
+      uri.queryParameters['page'] ?? uri.queryParameters['_pg'] ?? '',
+    );
+    final bool labelledNext =
+        rel.contains('next') ||
+        label == '›' ||
+        label == '»' ||
+        label.contains('siguiente') ||
+        label.contains('next');
+    if (labelledNext && uri.toString() != currentUrl) {
+      return uri.toString();
+    }
+    if (pageParam != null &&
+        pageParam > currentPage &&
+        pageParam < bestPage &&
+        uri.path == current.path) {
+      bestPage = pageParam;
+      best = uri.toString();
+    }
   }
+  return best;
+}
+
+List<Post> _pagePosts(
+  List<String> images,
+  String slug,
+  String title,
+  List<String> tags,
+  String? artist,
+) {
   final int comicId = tmoHentaiId('comic:$slug');
   final List<Post> pages = [
     for (int i = 0; i < images.length; i++)
@@ -313,15 +421,113 @@ List<Post> parseTmoHentaiList(String html) {
   for (final Post page in pages) {
     registerTmoHentaiPost(page, slug);
   }
+  return pages;
+}
+
+List<String> _scopeImages(Document doc) {
+  final Element scope =
+      doc.querySelector('article') ??
+      doc.querySelector('.entry-content') ??
+      doc.querySelector('main') ??
+      doc.body ??
+      doc.documentElement!;
+  final List<String> images = [];
+  for (final Element img in scope.querySelectorAll('img')) {
+    // Related-work covers link to other library works;
+    // they are not this work's pages.
+    Element? anchor = img.parent;
+    while (anchor != null && anchor.localName != 'a') {
+      anchor = anchor.parent;
+    }
+    final String href = anchor?.attributes['href'] ?? '';
+    final List<String> seg =
+        Uri.tryParse(
+          Uri.parse(tmoHentaiBaseUrl).resolve(href).toString(),
+        )?.pathSegments.where((e) => e.isNotEmpty).toList() ??
+        const [];
+    if (_isLibraryWork(seg)) continue;
+    final String? url = _imgUrl(img);
+    if (url == null || !_isContentImage(url) || images.contains(url)) {
+      continue;
+    }
+    images.add(url);
+  }
+  return images;
+}
+
+/// Reader page images from a `/view_uploads/<id>` page.
+List<Post> parseTmoHentaiReaderPages(
+  String html, {
+  required String slug,
+  required String title,
+  List<String> tags = const [],
+  String? artist,
+}) => _pagePosts(_scopeImages(parse(html)), slug, title, tags, artist);
+
+/// Detail: title, tags, artist, cover, the reader
+/// upload ids the page itself links (`/view_uploads/
+/// <id>`, §1000) and any page images inline.
+({Post post, List<Post> pages, List<String> uploads}) parseTmoHentaiDetail(
+  String html,
+  String slug,
+) {
+  final Document doc = parse(html);
+  final String title =
+      doc.querySelector('h1')?.text.trim() ??
+      doc
+          .querySelector('meta[property="og:title"]')
+          ?.attributes['content']
+          ?.trim() ??
+      slug.split('/').last.replaceAll('-', ' ');
+  final List<String> tags = [];
+  final List<String> uploads = [];
+  String? artist;
+  for (final Element a in doc.querySelectorAll('a[href]')) {
+    final String href = a.attributes['href'] ?? '';
+    final List<String> seg =
+        Uri.tryParse(
+          Uri.parse(tmoHentaiBaseUrl).resolve(href).toString(),
+        )?.pathSegments.where((e) => e.isNotEmpty).toList() ??
+        const [];
+    if (seg.length >= 2 &&
+        (seg.first == 'filter' ||
+            seg.first == 'tag' ||
+            seg.first == 'categoria')) {
+      final String label = a.text.trim().isEmpty ? seg[1] : a.text.trim();
+      if (!tags.contains(label)) tags.add(label);
+    }
+    if (seg.length >= 2 &&
+        (seg.first == 'autor' ||
+            seg.first == 'artista' ||
+            seg.first == 'artist' ||
+            seg.first == 'authors')) {
+      artist ??= a.text.trim().isEmpty ? seg.last : a.text.trim();
+    }
+    if (seg.length == 2 &&
+        seg.first == 'view_uploads' &&
+        int.tryParse(seg[1]) != null &&
+        !uploads.contains(seg[1])) {
+      uploads.add(seg[1]);
+    }
+  }
+  final List<String> images = _scopeImages(doc);
+  final String? ogImage = doc
+      .querySelector('meta[property="og:image"]')
+      ?.attributes['content']
+      ?.trim();
+  final String? cover = (ogImage != null && _isContentImage(ogImage))
+      ? Uri.parse(tmoHentaiBaseUrl).resolve(ogImage).toString()
+      : images.firstOrNull;
+  final List<Post> pages = _pagePosts(images, slug, title, tags, artist);
   final Post post = _comicPost(
     slug: slug,
     title: title,
-    cover: images.firstOrNull,
+    cover: cover,
     tags: tags,
     artist: artist,
     children: [for (final Post p in pages) p.id],
   );
-  return (post: post, pages: pages);
+  return (post: post, pages: pages, uploads: uploads);
 }
 
 bool _looksLikeWall(String html) {
@@ -394,18 +600,41 @@ String tmoHentaiListUrl(String tags, int page) {
       text.add(word.replaceAll('_', ' '));
     }
   }
-  final String suffix = page > 1 ? 'page/$page/' : '';
+  // §1000: page > 1 is served by the next-page link
+  // cached from the previous listing, never by an
+  // invented `/page/N/` suffix; this is page one.
   if (tag != null && text.isEmpty) {
-    return '$tmoHentaiBaseUrl/filter/$tag/$suffix';
+    return '$tmoHentaiBaseUrl/filter/$tag/';
   }
   if (text.isEmpty && tag == null) {
-    return '$tmoHentaiBaseUrl/$suffix';
+    return '$tmoHentaiBaseUrl/';
   }
   final String slug = [
     ...text,
     ?tag,
   ].join('-').toLowerCase().replaceAll(RegExp(r'[^a-z0-9-]+'), '-');
-  return '$tmoHentaiBaseUrl/filter/$slug/$suffix';
+  return '$tmoHentaiBaseUrl/filter/$slug/';
+}
+
+/// Next-page URLs served by listings, keyed by
+/// query + page, so page N+1 follows the site's own
+/// pagination link (§1000).
+final Map<String, String> _nextPageByKey = {};
+
+/// §1006: a query naming a prohibited tag (`loli`,
+/// `shota`, lolicon/shotacon and every minor signal
+/// §998) is never navigable — searching it answers
+/// empty without requesting its `/filter/` route.
+bool tmoHentaiQueryProhibited(String tags) {
+  for (final String word in tags.trim().split(RegExp(r'\s+'))) {
+    final String bare = word
+        .toLowerCase()
+        .replaceFirst(RegExp(r'^(tag|etiqueta|categoria|filter):'), '')
+        .replaceAll('_', ' ')
+        .replaceAll('-', ' ');
+    if (bare.isNotEmpty && isProhibitedTag(bare)) return true;
+  }
+  return false;
 }
 
 Future<List<Post>> tmoHentaiSearch(
@@ -414,15 +643,33 @@ Future<List<Post>> tmoHentaiSearch(
   int page = 1,
   CancelToken? cancelToken,
 }) async {
-  final String html = await _fetchHtml(
-    dio,
-    tmoHentaiListUrl(tags, page),
-    cancelToken: cancelToken,
-  );
+  if (tmoHentaiQueryProhibited(tags)) {
+    _logger.info('TmoHentai leg outcome=blocked page=$page posts=0');
+    return const [];
+  }
+  final String url;
+  if (page <= 1) {
+    url = tmoHentaiListUrl(tags, 1);
+  } else {
+    final String? next = _nextPageByKey['$tags|$page'];
+    if (next == null) {
+      _logger.info('TmoHentai leg outcome=end page=$page posts=0');
+      return const [];
+    }
+    url = next;
+  }
+  final String html = await _fetchHtml(dio, url, cancelToken: cancelToken);
   final List<Post> posts = parseTmoHentaiList(html);
+  final String? next = parseTmoHentaiNextPageUrl(html, url);
+  if (next != null) {
+    _nextPageByKey['$tags|${page + 1}'] = next;
+  } else {
+    _nextPageByKey.remove('$tags|${page + 1}');
+  }
   _logger.info(
     'TmoHentai leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
-    'page=$page posts=${posts.length}',
+    'page=$page posts=${posts.length} '
+    'next=${next == null ? 'none' : 'present'}',
   );
   return posts;
 }
@@ -437,13 +684,49 @@ Future<({Post post, List<Post> pages})> tmoHentaiDetail(
     '$tmoHentaiBaseUrl/$slug',
     cancelToken: cancelToken,
   );
-  final ({Post post, List<Post> pages}) detail = parseTmoHentaiDetail(
-    html,
-    slug,
-  );
+  final detail = parseTmoHentaiDetail(html, slug);
   if (_prohibited(detail.post)) {
     throw UnsupportedError(prohibitedContentMessage);
   }
-  _logger.info('TmoHentai leg outcome=detail pages=${detail.pages.length}');
-  return detail;
+  List<Post> pages = detail.pages;
+  String reader = 'none';
+  if (detail.uploads.isNotEmpty) {
+    try {
+      final String readerHtml = await _fetchHtml(
+        dio,
+        '$tmoHentaiBaseUrl/view_uploads/${detail.uploads.first}',
+        cancelToken: cancelToken,
+      );
+      final List<Post> readerPages = parseTmoHentaiReaderPages(
+        readerHtml,
+        slug: slug,
+        title: detail.post.description.split('\n').first,
+        tags: detail.post.allTags.toList(),
+        artist: detail.post.uploaderName,
+      );
+      if (readerPages.isNotEmpty) {
+        pages = readerPages;
+        reader = 'present';
+      } else {
+        reader = 'empty';
+      }
+    } on TmoHentaiException {
+      reader = 'wall';
+    }
+  }
+  final Post post = pages == detail.pages
+      ? detail.post
+      : _comicPost(
+          slug: slug,
+          title: detail.post.description.split('\n').first,
+          cover: detail.post.preview,
+          tags: detail.post.allTags.toList(),
+          artist: detail.post.uploaderName,
+          children: [for (final Post p in pages) p.id],
+        );
+  _logger.info(
+    'TmoHentai leg outcome=detail pages=${pages.length} '
+    'uploads=${detail.uploads.length} reader=$reader',
+  );
+  return (post: post, pages: pages);
 }

@@ -1,17 +1,18 @@
-/// VerComicsPorno (§993, Okami 2026-12-24 19:27 CST:
-/// «VerComicsPorno, por que es muy similar a
-/// myhentaigallery pero estan traducidos, y muchos de
-/// los que estan en myhentaigallery tambien estan en
-/// exhentai o e621»). Adult comics in Spanish, Manga/
-/// Series only. Guest HTML reads (home grid, tag pages
-/// `/etiquetas/<tag>`, WordPress search `?s=`, comic
-/// detail at root slug with reader pages), optional
-/// website session for the Cloudflare wall, no API key
-/// invented, no local like (Bookmarks). NSFW always,
-/// hard prohibited block in every surface. The live
-/// domain answers Cloudflare from the VM, so routes are
-/// the archived/proposal ones and a wall answers
-/// honestly asking for the HAR, never fake cards.
+/// VerComicsPorno (§993) and VerMangaPorno (§1007,
+/// Okami HAR 2026-12-25): adult comics/manga in
+/// Spanish, same PanelPress WordPress family, Manga/
+/// Series only. HAR-proven guest routes, no cookies:
+/// VerComicsPorno Home `/sex-comixxx[/page/N]`, tag
+/// `/tags/<tag>`, artist `/artistas/<x>`, search form
+/// `/sex-comixxx?s=`, comic at root slug; VerMangaPorno
+/// Home `/manga-hentai-xxx[/page/N/]`, tag
+/// `/tags/<tag>/page/N/`, search `/manga-hentai-xxx/?s=`,
+/// manga at `/doujins/<slug>/`. Cards are `pp-card`
+/// articles, reader pages live in `.pp-comic-content`,
+/// tags are `pp-tag` chips (`#Artist: X` = artist).
+/// Optional website session for the Cloudflare wall,
+/// no API key invented, no local like (Bookmarks).
+/// NSFW always, hard prohibited block every surface.
 library;
 
 import 'package:dio/dio.dart';
@@ -21,9 +22,43 @@ import 'package:e1547/shared/shared.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' show parse;
 
-final _logger = Logger('VerComicsPorno');
-
 const String verComicsPornoBaseUrl = 'https://vercomicsporno.com';
+const String verMangaPornoBaseUrl = 'https://vermangasporno.com';
+
+class _Site {
+  const _Site({
+    required this.name,
+    required this.base,
+    required this.homePath,
+    required this.detailPrefix,
+  });
+  final String name;
+  final String base;
+  final String homePath;
+
+  /// '' for VerComicsPorno root slugs, 'doujins' for
+  /// VerMangaPorno.
+  final String detailPrefix;
+  Logger get logger => Logger(name);
+  bool isHost(String host) => detailPrefix.isEmpty
+      ? isVerComicsPornoHost(host)
+      : isVerMangaPornoHost(host);
+  String detailUrl(String slug) =>
+      detailPrefix.isEmpty ? '$base/$slug' : '$base/$detailPrefix/$slug/';
+}
+
+const _Site _comics = _Site(
+  name: 'VerComicsPorno',
+  base: verComicsPornoBaseUrl,
+  homePath: '/sex-comixxx',
+  detailPrefix: '',
+);
+const _Site _manga = _Site(
+  name: 'VerMangaPorno',
+  base: verMangaPornoBaseUrl,
+  homePath: '/manga-hentai-xxx',
+  detailPrefix: 'doujins',
+);
 
 class VerComicsPornoException implements Exception {
   const VerComicsPornoException(this.message);
@@ -31,6 +66,8 @@ class VerComicsPornoException implements Exception {
   @override
   String toString() => message;
 }
+
+typedef VerMangaPornoException = VerComicsPornoException;
 
 /// Stable positive id from a slug (FNV-1a), registry
 /// resolves it back within the run.
@@ -44,18 +81,30 @@ int verComicsPornoId(String key) {
 }
 
 final Map<int, String> _slugById = {};
+final Map<int, _Site> _siteById = {};
 final Map<int, Post> _knownPosts = {};
 
-void registerVerComicsPornoPost(Post post, String slug) {
+void _register(_Site site, Post post, String slug) {
   _slugById[post.id] = slug;
+  _siteById[post.id] = site;
   _knownPosts[post.id] = post;
 }
 
-String? verComicsPornoSlugForId(int id) => _slugById[id];
-Post? verComicsPornoKnownPost(int id) => _knownPosts[id];
+void registerVerComicsPornoPost(Post post, String slug) =>
+    _register(_comics, post, slug);
+
+String? verComicsPornoSlugForId(int id) =>
+    _siteById[id] == _comics ? _slugById[id] : null;
+String? verMangaPornoSlugForId(int id) =>
+    _siteById[id] == _manga ? _slugById[id] : null;
+Post? verComicsPornoKnownPost(int id) =>
+    _siteById[id] == _comics ? _knownPosts[id] : null;
+Post? verMangaPornoKnownPost(int id) =>
+    _siteById[id] == _manga ? _knownPosts[id] : null;
 
 const Set<String> _reservedSlugs = {
   'etiquetas',
+  'tags',
   'artistas',
   'artista',
   'exclusivos',
@@ -63,6 +112,12 @@ const Set<String> _reservedSlugs = {
   'comics-fanbox',
   'concurso-web',
   'listado-de-artistas',
+  'lista-de-artistas',
+  'sex-comixxx',
+  'manga-hentai-xxx',
+  'manga-hentaii',
+  'doujins',
+  'favoritos',
   'page',
   'category',
   'tag',
@@ -77,15 +132,16 @@ const Set<String> _reservedSlugs = {
   'dmca',
   'privacidad',
   'terminos',
+  'aportes',
   'vcpvip',
   'vip',
 };
 
 bool _isComicSlug(String slug) =>
     slug.isNotEmpty &&
-    !_reservedSlugs.contains(slug) &&
-    !slug.startsWith('wp-') &&
-    RegExp(r'^[a-z0-9][a-z0-9-]*$').hasMatch(slug);
+    !_reservedSlugs.contains(slug.toLowerCase()) &&
+    !slug.toLowerCase().startsWith('wp-') &&
+    RegExp(r'^[A-Za-z0-9][A-Za-z0-9_-]*$').hasMatch(slug);
 
 String _tag(String value) => value
     .trim()
@@ -93,18 +149,18 @@ String _tag(String value) => value
     .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
     .replaceAll(RegExp(r'^_+|_+$'), '');
 
-String? _imgUrl(Element img) {
+String? _imgUrl(_Site site, Element img) {
   for (final String attr in ['data-src', 'data-lazy-src', 'src']) {
     final String? value = img.attributes[attr]?.trim();
     if (value != null && value.isNotEmpty && !value.startsWith('data:')) {
-      return Uri.parse(verComicsPornoBaseUrl).resolve(value).toString();
+      return Uri.parse(site.base).resolve(value).toString();
     }
   }
   final String? srcset = img.attributes['srcset'];
   if (srcset != null && srcset.trim().isNotEmpty) {
     final String first = srcset.split(',').first.trim().split(' ').first;
     if (first.isNotEmpty) {
-      return Uri.parse(verComicsPornoBaseUrl).resolve(first).toString();
+      return Uri.parse(site.base).resolve(first).toString();
     }
   }
   return null;
@@ -116,13 +172,16 @@ bool _isContentImage(String url) {
       lower.contains('avatar') ||
       lower.contains('banner') ||
       lower.contains('/ads/') ||
-      lower.contains('gravatar')) {
+      lower.contains('gravatar') ||
+      lower.contains('vip-') ||
+      lower.contains('vcpvip')) {
     return false;
   }
   return RegExp(r'\.(jpe?g|png|webp|gif|avif)(\?|$)').hasMatch(lower);
 }
 
-Post _comicPost({
+Post _comicPost(
+  _Site site, {
   required String slug,
   required String title,
   String? cover,
@@ -131,7 +190,7 @@ Post _comicPost({
   String description = '',
   List<int> children = const [],
 }) {
-  final int id = verComicsPornoId('comic:$slug');
+  final int id = verComicsPornoId('${site.base}:comic:$slug');
   final Post post = Post(
     id: id,
     file: cover,
@@ -158,7 +217,7 @@ Post _comicPost({
     isFavorited: false,
     commentCount: 0,
     description: description.isEmpty ? title : '$title\n$description',
-    sources: ['$verComicsPornoBaseUrl/$slug'],
+    sources: [site.detailUrl(slug)],
     pools: [id],
     relationships: Relationships(
       parentId: null,
@@ -167,46 +226,84 @@ Post _comicPost({
       children: children,
     ),
   );
-  registerVerComicsPornoPost(post, slug);
+  _register(site, post, slug);
   return post;
 }
 
-bool _prohibited(Post post) =>
-    postIsProhibited(host: verComicsPornoBaseUrl, post: post);
+bool _prohibited(_Site site, Post post) =>
+    postIsProhibited(host: site.base, post: post);
 
-/// Comic cards from a listing page (home/tag/search):
-/// anchors to a root slug carrying a cover image.
-List<Post> parseVerComicsPornoList(String html) {
+String? _slugFromHref(_Site site, String href) {
+  final Uri? uri = Uri.tryParse(Uri.parse(site.base).resolve(href).toString());
+  if (uri == null || !site.isHost(uri.host)) return null;
+  final List<String> seg = uri.pathSegments
+      .map(Uri.decodeComponent)
+      .where((s) => s.isNotEmpty)
+      .toList();
+  if (site.detailPrefix.isEmpty) {
+    return seg.length == 1 && _isComicSlug(seg.first) ? seg.first : null;
+  }
+  return seg.length == 2 &&
+          seg.first == site.detailPrefix &&
+          _isComicSlug(seg[1])
+      ? seg[1]
+      : null;
+}
+
+/// Comic cards from a listing page: `pp-card` articles
+/// (HAR §1007), anchor scan as fallback.
+List<Post> _parseList(_Site site, String html) {
   final Document doc = parse(html);
   final Map<String, Post> bySlug = {};
-  for (final Element a in doc.querySelectorAll('a[href]')) {
-    final String? href = a.attributes['href'];
-    if (href == null) continue;
-    final Uri? uri = Uri.tryParse(
-      Uri.parse(verComicsPornoBaseUrl).resolve(href).toString(),
+  void add(String slug, String title, String? cover) {
+    if (cover == null || !_isContentImage(cover)) return;
+    final Post post = _comicPost(
+      site,
+      slug: slug,
+      title: title.isEmpty ? slug.replaceAll('-', ' ') : title,
+      cover: cover,
     );
-    if (uri == null || !isVerComicsPornoHost(uri.host)) continue;
-    final List<String> seg = uri.pathSegments
-        .where((s) => s.isNotEmpty)
-        .toList();
-    if (seg.length != 1 || !_isComicSlug(seg.first)) continue;
+    if (_prohibited(site, post)) return;
+    bySlug.putIfAbsent(slug, () => post);
+  }
+
+  for (final Element card in doc.querySelectorAll('.pp-card')) {
+    final Element? a = card.querySelector('a[href]');
+    final String? slug = a == null
+        ? null
+        : _slugFromHref(site, a.attributes['href'] ?? '');
+    if (slug == null) continue;
+    final Element? img = card.querySelector('img');
+    final String title =
+        card.querySelector('.pp-card-title')?.text.trim() ??
+        img?.attributes['alt']
+            ?.replaceFirst(RegExp(r'^Portada de\s+'), '')
+            .trim() ??
+        '';
+    add(slug, title, img == null ? null : _imgUrl(site, img));
+  }
+  if (bySlug.isNotEmpty) return bySlug.values.toList();
+  for (final Element a in doc.querySelectorAll('a[href]')) {
+    final String? slug = _slugFromHref(site, a.attributes['href'] ?? '');
+    if (slug == null) continue;
     final Element? img = a.querySelector('img');
-    final String? cover = img == null ? null : _imgUrl(img);
-    if (cover == null || !_isContentImage(cover)) continue;
-    String title =
+    final String title =
         a.attributes['title']?.trim() ??
         img?.attributes['alt']?.trim() ??
         a.text.trim();
-    if (title.isEmpty) title = seg.first.replaceAll('-', ' ');
-    final Post post = _comicPost(slug: seg.first, title: title, cover: cover);
-    if (_prohibited(post)) continue;
-    bySlug.putIfAbsent(seg.first, () => post);
+    add(slug, title, img == null ? null : _imgUrl(site, img));
   }
   return bySlug.values.toList();
 }
 
-/// Detail: title, tags, artist and reader page images.
-({Post post, List<Post> pages}) parseVerComicsPornoDetail(
+List<Post> parseVerComicsPornoList(String html) => _parseList(_comics, html);
+List<Post> parseVerMangaPornoList(String html) => _parseList(_manga, html);
+
+/// Detail: title, `pp-tag` tags (`#Artist: X` is the
+/// artist), reader pages from `.pp-comic-content`
+/// only — related `pp-card` covers never become pages.
+({Post post, List<Post> pages}) _parseDetail(
+  _Site site,
   String html,
   String slug,
 ) {
@@ -220,23 +317,35 @@ List<Post> parseVerComicsPornoList(String html) {
       slug.replaceAll('-', ' ');
   final List<String> tags = [];
   String? artist;
-  for (final Element a in doc.querySelectorAll('a[href]')) {
-    final String href = a.attributes['href'] ?? '';
-    final List<String> seg =
-        Uri.tryParse(
-          Uri.parse(verComicsPornoBaseUrl).resolve(href).toString(),
-        )?.pathSegments.where((s) => s.isNotEmpty).toList() ??
-        const [];
-    if (seg.length >= 2 && seg.first == 'etiquetas') {
-      final String label = a.text.trim().isEmpty ? seg[1] : a.text.trim();
-      if (!tags.contains(label)) tags.add(label);
+  for (final Element a in doc.querySelectorAll('a.pp-tag[href]')) {
+    String label = a.text.trim().replaceFirst(RegExp(r'^#'), '').trim();
+    if (label.isEmpty) continue;
+    if (label.toLowerCase().startsWith('artist:')) {
+      artist ??= label.substring(7).trim();
+      continue;
     }
-    if (seg.length >= 2 &&
-        (seg.first == 'artistas' || seg.first == 'artista')) {
-      artist ??= a.text.trim().isEmpty ? seg[1] : a.text.trim();
+    if (!tags.contains(label)) tags.add(label);
+  }
+  if (tags.isEmpty && artist == null) {
+    for (final Element a in doc.querySelectorAll('a[href]')) {
+      final List<String> seg =
+          Uri.tryParse(
+            Uri.parse(site.base).resolve(a.attributes['href'] ?? '').toString(),
+          )?.pathSegments.where((s) => s.isNotEmpty).toList() ??
+          const [];
+      if (seg.length >= 2 &&
+          (seg.first == 'tags' || seg.first == 'etiquetas')) {
+        final String label = a.text.trim().isEmpty ? seg[1] : a.text.trim();
+        if (!tags.contains(label)) tags.add(label);
+      }
+      if (seg.length >= 2 &&
+          (seg.first == 'artistas' || seg.first == 'artista')) {
+        artist ??= a.text.trim().isEmpty ? seg[1] : a.text.trim();
+      }
     }
   }
   final Element scope =
+      doc.querySelector('.pp-comic-content') ??
       doc.querySelector('article') ??
       doc.querySelector('.entry-content') ??
       doc.querySelector('main') ??
@@ -244,17 +353,24 @@ List<Post> parseVerComicsPornoList(String html) {
       doc.documentElement!;
   final List<String> images = [];
   for (final Element img in scope.querySelectorAll('img')) {
-    final String? url = _imgUrl(img);
+    Element? node = img.parent;
+    bool inCard = false;
+    while (node != null && node != scope) {
+      if (node.classes.contains('pp-card')) inCard = true;
+      node = node.parent;
+    }
+    if (inCard) continue;
+    final String? url = _imgUrl(site, img);
     if (url == null || !_isContentImage(url) || images.contains(url)) {
       continue;
     }
     images.add(url);
   }
-  final int comicId = verComicsPornoId('comic:$slug');
+  final int comicId = verComicsPornoId('${site.base}:comic:$slug');
   final List<Post> pages = [
     for (int i = 0; i < images.length; i++)
       Post(
-        id: verComicsPornoId('page:$slug:${i + 1}'),
+        id: verComicsPornoId('${site.base}:page:$slug:${i + 1}'),
         file: images[i],
         sample: images[i],
         preview: images[i],
@@ -279,7 +395,7 @@ List<Post> parseVerComicsPornoList(String html) {
         isFavorited: false,
         commentCount: 0,
         description: '$title — página ${i + 1}',
-        sources: ['$verComicsPornoBaseUrl/$slug'],
+        sources: [site.detailUrl(slug)],
         pools: [comicId],
         relationships: Relationships(
           parentId: comicId,
@@ -290,9 +406,10 @@ List<Post> parseVerComicsPornoList(String html) {
       ),
   ];
   for (final Post page in pages) {
-    registerVerComicsPornoPost(page, slug);
+    _register(site, page, slug);
   }
   final Post post = _comicPost(
+    site,
     slug: slug,
     title: title,
     cover: images.firstOrNull,
@@ -303,6 +420,15 @@ List<Post> parseVerComicsPornoList(String html) {
   return (post: post, pages: pages);
 }
 
+({Post post, List<Post> pages}) parseVerComicsPornoDetail(
+  String html,
+  String slug,
+) => _parseDetail(_comics, html, slug);
+({Post post, List<Post> pages}) parseVerMangaPornoDetail(
+  String html,
+  String slug,
+) => _parseDetail(_manga, html, slug);
+
 bool _looksLikeWall(String html) {
   final String lower = html.toLowerCase();
   return lower.contains('just a moment') ||
@@ -312,61 +438,61 @@ bool _looksLikeWall(String html) {
 }
 
 Future<String> _fetchHtml(
+  _Site site,
   Dio dio,
   String url, {
   CancelToken? cancelToken,
 }) async {
+  String wall() =>
+      '${site.name} respondió con comprobación de '
+      'Cloudflare. Reconecta la sesión web en Editar '
+      'cuenta y confirma con la palomita, luego reintenta.';
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
       url,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {'Referer': '${site.base}${site.homePath}'},
+      ),
       cancelToken: cancelToken,
     );
     final String html = response.data?.toString() ?? '';
     if (_looksLikeWall(html)) {
-      _logger.info('VerComicsPorno leg outcome=wall');
-      throw const VerComicsPornoException(
-        'VerComicsPorno respondió con comprobación de '
-        'Cloudflare. Reconecta la sesión web en Editar '
-        'cuenta y confirma con la palomita, luego '
-        'reintenta. Si sigue, hace falta un HAR '
-        'sanitizado de Home.',
-      );
+      site.logger.info('${site.name} leg outcome=wall');
+      throw VerComicsPornoException(wall());
     }
     return html;
   } on DioException catch (e) {
-    _logger.info(
-      'VerComicsPorno leg outcome=error status=${e.response?.statusCode}',
+    site.logger.info(
+      '${site.name} leg outcome=error status=${e.response?.statusCode}',
     );
     if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
-      throw const VerComicsPornoException(
-        'VerComicsPorno respondió con comprobación de '
-        'Cloudflare. Reconecta la sesión web en Editar '
-        'cuenta y confirma con la palomita, luego '
-        'reintenta. Si sigue, hace falta un HAR '
-        'sanitizado de Home.',
-      );
+      throw VerComicsPornoException(wall());
     }
     rethrow;
   }
 }
 
-/// Listing route for a query: empty = Home, `tag:<x>` /
-/// single known tag word = `/etiquetas/<x>`, plain words
-/// = WordPress search. `order:score` has no verified
-/// Hot route, so it stays Home order, never faked.
-String verComicsPornoListUrl(String tags, int page) {
+/// Listing route for a query (HAR §1007): empty = Home,
+/// `tag:<x>` = `/tags/<x>`, `artist:<x>` =
+/// `/artistas/<x>` (VerComicsPorno), plain words =
+/// WordPress search on the Home path. `order:score`
+/// has no verified Hot route, never faked.
+String _listUrl(_Site site, String tags, int page) {
   final List<String> words = tags
       .trim()
       .split(RegExp(r'\s+'))
       .where((w) => w.isNotEmpty && !w.toLowerCase().startsWith('order:'))
       .toList();
   String? tag;
+  String? artist;
   final List<String> text = [];
   for (final String word in words) {
     final String lower = word.toLowerCase();
     if (lower.startsWith('tag:') || lower.startsWith('etiqueta:')) {
       tag = word.substring(word.indexOf(':') + 1).replaceAll('_', '-');
+    } else if (lower.startsWith('artist:') || lower.startsWith('artista:')) {
+      artist = word.substring(word.indexOf(':') + 1).replaceAll('_', '-');
     } else if (lower.contains(':') || word.startsWith('-')) {
       continue;
     } else {
@@ -374,16 +500,49 @@ String verComicsPornoListUrl(String tags, int page) {
     }
   }
   final String suffix = page > 1 ? 'page/$page/' : '';
+  if (artist != null && text.isEmpty && site.detailPrefix.isEmpty) {
+    return '${site.base}/artistas/$artist/$suffix';
+  }
   if (tag != null && text.isEmpty) {
-    return '$verComicsPornoBaseUrl/etiquetas/$tag/$suffix';
+    return '${site.base}/tags/$tag/$suffix';
   }
-  if (text.isEmpty && tag == null) {
-    return '$verComicsPornoBaseUrl/$suffix';
+  if (text.isEmpty && tag == null && artist == null) {
+    return page > 1
+        ? '${site.base}${site.homePath}/page/$page/'
+        : '${site.base}${site.homePath}';
   }
-  final String query = Uri.encodeQueryComponent([...text, ?tag].join(' '));
+  final String query = Uri.encodeQueryComponent(
+    [...text, ?tag, ?artist].join(' '),
+  );
   return page > 1
-      ? '$verComicsPornoBaseUrl/page/$page/?s=$query'
-      : '$verComicsPornoBaseUrl/?s=$query';
+      ? '${site.base}${site.homePath}/page/$page/?s=$query'
+      : '${site.base}${site.homePath}/?s=$query';
+}
+
+String verComicsPornoListUrl(String tags, int page) =>
+    _listUrl(_comics, tags, page);
+String verMangaPornoListUrl(String tags, int page) =>
+    _listUrl(_manga, tags, page);
+
+Future<List<Post>> _search(
+  _Site site,
+  Dio dio, {
+  String tags = '',
+  int page = 1,
+  CancelToken? cancelToken,
+}) async {
+  final String html = await _fetchHtml(
+    site,
+    dio,
+    _listUrl(site, tags, page),
+    cancelToken: cancelToken,
+  );
+  final List<Post> posts = _parseList(site, html);
+  site.logger.info(
+    '${site.name} leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
+    'page=$page posts=${posts.length}',
+  );
+  return posts;
 }
 
 Future<List<Post>> verComicsPornoSearch(
@@ -391,39 +550,45 @@ Future<List<Post>> verComicsPornoSearch(
   String tags = '',
   int page = 1,
   CancelToken? cancelToken,
+}) => _search(_comics, dio, tags: tags, page: page, cancelToken: cancelToken);
+
+Future<List<Post>> verMangaPornoSearch(
+  Dio dio, {
+  String tags = '',
+  int page = 1,
+  CancelToken? cancelToken,
+}) => _search(_manga, dio, tags: tags, page: page, cancelToken: cancelToken);
+
+Future<({Post post, List<Post> pages})> _detail(
+  _Site site,
+  Dio dio,
+  String slug, {
+  CancelToken? cancelToken,
 }) async {
   final String html = await _fetchHtml(
+    site,
     dio,
-    verComicsPornoListUrl(tags, page),
+    site.detailUrl(slug),
     cancelToken: cancelToken,
   );
-  final List<Post> posts = parseVerComicsPornoList(html);
-  _logger.info(
-    'VerComicsPorno leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
-    'page=$page posts=${posts.length}',
+  final ({Post post, List<Post> pages}) detail = _parseDetail(site, html, slug);
+  if (_prohibited(site, detail.post)) {
+    throw UnsupportedError(prohibitedContentMessage);
+  }
+  site.logger.info(
+    '${site.name} leg outcome=detail pages=${detail.pages.length}',
   );
-  return posts;
+  return detail;
 }
 
 Future<({Post post, List<Post> pages})> verComicsPornoDetail(
   Dio dio,
   String slug, {
   CancelToken? cancelToken,
-}) async {
-  final String html = await _fetchHtml(
-    dio,
-    '$verComicsPornoBaseUrl/$slug',
-    cancelToken: cancelToken,
-  );
-  final ({Post post, List<Post> pages}) detail = parseVerComicsPornoDetail(
-    html,
-    slug,
-  );
-  if (_prohibited(detail.post)) {
-    throw UnsupportedError(prohibitedContentMessage);
-  }
-  _logger.info(
-    'VerComicsPorno leg outcome=detail pages=${detail.pages.length}',
-  );
-  return detail;
-}
+}) => _detail(_comics, dio, slug, cancelToken: cancelToken);
+
+Future<({Post post, List<Post> pages})> verMangaPornoDetail(
+  Dio dio,
+  String slug, {
+  CancelToken? cancelToken,
+}) => _detail(_manga, dio, slug, cancelToken: cancelToken);
