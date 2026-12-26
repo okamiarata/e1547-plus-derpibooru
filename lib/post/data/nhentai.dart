@@ -162,6 +162,26 @@ class NhentaiException implements Exception {
 
 final Map<int, Post> _knownPosts = {};
 
+/// §1034 (Okami 2026-12-25 20:18 CST: «Algunos pools
+/// dan error en nhentai, solo algunos»): detail read
+/// once is cached by gallery id; opening its pool
+/// reuses it instead of refetching into a transient
+/// 429/5xx wall over content already on screen
+/// (pattern HentaiDB §1032).
+final Map<int, ({Post post, List<Post> pages})> _knownDetails = {};
+
+({Post post, List<Post> pages})? nhentaiCachedDetail(int galleryId) =>
+    _knownDetails[galleryId];
+
+/// Numeric fields arrive as numbers on most galleries
+/// and as strings on some; a hard `as num` cast killed
+/// exactly those pools (§1034).
+int? nhentaiInt(Object? value) => switch (value) {
+  final num n => n.toInt(),
+  final String text => int.tryParse(text.trim()),
+  _ => null,
+};
+
 void registerNhentaiPost(Post post) => _knownPosts[post.id] = post;
 Post? nhentaiKnownPost(int id) => _knownPosts[id];
 
@@ -188,7 +208,7 @@ bool _prohibited(Post post) =>
     postIsProhibited(host: nhentaiBaseUrl, post: post);
 
 Post _galleryPost(Map<String, dynamic> row) {
-  final int id = (row['id'] as num).toInt();
+  final int id = nhentaiInt(row['id']) ?? 0;
   final String title =
       (row['english_title'] ?? row['japanese_title'] ?? 'nhentai #$id')
           .toString();
@@ -198,8 +218,8 @@ Post _galleryPost(Map<String, dynamic> row) {
     file: thumb,
     sample: thumb,
     preview: thumb,
-    width: (row['thumbnail_width'] as num?)?.toInt() ?? 0,
-    height: (row['thumbnail_height'] as num?)?.toInt() ?? 0,
+    width: nhentaiInt(row['thumbnail_width']) ?? 0,
+    height: nhentaiInt(row['thumbnail_height']) ?? 0,
     ext: 'webp',
     size: 0,
     variants: null,
@@ -212,7 +232,7 @@ Post _galleryPost(Map<String, dynamic> row) {
     vote: null,
     isDeleted: false,
     rating: Rating.e,
-    favCount: (row['num_favorites'] as num?)?.toInt() ?? 0,
+    favCount: nhentaiInt(row['num_favorites']) ?? 0,
     isFavorited: false,
     commentCount: 0,
     description: title,
@@ -242,12 +262,10 @@ List<Post> parseNhentaiList(Object? data) {
     if (row is! Map) continue;
     final Map<String, dynamic> map = Map<String, dynamic>.from(row);
     final List<dynamic> tagIds = (map['tag_ids'] as List?) ?? const [];
-    if (tagIds.any(
-      (id) => id is num && nhentaiProhibitedTagIds.contains(id.toInt()),
-    )) {
+    if (tagIds.any((id) => nhentaiProhibitedTagIds.contains(nhentaiInt(id)))) {
       continue;
     }
-    if (map['id'] is! num) continue;
+    if (nhentaiInt(map['id']) == null) continue;
     final Post post = _galleryPost(map);
     if (_prohibited(post)) continue;
     posts.add(post);
@@ -258,7 +276,7 @@ List<Post> parseNhentaiList(Object? data) {
 /// Detail: tags by type, artist/group/parody, cover
 /// and reader pages in order.
 ({Post post, List<Post> pages}) parseNhentaiDetail(Map<String, dynamic> data) {
-  final int id = (data['id'] as num).toInt();
+  final int id = nhentaiInt(data['id']) ?? 0;
   final Map<String, dynamic> titleMap = data['title'] is Map
       ? Map<String, dynamic>.from(data['title'] as Map)
       : const {};
@@ -297,7 +315,7 @@ List<Post> parseNhentaiList(Object? data) {
   for (int i = 0; i < pageRows.length; i++) {
     final dynamic raw = pageRows[i];
     if (raw is! Map) continue;
-    final int number = (raw['number'] as num?)?.toInt() ?? i + 1;
+    final int number = nhentaiInt(raw['number']) ?? i + 1;
     final String? file = _mediaUrl(_pageBase, raw['path']);
     final String? pageThumb = _mediaUrl(_thumbBase, raw['thumbnail']);
     final Post page = Post(
@@ -305,8 +323,8 @@ List<Post> parseNhentaiList(Object? data) {
       file: file,
       sample: file,
       preview: pageThumb ?? file,
-      width: (raw['width'] as num?)?.toInt() ?? 0,
-      height: (raw['height'] as num?)?.toInt() ?? 0,
+      width: nhentaiInt(raw['width']) ?? 0,
+      height: nhentaiInt(raw['height']) ?? 0,
       ext: 'webp',
       size: 0,
       variants: null,
@@ -335,14 +353,14 @@ List<Post> parseNhentaiList(Object? data) {
     registerNhentaiPost(page);
     pages.add(page);
   }
-  final int upload = (data['upload_date'] as num?)?.toInt() ?? 0;
+  final int upload = nhentaiInt(data['upload_date']) ?? 0;
   final Post post = Post(
     id: id,
     file: cover ?? thumb,
     sample: cover ?? thumb,
     preview: thumb,
-    width: (coverMap['width'] as num?)?.toInt() ?? 0,
-    height: (coverMap['height'] as num?)?.toInt() ?? 0,
+    width: nhentaiInt(coverMap['width']) ?? 0,
+    height: nhentaiInt(coverMap['height']) ?? 0,
     ext: 'webp',
     size: 0,
     variants: null,
@@ -357,7 +375,7 @@ List<Post> parseNhentaiList(Object? data) {
     vote: null,
     isDeleted: false,
     rating: Rating.e,
-    favCount: (data['num_favorites'] as num?)?.toInt() ?? 0,
+    favCount: nhentaiInt(data['num_favorites']) ?? 0,
     isFavorited: data['is_favorited'] == true,
     commentCount: 0,
     description: title,
@@ -371,7 +389,9 @@ List<Post> parseNhentaiList(Object? data) {
     ),
   );
   registerNhentaiPost(post);
-  return (post: post, pages: pages);
+  final detail = (post: post, pages: pages);
+  if (pages.isNotEmpty && !_prohibited(post)) _knownDetails[id] = detail;
+  return detail;
 }
 
 /// Query translation: empty = Home recent; `order:score`
@@ -426,6 +446,7 @@ Future<Object?> _getJson(
   String path, {
   Map<String, dynamic>? query,
   CancelToken? cancelToken,
+  bool retryTransient = false,
 }) async {
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
@@ -435,7 +456,15 @@ Future<Object?> _getJson(
     );
     return response.data;
   } on DioException catch (e) {
-    _logger.info('Nhentai leg outcome=error status=${e.response?.statusCode}');
+    final int? status = e.response?.statusCode;
+    // §1034: one bounded retry on rate-limit/server
+    // walls; some pools hit them, most do not.
+    if (retryTransient && (status == 429 || (status ?? 0) >= 500)) {
+      _logger.info('Nhentai leg outcome=retry status=$status');
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      return _getJson(dio, path, query: query, cancelToken: cancelToken);
+    }
+    _logger.info('Nhentai leg outcome=error status=$status');
     if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
       throw const NhentaiException(
         'nhentai respondió con comprobación de acceso. '
@@ -476,12 +505,32 @@ Future<({Post post, List<Post> pages})> nhentaiDetail(
   Dio dio,
   int galleryId, {
   CancelToken? cancelToken,
+  bool preferCache = false,
 }) async {
-  final Object? data = await _getJson(
-    dio,
-    '/api/v2/galleries/$galleryId',
-    cancelToken: cancelToken,
-  );
+  final cached = nhentaiCachedDetail(galleryId);
+  if (preferCache && cached != null) {
+    _logger.info('Nhentai leg outcome=pool-cache pages=${cached.pages.length}');
+    return cached;
+  }
+  final Object? data;
+  try {
+    data = await _getJson(
+      dio,
+      '/api/v2/galleries/$galleryId',
+      cancelToken: cancelToken,
+      retryTransient: true,
+    );
+  } on Object {
+    // §1034: never Failed over a gallery already read.
+    if (cached != null) {
+      _logger.info(
+        'Nhentai leg outcome=pool-cache-fallback '
+        'pages=${cached.pages.length}',
+      );
+      return cached;
+    }
+    rethrow;
+  }
   if (data is! Map) {
     throw const NhentaiException(
       'nhentai respondió la galería sin datos legibles. '
@@ -505,9 +554,7 @@ Future<Post> nhentaiRandom(Dio dio, {CancelToken? cancelToken}) async {
       '/api/v2/galleries/random',
       cancelToken: cancelToken,
     );
-    final int? id = data is Map && data['id'] is num
-        ? (data['id'] as num).toInt()
-        : null;
+    final int? id = data is Map ? nhentaiInt(data['id']) : null;
     if (id == null) continue;
     try {
       final detail = await nhentaiDetail(dio, id, cancelToken: cancelToken);
@@ -663,15 +710,14 @@ List<({int id, String type, String name, int count})> parseNhentaiTagSearch(
         .where((token) => token.isNotEmpty)
         .toSet();
     if (tokens.any(_nhentaiBlockedTerms.contains)) continue;
-    if (raw['id'] is num &&
-        nhentaiProhibitedTagIds.contains((raw['id'] as num).toInt())) {
+    if (nhentaiProhibitedTagIds.contains(nhentaiInt(raw['id']))) {
       continue;
     }
     rows.add((
-      id: (raw['id'] as num?)?.toInt() ?? 0,
+      id: nhentaiInt(raw['id']) ?? 0,
       type: (raw['type'] ?? 'tag').toString(),
       name: name,
-      count: (raw['count'] as num?)?.toInt() ?? 0,
+      count: nhentaiInt(raw['count']) ?? 0,
     ));
   }
   return rows;

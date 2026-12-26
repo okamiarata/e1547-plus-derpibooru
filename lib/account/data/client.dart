@@ -4,6 +4,7 @@ import 'package:deep_pick/deep_pick.dart';
 import 'package:dio/dio.dart';
 import 'package:e1547/account/account.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/traits/traits.dart';
@@ -447,22 +448,43 @@ class AccountClient with Disposable {
       // anonymous — so a plain search would pass with a bad key.
       final String? key = philomenaApiKey(identity.headers);
       final int? filterId = philomenaFilterIdForHost(identity.host);
-      if (key != null) {
+      try {
         await dio.get(
           '/api/v1/json/search/images',
-          queryParameters: {
-            'per_page': 1,
-            'q': 'my:faves',
-            'key': key,
-            if (filterId != null) 'filter_id': filterId,
-          }.toQuery(),
+          queryParameters: philomenaProbeQuery(
+            key: key,
+            filterId: filterId,
+          ).toQuery(),
         );
-        return;
+      } on DioException catch (error) {
+        // §1018: a refused key / bot challenge on the
+        // signed-in probe must not block reading with
+        // «Host unavailable» when the public listing
+        // loads guest (Tantabus, Okami 2026-12-25
+        // 19:46-19:47 CST). One guest probe without
+        // key (cookie kept: it may carry the anti-bot
+        // clearance a 501 challenge minted); session
+        // untouched. If guest
+        // also fails, its error is the honest one.
+        if (key == null ||
+            CancelToken.isCancel(error) ||
+            !philomenaGuestRetryOnError(error.response?.statusCode)) {
+          rethrow;
+        }
+        await dio.get(
+          '/api/v1/json/search/images',
+          queryParameters: philomenaProbeQuery(
+            filterId: filterId,
+            guest: true,
+          ).toQuery(),
+        );
+        Logger('Philomena').info('Philomena leg', {
+          'host': Uri.tryParse(identity.host)?.host ?? identity.host,
+          'outcome': 'key-failed-guest-ok',
+          'guest': true,
+          'status': error.response?.statusCode,
+        });
       }
-      await dio.get(
-        '/api/v1/json/search/images',
-        queryParameters: {'per_page': 1}.toQuery(),
-      );
       return;
     }
     if (isFurAffinityHost(identity.host)) {

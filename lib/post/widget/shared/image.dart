@@ -83,11 +83,19 @@ class _SafContentImage extends StatelessWidget {
     required this.uri,
     required this.fit,
     required this.load,
+    required this.width,
+    required this.height,
   });
 
   final String uri;
   final BoxFit? fit;
   final ImageLoadController? load;
+
+  /// §1023: finite display size always — infinity made
+  /// ImageSizeInfo compute Infinity/NaN toInt (306 log
+  /// repeats, Okami 2026-12-25) and the viewer black.
+  final double width;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
@@ -108,8 +116,8 @@ class _SafContentImage extends StatelessWidget {
         return Image.memory(
           bytes,
           fit: fit,
-          width: double.infinity,
-          height: double.infinity,
+          width: width,
+          height: height,
           gaplessPlayback: true,
           frameBuilder: (context, child, frame, wasSync) =>
               frame == null && !wasSync
@@ -665,26 +673,50 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       );
     }
     final File? localFile = postImageLocalFile(url);
-    if (localFile != null) {
+    if (localFile != null || postImageIsSafContent(url)) {
       // §668: complete local file, full box from the
       // first paint; placeholder only while decoding,
       // never a transient error/thumbnail blink.
-      return Image.file(
-        localFile,
-        fit: widget.fit,
-        width: double.infinity,
-        height: double.infinity,
-        gaplessPlayback: true,
-        frameBuilder: (context, child, frame, wasSync) =>
-            frame == null && !wasSync
-            ? const Center(child: HexagonalLoadingIndicator(size: 30))
-            : child,
-        errorBuilder: (context, error, stackTrace) =>
-            defaultErrorBuilder(context, url, error),
+      // §1023: in the detail list the height is
+      // unbounded, and an infinity-sized local/SAF image
+      // collapsed to a black screen (Downloads Posts,
+      // Okami 2026-12-25) while the bounded grid tile
+      // painted — ImageSizeInfo Infinity/NaN toInt, 306
+      // log repeats. Finite display size always, like
+      // the audio cover §603: bounded tiles fill theirs,
+      // the unbounded detail gets the post's aspect box.
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final double width = constraints.hasBoundedWidth
+              ? constraints.maxWidth
+              : 400;
+          final double height = constraints.hasBoundedHeight
+              ? constraints.maxHeight
+              : width / widget.post.safeAspectRatio;
+          final Widget image = localFile != null
+              ? Image.file(
+                  localFile,
+                  fit: widget.fit,
+                  width: width,
+                  height: height,
+                  gaplessPlayback: true,
+                  frameBuilder: (context, child, frame, wasSync) =>
+                      frame == null && !wasSync
+                      ? const Center(child: HexagonalLoadingIndicator(size: 30))
+                      : child,
+                  errorBuilder: (context, error, stackTrace) =>
+                      defaultErrorBuilder(context, url, error),
+                )
+              : _SafContentImage(
+                  uri: url,
+                  fit: widget.fit,
+                  load: load,
+                  width: width,
+                  height: height,
+                );
+          return SizedBox(width: width, height: height, child: image);
+        },
       );
-    }
-    if (postImageIsSafContent(url)) {
-      return _SafContentImage(uri: url, fit: widget.fit, load: load);
     }
     if (_timedOut && !_loaded) {
       return Center(

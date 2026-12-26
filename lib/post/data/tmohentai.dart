@@ -34,6 +34,22 @@
 /// never paints, searching it never navigates to
 /// its `/filter/` route, and a detail tagged with
 /// it never opens. No unlock; safe works stay.
+/// §1033 (Okami 2026-12-25 20:21 CST, site detail
+/// panel vs app detail with no tags: «En tmohentai
+/// no esta apareciendo los tags, y como no aparecen
+/// los tags no se esta filtrando y bloqueando el
+/// contenido de shota y loli»): the real detail
+/// serves tags as chips in an INFORMACIÓN panel
+/// (SINOPSIS / TYPE / TAGS / AUTOR / UPLOADED BY /
+/// LANGUAGE), not `/filter/<tag>` links, so the
+/// §997–§1006 link-only parser saw no tags at all
+/// and the hard block never fired. Tags now come
+/// from that panel (chips, labels, data attributes,
+/// meta/script fallbacks), synopsis and artist ride
+/// along, and a listing card carrying no tags is
+/// enriched from its detail panel before it paints
+/// (cached, bounded), so shota/loli works drop in
+/// list, detail and pool. No unlock.
 library;
 
 import 'package:dio/dio.dart';
@@ -124,11 +140,251 @@ bool _isComicSlug(String slug) =>
     !slug.startsWith('wp-') &&
     RegExp(r'^[a-z0-9][a-z0-9-]*$').hasMatch(slug);
 
-String _tag(String value) => value
+String _fold(String value) => value
     .trim()
     .toLowerCase()
-    .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
-    .replaceAll(RegExp(r'^_+|_+$'), '');
+    .replaceAll(RegExp(r'[áàäâ]'), 'a')
+    .replaceAll(RegExp(r'[éèëê]'), 'e')
+    .replaceAll(RegExp(r'[íìïî]'), 'i')
+    .replaceAll(RegExp(r'[óòöô]'), 'o')
+    .replaceAll(RegExp(r'[úùüû]'), 'u')
+    .replaceAll('ñ', 'n')
+    .replaceAll('ç', 'c');
+
+String _tag(String value) => _fold(
+  value,
+).replaceAll(RegExp(r'[^a-z0-9]+'), '_').replaceAll(RegExp(r'^_+|_+$'), '');
+
+void _addTag(List<String> tags, String? raw) {
+  final String label = (raw ?? '').trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (label.isEmpty || label.length > 60) return;
+  if (!tags.any((t) => _tag(t) == _tag(label))) tags.add(label);
+}
+
+/// Tags named by a link: `/filter/<tag>`, `/tags/<tag>`,
+/// `/genre/<tag>`… or a `?tag=`/`?genre=` query value.
+List<String> _tagsFromHref(String href) {
+  final Uri? uri = Uri.tryParse(
+    Uri.parse(tmoHentaiBaseUrl).resolve(href).toString(),
+  );
+  if (uri == null || !isTmoHentaiHost(uri.host)) return const [];
+  final List<String> tags = [];
+  final List<String> seg = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+  const Set<String> tagRoots = {
+    'filter',
+    'tag',
+    'tags',
+    'categoria',
+    'categorias',
+    'category',
+    'categories',
+    'genre',
+    'genres',
+    'genero',
+    'generos',
+    'etiqueta',
+    'etiquetas',
+  };
+  if (seg.length >= 2 && tagRoots.contains(_fold(seg.first))) {
+    _addTag(tags, Uri.decodeComponent(seg[1]).replaceAll('-', ' '));
+  }
+  for (final String key in [
+    'tag',
+    'tags',
+    'genre',
+    'genres',
+    'genero',
+    'generos',
+    'category',
+    'categoria',
+    'etiqueta',
+    'etiquetas',
+    'filter',
+  ]) {
+    final String? value = uri.queryParameters[key];
+    if (value == null) continue;
+    for (final String part in value.split(RegExp(r'[,;|]'))) {
+      _addTag(tags, part.replaceAll('-', ' ').replaceAll('_', ' '));
+    }
+  }
+  return tags;
+}
+
+/// `data-tags="a,b"` style attributes on [root] itself
+/// and its descendants (card/detail containers).
+List<String> _tagsFromDataAttributes(Element root) {
+  final List<String> tags = [];
+  for (final Element el in [root, ...root.querySelectorAll('*')]) {
+    for (final String attr in [
+      'data-tags',
+      'data-tag',
+      'data-genres',
+      'data-genre',
+      'data-categories',
+      'data-category',
+      'data-etiquetas',
+    ]) {
+      final String? value = el.attributes[attr];
+      if (value == null) continue;
+      for (final String part in value.split(RegExp(r'[,;|]'))) {
+        _addTag(tags, part);
+      }
+    }
+  }
+  return tags;
+}
+
+const Set<String> _metaLabels = {
+  'sinopsis',
+  'synopsis',
+  'descripcion',
+  'description',
+  'type',
+  'tipo',
+  'tags',
+  'etiquetas',
+  'generos',
+  'genres',
+  'categories',
+  'categorias',
+  'autor',
+  'author',
+  'artista',
+  'artist',
+  'uploaded by',
+  'subido por',
+  'language',
+  'idioma',
+  'creado',
+  'created',
+  'actualizado',
+  'updated',
+  'compartir',
+  'share',
+  'informacion',
+  'information',
+};
+
+String _ownText(Element el) => el.nodes
+    .whereType<Text>()
+    .map((n) => n.text)
+    .join(' ')
+    .trim()
+    .replaceAll(RegExp(r'\s+'), ' ');
+
+String _labelKey(String text) =>
+    _fold(text).replaceAll(RegExp(r'[^a-z0-9 ]'), '').trim();
+
+bool _isLabelElement(Element el, Set<String> labels) =>
+    labels.contains(_labelKey(_ownText(el)));
+
+/// Leaf chip texts inside [scope]: short, few words,
+/// never a metadata label itself.
+List<String> _chipTexts(Element scope) {
+  final List<String> values = [];
+  for (final Element el in scope.querySelectorAll(
+    'a, span, li, button, div, p, td, dd',
+  )) {
+    if (el.children.isNotEmpty) continue;
+    final String text = el.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (text.isEmpty || text.length > 40) continue;
+    if (text.split(' ').length > 4) continue;
+    if (_metaLabels.contains(_labelKey(text))) continue;
+    if (!values.any((v) => _tag(v) == _tag(text))) values.add(text);
+  }
+  return values;
+}
+
+/// Values of one INFORMACIÓN-panel section (§1033
+/// screenshot: SINOPSIS / TYPE / TAGS / AUTOR /
+/// UPLOADED BY / LANGUAGE with chip values, no
+/// `/filter/` links). The label's own row or its
+/// following sibling holds the chips; a container
+/// holding other labels is the whole panel and is
+/// never read as one section.
+List<String> _sectionValues(Element root, Set<String> labels) {
+  for (final Element el in root.querySelectorAll(
+    'h1, h2, h3, h4, h5, h6, span, div, p, dt, th, strong, b, label, td',
+  )) {
+    if (!_isLabelElement(el, labels)) continue;
+    final List<Element?> scopes = [
+      el.nextElementSibling,
+      el.parent?.nextElementSibling,
+      el.parent,
+      el.parent?.parent,
+    ];
+    final Set<Element> seen = {};
+    for (final Element? scope in scopes) {
+      if (scope == null || !seen.add(scope)) continue;
+      final bool wholePanel = scope
+          .querySelectorAll('span, div, p, dt, th, strong, b, label, td')
+          .any(
+            (other) =>
+                !identical(other, el) && _isLabelElement(other, _metaLabels),
+          );
+      if (wholePanel) continue;
+      final List<String> values = _chipTexts(scope);
+      if (values.isNotEmpty) return values;
+    }
+  }
+  return const [];
+}
+
+/// Long text of one panel section (SINOPSIS).
+String? _sectionText(Element root, Set<String> labels) {
+  for (final Element el in root.querySelectorAll(
+    'h1, h2, h3, h4, h5, h6, span, div, p, dt, th, strong, b, label, td',
+  )) {
+    if (!_isLabelElement(el, labels)) continue;
+    final List<Element?> scopes = [
+      el.nextElementSibling,
+      el.parent?.nextElementSibling,
+      el.parent,
+      el.parent?.parent,
+    ];
+    final Set<Element> seen = {};
+    for (final Element? scope in scopes) {
+      if (scope == null || !seen.add(scope)) continue;
+      String best = '';
+      for (final Element node in [scope, ...scope.querySelectorAll('p, div')]) {
+        if (node.children.isNotEmpty && !identical(node, scope)) continue;
+        final String text = node.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+        if (text.length > best.length &&
+            !_metaLabels.contains(_labelKey(text))) {
+          best = text;
+        }
+      }
+      // Strip the label itself when the row carries it.
+      for (final String label in labels) {
+        if (_fold(best).startsWith(label)) {
+          best = best.substring(label.length).trim();
+          break;
+        }
+      }
+      if (best.length >= 20) return best;
+    }
+  }
+  return null;
+}
+
+/// Chip-class elements (`class="…tag…"`) in a card.
+List<String> _chipClassTags(Element root) {
+  final List<String> tags = [];
+  for (final Element el in root.querySelectorAll('a, span, li, button, div')) {
+    if (el.children.isNotEmpty) continue;
+    final String cls = _fold(el.className);
+    if (!RegExp(
+      r'(tag|genre|genero|categoria|category|chip|badge)',
+    ).hasMatch(cls)) {
+      continue;
+    }
+    final String text = el.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (text.length <= 40 && text.split(' ').length <= 4) {
+      _addTag(tags, text);
+    }
+  }
+  return tags;
+}
 
 String? _imgUrl(Element img) {
   for (final String attr in ['data-src', 'data-lazy-src', 'src']) {
@@ -220,6 +476,10 @@ const Set<String> _libraryTypes = {
   'manhua',
   'one_shot',
   'one-shot',
+  // §1035: live Home serves these types too;
+  // without them their cards never painted.
+  'hentai',
+  'otros',
 };
 
 bool _isLibraryWork(List<String> seg) =>
@@ -279,24 +539,34 @@ List<Post> parseTmoHentaiList(String html) {
         if (_isLibraryWork(linkSeg)) works++;
       }
       if (works > 1) break;
+      // §1033: tags may be links, panel chips,
+      // chip-class spans or data attributes — the
+      // §1006 `/filter/`-only read missed the real
+      // chip form, so shota/loli cards painted.
       for (final Element link in scope.querySelectorAll('a[href]')) {
-        final List<String> linkSeg =
-            Uri.tryParse(
-              Uri.parse(
-                tmoHentaiBaseUrl,
-              ).resolve(link.attributes['href'] ?? '').toString(),
-            )?.pathSegments.where((e) => e.isNotEmpty).toList() ??
-            const [];
-        if (linkSeg.length >= 2 &&
-            (linkSeg.first == 'filter' ||
-                linkSeg.first == 'tag' ||
-                linkSeg.first == 'categoria')) {
-          final String label = link.text.trim().isEmpty
-              ? linkSeg[1]
-              : link.text.trim();
-          if (!cardTags.contains(label)) cardTags.add(label);
-          if (!cardTags.contains(linkSeg[1])) cardTags.add(linkSeg[1]);
+        for (final String t in _tagsFromHref(link.attributes['href'] ?? '')) {
+          _addTag(cardTags, t);
         }
+        final String label = link.text.trim();
+        if (_tagsFromHref(link.attributes['href'] ?? '').isNotEmpty) {
+          _addTag(cardTags, label);
+        }
+      }
+      for (final String t in _sectionValues(scope, const {
+        'tags',
+        'etiquetas',
+        'generos',
+        'genres',
+        'categorias',
+        'categories',
+      })) {
+        _addTag(cardTags, t);
+      }
+      for (final String t in _chipClassTags(scope)) {
+        _addTag(cardTags, t);
+      }
+      for (final String t in _tagsFromDataAttributes(scope)) {
+        _addTag(cardTags, t);
       }
       if (cardTags.isNotEmpty) break;
       scope = scope.parent;
@@ -482,6 +752,37 @@ List<Post> parseTmoHentaiReaderPages(
   final List<String> tags = [];
   final List<String> uploads = [];
   String? artist;
+  final Element root = doc.body ?? doc.documentElement!;
+  // §1033: the real detail panel serves chips under
+  // TAGS / TYPE / LANGUAGE and the author under
+  // AUTOR — none of them `/filter/` links.
+  for (final String t in _sectionValues(root, const {
+    'tags',
+    'etiquetas',
+    'generos',
+    'genres',
+    'categorias',
+    'categories',
+  })) {
+    _addTag(tags, t);
+  }
+  for (final String t in _sectionValues(root, const {'type', 'tipo'})) {
+    _addTag(tags, t);
+  }
+  for (final String t in _sectionValues(root, const {'language', 'idioma'})) {
+    _addTag(tags, t);
+  }
+  artist = _sectionValues(root, const {
+    'autor',
+    'author',
+    'artista',
+    'artist',
+  }).firstOrNull;
+  final String? uploader = _sectionValues(root, const {
+    'uploaded by',
+    'subido por',
+  }).firstOrNull;
+  artist ??= uploader;
   for (final Element a in doc.querySelectorAll('a[href]')) {
     final String href = a.attributes['href'] ?? '';
     final List<String> seg =
@@ -489,19 +790,24 @@ List<Post> parseTmoHentaiReaderPages(
           Uri.parse(tmoHentaiBaseUrl).resolve(href).toString(),
         )?.pathSegments.where((e) => e.isNotEmpty).toList() ??
         const [];
-    if (seg.length >= 2 &&
-        (seg.first == 'filter' ||
-            seg.first == 'tag' ||
-            seg.first == 'categoria')) {
-      final String label = a.text.trim().isEmpty ? seg[1] : a.text.trim();
-      if (!tags.contains(label)) tags.add(label);
+    for (final String t in _tagsFromHref(href)) {
+      _addTag(tags, t);
+      _addTag(tags, a.text.trim());
     }
     if (seg.length >= 2 &&
-        (seg.first == 'autor' ||
-            seg.first == 'artista' ||
-            seg.first == 'artist' ||
-            seg.first == 'authors')) {
-      artist ??= a.text.trim().isEmpty ? seg.last : a.text.trim();
+        const {
+          'autor',
+          'autores',
+          'artista',
+          'artistas',
+          'artist',
+          'artists',
+          'author',
+          'authors',
+        }.contains(_fold(seg.first))) {
+      artist ??= a.text.trim().isEmpty
+          ? seg.last.replaceAll('-', ' ')
+          : a.text.trim();
     }
     if (seg.length == 2 &&
         seg.first == 'view_uploads' &&
@@ -510,6 +816,48 @@ List<Post> parseTmoHentaiReaderPages(
       uploads.add(seg[1]);
     }
   }
+  if (tags.isEmpty) {
+    // Fallbacks only when the panel/links named
+    // nothing: meta tags, then embedded JSON arrays.
+    for (final Element meta in doc.querySelectorAll('meta')) {
+      final String key = _fold(
+        meta.attributes['property'] ?? meta.attributes['name'] ?? '',
+      );
+      if (key != 'article:tag' && key != 'keywords') continue;
+      for (final String part in (meta.attributes['content'] ?? '').split(
+        RegExp(r'[,;|]'),
+      )) {
+        _addTag(tags, part);
+      }
+    }
+  }
+  if (tags.isEmpty) {
+    for (final Element script in doc.querySelectorAll('script')) {
+      for (final RegExpMatch array in RegExp(
+        r'"(?:tags|genres|categories|etiquetas|generos|categorias)"\s*:\s*\[([^\]]{0,3000})\]',
+        caseSensitive: false,
+      ).allMatches(script.text)) {
+        for (final RegExpMatch quoted in RegExp(
+          r'"(?:name|slug|title)"\s*:\s*"([^"]+)"|"([A-Za-z][^"/\\]{0,40})"',
+        ).allMatches(array.group(1) ?? '')) {
+          _addTag(tags, quoted.group(1) ?? quoted.group(2));
+        }
+      }
+      if (tags.isNotEmpty) break;
+    }
+  }
+  final String synopsis =
+      _sectionText(root, const {
+        'sinopsis',
+        'synopsis',
+        'descripcion',
+        'description',
+      }) ??
+      doc
+          .querySelector('meta[property="og:description"]')
+          ?.attributes['content']
+          ?.trim() ??
+      '';
   final List<String> images = _scopeImages(doc);
   final String? ogImage = doc
       .querySelector('meta[property="og:image"]')
@@ -525,6 +873,10 @@ List<Post> parseTmoHentaiReaderPages(
     cover: cover,
     tags: tags,
     artist: artist,
+    // §1033: synopsis rides in the description, so a
+    // minor signal named there blocks even if a tag
+    // chip form changes again.
+    description: synopsis == title ? '' : synopsis,
     children: [for (final Post p in pages) p.id],
   );
   return (post: post, pages: pages, uploads: uploads);
@@ -589,11 +941,14 @@ String tmoHentaiListUrl(String tags, int page) {
       .where((w) => w.isNotEmpty && !w.toLowerCase().startsWith('order:'))
       .toList();
   String? tag;
+  String? type;
   final List<String> text = [];
   for (final String word in words) {
     final String lower = word.toLowerCase();
     if (lower.startsWith('tag:') || lower.startsWith('etiqueta:')) {
       tag = word.substring(word.indexOf(':') + 1).replaceAll('_', '-');
+    } else if (lower.startsWith('type:') || lower.startsWith('tipo:')) {
+      type = word.substring(word.indexOf(':') + 1).toLowerCase();
     } else if (lower.contains(':') || word.startsWith('-')) {
       continue;
     } else {
@@ -603,8 +958,15 @@ String tmoHentaiListUrl(String tags, int page) {
   // §1000: page > 1 is served by the next-page link
   // cached from the previous listing, never by an
   // invented `/page/N/` suffix; this is page one.
+  // §1035: live routes — a tag lists at
+  // `/tag/<slug>` (the old `/filter/<slug>/` is
+  // 404), a work type at `biblioteca?type=<type>`
+  // (nav links doujinshi/hentai).
+  if (type != null && text.isEmpty && tag == null) {
+    return '$tmoHentaiBaseUrl/biblioteca?type=$type';
+  }
   if (tag != null && text.isEmpty) {
-    return '$tmoHentaiBaseUrl/filter/$tag/';
+    return '$tmoHentaiBaseUrl/tag/$tag';
   }
   if (text.isEmpty && tag == null) {
     return '$tmoHentaiBaseUrl/';
@@ -613,7 +975,7 @@ String tmoHentaiListUrl(String tags, int page) {
     ...text,
     ?tag,
   ].join('-').toLowerCase().replaceAll(RegExp(r'[^a-z0-9-]+'), '-');
-  return '$tmoHentaiBaseUrl/filter/$slug/';
+  return '$tmoHentaiBaseUrl/tag/$slug';
 }
 
 /// Next-page URLs served by listings, keyed by
@@ -635,6 +997,94 @@ bool tmoHentaiQueryProhibited(String tags) {
     if (bare.isNotEmpty && isProhibitedTag(bare)) return true;
   }
   return false;
+}
+
+/// §1033: detail metadata by slug, cached for the
+/// run, and slugs proven prohibited — a listing
+/// card with no tags of its own is enriched from
+/// its detail panel before it paints, so the hard
+/// block sees the real TAGS chips in the list too.
+final Map<String, Post> _detailMetaBySlug = {};
+final Set<String> _prohibitedSlugs = {};
+
+Future<({List<Post> posts, int enriched, int blocked, int unknown})>
+_enrichTaglessCards(
+  Dio dio,
+  List<Post> posts, {
+  CancelToken? cancelToken,
+}) async {
+  final List<Post?> result = List<Post?>.of(posts);
+  int enriched = 0;
+  int blocked = 0;
+  int unknown = 0;
+  final List<int> pending = [
+    for (int i = 0; i < posts.length; i++)
+      if (posts[i].allTags.isEmpty) i,
+  ];
+  for (int start = 0; start < pending.length; start += 4) {
+    final List<int> batch = pending.skip(start).take(4).toList();
+    await Future.wait([
+      for (final int i in batch)
+        () async {
+          final Post card = posts[i];
+          final String? slug = tmoHentaiSlugForId(card.id);
+          if (slug == null) {
+            unknown++;
+            return;
+          }
+          if (_prohibitedSlugs.contains(slug)) {
+            result[i] = null;
+            blocked++;
+            return;
+          }
+          try {
+            Post? meta = _detailMetaBySlug[slug];
+            if (meta == null) {
+              final String html = await _fetchHtml(
+                dio,
+                '$tmoHentaiBaseUrl/$slug',
+                cancelToken: cancelToken,
+              );
+              meta = parseTmoHentaiDetail(html, slug).post;
+              _detailMetaBySlug[slug] = meta;
+            }
+            final String title = card.description.split('\n').first;
+            final String synopsis = meta.description
+                .split('\n')
+                .skip(1)
+                .join('\n')
+                .trim();
+            final Post merged = _comicPost(
+              slug: slug,
+              title: title,
+              cover: card.preview ?? meta.preview,
+              tags: meta.allTags.toList(),
+              artist: meta.uploaderName,
+              description: synopsis,
+            );
+            if (_prohibited(merged)) {
+              _prohibitedSlugs.add(slug);
+              result[i] = null;
+              blocked++;
+            } else {
+              result[i] = merged;
+              enriched++;
+            }
+          } on Object {
+            // Wall/network on enrichment: keep the
+            // card as before (detail still blocks on
+            // open); the log names the unknown count.
+            unknown++;
+          }
+        }(),
+    ]);
+  }
+  return (
+    posts: [for (final Post? p in result) ?p],
+    enriched: enriched,
+    blocked: blocked,
+    unknown: unknown,
+  );
 }
 
 Future<List<Post>> tmoHentaiSearch(
@@ -659,17 +1109,26 @@ Future<List<Post>> tmoHentaiSearch(
     url = next;
   }
   final String html = await _fetchHtml(dio, url, cancelToken: cancelToken);
-  final List<Post> posts = parseTmoHentaiList(html);
+  final List<Post> listed = parseTmoHentaiList(html);
   final String? next = parseTmoHentaiNextPageUrl(html, url);
   if (next != null) {
     _nextPageByKey['$tags|${page + 1}'] = next;
   } else {
     _nextPageByKey.remove('$tags|${page + 1}');
   }
+  final enriched = await _enrichTaglessCards(
+    dio,
+    listed,
+    cancelToken: cancelToken,
+  );
+  final List<Post> posts = enriched.posts;
   _logger.info(
     'TmoHentai leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
     'page=$page posts=${posts.length} '
-    'next=${next == null ? 'none' : 'present'}',
+    'next=${next == null ? 'none' : 'present'} '
+    'tagged=${posts.where((p) => p.allTags.isNotEmpty).length} '
+    'enriched=${enriched.enriched} blocked=${enriched.blocked} '
+    'unknown=${enriched.unknown}',
   );
   return posts;
 }
@@ -685,7 +1144,13 @@ Future<({Post post, List<Post> pages})> tmoHentaiDetail(
     cancelToken: cancelToken,
   );
   final detail = parseTmoHentaiDetail(html, slug);
+  _detailMetaBySlug[slug] = detail.post;
   if (_prohibited(detail.post)) {
+    _prohibitedSlugs.add(slug);
+    _logger.info(
+      'TmoHentai leg outcome=blocked-detail '
+      'tags=${detail.post.allTags.length}',
+    );
     throw UnsupportedError(prohibitedContentMessage);
   }
   List<Post> pages = detail.pages;
@@ -722,11 +1187,114 @@ Future<({Post post, List<Post> pages})> tmoHentaiDetail(
           cover: detail.post.preview,
           tags: detail.post.allTags.toList(),
           artist: detail.post.uploaderName,
+          description: detail.post.description
+              .split('\n')
+              .skip(1)
+              .join('\n')
+              .trim(),
           children: [for (final Post p in pages) p.id],
         );
   _logger.info(
     'TmoHentai leg outcome=detail pages=${pages.length} '
-    'uploads=${detail.uploads.length} reader=$reader',
+    'uploads=${detail.uploads.length} reader=$reader '
+    'tags=${post.allTags.length}',
   );
   return (post: post, pages: pages);
+}
+
+/// §1035 (Okami 2026-12-25 20:22 CST Android
+/// Categories showing the ToonKotsu/MangaDex notice:
+/// «Aparecen asi las categorias de tmohentai»): the
+/// site's own taxonomy, verified live — a `/tags`
+/// index of `tags-hub-pill` anchors
+/// (`/tag/<slug>`, `data-tag-name`, label + count)
+/// and work types at `biblioteca?type=<type>`.
+/// Prohibited tags (loli/shota and every minor
+/// signal) are never listed, so they are never
+/// navigable from Categories; no unlock.
+typedef TmoHentaiCategory = ({String name, String group, String query});
+
+const List<TmoHentaiCategory> tmoHentaiTypeCategories = [
+  (name: 'Doujinshi', group: 'Types', query: 'type:doujinshi'),
+  (name: 'Hentai', group: 'Types', query: 'type:hentai'),
+  (name: 'Manga', group: 'Types', query: 'type:manga'),
+];
+
+/// Tag pills from the `/tags` index, most works
+/// first. A pill naming a prohibited tag drops
+/// here, before it can paint or open.
+List<TmoHentaiCategory> parseTmoHentaiTagCategories(String html) {
+  final Document doc = parse(html);
+  final Map<String, ({String name, int count})> bySlug = {};
+  for (final Element a in doc.querySelectorAll('a[href]')) {
+    final String href = a.attributes['href'] ?? '';
+    final Uri? uri = Uri.tryParse(
+      Uri.parse(tmoHentaiBaseUrl).resolve(href).toString(),
+    );
+    if (uri == null || !isTmoHentaiHost(uri.host)) continue;
+    final List<String> seg = uri.pathSegments
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (seg.length != 2 || seg.first != 'tag') continue;
+    final String slug = seg[1].toLowerCase();
+    if (!_isComicSlug(slug)) continue;
+    String name = (a.attributes['data-tag-name'] ?? '').trim();
+    if (name.isEmpty) {
+      name = a.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+      name = name.replaceAll(RegExp(r'\s*[\d.,]+$'), '').trim();
+    }
+    if (name.isEmpty) name = slug.replaceAll('-', ' ');
+    // Hard block: loli/shota/lolicon/shotacon and
+    // every minor signal never list (§1006/§1033).
+    if (isProhibitedTag(name) || isProhibitedTag(slug.replaceAll('-', ' '))) {
+      continue;
+    }
+    final RegExpMatch? countMatch = RegExp(
+      r'([\d.,]+)\s*$',
+    ).firstMatch(a.text.trim().replaceAll(RegExp(r'\s+'), ' '));
+    final int count =
+        int.tryParse(
+          (countMatch?.group(1) ?? '').replaceAll(RegExp(r'[.,]'), ''),
+        ) ??
+        0;
+    final String label = name[0].toUpperCase() + name.substring(1);
+    final ({String name, int count})? known = bySlug[slug];
+    if (known == null || count > known.count) {
+      bySlug[slug] = (name: label, count: count);
+    }
+  }
+  final List<MapEntry<String, ({String name, int count})>> entries =
+      bySlug.entries.toList()..sort((a, b) {
+        final int byCount = b.value.count.compareTo(a.value.count);
+        return byCount != 0
+            ? byCount
+            : a.value.name.toLowerCase().compareTo(b.value.name.toLowerCase());
+      });
+  return [
+    for (final MapEntry<String, ({String name, int count})> entry in entries)
+      (name: entry.value.name, group: 'Tags', query: 'tag:${entry.key}'),
+  ];
+}
+
+/// Categories for the Manga Categories page: site
+/// types plus the live `/tags` index. A wall on the
+/// index still answers the types, never the
+/// other-source notice.
+Future<List<TmoHentaiCategory>> tmoHentaiCategories(
+  Dio dio, {
+  CancelToken? cancelToken,
+}) async {
+  try {
+    final String html = await _fetchHtml(
+      dio,
+      '$tmoHentaiBaseUrl/tags',
+      cancelToken: cancelToken,
+    );
+    final List<TmoHentaiCategory> tags = parseTmoHentaiTagCategories(html);
+    _logger.info('TmoHentai leg outcome=categories tags=${tags.length}');
+    return [...tmoHentaiTypeCategories, ...tags];
+  } on Object catch (_) {
+    _logger.info('TmoHentai leg outcome=categories-wall tags=0');
+    return tmoHentaiTypeCategories;
+  }
 }

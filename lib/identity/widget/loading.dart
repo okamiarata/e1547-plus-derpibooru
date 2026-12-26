@@ -130,14 +130,17 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         headers.remove(philomenaApiKeyHeader);
         headers[komgaSourceHeader] = 'komga';
         headers[komgaApiKeyHeader] = key;
-      } else if (isAnthroArtHost(host) ||
-          isFursuitDbHost(host) ||
-          isFurPicHost(host)) {
-        // Guest-only sources: no username, no API key, and no
-        // stale auth header carried over from another source.
+      } else if (sourceGuestOnly(host)) {
+        // §1038 guest-only sources (HentaiDB and sisters):
+        // no username, no API key, no website session, and
+        // no stale auth/session header carried over — a
+        // stored username saves back as guest, never into
+        // API-key recovery.
         username = null;
         headers.remove(HttpHeaders.authorizationHeader);
+        headers.remove(HttpHeaders.cookieHeader);
         headers.remove(philomenaApiKeyHeader);
+        headers.remove(customHostWebStorageSessionHeader);
       } else if (jsonGallerySpecForHost(host) != null) {
         // §354 Dev Tools source: keep the configured
         // credential(s) while signed in (extraHeaders may

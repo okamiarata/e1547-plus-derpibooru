@@ -571,6 +571,26 @@ int _tbInt(Object? value) =>
   return (posts: posts, nextHref: nextHref);
 }
 
+/// §1029 (Okami 2026-12-25 20:09 CST: «Tumblr no
+/// carga bien», Hot Failed con sesión guardada):
+/// Tumblr was in neither transport list, so Cronet
+/// regenerated the Cookie header from its own store
+/// and the saved website session never reached the
+/// JSON API — the Philomena/PawPalz/e621 failure.
+/// The feed/like legs now ride dart:io with the
+/// cookie explicit (any capitalization, PawPalz
+/// §984 belt), scoped to tumblr.com and blog
+/// subdomains, never the media CDN.
+String? tumblrSessionCookie(Map<String, String>? headers) {
+  for (final MapEntry<String, String> entry
+      in (headers ?? const <String, String>{}).entries) {
+    if (entry.key.toLowerCase() == 'cookie' && entry.value.trim().isNotEmpty) {
+      return entry.value;
+    }
+  }
+  return null;
+}
+
 /// §978: the like/follow writes carry `x-csrf`, whose
 /// token the dashboard page embeds as `csrfToken`.
 String? tumblrCsrfTokenFromHtml(String html) =>

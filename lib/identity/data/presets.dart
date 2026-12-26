@@ -211,7 +211,6 @@ class SourcePreset {
   /// reads plus optional website session (favourite
   /// heart syncs), NSFW always.
   bool get isMyGallery => isMyGalleryHost(host);
-
 }
 
 /// The sites offered in the picker, in picker order.
@@ -472,6 +471,30 @@ bool sourceGuestAllowed(String host) =>
     !isFListHost(host) &&
     !isSheezyHost(host);
 
+/// §1038 (Okami 2026-12-25 20:30 CST): sources with no
+/// account in the app at all — guest is the only mode,
+/// never Sign in, username, password, API key or website
+/// session. HentaiDB (§996/§1009 guest only, new domain:
+/// no password/account/session ever) was missing here,
+/// so Edit account offered Sign in and saving fell into
+/// API-key recovery for a key that does not exist.
+/// IWIFTP had the same omission. Paused Twitter keeps
+/// its own guest handling in the form.
+/// §1042 (Okami 2026-12-25 20:38 CST): VerComicsPorno
+/// and VerMangaPorno are guest sources because the
+/// sites really have no sign-in at all — §1007/§1037
+/// wrongly offered them a website session. Guest only,
+/// Bookmarks, no heart (already hidden in likes).
+bool sourceGuestOnly(String host) =>
+    isYerfHost(host) ||
+    isAnthroArtHost(host) ||
+    isFursuitDbHost(host) ||
+    isFurPicHost(host) ||
+    isIwiftpHost(host) ||
+    isHentaiDbHost(host) ||
+    isVerComicsPornoHost(host) ||
+    isVerMangaPornoHost(host);
+
 /// §673 verified auth matrix (Okami: Hanime also asked for
 /// an API, but Hanime has no API). A mode is offered only
 /// when that source really supports it — never because a
@@ -498,8 +521,8 @@ bool sourceWebsiteSessionOnly(String host) =>
     isHanimeHost(host) ||
     isPawchiveHost(host) ||
     isToonkotsuHost(host) ||
-    isVerComicsPornoHost(host) ||
-    isVerMangaPornoHost(host) ||
+    // §1042: VerComicsPorno/VerMangaPorno left this
+    // list — no sign-in exists there, guest only.
     isNhentaiHost(host) ||
     isTmoHentaiHost(host) ||
     isComixHost(host) ||
@@ -529,31 +552,27 @@ bool sourceWebsiteSessionOnly(String host) =>
 /// and own servers (own-server credential; a web cookie
 /// is not what their API reads) and paused Twitter.
 bool sourceOffersWebSession(String host) =>
-    sourceWebsiteSessionOnly(host) ||
-    isPhilomenaHost(host) ||
-    isDanbooruUploadHost(host) ||
-    _bareHost(host) == 'danbooru.donmai.us' ||
-    isInkbunnyHost(host) ||
-    isWeasylHost(host) ||
-    isItchHost(host) ||
-    isYerfVclHost(host) ||
-    isDeviantArtHost(host) ||
-    isSoFurryHost(host) ||
-    isRule34Host(host);
+    !sourceGuestOnly(host) &&
+    (sourceWebsiteSessionOnly(host) ||
+        isPhilomenaHost(host) ||
+        isDanbooruUploadHost(host) ||
+        _bareHost(host) == 'danbooru.donmai.us' ||
+        isInkbunnyHost(host) ||
+        isWeasylHost(host) ||
+        isItchHost(host) ||
+        isYerfVclHost(host) ||
+        isDeviantArtHost(host) ||
+        isSoFurryHost(host) ||
+        isRule34Host(host));
 
 /// Whether Add/Manage may show an API-key field for [host].
 /// False for every website-session-only source above, for
 /// OAuth-only DeviantArt and for guest-only sources.
 bool sourceOffersApiKeyField(String host) =>
     !sourceWebsiteSessionOnly(host) &&
+    !sourceGuestOnly(host) &&
     !isDeviantArtHost(host) &&
-    !isYerfHost(host) &&
-    !isIwiftpHost(host) &&
-    !isAnthroArtHost(host) &&
-    !isFursuitDbHost(host) &&
-    !isFurPicHost(host) &&
     !isMangaDexHost(host) &&
-    !isHentaiDbHost(host) &&
     !isTwitterHost(host);
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`
@@ -911,7 +930,7 @@ bool isMangaSeriesSource(String host, {Map<String, String>? headers}) {
       isComixHost(host) ||
       isBatCaveHost(host) ||
       isMyGalleryHost(host) ||
-        isHentaiDbHost(host) ||
+      isHentaiDbHost(host) ||
       isIwiftpHost(host)) {
     return true;
   }

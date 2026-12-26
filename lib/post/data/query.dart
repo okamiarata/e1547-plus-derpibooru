@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
@@ -7,6 +8,29 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 
 final Expando<QueryLoader<int, Post>> _postLoaders = Expando();
+
+/// §1025 (Okami, 2026-12-25 20:03 CST): several sources
+/// answered an empty first page on entry and only loaded
+/// after a manual reload — the first request warms the
+/// session/clearance and the identical second one returns
+/// posts. Retry an empty page 1 exactly once, bounded,
+/// never a loop; a still-empty retry is the honest empty,
+/// and later pages never retry (their empty is the end).
+Future<List<int>> retryEmptyFirstPostPage(
+  int page,
+  Future<List<int>> Function() fetch, {
+  Duration delay = const Duration(milliseconds: 700),
+}) async {
+  final List<int> first = await fetch();
+  if (page != 1 || first.isNotEmpty) return first;
+  await Future<void>.delayed(delay);
+  final List<int> second = await fetch();
+  Logger('PostPage').info('PostPage leg', {
+    'outcome': second.isEmpty ? 'empty-after-retry' : 'retry-loaded',
+    'posts': second.length,
+  });
+  return second;
+}
 
 extension PostQuerying on PostClient {
   static const queryDomain = 'posts';
@@ -296,8 +320,10 @@ extension PostQuerying on PostClient {
       key: [...queryKey, if (faRecent) 'fa-recent', _nsfwCacheKey, query],
       getNextArg: (state) => state.nextPage,
       config: pagedIdConfig(),
-      queryFn: (page) =>
-          this.page(page: page, query: query).then(postCache.savePage),
+      queryFn: (page) => retryEmptyFirstPostPage(
+        page,
+        () => this.page(page: page, query: query).then(postCache.savePage),
+      ),
     );
   }
 
@@ -310,8 +336,10 @@ extension PostQuerying on PostClient {
         key: [...queryKey, 'fa-watched'],
         getNextArg: (state) => state.nextPage,
         config: pagedIdConfig(),
-        queryFn: (page) =>
-            furAffinityHomeFeed(page: page).then(postCache.savePage),
+        queryFn: (page) => retryEmptyFirstPostPage(
+          page,
+          () => furAffinityHomeFeed(page: page).then(postCache.savePage),
+        ),
       );
 
   InfiniteQuery<List<int>, int> useFavorites() => InfiniteQuery<List<int>, int>(
@@ -319,7 +347,10 @@ extension PostQuerying on PostClient {
     key: [...queryKey, 'favorites', _nsfwCacheKey],
     getNextArg: (state) => state.nextPage,
     config: pagedIdConfig(),
-    queryFn: (page) => favorites(page: page).then(postCache.savePage),
+    queryFn: (page) => retryEmptyFirstPostPage(
+      page,
+      () => favorites(page: page).then(postCache.savePage),
+    ),
   );
 
   InfiniteQuery<List<int>, int> useByPool({required int id}) =>
@@ -358,9 +389,12 @@ extension PostQuerying on PostClient {
         return state.nextPage;
       },
       config: pagedIdConfig(),
-      queryFn: (page) => this
-          .page(page: page, limit: maxPageLimit, query: query)
-          .then(postCache.savePage),
+      queryFn: (page) => retryEmptyFirstPostPage(
+        page,
+        () => this
+            .page(page: page, limit: maxPageLimit, query: query)
+            .then(postCache.savePage),
+      ),
     );
   }
 
@@ -369,7 +403,10 @@ extension PostQuerying on PostClient {
     key: [...queryKey, 'timeline', _nsfwCacheKey],
     getNextArg: (state) => state.nextPage,
     config: pagedIdConfig(),
-    queryFn: (page) => timelinePage(page: page).then(postCache.savePage),
+    queryFn: (page) => retryEmptyFirstPostPage(
+      page,
+      () => timelinePage(page: page).then(postCache.savePage),
+    ),
   );
 
   InfiniteQuery<List<int>, int> useByTags({required List<String> tags}) =>
@@ -378,8 +415,10 @@ extension PostQuerying on PostClient {
         key: [...queryKey, 'by_tags', _nsfwCacheKey, tags],
         getNextArg: (state) => state.nextPage,
         config: pagedIdConfig(),
-        queryFn: (page) =>
-            byTags(tags: tags, page: page).then(postCache.savePage),
+        queryFn: (page) => retryEmptyFirstPostPage(
+          page,
+          () => byTags(tags: tags, page: page).then(postCache.savePage),
+        ),
       );
 
   Query<List<Post>> useByIds({required List<int> ids}) => Query(

@@ -51,6 +51,13 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // 2026-12-20 14:30 CST). No local like either (§800):
     // Bookmarks is the way to keep one.
     !isHanimeHost(host) &&
+    // §1028: Picarto artwork has no verified account
+    // like route; the heart fell through to Danbooru
+    // /favorites.json and could only fail («Failed to
+    // add Post #… to favorites», Okami 2026-12-25
+    // 20:08 CST). No local like: Bookmarks. A HAR of
+    // liking artwork on the site would reopen it.
+    !isPicartoHost(host) &&
     // §938: Newgrounds heart = 5-star vote on the
     // account (Okami 2026-12-23 20:14 CST), submitted
     // through the form the work page serves; the
@@ -305,6 +312,7 @@ class LikeDisplay extends StatelessWidget {
         !isFListHost(host) &&
         // §814: Hanime images have no votes either.
         !isHanimeHost(host) &&
+        !isPicartoHost(host) &&
         !isNewgroundsHost(host) &&
         !isTumblrHost(host) &&
         !isPawpalzHost(host) &&

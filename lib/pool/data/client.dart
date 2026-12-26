@@ -1687,6 +1687,8 @@ class PoolClient {
         dio,
         slug,
         cancelToken: cancelToken,
+        // §1036: pool reuses the detail already read.
+        preferCache: true,
       );
       return _verComicsPornoPool(detail.post, detail.pages);
     } on VerComicsPornoException catch (e) {
@@ -1721,6 +1723,7 @@ class PoolClient {
         dio,
         slug,
         cancelToken: cancelToken,
+        preferCache: true,
       );
       return _verMangaPornoPool(detail.post, detail.pages);
     } on VerMangaPornoException catch (e) {
@@ -1785,7 +1788,14 @@ class PoolClient {
     CancelToken? cancelToken,
   }) async {
     try {
-      final detail = await nhentaiDetail(dio, id, cancelToken: cancelToken);
+      // §1034: pool reuses the detail already read;
+      // refetching it failed some pools only.
+      final detail = await nhentaiDetail(
+        dio,
+        id,
+        cancelToken: cancelToken,
+        preferCache: true,
+      );
       return _nhentaiPool(detail.post, detail.pages);
     } on NhentaiException catch (e) {
       throw UnsupportedError(e.message);
@@ -1944,10 +1954,26 @@ class PoolClient {
       );
     }
     try {
-      final detail = await hentaiDbDetail(dio, path, cancelToken: cancelToken);
+      final detail = await hentaiDbDetail(
+        dio,
+        path,
+        cancelToken: cancelToken,
+        preferCache: true,
+      );
       return _hentaiDbPool(detail.post, detail.pages);
-    } on HentaiDbException catch (e) {
-      throw UnsupportedError(e.message);
+    } on Object catch (e) {
+      // §1032: a book already loaded with children is
+      // its pool even if the refetch walls; never Failed
+      // over content already on screen.
+      final Post? known = hentaiDbKnownPost(id);
+      if (known != null && known.relationships.children.isNotEmpty) {
+        return _hentaiDbPool(known, [
+          for (final int child in known.relationships.children)
+            if (hentaiDbKnownPost(child) case final Post p) p,
+        ]);
+      }
+      if (e is HentaiDbException) throw UnsupportedError(e.message);
+      rethrow;
     }
   }
 

@@ -1328,6 +1328,22 @@ String? episodePlayerIsolationJs(String url, {bool soloPlayerWindow = false}) {
       playing.forEach(function(v){
         v.style.visibility = 'visible';
         v.style.opacity = '1';
+        // §1043: the main video can sit display:none
+        // inside the box while the preroll element
+        // paints, and the site never restores it
+        // after the skip — audio, black stage. A
+        // playing non-ad video and its ancestors up
+        // to the box never stay display:none.
+        var node = v;
+        while (node && node !== box) {
+          if (window.getComputedStyle(node).display === 'none') {
+            node.style.display = node === v ? 'block' : '';
+            if (window.getComputedStyle(node).display === 'none') {
+              node.style.display = 'block';
+            }
+          }
+          node = node.parentElement;
+        }
       });
       var poster = posterIn(box);
       if (poster && poster.tagName !== 'VIDEO') {
@@ -2479,7 +2495,23 @@ bool integratedFirstFrameStalled({
   required bool rendered,
   required Duration position,
   required Duration duration,
-}) => !rendered && position <= Duration.zero && duration <= Duration.zero;
+  // §1043 (Okami 2026-12-25 20:41 CST Android
+  // Hanime: «sigue sin mostrar imagen despues de
+  // saltar anuncio», black stage, bar playing):
+  // audio advancing with duration/position proved
+  // playback to every watchdog, so a black-with-
+  // audio stage never fell back. When a surface is
+  // attached and its first-frame signal is still
+  // live, no frame by the stall deadline is
+  // stalled however far the audio advanced; the
+  // software-decode retry (§631) already had its
+  // chance inside that window. Bar-only playback
+  // (no surface, signal spent) keeps §648.
+  bool surfaceAttached = false,
+}) =>
+    !rendered &&
+    (surfaceAttached ||
+        (position <= Duration.zero && duration <= Duration.zero));
 
 /// §895: which integrated route an embed/episode URL
 /// takes on desktop, null when only the §852 window
@@ -3747,12 +3779,29 @@ const findStream = (deep) => {
           /hanime\\.tv\\/hls\\//.test(name)) &&
         name.indexOf('preroll') === -1);
     if (names.length) {
-      const master = names.find(
-        (name) =>
-          name.indexOf('master') !== -1 ||
-          name.indexOf('index') !== -1,
+      // §1043 (Okami 2026-12-25 20:41 CST Android:
+      // black after skipping the ad): the preroll's
+      // own .m3u8 loads before the handshake mints
+      // the episode manifest and its URL need not
+      // say «preroll», so names[0] could hand the
+      // native stage the ad stream — black once it
+      // ends. The HAR-proven episode shape
+      // hanime.tv/hls/ always wins; a generic
+      // .m3u8 only counts on a deep poll, after the
+      // ad was skipped/closed and the episode
+      // manifest had its chance to appear.
+      const episode = names.find(
+        (name) => /hanime\\.tv\\/hls\\//.test(name),
       );
-      return master || names[0];
+      if (episode) return episode;
+      if (deep) {
+        const master = names.find(
+          (name) =>
+            name.indexOf('master') !== -1 ||
+            name.indexOf('index') !== -1,
+        );
+        return master || names[0];
+      }
     }
   } catch (e) {}
   // §967 (Okami log 2026-12-24 12:34 CST, build
@@ -3766,11 +3815,14 @@ const findStream = (deep) => {
   // (§963 Anikoto shape); cheap checks every poll,
   // outcome posted inside the budget.
   if (!deep) {
+    // §1043: the playing <video> during the preroll
+    // is the ad — its .mp4/.m3u8 src is not the
+    // episode. Only the HAR /hls/ shape counts on a
+    // cheap poll; generic srcs wait for a deep poll.
     const v = document.querySelector('video');
     const s = v && (v.currentSrc || v.src);
     return s && s.indexOf('http') === 0 &&
-        (s.indexOf('.m3u8') !== -1 || s.indexOf('.mp4') !== -1 ||
-          /hanime\\.tv\\/hls\\//.test(s))
+        /hanime\\.tv\\/hls\\//.test(s)
       ? s : '';
   }
   // §923: the handshake-minted source can sit in

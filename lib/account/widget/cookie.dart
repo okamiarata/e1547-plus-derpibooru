@@ -469,7 +469,20 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       // text + hrefs probe like their §701 sisters.
       isPicartoHost(_targetHost) ||
       isItakuHost(_targetHost) ||
-      isPawchiveHost(_targetHost);
+      isPawchiveHost(_targetHost) ||
+      // §1037: the §1007/§1008/§1010/§1011 manga
+      // web-session presets were missing here and in
+      // the readiness branch below, so MyMangaGallery's
+      // check stayed opaque signed in (Okami
+      // 2026-12-25 20:27 CST) — the §701/§736/§766
+      // omission again. Visible-text probe + manual
+      // proof like their sisters; HentaiDB is
+      // guest-only and stays out.
+      isMyGalleryHost(_targetHost) ||
+      isNhentaiHost(_targetHost) ||
+      isTmoHentaiHost(_targetHost) ||
+      isComixHost(_targetHost) ||
+      isBatCaveHost(_targetHost);
 
   /// Visible-text + Web Storage probe for SPA website
   /// sessions (see [customHostCaptureProbeScript]). Only runs
@@ -836,7 +849,13 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             // in Gallery and the check stayed opaque.
             isPicartoHost(host) ||
             isItakuHost(host) ||
-            isPawchiveHost(host)) {
+            isPawchiveHost(host) ||
+            // §1037: see the probe list above.
+            isMyGalleryHost(host) ||
+            isNhentaiHost(host) ||
+            isTmoHentaiHost(host) ||
+            isComixHost(host) ||
+            isBatCaveHost(host)) {
           if (!_ehentaiExRedirected &&
               ehentaiCaptureNeedsExhentaiDetour(
                 cookies: byName,
@@ -917,8 +936,35 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
               // still prove nothing.
               (isPhilomenaHost(host) &&
                   html != null &&
-                  philomenaPageShowsSignedIn(html)));
+                  philomenaPageShowsSignedIn(html)) ||
+              // §1039: Comix's SPA home (ads, announcements)
+              // can keep loading subresources after the
+              // signed-in header + Reading History prove
+              // the session (§1039 proof in
+              // customHostCaptureSessionReady, which
+              // already vetoes guest/login pages); the
+              // proof itself is complete-page evidence.
+              (isComixHost(host) && html != null) ||
+              // §1040: nhentai's home (ads, Popular Now
+              // thumbnails) can likewise keep loading
+              // subresources after the signed-in nav
+              // proves the session (§1040 proof above,
+              // which vetoes guest/login pages).
+              (isNhentaiHost(host) && html != null) ||
+              // §1041: TMOHentai's home (covers, ads) can
+              // likewise keep loading subresources after
+              // the signed-in nav proves the session
+              // (§1041 proof above, which vetoes
+              // guest/login pages).
+              (isTmoHentaiHost(host) && html != null));
       if (mounted && ready != _sessionReady) {
+        // §1037: named detection leg, no values (the
+        // §969 streaming twin), so a check that stays
+        // opaque names its host in the exported log.
+        Logger('SessionDetect').info(
+          'SessionDetect leg host=$host '
+          'outcome=${ready ? 'ready' : 'waiting'}',
+        );
         setState(() => _sessionReady = ready);
       }
     } finally {

@@ -795,6 +795,18 @@ class PostClient {
     }
   }
 
+  void _throwIfPicarto(String action) {
+    if (_isPicarto) {
+      throw UnsupportedError(
+        '$action is not supported on Picarto artwork: '
+        'no account like route is verified (the HARs '
+        'served prove reads/following only), and the '
+        'heart fell through to the Danbooru route. Use '
+        'local bookmarks, or like it on Picarto.',
+      );
+    }
+  }
+
   void _throwIfNewgrounds(String action) {
     if (_isNewgrounds) {
       throw UnsupportedError(
@@ -2938,7 +2950,7 @@ class PostClient {
         _artistFallbackQueries.contains(danbooruTags)) {
       danbooruTags = artistFallback;
     }
-    Future<List<Post>> fetchDanbooru(String tags) async {
+    Future<List<Post>> fetchDanbooru(String tags, {bool guest = false}) async {
       for (int attempt = 0; attempt < 3; attempt++) {
         try {
           final Response response = await dio.get(
@@ -2953,9 +2965,43 @@ class PostClient {
                   ? danbooruSafeOnlyTags(tags)
                   : tags,
             }.toQuery(),
+            options: guest
+                ? Options(extra: {danbooruGuestRetryExtra: true})
+                : null,
             cancelToken: cancelToken,
           );
-          return (response.data as List).map<Post>(E621Post.fromJson).toList();
+          final List<Post> posts = E621Post.listFromJson(response.data);
+          final int hidden = posts.where((post) => post.file == null).length;
+          Logger('E621').info('E621 leg', {
+            'host': Uri.tryParse(identity.host)?.host ?? identity.host,
+            'outcome': posts.isEmpty
+                ? 'empty'
+                : hidden == posts.length
+                ? 'all-hidden'
+                : 'ok',
+            'guest': guest,
+            'page': page ?? 1,
+            'posts': posts.length,
+            'hidden': hidden,
+          });
+          // §1016 (Okami, 2026-12-25 16:52 CST): e621
+          // Image «No posts» with the site up — every
+          // file hidden drops the whole page in the
+          // list filter. One guest retry of the public
+          // listing; a visible guest page wins, an
+          // equally hidden one keeps the signed-in
+          // result (never worse, session untouched).
+          if (!guest &&
+              danbooruAllFilesHidden(posts.map((post) => post.file))) {
+            final List<Post> guestPosts = await fetchDanbooru(
+              tags,
+              guest: true,
+            );
+            if (guestPosts.any((post) => post.file != null)) {
+              return guestPosts;
+            }
+          }
+          return posts;
         } on DioException catch (error) {
           final int? status = error.response?.statusCode;
           // §554: 503 is site maintenance, not a blip —
@@ -3003,6 +3049,8 @@ class PostClient {
     int? limit,
     QueryMap? query,
     bool rawQuery = false,
+    bool guest = false,
+    bool keepCookie = false,
     CancelToken? cancelToken,
   }) async {
     final String tags = query?['tags'] ?? '';
@@ -3040,15 +3088,43 @@ class PostClient {
             // parameters (see [philomenaSortFromQuery]); the translator
             // already dropped them from `q`.
             ...philomenaSortFromQuery(tags),
-            ..._philomenaAuth,
+            if (!guest) ..._philomenaAuth,
             if (_philomenaFilterId != null) 'filter_id': _philomenaFilterId,
           }.toQuery(),
+          options: guest && !keepCookie
+              ? Options(extra: {danbooruGuestRetryExtra: true})
+              : null,
           cancelToken: cancelToken,
         );
         final Map<String, dynamic> data = response.data as Map<String, dynamic>;
         final List<Post> posts = (data['images'] as List)
             .map<Post>(PhilomenaPost.fromJson)
             .toList();
+        Logger('Philomena').info('Philomena leg', {
+          'host': Uri.tryParse(identity.host)?.host ?? identity.host,
+          'outcome': posts.isEmpty ? 'empty' : 'ok',
+          'guest': guest,
+          'page': page ?? 1,
+          'posts': posts.length,
+          'total': data['total'],
+        });
+        // §1017 (Okami, 2026-12-25 16:56 CST): Tantabus
+        // did not load while e621 did. A stale saved key
+        // or website-session cookie can answer an empty
+        // page where the public listing loads; one guest
+        // retry without key/cookie, a non-empty guest
+        // page wins, session untouched, never worse.
+        if (posts.isEmpty && !guest && _philomenaAuth.isNotEmpty) {
+          final List<Post> guestPosts = await _searchPhilomena(
+            page: page,
+            limit: limit,
+            query: query,
+            rawQuery: rawQuery,
+            guest: true,
+            cancelToken: cancelToken,
+          );
+          if (guestPosts.isNotEmpty) return guestPosts;
+        }
         // §454: artist uploads — `uploader:<name>` empty
         // (artist never uploaded here) falls back to the
         // `artist:<name>` tag instead of No posts.
@@ -3076,6 +3152,35 @@ class PostClient {
         final int? status = error is DioException
             ? error.response?.statusCode
             : null;
+        // §1018: same refusal shape on the signed-in
+        // search itself (Tantabus 501 anti-bot in the
+        // log, «Host unavailable», no load while blep
+        // and Derpibooru/Furbooru loaded normally): one
+        // retry without the key, cookie kept (it may
+        // carry the clearance the challenge minted);
+        // a non-empty page wins, session untouched,
+        // never worse.
+        if (!guest &&
+            _philomenaAuth.isNotEmpty &&
+            error is DioException &&
+            !CancelToken.isCancel(error) &&
+            philomenaGuestRetryOnError(status)) {
+          try {
+            final List<Post> guestPosts = await _searchPhilomena(
+              page: page,
+              limit: limit,
+              query: query,
+              rawQuery: rawQuery,
+              guest: true,
+              keepCookie: true,
+              cancelToken: cancelToken,
+            );
+            if (guestPosts.isNotEmpty) return guestPosts;
+          } on Object {
+            // Guest failed too: surface the signed-in
+            // error below, the honest first failure.
+          }
+        }
         final bool transient =
             error is DioException &&
             !CancelToken.isCancel(error) &&
@@ -4532,6 +4637,7 @@ class PostClient {
     }
     _throwIfTwitter('Adding server-side favorites');
     _throwIfHanime('Adding server-side favorites');
+    _throwIfPicarto('Adding server-side favorites');
     // §938: the Newgrounds heart is a 5-star vote on
     // the account (Okami 2026-12-23 20:14 CST), never
     // a local like and not the separate site fave.
@@ -4640,6 +4746,7 @@ class PostClient {
     }
     _throwIfTwitter('Removing server-side favorites');
     _throwIfHanime('Removing server-side favorites');
+    _throwIfPicarto('Removing server-side favorites');
     if (_isNewgrounds) {
       // §938: no invented un-vote. The vote can be
       // changed with the stars in the detail; removing
@@ -8558,6 +8665,10 @@ class PostClient {
     }
   }
 
+  /// §1035 TMOHentai types + live `/tags` index.
+  Future<List<TmoHentaiCategory>> tmoHentaiCategoryList() =>
+      tmoHentaiCategories(dio);
+
   Future<List<({String name, String query})>> batCaveCategoryList() async {
     try {
       return await batCaveCharacters(dio);
@@ -8671,8 +8782,9 @@ class PostClient {
         }
       }
       final Post title = await _getComix(poolId, cancelToken: cancelToken);
+      // §1030: chapters only; including the title
+      // repeated its cover as a pool post.
       return [
-        title,
         for (final int child in title.relationships.children)
           if (comixKnownPost(child) case final Post p) p,
       ];
@@ -10428,12 +10540,16 @@ class PostClient {
       );
     }
     final Logger logger = Logger('TumblrLike');
+    final String? sessionCookie = tumblrSessionCookie(identity.headers);
     try {
       final Response dash = await dio.get(
         'https://www.tumblr.com/dashboard',
         options: Options(
           responseType: ResponseType.plain,
-          headers: {'Accept': 'text/html,application/xhtml+xml'},
+          headers: {
+            'Accept': 'text/html,application/xhtml+xml',
+            if (sessionCookie != null) 'Cookie': sessionCookie,
+          },
         ),
       );
       final String? csrf = tumblrCsrfTokenFromHtml(dash.data.toString());
@@ -10462,6 +10578,7 @@ class PostClient {
             'Content-Type': 'application/json',
             'Origin': 'https://www.tumblr.com',
             'Referer': 'https://www.tumblr.com/dashboard',
+            if (sessionCookie != null) 'Cookie': sessionCookie,
             'x-csrf': csrf,
           },
         ),
@@ -10532,15 +10649,19 @@ class PostClient {
             ).replace(queryParameters: route.query).toString();
         ({List<Post> posts, String? nextHref})? parsed;
         String leg = 'dio';
+        // §1029: explicit session cookie, any
+        // capitalization (PawPalz §984 belt).
+        final String? sessionCookie = tumblrSessionCookie(identity.headers);
         try {
           final Response response = await dio.get(
             fullUrl,
             options: Options(
               responseType: ResponseType.json,
-              headers: const {
+              headers: {
                 'Accept': 'application/json',
                 'Referer': 'https://www.tumblr.com/dashboard',
                 'Origin': 'https://www.tumblr.com',
+                if (sessionCookie != null) 'Cookie': sessionCookie,
               },
             ),
             cancelToken: cancelToken,
@@ -10550,7 +10671,8 @@ class PostClient {
           Logger('TumblrFeed').info(
             'TumblrFeed leg=dio outcome=error '
             'status=${e.response?.statusCode} '
-            'route=${route.path} page=$pageNumber',
+            'route=${route.path} page=$pageNumber '
+            'cookie=${sessionCookie != null ? 'present' : 'none'}',
           );
         }
         if (parsed == null || parsed.posts.isEmpty) {
@@ -10591,7 +10713,8 @@ class PostClient {
             'TumblrFeed leg=$leg outcome='
             '${parsed.posts.isEmpty ? 'empty' : 'ok'} '
             'route=${route.path} page=$pageNumber '
-            'posts=${parsed.posts.length}',
+            'posts=${parsed.posts.length} '
+            'cookie=${sessionCookie != null ? 'present' : 'none'}',
           );
           if (parsed.posts.isNotEmpty || pageNumber > 1) {
             return parsed.posts;
@@ -10648,17 +10771,98 @@ class PostClient {
     Map<String, String>? query,
     CancelToken? cancelToken,
   }) async {
-    final Response response = await dio.get(
-      '$pawpalzApiBase/$path',
-      queryParameters: query,
-      options: Options(
-        responseType: ResponseType.json,
-        headers: pawpalzApiHeaders(identity.headers),
-      ),
-      cancelToken: cancelToken,
-    );
-    final Object? data = response.data;
-    return data is Map ? data['data'] : null;
+    Object? data;
+    int? dioStatus;
+    try {
+      final Response response = await dio.get(
+        '$pawpalzApiBase/$path',
+        queryParameters: query,
+        options: Options(
+          responseType: ResponseType.json,
+          headers: pawpalzApiHeaders(identity.headers),
+        ),
+        cancelToken: cancelToken,
+      );
+      final Object? body = response.data;
+      data = body is Map ? body['data'] : null;
+    } on DioException catch (e) {
+      dioStatus = e.response?.statusCode;
+      if (cancelToken?.isCancelled ?? false) rethrow;
+    }
+    final bool empty =
+        data == null || (data is List && data.isEmpty) || data == '';
+    if (!empty) return data;
+    // §1021 (Okami 2026-12-25 19:53 CST: «Pawpalz no
+    // funciona»): Dio with the saved token answered
+    // no readable posts again (§965/§974/§984). The
+    // HAR auth is the long x-xsrf-token alone, no
+    // Cookie, so a stale/uncaptured token kills every
+    // read while the site loads signed in. Second
+    // leg: the site's own page script in the hidden
+    // session (AnimeOnsen §982) reads the live token
+    // from its Web Storage and fetches inside the
+    // page; only status + token presence + body come
+    // back. Covers feed, categories and profiles —
+    // every _pawpalzApiGet read, not only Search.
+    final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+    if (runner == null) {
+      if (dioStatus != null) {
+        throw DioException(
+          requestOptions: RequestOptions(path: '$pawpalzApiBase/$path'),
+          response: Response(
+            requestOptions: RequestOptions(path: '$pawpalzApiBase/$path'),
+            statusCode: dioStatus,
+          ),
+          type: DioExceptionType.badResponse,
+        );
+      }
+      return data;
+    }
+    try {
+      final String url = Uri.parse(
+        '$pawpalzApiBase/$path',
+      ).replace(queryParameters: query).toString();
+      final String envelope = await runner(
+        pageUrl: 'https://www.pawpalz.us/',
+        script: pawpalzHiddenScript(
+          url: url,
+          savedToken: pawpalzXsrfTokenFromHeaders(identity.headers) ?? '',
+        ),
+      ).timeout(const Duration(seconds: 30));
+      final Object? decoded = jsonDecode(envelope);
+      int hiddenStatus = 0;
+      bool hasToken = false;
+      Object? hiddenData;
+      if (decoded is Map) {
+        hiddenStatus = decoded['status'] is num
+            ? (decoded['status'] as num).round()
+            : 0;
+        hasToken = decoded['hasToken'] == true;
+        final Object? body = decoded['body'];
+        if (body is String && body.isNotEmpty) {
+          final Object? parsed = jsonDecode(body);
+          hiddenData = parsed is Map ? parsed['data'] : null;
+        }
+      }
+      final bool hiddenEmpty =
+          hiddenData == null ||
+          (hiddenData is List && hiddenData.isEmpty) ||
+          hiddenData == '';
+      Logger('PawPalzFeed').info(
+        'PawPalzFeed leg=hidden outcome='
+        '${hiddenEmpty ? 'empty' : 'ok'} path=$path '
+        'status=$hiddenStatus dioStatus=$dioStatus '
+        'token=${hasToken ? 'present' : 'none'}',
+      );
+      if (!hiddenEmpty) return hiddenData;
+    } on Object catch (e) {
+      Logger('PawPalzFeed').info(
+        'PawPalzFeed leg=hidden outcome=error path=$path '
+        'dioStatus=$dioStatus',
+      );
+      if (cancelToken?.isCancelled ?? false) rethrow;
+    }
+    return data;
   }
 
   Future<int?> _pawpalzMyId(CancelToken? cancelToken) async {
@@ -11225,6 +11429,62 @@ class PostClient {
         'That Newgrounds post is not loaded yet. Open '
         'it from a Gallery search first.',
       );
+    }
+    // §1026: an art card that kept the cropped card
+    // thumbnail (or the 1000x1000 default dimensions)
+    // resolves its full image from the work page, with
+    // the saved session for adult-rated art. A page
+    // that names nothing keeps the card as listed —
+    // never worse than the crop Okami reported.
+    if (newgroundsArtNeedsDetail(cached)) {
+      final String artLink = cached.sources.first;
+      int? artStatus;
+      try {
+        final String? cookie = customHostCookieHeader(identity.headers);
+        final Response response = await dio.get(
+          artLink,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {
+              'Accept': 'text/html,application/xhtml+xml',
+              'Referer': artLink,
+              if (cookie != null) HttpHeaders.cookieHeader: cookie,
+            },
+          ),
+          cancelToken: cancelToken,
+        );
+        final art = newgroundsArtFromPageHtml(response.data.toString());
+        _newgroundsLogger.info('NewgroundsMedia detail leg', {
+          'kind': 'art',
+          'leg': art != null ? 'page-art' : 'none',
+          'outcome': art != null ? 'media' : 'no-media',
+          'has_session': newgroundsHasSessionCookie(identity.headers),
+          'rating': cached.rating.name,
+        });
+        if (art == null) return cached;
+        final Post resolved = cached.copyWith(
+          file: art.file,
+          sample: art.preview ?? art.file,
+          preview: art.preview ?? art.file,
+          width: art.width ?? cached.width,
+          height: art.height ?? cached.height,
+          ext: Uri.tryParse(art.file)?.path.split('.').last ?? cached.ext,
+        );
+        _newgroundsPosts[id] = resolved;
+        return resolved;
+      } on DioException catch (e) {
+        if (CancelToken.isCancel(e)) rethrow;
+        artStatus = e.response?.statusCode;
+        _newgroundsLogger.info('NewgroundsMedia detail leg', {
+          'kind': 'art',
+          'leg': 'none',
+          'outcome': 'no-media',
+          'has_session': newgroundsHasSessionCookie(identity.headers),
+          'rating': cached.rating.name,
+          if (artStatus != null) 'status': artStatus,
+        });
+        return cached;
+      }
     }
     if (!isNewgroundsPartialPost(cached)) return cached;
     final String link = cached.sources.first;
@@ -12627,6 +12887,30 @@ class PostClient {
     }
     // §977 HAR: page 2+ is JSON content (listings page=N,
     // feed from_event=cursor), not a repeated document.
+    // §1024: Reading merges comics + books listings.
+    final List<ItchSearchQuery> listings = [
+      translated,
+      for (final String extra in translated.alsoPaths)
+        ItchSearchQuery(kind: translated.kind, path: extra),
+    ];
+    final List<Post> posts = [];
+    for (final ItchSearchQuery listing in listings) {
+      posts.addAll(
+        await _itchListingPage(listing, pageNumber, key, cancelToken),
+      );
+    }
+    for (final Post post in posts) {
+      _itchPosts[post.id] = post;
+    }
+    return posts.where((post) => seen.add(post.id)).toList();
+  }
+
+  Future<List<Post>> _itchListingPage(
+    ItchSearchQuery translated,
+    int pageNumber,
+    String key,
+    CancelToken? cancelToken,
+  ) async {
     final List<Post> posts;
     // §986: search paginates as HTML (?q=…&page=N); the
     // JSON listing form answers empty there, truncating
@@ -12657,10 +12941,7 @@ class PostClient {
       final int? cursor = itchFeedCursorFromHtml(html);
       if (cursor != null) _itchFeedCursors[key] = cursor;
     }
-    for (final Post post in posts) {
-      _itchPosts[post.id] = post;
-    }
-    return posts.where((post) => seen.add(post.id)).toList();
+    return posts;
   }
 
   Future<List<Post>> _searchAnthroArt({
@@ -13250,17 +13531,50 @@ class PostClient {
   // ----------------------------------------------------------------
 
   Future<Post> _getInkbunny(int id, {CancelToken? cancelToken}) async {
+    // §1019: opening the parent already registered every
+    // child here; the Children thumbnail resolves from that
+    // bundle instead of refetching (and, before the decode
+    // threshold fix, failing on the synthetic child id).
+    final Post? known = _inkbunnyPosts[id];
+    if (known != null && inkbunnyDecodePagePostId(id) != null) {
+      return known;
+    }
     final ({int submissionId, int page})? child = inkbunnyDecodePagePostId(id);
-    final List<Post> posts = await inkbunnySubmissionPosts(
-      _inkbunny,
-      child?.submissionId ?? id,
-      cancelToken: cancelToken,
-    );
+    List<Post> posts;
+    try {
+      posts = await inkbunnySubmissionPosts(
+        _inkbunny,
+        child?.submissionId ?? id,
+        cancelToken: cancelToken,
+      );
+    } on InkbunnyException {
+      // A real submission id past the synthetic threshold:
+      // the candidate parent does not exist, fetch the id.
+      if (child == null) rethrow;
+      posts = await inkbunnySubmissionPosts(
+        _inkbunny,
+        id,
+        cancelToken: cancelToken,
+      );
+    }
     for (final Post post in posts) {
       _inkbunnyPosts[post.id] = post;
     }
     for (final Post post in posts) {
       if (post.id == id) return post;
+    }
+    if (child != null) {
+      // Candidate parent exists but has no such page: the id
+      // itself may be a real submission past the threshold.
+      final List<Post> own = await inkbunnySubmissionPosts(
+        _inkbunny,
+        id,
+        cancelToken: cancelToken,
+      );
+      for (final Post post in own) {
+        _inkbunnyPosts[post.id] = post;
+        if (post.id == id) return post;
+      }
     }
     throw const InkbunnyException(
       'That Inkbunny file/page is unavailable (the submission '
@@ -13296,11 +13610,17 @@ class PostClient {
   /// §335 signed website page (artist/submission/profile)
   /// for watch/fav state + page token. Cookie scoped by dio.
   Future<String> _inkbunnyHtml(String path) async {
+    // §1020: explicit session cookie (PawPalz §984 belt) —
+    // base headers alone lost it and the page read guest.
+    final String? cookie = inkbunnyCookieHeader(identity.headers);
     final Response response = await dio.get(
       '$inkbunnyBaseUrl$path',
       options: Options(
         responseType: ResponseType.plain,
-        headers: const {'Accept': 'text/html'},
+        headers: {
+          'Accept': 'text/html',
+          if (cookie != null) HttpHeaders.cookieHeader: cookie,
+        },
         validateStatus: (status) => status != null && status < 500,
       ),
     );
@@ -13331,17 +13651,28 @@ class PostClient {
     required bool favorite,
   }) async {
     _requireInkbunnyWebSession('Inkbunny favorites');
+    final Logger logger = Logger('InkbunnyLike');
     final int submissionId =
         inkbunnyDecodePagePostId(postId)?.submissionId ?? postId;
     final String html = await _inkbunnyHtml('/s/$submissionId');
     final String? token = inkbunnyPageToken(html);
     if (token == null || inkbunnyFavState(html) == null) {
+      // §1020: name the leg — token, fav widget, cookie
+      // presence — never values.
+      logger.info(
+        'InkbunnyLike leg outcome=no-widget favorite=$favorite '
+        'token=${token != null} favState=${inkbunnyFavState(html)} '
+        'cookie=${inkbunnyCookieHeader(identity.headers) != null}',
+      );
       throw const InkbunnyException(
         'Inkbunny session expired or the submission offered '
         'no favorite button; reconnect in Edit account.',
       );
     }
-    if (inkbunnyFavState(html) == favorite) return;
+    if (inkbunnyFavState(html) == favorite) {
+      logger.info('InkbunnyLike leg outcome=already favorite=$favorite');
+      return;
+    }
     final Response response = await dio.post(
       '$inkbunnyBaseUrl/submissionfav_process.php',
       data: {
@@ -13354,12 +13685,23 @@ class PostClient {
       options: Options(
         contentType: Headers.formUrlEncodedContentType,
         responseType: ResponseType.plain,
-        headers: {'Referer': '$inkbunnyBaseUrl/s/$submissionId'},
+        headers: {
+          'Referer': '$inkbunnyBaseUrl/s/$submissionId',
+          // §1020: explicit session cookie on the write too.
+          if (inkbunnyCookieHeader(identity.headers) != null)
+            HttpHeaders.cookieHeader: inkbunnyCookieHeader(identity.headers)!,
+        },
         validateStatus: (status) => status != null && status < 500,
       ),
     );
-    if ((response.statusCode ?? 200) >= 400 ||
-        !inkbunnyWriteConfirmed(response.data as String? ?? '')) {
+    final bool confirmed =
+        (response.statusCode ?? 200) < 400 &&
+        inkbunnyWriteConfirmed(response.data as String? ?? '');
+    logger.info(
+      'InkbunnyLike leg outcome=${confirmed ? 'ok' : 'unconfirmed'} '
+      'favorite=$favorite status=${response.statusCode}',
+    );
+    if (!confirmed) {
       throw InkbunnyException(
         'Inkbunny did not confirm the favorite change '
         '(HTTP ${response.statusCode}); reconnect in Edit '

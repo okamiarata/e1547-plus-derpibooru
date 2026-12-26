@@ -931,6 +931,12 @@ Map<String, String> _wildDreamNavHeaders(String host) => {
 /// ajax GET from the artwork page itself.
 Map<String, String> _wildDreamAjaxHeaders(int id, {String? referer}) => {
   'Accept': '*/*',
+  // §1022 (Okami, 2026-12-25 19:55 CST): like answered
+  // HTTP 403 from the grid. The site's own toggle is a
+  // jQuery ajax GET; without X-Requested-With (and Origin)
+  // the request does not read as that ajax call.
+  'X-Requested-With': 'XMLHttpRequest',
+  'Origin': wildDreamBaseUrl,
   'Accept-Language': 'es-MX,es;q=0.9,en;q=0.8',
   'Referer': referer ?? wildDreamPostUrl(id),
   'sec-fetch-dest': 'empty',
@@ -1031,6 +1037,125 @@ Future<String> wildDreamHtmlGet(
   );
 }
 
+/// [jar] with [setCookies] merged in (later pairs win, an
+/// emptied pair drops out). §1022: the artwork page visit
+/// before a walled toggle can rotate session/transport
+/// cookies; the retry must carry what the site just set,
+/// like the browser would. Values never logged.
+String wildDreamMergeSetCookie(String jar, List<String> setCookies) {
+  final Map<String, String> pairs = {};
+  void add(String pair) {
+    final int split = pair.indexOf('=');
+    if (split <= 0) return;
+    final String name = pair.substring(0, split).trim();
+    final String value = pair.substring(split + 1).trim();
+    if (name.isEmpty) return;
+    if (value.isEmpty) {
+      pairs.remove(name);
+    } else {
+      pairs[name] = value;
+    }
+  }
+
+  for (final String pair in jar.split(';')) {
+    add(pair);
+  }
+  for (final String header in setCookies) {
+    add(header.split(';').first);
+  }
+  return pairs.entries.map((e) => '${e.key}=${e.value}').join('; ');
+}
+
+/// §1022 shared toggle leg for favorite/watch: full jar,
+/// then session-only jar, then — still walled — one visit
+/// to the page the toggle belongs to (referer, browser
+/// navigation shape, session cookie www-only) merging any
+/// Set-Cookie rotation, and a last toggle try. The heart
+/// only ever confirms on the site's own `1`; no local like.
+Future<({int status, bool ok})> _wildDreamToggle(
+  Dio dio, {
+  required String url,
+  required int id,
+  required String referer,
+  required String cookie,
+  required String leg,
+  CancelToken? cancelToken,
+}) async {
+  final String stripped = wildDreamSessionOnlyCookie(cookie);
+  final List<String> jars = [
+    cookie,
+    if (stripped.isNotEmpty && stripped != cookie) stripped,
+  ];
+  int status = 0;
+  Future<bool> attempt(String jar) async {
+    final Response response = await dio.get(
+      url,
+      cancelToken: cancelToken,
+      options: Options(
+        responseType: ResponseType.plain,
+        validateStatus: (status) => status != null && status < 500,
+        headers: {
+          ..._wildDreamAjaxHeaders(id, referer: referer),
+          'cookie': jar,
+        },
+      ),
+    );
+    status = response.statusCode ?? 200;
+    return status < 400 && (response.data?.toString().trim() ?? '') == '1';
+  }
+
+  try {
+    for (final String jar in jars) {
+      if (await attempt(jar)) {
+        _logger.info('$leg leg outcome=ok status=$status');
+        return (status: status, ok: true);
+      }
+    }
+    // Walled (403 on the phone): visit the artwork/user
+    // page first, as the browser does before the ajax
+    // toggle, and retry with the rotated jar.
+    final Response warm = await dio.get(
+      referer,
+      cancelToken: cancelToken,
+      options: Options(
+        responseType: ResponseType.plain,
+        validateStatus: (status) => status != null && status < 500,
+        headers: {
+          ..._wildDreamNavHeaders(wildDreamBaseUrl),
+          'Referer': '$wildDreamBaseUrl/',
+          'cookie': jars.last,
+        },
+      ),
+    );
+    final List<String> setCookies = warm.headers.map['set-cookie'] ?? const [];
+    final String merged = wildDreamMergeSetCookie(jars.last, setCookies);
+    final String mergedStripped = wildDreamSessionOnlyCookie(merged);
+    for (final String jar in [
+      merged,
+      if (mergedStripped.isNotEmpty && mergedStripped != merged) mergedStripped,
+    ]) {
+      if (await attempt(jar)) {
+        _logger.info(
+          '$leg leg outcome=warm-ok status=$status '
+          'rotated=${setCookies.isNotEmpty}',
+        );
+        return (status: status, ok: true);
+      }
+    }
+  } on DioException catch (e) {
+    if (e.type == DioExceptionType.cancel) rethrow;
+    _logger.info('$leg leg outcome=error status=${e.response?.statusCode}');
+    throw WildDreamException(
+      'WildDream did not answer the toggle '
+      '(${e.message ?? e.type.name}). '
+      'Check your connection and try again.',
+      statusCode: e.response?.statusCode,
+    );
+  }
+  _logger.info('$leg leg outcome=unconfirmed status=$status');
+  return (status: status, ok: false);
+}
+
 /// Adds/removes a WildDream favorite through the site's own
 /// toggle (`GET /art/artwork/addfav/artworkid/<id>` /
 /// `deletefav/artworkid/<id>`, HAR 2026-12-11), which answers
@@ -1049,37 +1174,17 @@ Future<void> wildDreamSetFavorite(
   CancelToken? cancelToken,
 }) async {
   final String action = favorite ? 'addfav' : 'deletefav';
-  final String stripped = wildDreamSessionOnlyCookie(cookie);
-  final List<String> jars = [
-    cookie,
-    if (stripped.isNotEmpty && stripped != cookie) stripped,
-  ];
-  int status = 0;
-  for (final String jar in jars) {
-    final Response response;
-    try {
-      response = await dio.get(
-        '$wildDreamBaseUrl/art/artwork/$action/artworkid/$id',
-        cancelToken: cancelToken,
-        options: Options(
-          responseType: ResponseType.plain,
-          validateStatus: (status) => status != null && status < 500,
-          headers: {..._wildDreamAjaxHeaders(id), 'cookie': jar},
-        ),
-      );
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) rethrow;
-      throw WildDreamException(
-        'WildDream did not answer the favorite toggle '
-        '(${e.message ?? e.type.name}). '
-        'Check your connection and try again.',
-        statusCode: e.response?.statusCode,
-      );
-    }
-    status = response.statusCode ?? 200;
-    final String body = response.data?.toString().trim() ?? '';
-    if (status < 400 && body == '1') return;
-  }
+  final ({int status, bool ok}) result = await _wildDreamToggle(
+    dio,
+    url: '$wildDreamBaseUrl/art/artwork/$action/artworkid/$id',
+    id: id,
+    referer: wildDreamPostUrl(id),
+    cookie: cookie,
+    leg: 'WildDreamLike',
+    cancelToken: cancelToken,
+  );
+  if (result.ok) return;
+  final int status = result.status;
   throw WildDreamException(
     'WildDream did not ${favorite ? 'favorite' : 'unfavorite'} '
     'that post (HTTP $status). The website session may have '
@@ -1103,45 +1208,19 @@ Future<void> wildDreamSetWatch(
   CancelToken? cancelToken,
 }) async {
   final String action = watch ? 'addwatch' : 'deletewatch';
-  final String stripped = wildDreamSessionOnlyCookie(cookie);
-  final List<String> jars = [
-    cookie,
-    if (stripped.isNotEmpty && stripped != cookie) stripped,
-  ];
-  int status = 0;
-  for (final String jar in jars) {
-    final Response response;
-    try {
-      response = await dio.get(
-        '$wildDreamBaseUrl/art/userpage/$action/userid/$userId',
-        cancelToken: cancelToken,
-        options: Options(
-          responseType: ResponseType.plain,
-          validateStatus: (status) => status != null && status < 500,
-          headers: {
-            ..._wildDreamAjaxHeaders(
-              userId,
-              referer: username == null
-                  ? '$wildDreamBaseUrl/'
-                  : wildDreamUserUrl(username),
-            ),
-            'cookie': jar,
-          },
-        ),
-      );
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) rethrow;
-      throw WildDreamException(
-        'WildDream did not answer the watch toggle '
-        '(${e.message ?? e.type.name}). '
-        'Check your connection and try again.',
-        statusCode: e.response?.statusCode,
-      );
-    }
-    status = response.statusCode ?? 200;
-    final String body = response.data?.toString().trim() ?? '';
-    if (status < 400 && body == '1') return;
-  }
+  final ({int status, bool ok}) result = await _wildDreamToggle(
+    dio,
+    url: '$wildDreamBaseUrl/art/userpage/$action/userid/$userId',
+    id: userId,
+    referer: username == null
+        ? '$wildDreamBaseUrl/'
+        : wildDreamUserUrl(username),
+    cookie: cookie,
+    leg: 'WildDreamWatch',
+    cancelToken: cancelToken,
+  );
+  if (result.ok) return;
+  final int status = result.status;
   throw WildDreamException(
     'WildDream did not ${watch ? 'watch' : 'unwatch'} that '
     'artist (HTTP $status). The website session may have '

@@ -3,6 +3,20 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 
 abstract final class E621Post {
+  /// §1016: a Danbooru-family listing page, bare list
+  /// (v2 extended) or wrapped (`{posts: [...]}` /
+  /// `{data: [...]}`) if the site migrates the envelope;
+  /// a shape change must never read as an empty source.
+  static List<Post> listFromJson(dynamic data) {
+    final dynamic rows = switch (data) {
+      List<dynamic> list => list,
+      Map<dynamic, dynamic> map => map['posts'] ?? map['data'],
+      _ => null,
+    };
+    if (rows is! List) return const [];
+    return rows.map<Post>(E621Post.fromJson).toList();
+  }
+
   static List<String> _words(Pick pick) =>
       (pick.asStringOrNull() ?? '').split(' ').trim();
 

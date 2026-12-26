@@ -2189,6 +2189,284 @@ bool customHostCaptureSessionReady({
     if (loginPage || (guestPrompt && !logoutText)) return false;
     return realCookie && (loggedInCookie || (signedHref && logoutText));
   }
+  // §1037: MyHentaiGallery/MyMangaGallery false
+  // negative (Okami 2026-12-25 20:27 CST: signed-in
+  // MyMangaGallery home, avatar visible, check
+  // opaque). They were missing from the capture
+  // probe/readiness lists (§701/§736/§766 omission),
+  // and their session cookie name can fall outside
+  // the generic candidate gate, so the proof is
+  // theirs, mirroring §767: a real (non-transport)
+  // cookie plus a signed-only marker (logout,
+  // profile/account/favourites href) and no guest
+  // prompt or password form. Guests get Log in /
+  // Sign up and none of those markers, so §728
+  // stays intact; nothing saves itself.
+  if (pageHost.endsWith('myhentaigallery.com') ||
+      bareHost == 'myhentaigallery.com' ||
+      pageHost.endsWith('mymangagallery.com') ||
+      bareHost == 'mymangagallery.com') {
+    final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+    final bool loginPage =
+        path.contains('login') ||
+        path.contains('sign-in') ||
+        path.contains('signin') ||
+        path.contains('register') ||
+        html.contains('type="password"') ||
+        html.contains("type='password'");
+    final bool guestPrompt =
+        html.contains('log in') ||
+        html.contains('sign up') ||
+        html.contains('sign in') ||
+        html.contains('iniciar sesión') ||
+        html.contains('registrarse');
+    final bool logoutMarker =
+        html.contains('logout') ||
+        html.contains('log out') ||
+        html.contains('sign out');
+    final bool signedMarker =
+        logoutMarker ||
+        html.contains('/profile') ||
+        html.contains('/account') ||
+        html.contains('/favorites') ||
+        html.contains('/favourites') ||
+        html.contains('my favorites') ||
+        html.contains('my favourites');
+    final bool realCookie = cookies.entries.any((entry) {
+      final String name = entry.key.toLowerCase();
+      return entry.value.isNotEmpty &&
+          !name.startsWith('cf_') &&
+          !name.startsWith('__cf') &&
+          !name.startsWith('_ga') &&
+          !name.startsWith('_gid') &&
+          !name.contains('csrf') &&
+          !name.contains('xsrf') &&
+          !name.contains('consent') &&
+          !name.contains('cookie') &&
+          !name.contains('locale') &&
+          !name.contains('theme') &&
+          !name.contains('language');
+    });
+    if (loginPage || (guestPrompt && !logoutMarker)) return false;
+    return realCookie && signedMarker;
+  }
+  // §1039: Comix false negative (Okami 2026-12-25
+  // 20:32 CST: «Comix tampoco detecta sesion» —
+  // signed-in home with avatar, bell and Reading
+  // History visible, check opaque). §1037 wired it
+  // into the capture probe/readiness lists, but the
+  // generic proof still missed: its session cookie
+  // name can fall outside the candidate gate (the
+  // §1010 HARs are sanitized, cookie names unknown)
+  // and its signed-in markers (Reading History,
+  // notifications, /user — HAR /api/v1/user,
+  // /api/v1/user/history,
+  // /api/v1/user/notifications/unread-count) are
+  // not generic logout/account markers. Proof
+  // mirrors §1037: a real (non-transport) cookie or
+  // a plausible Web Storage token plus a signed-only
+  // marker, no guest prompt or password form.
+  // Guests get the Sign in prompt, which vetoes
+  // every marker here, so §728 stays intact;
+  // nothing saves
+  // itself, only Okami's tap on the lit check.
+  if (pageHost.endsWith('comix.ws') ||
+      bareHost == 'comix.ws' ||
+      pageHost.endsWith('comix.li') ||
+      bareHost == 'comix.li' ||
+      pageHost.endsWith('comix.st') ||
+      bareHost == 'comix.st' ||
+      pageHost.endsWith('comix.to') ||
+      bareHost == 'comix.to') {
+    final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+    final bool loginPage =
+        path.contains('login') ||
+        path.contains('sign-in') ||
+        path.contains('signin') ||
+        path.contains('register') ||
+        html.contains('type="password"') ||
+        html.contains("type='password'");
+    final bool guestPrompt =
+        html.contains('log in') ||
+        html.contains('sign up') ||
+        html.contains('sign in') ||
+        html.contains('iniciar sesión') ||
+        html.contains('registrarse');
+    final bool logoutMarker =
+        html.contains('logout') ||
+        html.contains('log out') ||
+        html.contains('sign out');
+    final String comixUsername = (expectedUsername ?? '').trim().toLowerCase();
+    final bool strongMarker =
+        logoutMarker ||
+        html.contains('/notifications') ||
+        html.contains('notifications') ||
+        html.contains('comix.ws/user') ||
+        html.contains('/users/') ||
+        html.contains('following titles') ||
+        (comixUsername.isNotEmpty && html.contains(comixUsername));
+    final bool readingHistory = html.contains('reading history');
+    final bool realCookie = cookies.entries.any((entry) {
+      final String name = entry.key.toLowerCase();
+      return entry.value.isNotEmpty &&
+          !name.startsWith('cf_') &&
+          !name.startsWith('__cf') &&
+          !name.startsWith('_ga') &&
+          !name.startsWith('_gid') &&
+          !name.contains('csrf') &&
+          !name.contains('xsrf') &&
+          !name.contains('consent') &&
+          !name.contains('cookie') &&
+          !name.contains('locale') &&
+          !name.contains('theme') &&
+          !name.contains('language');
+    });
+    final bool token = customHostWebStorageSessionEntries(
+      webStorage,
+    ).isNotEmpty;
+    if (loginPage || (guestPrompt && !logoutMarker)) return false;
+    return (realCookie || token) && (strongMarker || readingHistory);
+  }
+  // §1040: nhentai false negative (Okami 2026-12-25
+  // 20:34 CST: «nhentai tampoco detecta sesion» —
+  // signed-in home, Popular Now loaded, check
+  // opaque). §1037 wired it into the capture
+  // probe/readiness lists, but the generic proof
+  // still missed: its signed-only markers are its
+  // own (Favorites /users/<name> /logout hrefs,
+  // §1014 HAR favorites account route) and its
+  // session cookie name can fall outside the
+  // candidate gate (HAR sanitized). Proof mirrors
+  // §1037/§1039: a real (non-transport) cookie or
+  // a plausible Web Storage token plus a
+  // signed-only marker, no guest prompt or
+  // password form. Guests get Sign in/Register,
+  // which vetoes every marker here, so §728 stays
+  // intact; nothing saves itself, only Okami's
+  // tap on the lit check.
+  if (pageHost.endsWith('nhentai.net') || bareHost == 'nhentai.net') {
+    final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+    final bool loginPage =
+        path.contains('login') ||
+        path.contains('sign-in') ||
+        path.contains('signin') ||
+        path.contains('register') ||
+        html.contains('type="password"') ||
+        html.contains("type='password'");
+    final bool guestPrompt =
+        html.contains('sign in') ||
+        html.contains('log in') ||
+        html.contains('register') ||
+        html.contains('iniciar sesión') ||
+        html.contains('registrarse');
+    final bool logoutMarker =
+        html.contains('logout') ||
+        html.contains('log out') ||
+        html.contains('sign out');
+    final String nhentaiUsername = (expectedUsername ?? '')
+        .trim()
+        .toLowerCase();
+    final bool signedMarker =
+        logoutMarker ||
+        html.contains('nhentai.net/favorites') ||
+        html.contains('/favorites/') ||
+        html.contains('nhentai.net/users/') ||
+        html.contains('/users/') ||
+        (nhentaiUsername.isNotEmpty && html.contains('/$nhentaiUsername'));
+    final bool realCookie = cookies.entries.any((entry) {
+      final String name = entry.key.toLowerCase();
+      return entry.value.isNotEmpty &&
+          !name.startsWith('cf_') &&
+          !name.startsWith('__cf') &&
+          !name.startsWith('_ga') &&
+          !name.startsWith('_gid') &&
+          !name.contains('csrf') &&
+          !name.contains('xsrf') &&
+          !name.contains('consent') &&
+          !name.contains('cookie') &&
+          !name.contains('locale') &&
+          !name.contains('theme') &&
+          !name.contains('language');
+    });
+    final bool token = customHostWebStorageSessionEntries(
+      webStorage,
+    ).isNotEmpty;
+    if (loginPage || (guestPrompt && !logoutMarker)) return false;
+    return (realCookie || token) && signedMarker;
+  }
+  // §1041: TMOHentai false negative (Okami
+  // 2026-12-25 20:36 CST: «Tmohentai tampoco detecta
+  // sesion» — signed-in home, check opaque). §1037
+  // wired it into the capture probe/readiness lists,
+  // but the generic proof still missed: the site is
+  // Spanish, so its signed-only markers are its own
+  // (cerrar sesión, mi perfil, favoritos hrefs) and
+  // its session cookie name can fall outside the
+  // candidate gate. Proof mirrors §1037/§1039/§1040:
+  // a real (non-transport) cookie or a plausible Web
+  // Storage token plus a signed-only marker, no guest
+  // prompt or password form. Guests get Iniciar
+  // sesión/Registrarse, which vetoes every marker
+  // here, so §728 stays intact; nothing saves
+  // itself, only Okami's tap on the lit check. The
+  // loli/shota hard block (§1006/§1033) is content
+  // filtering and untouched by session detection.
+  if (pageHost.endsWith('tmohentai.app') || bareHost == 'tmohentai.app') {
+    final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+    final bool loginPage =
+        path.contains('login') ||
+        path.contains('sign-in') ||
+        path.contains('signin') ||
+        path.contains('register') ||
+        path.contains('registro') ||
+        html.contains('type="password"') ||
+        html.contains("type='password'");
+    final bool guestPrompt =
+        html.contains('iniciar sesión') ||
+        html.contains('iniciar sesion') ||
+        html.contains('registrarse') ||
+        html.contains('crear cuenta') ||
+        html.contains('sign in') ||
+        html.contains('log in');
+    final bool logoutMarker =
+        html.contains('cerrar sesión') ||
+        html.contains('cerrar sesion') ||
+        html.contains('logout') ||
+        html.contains('log out') ||
+        html.contains('sign out');
+    final String tmoUsername = (expectedUsername ?? '').trim().toLowerCase();
+    final bool signedMarker =
+        logoutMarker ||
+        html.contains('mi perfil') ||
+        html.contains('/perfil') ||
+        html.contains('/profile') ||
+        html.contains('/favoritos') ||
+        html.contains('mis favoritos') ||
+        html.contains('/mi-cuenta') ||
+        html.contains('/account') ||
+        html.contains('/usuario/') ||
+        (tmoUsername.isNotEmpty && html.contains('/$tmoUsername'));
+    final bool realCookie = cookies.entries.any((entry) {
+      final String name = entry.key.toLowerCase();
+      return entry.value.isNotEmpty &&
+          !name.startsWith('cf_') &&
+          !name.startsWith('__cf') &&
+          !name.startsWith('_ga') &&
+          !name.startsWith('_gid') &&
+          !name.contains('csrf') &&
+          !name.contains('xsrf') &&
+          !name.contains('consent') &&
+          !name.contains('cookie') &&
+          !name.contains('locale') &&
+          !name.contains('theme') &&
+          !name.contains('language');
+    });
+    final bool token = customHostWebStorageSessionEntries(
+      webStorage,
+    ).isNotEmpty;
+    if (loginPage || (guestPrompt && !logoutMarker)) return false;
+    return (realCookie || token) && signedMarker;
+  }
   // §969: AnimeOnsen verified account / Watch List
   // visible, Confirm stayed opaque (Okami 2026-12-24
   // 13:19 CST). Its Bearer lives in Web Storage; when

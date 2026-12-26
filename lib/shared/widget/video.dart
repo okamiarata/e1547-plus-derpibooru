@@ -119,6 +119,7 @@ class VideoPlayer extends Player {
         existing.waitUntilFirstFrameRendered
             .then((_) {
               _rendered = true;
+              _everRendered = true;
               _update();
             })
             .catchError((_) {}),
@@ -294,6 +295,23 @@ class VideoPlayer extends Player {
 
   bool _rendered = false;
   bool get rendered => _rendered;
+
+  // §1043: waitUntilFirstFrameRendered completes
+  // once per controller, so its signal is only live
+  // until the first frame ever paints. While live
+  // and a surface is attached, «playing with
+  // advancing position but no frame» is a black
+  // stage (Hanime Android after the ad), not the
+  // §648 unmounted-surface case; once spent, that
+  // exemption returns and nothing is yanked.
+  bool _everRendered = false;
+  bool get frameSignalLive => _frameWatchAttached && !_everRendered;
+
+  // §1043: the headers the current media loaded
+  // with (Hanime Referer/Origin/agent §1003) —
+  // watchdog retries reload the same media and
+  // must ride the same shape, never bare mpv.
+  Map<String, String> _extraHeaders = const {};
   bool _hasParams = false;
   bool _softwareDecodeRetry = false;
   int _watchdogExtensions = 0;
@@ -368,7 +386,7 @@ class VideoPlayer extends Player {
     final String media = _media!;
     final bool playing = _wantPlaying;
     unawaited(() async {
-      await load(media, live: _live);
+      await load(media, live: _live, extraHeaders: _extraHeaders);
       if (_media == media && playing && !state.playing) {
         await play();
       }
@@ -387,7 +405,12 @@ class VideoPlayer extends Player {
       // §648: next/back or leaving search can leave this
       // surface unmounted while the bar keeps playing;
       // advancing playback is not a failure.
-      if (state.playing && state.position > Duration.zero) {
+      // §1043: but with a surface attached and the
+      // first-frame signal live, advancing audio with
+      // no frame is the black stage itself (Hanime
+      // Android after the ad) — fall through to the
+      // software-decode retry instead of clearing.
+      if (!frameSignalLive && state.playing && state.position > Duration.zero) {
         _setFailed(false);
         _update();
         return;
@@ -409,7 +432,10 @@ class VideoPlayer extends Player {
         final String media = _media!;
         final Duration position = state.position;
         final bool playing = state.playing;
-        await load(media, live: _live);
+        // §1043: same headers as the first load —
+        // a bare retry loses Hanime's Referer/Origin
+        // shape and the manifest/key legs refuse.
+        await load(media, live: _live, extraHeaders: _extraHeaders);
         if (_media != media) return;
         if (position > Duration.zero) await seek(position);
         if (playing) await play();
@@ -438,6 +464,7 @@ class VideoPlayer extends Player {
       _softwareDecodeRetry = false;
     }
     _media = media;
+    _extraHeaders = extraHeaders;
     if (live) markLive();
     _setStreamTitle(null);
     _setFailed(false);
@@ -3016,6 +3043,13 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                 rendered: player.rendered,
                 position: player.state.position,
                 duration: player.state.duration,
+                // §1043: black-with-audio (Hanime
+                // Android after the ad) is stalled
+                // too when a surface is attached and
+                // no frame ever painted — the honest
+                // WebView fallback plays it instead
+                // of a black stage with sound.
+                surfaceAttached: player.frameSignalLive,
               )) {
             return;
           }

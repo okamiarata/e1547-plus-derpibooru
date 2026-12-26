@@ -224,14 +224,10 @@ IdentityStatus identityStatus(Identity identity) {
     // website session only adds account favorites.
     return IdentityStatus.ok;
   }
-  if (isYerfHost(identity.host) ||
-      isAnthroArtHost(identity.host) ||
-      isFursuitDbHost(identity.host) ||
-      isFurPicHost(identity.host) ||
-      isBoothHost(identity.host)) {
-    // Yerf, anthro.art and db.fursuit.me are guest-only too:
-    // there is no sign-in, so a guest identity is fully set
-    // up.
+  if (sourceGuestOnly(identity.host) || isBoothHost(identity.host)) {
+    // §1038: HentaiDB, Yerf, anthro.art, db.fursuit.me,
+    // FurPic and IWIFTP are guest-only: there is no
+    // sign-in, so a guest identity is fully set up.
     return IdentityStatus.ok;
   }
   if (isSoFurryHost(identity.host)) {
@@ -314,10 +310,7 @@ enum IdentitySessionIssue { none, missing, incomplete }
 
 bool identityIsGuestOnlySource(Identity identity) =>
     isTwitterHost(identity.host) ||
-    isYerfHost(identity.host) ||
-    isAnthroArtHost(identity.host) ||
-    isFursuitDbHost(identity.host) ||
-    isFurPicHost(identity.host) ||
+    sourceGuestOnly(identity.host) ||
     isBoothHost(identity.host);
 
 bool identityLoginRequired(Identity identity) =>

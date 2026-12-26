@@ -30,7 +30,9 @@ void main() {
       ),
     );
     // dart:io adapter branch (manual Cookie verbatim).
-    expect(dio, contains('isPawpalzHost(identity.host)) {'));
+    // §1021: later branches (§1007/§1016) joined the
+    // same if after PawPalz, so the closing shape moved.
+    expect(dio, contains('isPawpalzHost(identity.host) ||'));
     expect(dio, contains('dio.httpClientAdapter = IOHttpClientAdapter();'));
   });
 

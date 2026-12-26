@@ -90,7 +90,12 @@ class _AccountFormState extends State<AccountForm> {
     subredditController.text,
   );
 
-  late bool? withAuth = widget.signInOnly || widget.initialKomga
+  // §1038: guest-only sources (HentaiDB and sisters)
+  // start on Guest even when a stale username is stored;
+  // there is no sign-in to start from.
+  late bool? withAuth = sourceGuestOnly(hostController.text)
+      ? false
+      : widget.signInOnly || widget.initialKomga
       ? true
       : isEditing
       ? widget.identity!.username != null
@@ -243,10 +248,12 @@ class _AccountFormState extends State<AccountForm> {
   /// switches to sign-in mode (and hides Guest) as soon as its host
   /// is typed or picked. Twitter is the opposite — guest-only, no
   /// sign-in — so the form switches to Guest (and hides Sign in)
-  /// as soon as its host is typed or picked. Yerf, anthro.art
-  /// and db.fursuit.me are guest-only too. Reddit, WildDream
-  /// and DeviantArt keep both modes: guest, or sign in
-  /// (website session / OAuth).
+  /// as soon as its host is typed or picked. §1038: every
+  /// [sourceGuestOnly] source (HentaiDB, Yerf, anthro.art,
+  /// db.fursuit.me, FurPic, IWIFTP) does the same, also while
+  /// editing a stored identity that still carries a username.
+  /// Reddit, WildDream and DeviantArt keep both modes: guest,
+  /// or sign in (website session / OAuth).
   void _onHostChanged() {
     if (!isEditing &&
         (isFurAffinityHost(hostController.text) ||
@@ -255,12 +262,8 @@ class _AccountFormState extends State<AccountForm> {
         withAuth != true) {
       setState(() => withAuth = true);
     }
-    if (!isEditing &&
-        (isTwitterHost(hostController.text) ||
-            isYerfHost(hostController.text) ||
-            isAnthroArtHost(hostController.text) ||
-            isFursuitDbHost(hostController.text) ||
-            isFurPicHost(hostController.text)) &&
+    if ((sourceGuestOnly(hostController.text) ||
+            (!isEditing && isTwitterHost(hostController.text))) &&
         withAuth != false) {
       setState(() => withAuth = false);
     }
@@ -628,6 +631,14 @@ class _AccountFormState extends State<AccountForm> {
                 if (isFurPicHost(hostController.text)) {
                   return const _FurPicAddInfoCard();
                 }
+                if (isHentaiDbHost(hostController.text)) {
+                  return const _HentaiDbAddInfoCard();
+                }
+                // §1042: no sign-in exists on either site.
+                if (isVerComicsPornoHost(hostController.text) ||
+                    isVerMangaPornoHost(hostController.text)) {
+                  return const _VerGuestAddInfoCard();
+                }
                 final String? method = customHostSignInMethod(
                   hostController.text,
                 );
@@ -709,15 +720,13 @@ class _AccountFormState extends State<AccountForm> {
                     // FurAffinity is login-only: no guest mode.
                     showGuest:
                         !_komgaMode && sourceGuestAllowed(hostController.text),
-                    // Twitter and yerf are guest-only: no sign-in.
+                    // §1038 guest-only sources (HentaiDB and
+                    // sisters) and Twitter: no sign-in.
                     // DeviantArt sign-in is OAuth.
                     showSignIn:
                         (_jsonSpec == null || _jsonSpec!.needsSignIn) &&
                         !isTwitterHost(hostController.text) &&
-                        !isYerfHost(hostController.text) &&
-                        !isAnthroArtHost(hostController.text) &&
-                        !isFursuitDbHost(hostController.text) &&
-                        !isFurPicHost(hostController.text),
+                        !sourceGuestOnly(hostController.text),
                     onChanged: (value) => setState(() {
                       withAuth = value;
                       error = null;
@@ -2087,6 +2096,52 @@ class _FurPicAddInfoCard extends StatelessWidget {
           context.tr(
             'Custom Host only: FurPic is not a preset or a recommended source. Adding it is your decision and responsibility, including checking its current terms. It is guest-only and read-only in the app: browse drawings and photos, no account.',
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// §1038: HentaiDB is guest only (§996/§1009) — say so
+/// in Add/Edit instead of offering a sign-in that
+/// cannot exist.
+/// §1042 (Okami 2026-12-25 20:38 CST): VerComicsPorno
+/// and VerMangaPorno really have no sign-in; guest is
+/// the complete setup and Bookmarks save works.
+class _VerGuestAddInfoCard extends StatelessWidget {
+  const _VerGuestAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          context.tr(
+            'This source is guest-only: the site has no sign-in, so there is no account, password, API key or website session. Guest browsing is the complete setup; save works with Bookmarks.',
+          ),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    );
+  }
+}
+
+class _HentaiDbAddInfoCard extends StatelessWidget {
+  const _HentaiDbAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          context.tr(
+            'HentaiDB is guest-only in the app: no account, password, API key or website session. Guest browsing is the complete setup; save works with Bookmarks.',
+          ),
+          style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
     );

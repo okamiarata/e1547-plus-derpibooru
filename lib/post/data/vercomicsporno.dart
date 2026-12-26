@@ -149,19 +149,93 @@ String _tag(String value) => value
     .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
     .replaceAll(RegExp(r'^_+|_+$'), '');
 
+bool _isPlaceholderImage(String value) {
+  final String lower = value.toLowerCase();
+  return lower.startsWith('data:') ||
+      lower.contains('placeholder') ||
+      lower.contains('blank.') ||
+      lower.contains('spinner') ||
+      lower.contains('loading.');
+}
+
+String? _srcsetUrl(_Site site, String? srcset) {
+  if (srcset == null || srcset.trim().isEmpty) return null;
+  // §1036: widest candidate wins, not the first — lazy
+  // cards can list a tiny placeholder first.
+  String? best;
+  double bestWidth = -1;
+  for (final String part in srcset.split(',')) {
+    final List<String> bits = part.trim().split(RegExp(r'\s+'));
+    if (bits.isEmpty || bits.first.isEmpty) continue;
+    if (_isPlaceholderImage(bits.first)) continue;
+    final double width = bits.length > 1
+        ? double.tryParse(bits[1].replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0
+        : 0;
+    if (width >= bestWidth) {
+      bestWidth = width;
+      best = bits.first;
+    }
+  }
+  return best == null ? null : Uri.parse(site.base).resolve(best).toString();
+}
+
 String? _imgUrl(_Site site, Element img) {
-  for (final String attr in ['data-src', 'data-lazy-src', 'src']) {
+  // §1036 (Okami 2026-12-25 20:23 CST, covers never
+  // painted): lazy PanelPress cards may carry the real
+  // cover only in a data-* attribute while `src` is a
+  // placeholder. Every lazy spelling wins over `src`,
+  // and a placeholder `src` never wins at all.
+  for (final String attr in [
+    'data-src',
+    'data-lazy-src',
+    'data-original',
+    'data-lazy',
+    'data-bg',
+    'data-image',
+    'data-thumb',
+    'data-url',
+  ]) {
     final String? value = img.attributes[attr]?.trim();
-    if (value != null && value.isNotEmpty && !value.startsWith('data:')) {
+    if (value != null && value.isNotEmpty && !_isPlaceholderImage(value)) {
       return Uri.parse(site.base).resolve(value).toString();
     }
   }
-  final String? srcset = img.attributes['srcset'];
-  if (srcset != null && srcset.trim().isNotEmpty) {
-    final String first = srcset.split(',').first.trim().split(' ').first;
-    if (first.isNotEmpty) {
-      return Uri.parse(site.base).resolve(first).toString();
+  final String? lazySrcset =
+      _srcsetUrl(site, img.attributes['data-srcset']) ??
+      _srcsetUrl(site, img.attributes['data-lazy-srcset']);
+  if (lazySrcset != null) return lazySrcset;
+  final String? src = img.attributes['src']?.trim();
+  if (src != null && src.isNotEmpty && !_isPlaceholderImage(src)) {
+    return Uri.parse(site.base).resolve(src).toString();
+  }
+  return _srcsetUrl(site, img.attributes['srcset']);
+}
+
+/// §1036: first content image in a card — an icon or
+/// placeholder img before the cover no longer wins;
+/// picture/source and background-image covers count.
+String? _cardCover(_Site site, Element card) {
+  for (final Element img in card.querySelectorAll('img')) {
+    final String? url = _imgUrl(site, img);
+    if (url != null && _isContentImage(url)) return url;
+  }
+  for (final Element source in card.querySelectorAll('source')) {
+    final String? url =
+        _srcsetUrl(site, source.attributes['data-srcset']) ??
+        _srcsetUrl(site, source.attributes['srcset']);
+    if (url != null && _isContentImage(url)) return url;
+  }
+  final RegExp bg = RegExp(r'url\(([^)]+)\)');
+  for (final Element el in card.querySelectorAll('[style]')) {
+    final RegExpMatch? m = bg.firstMatch(el.attributes['style'] ?? '');
+    if (m == null) continue;
+    String value = m.group(1)!.trim();
+    if (value.length > 1 && (value.startsWith('"') || value.startsWith("'"))) {
+      value = value.substring(1, value.length - 1);
     }
+    if (_isPlaceholderImage(value)) continue;
+    final String url = Uri.parse(site.base).resolve(value).toString();
+    if (_isContentImage(url)) return url;
   }
   return null;
 }
@@ -177,7 +251,11 @@ bool _isContentImage(String url) {
       lower.contains('vcpvip')) {
     return false;
   }
-  return RegExp(r'\.(jpe?g|png|webp|gif|avif)(\?|$)').hasMatch(lower);
+  if (_isPlaceholderImage(lower)) return false;
+  // §1036: WordPress upload covers can be extensionless
+  // CDN paths; the uploads path itself is the signal.
+  return RegExp(r'\.(jpe?g|png|webp|gif|avif)(\?|$)').hasMatch(lower) ||
+      lower.contains('/wp-content/uploads/');
 }
 
 Post _comicPost(
@@ -280,7 +358,7 @@ List<Post> _parseList(_Site site, String html) {
             ?.replaceFirst(RegExp(r'^Portada de\s+'), '')
             .trim() ??
         '';
-    add(slug, title, img == null ? null : _imgUrl(site, img));
+    add(slug, title, _cardCover(site, card));
   }
   if (bySlug.isNotEmpty) return bySlug.values.toList();
   for (final Element a in doc.querySelectorAll('a[href]')) {
@@ -291,7 +369,7 @@ List<Post> _parseList(_Site site, String html) {
         a.attributes['title']?.trim() ??
         img?.attributes['alt']?.trim() ??
         a.text.trim();
-    add(slug, title, img == null ? null : _imgUrl(site, img));
+    add(slug, title, _cardCover(site, a));
   }
   return bySlug.values.toList();
 }
@@ -351,20 +429,78 @@ List<Post> parseVerMangaPornoList(String html) => _parseList(_manga, html);
       doc.querySelector('main') ??
       doc.body ??
       doc.documentElement!;
-  final List<String> images = [];
-  for (final Element img in scope.querySelectorAll('img')) {
-    Element? node = img.parent;
-    bool inCard = false;
+  bool inCard(Element el) {
+    Element? node = el.parent;
     while (node != null && node != scope) {
-      if (node.classes.contains('pp-card')) inCard = true;
+      if (node.classes.contains('pp-card')) return true;
       node = node.parent;
     }
-    if (inCard) continue;
-    final String? url = _imgUrl(site, img);
-    if (url == null || !_isContentImage(url) || images.contains(url)) {
-      continue;
-    }
+    return false;
+  }
+
+  final List<String> images = [];
+  void addImage(String? url) {
+    if (url == null || !_isContentImage(url) || images.contains(url)) return;
     images.add(url);
+  }
+
+  // §1036 (Okami 2026-12-25 20:24 CST: «Y no cargan los
+  // pools de vercomicsporno»): reader pages are not
+  // always plain imgs — lazy data-*, picture/source,
+  // background-image, full-size anchor hrefs and
+  // noscript fallbacks all carry pages; an empty page
+  // list made the pool fail outright.
+  for (final Element img in scope.querySelectorAll('img')) {
+    if (inCard(img)) continue;
+    final Element? a = img.parent;
+    String? full;
+    if (a != null && a.localName == 'a') {
+      final String? href = a.attributes['href']?.trim();
+      if (href != null && href.isNotEmpty) {
+        final String url = Uri.parse(site.base).resolve(href).toString();
+        if (_isContentImage(url)) full = url;
+      }
+    }
+    // Full-size anchor wins; never both thumb and full.
+    addImage(full ?? _imgUrl(site, img));
+  }
+  for (final Element source in scope.querySelectorAll('source')) {
+    if (inCard(source)) continue;
+    addImage(
+      _srcsetUrl(site, source.attributes['data-srcset']) ??
+          _srcsetUrl(site, source.attributes['srcset']),
+    );
+  }
+  final RegExp bg = RegExp(r'url\(([^)]+)\)');
+  for (final Element el in scope.querySelectorAll('[style]')) {
+    if (inCard(el)) continue;
+    final RegExpMatch? m = bg.firstMatch(el.attributes['style'] ?? '');
+    if (m == null) continue;
+    String value = m.group(1)!.trim();
+    if (value.length > 1 && (value.startsWith('"') || value.startsWith("'"))) {
+      value = value.substring(1, value.length - 1);
+    }
+    if (!_isPlaceholderImage(value)) {
+      addImage(Uri.parse(site.base).resolve(value).toString());
+    }
+  }
+  if (images.isEmpty) {
+    for (final Element ns in scope.querySelectorAll('noscript')) {
+      for (final Element img in parse(ns.text).querySelectorAll('img')) {
+        addImage(_imgUrl(site, img));
+      }
+    }
+  }
+  if (images.isEmpty) {
+    // Never an empty pool over a loaded detail: the
+    // og:image cover is page 1 until reader pages parse.
+    final String? og = doc
+        .querySelector('meta[property="og:image"]')
+        ?.attributes['content']
+        ?.trim();
+    if (og != null && og.isNotEmpty) {
+      addImage(Uri.parse(site.base).resolve(og).toString());
+    }
   }
   final int comicId = verComicsPornoId('${site.base}:comic:$slug');
   final List<Post> pages = [
@@ -540,7 +676,8 @@ Future<List<Post>> _search(
   final List<Post> posts = _parseList(site, html);
   site.logger.info(
     '${site.name} leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
-    'page=$page posts=${posts.length}',
+    'page=$page posts=${posts.length} '
+    'covers=${posts.where((p) => p.preview != null).length}',
   );
   return posts;
 }
@@ -559,36 +696,80 @@ Future<List<Post>> verMangaPornoSearch(
   CancelToken? cancelToken,
 }) => _search(_manga, dio, tags: tags, page: page, cancelToken: cancelToken);
 
+/// §1036: detail read this run, by site+slug. Opening
+/// the pool refetched the detail; a wall/empty second
+/// read failed the pool over pages already on screen
+/// (the HentaiDB §1032 failure).
+final Map<String, ({Post post, List<Post> pages})> _detailCache = {};
+
 Future<({Post post, List<Post> pages})> _detail(
   _Site site,
   Dio dio,
   String slug, {
   CancelToken? cancelToken,
+  bool preferCache = false,
 }) async {
-  final String html = await _fetchHtml(
-    site,
-    dio,
-    site.detailUrl(slug),
-    cancelToken: cancelToken,
-  );
-  final ({Post post, List<Post> pages}) detail = _parseDetail(site, html, slug);
-  if (_prohibited(site, detail.post)) {
-    throw UnsupportedError(prohibitedContentMessage);
+  final String key = '${site.base}:$slug';
+  final ({Post post, List<Post> pages})? cached = _detailCache[key];
+  if (preferCache && cached != null && cached.pages.isNotEmpty) {
+    site.logger.info(
+      '${site.name} leg outcome=pool-cache pages=${cached.pages.length}',
+    );
+    return cached;
   }
-  site.logger.info(
-    '${site.name} leg outcome=detail pages=${detail.pages.length}',
-  );
-  return detail;
+  try {
+    final String html = await _fetchHtml(
+      site,
+      dio,
+      site.detailUrl(slug),
+      cancelToken: cancelToken,
+    );
+    final ({Post post, List<Post> pages}) detail = _parseDetail(
+      site,
+      html,
+      slug,
+    );
+    if (_prohibited(site, detail.post)) {
+      throw UnsupportedError(prohibitedContentMessage);
+    }
+    if (detail.pages.isNotEmpty) _detailCache[key] = detail;
+    site.logger.info(
+      '${site.name} leg outcome=detail pages=${detail.pages.length}',
+    );
+    return detail;
+  } on Object {
+    if (cached != null && cached.pages.isNotEmpty) {
+      site.logger.info(
+        '${site.name} leg outcome=pool-cache pages=${cached.pages.length}',
+      );
+      return cached;
+    }
+    rethrow;
+  }
 }
 
 Future<({Post post, List<Post> pages})> verComicsPornoDetail(
   Dio dio,
   String slug, {
   CancelToken? cancelToken,
-}) => _detail(_comics, dio, slug, cancelToken: cancelToken);
+  bool preferCache = false,
+}) => _detail(
+  _comics,
+  dio,
+  slug,
+  cancelToken: cancelToken,
+  preferCache: preferCache,
+);
 
 Future<({Post post, List<Post> pages})> verMangaPornoDetail(
   Dio dio,
   String slug, {
   CancelToken? cancelToken,
-}) => _detail(_manga, dio, slug, cancelToken: cancelToken);
+  bool preferCache = false,
+}) => _detail(
+  _manga,
+  dio,
+  slug,
+  cancelToken: cancelToken,
+  preferCache: preferCache,
+);

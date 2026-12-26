@@ -600,7 +600,33 @@ String postPageUrl({required Post post, required String host}) {
     }
     return 'https://x.com/i/status/${post.id}';
   }
-  return manualPublishedUrl(host: host, postId: post.id);
+  final String manual = manualPublishedUrl(host: host, postId: post.id);
+  // §1027 (Okami 2026-12-25 20:06 CST): Newgrounds Copy
+  // URL/Browse copied the site root while Sources held the
+  // exact art/view page — its synthetic id cannot rebuild
+  // the slug URL, and no branch read sources. Sweep: when
+  // the id-built URL is only the host root, a same-host
+  // non-root source the post already carries is its page
+  // (Newgrounds art/portal/audio, itch.io, Tumblr and any
+  // sister whose slug lives only in sources). An external
+  // original-source link never wins: host must match.
+  final Uri? manualUri = Uri.tryParse(manual);
+  if (manualUri != null &&
+      manualUri.pathSegments.where((s) => s.isNotEmpty).isEmpty) {
+    final String bare = _bareHost(host);
+    for (final String source in post.sources) {
+      final Uri? uri = Uri.tryParse(source.trim());
+      if (uri == null ||
+          (uri.scheme != 'http' && uri.scheme != 'https') ||
+          (_bareHost(uri.host) != bare &&
+              !_bareHost(uri.host).endsWith('.$bare')) ||
+          uri.pathSegments.where((s) => s.isNotEmpty).isEmpty) {
+        continue;
+      }
+      return source.trim();
+    }
+  }
+  return manual;
 }
 
 /// Canonical URL for a stored local post [path] (history entries

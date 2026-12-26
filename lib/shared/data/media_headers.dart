@@ -381,6 +381,22 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // native player sends that Referer + Origin +
     // Firefox agent below, like the site player.
     fallback = 'https://hentaihaven.xxx/';
+  } else if (host == 'vercomicsporno.com' ||
+      host.endsWith('.vercomicsporno.com') ||
+      host == 'vermangasporno.com' ||
+      host.endsWith('.vermangasporno.com')) {
+    // §1036 (Okami 2026-12-25 20:23 CST): VerComicsPorno
+    // Home titles loaded, every cover stayed a hexagon.
+    // §1007 reads the listing HTML with a browser agent
+    // over dart:io because the app agent got Cloudflare
+    // 403; the pp-card covers on the same host family
+    // were then requested bare (default image agent, no
+    // Referer) and walled the same way. Referer + browser
+    // UA below, like §710; each sister keeps its own
+    // origin, session cookie never rides to media.
+    fallback = host.endsWith('vermangasporno.com')
+        ? 'https://vermangasporno.com/'
+        : 'https://vercomicsporno.com/';
   } else if (host == 'preview.redd.it' ||
       host == 'i.redd.it' ||
       host == 'external-preview.redd.it' ||
@@ -462,6 +478,8 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
         fallback == 'https://itch.io/' ||
         fallback == 'https://hentaila.com/' ||
         fallback == 'https://www.newgrounds.com/' ||
+        fallback == 'https://vercomicsporno.com/' ||
+        fallback == 'https://vermangasporno.com/' ||
         fallback == 'https://www.fanbox.cc/' ||
         (fallback?.startsWith('https://e-hentai.org/') ?? false) ||
         (fallback?.startsWith('https://exhentai.org/') ?? false))

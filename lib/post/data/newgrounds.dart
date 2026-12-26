@@ -159,14 +159,19 @@ bool newgroundsHasSessionCookie(Map<String, String>? headers) {
   final String unescaped = window.replaceAll(r'\/', '/').replaceAll(r'\"', '"');
   // The window can still hold the previous card; tiers
   // of this card share the parsed image's filename.
-  final String? stem = image == null
+  final String? stemFile = image == null
       ? null
       : Uri.tryParse(image)?.pathSegments.lastOrNull;
+  // §1026 build check: tiers share the stem, not the
+  // extension (medium a.webp, original a.png).
+  final String? stem = stemFile?.contains('.') == true
+      ? stemFile!.substring(0, stemFile.lastIndexOf('.'))
+      : stemFile;
   for (final RegExpMatch m in RegExp(
     r'https://art\.ngfiles\.com/(medium_views|images)/[^"\s]+',
   ).allMatches(unescaped)) {
     final String url = m.group(0)!;
-    if (stem != null && !url.contains('/$stem')) continue;
+    if (stem != null && !url.contains('/$stem.')) continue;
     // Last in the window is this card's own tier.
     if (m.group(1) == 'medium_views') {
       medium = url;
@@ -181,6 +186,83 @@ bool newgroundsHasSessionCookie(Map<String, String>? headers) {
     full ??= image;
   }
   return (preview: medium ?? image, file: full ?? medium ?? image);
+}
+
+/// §1026 (Okami 2026-12-25 20:05 CST: «En newgrounds
+/// algunos posts salen cortados», web vs app): an art
+/// card whose listing window missed the ngImageViewer
+/// tiers kept the cropped card thumbnail as its file
+/// (and the 1000x1000 default dimensions), so the
+/// detail painted a square centre crop of a wide work.
+/// Those cards need their art page read at detail time:
+/// the page names the images/ original, the
+/// medium_views rendition and the real dimensions
+/// (data-smart-scale on the itemprop img). A card that
+/// already carries the original with real dimensions
+/// never refetches.
+bool newgroundsArtNeedsDetail(Post post) {
+  if (post.sources.isEmpty) return false;
+  final Uri? uri = Uri.tryParse(post.sources.first);
+  if (uri == null ||
+      !(uri.host == 'newgrounds.com' || uri.host.endsWith('.newgrounds.com')) ||
+      !uri.path.startsWith('/art/view/')) {
+    return false;
+  }
+  final String file = (post.file ?? '').toLowerCase();
+  return post.file == null ||
+      !file.contains('/images/') ||
+      (post.width == 1000 && post.height == 1000);
+}
+
+/// §1026: the full art a work page itself names —
+/// images/ original as file, medium_views as
+/// sample/preview, real dimensions from
+/// data-smart-scale (or width/height attributes).
+/// Null when the page names no art image (bot wall,
+/// removed work); the caller keeps the card as listed,
+/// never worse.
+({String file, String? preview, int? width, int? height})?
+newgroundsArtFromPageHtml(String html) {
+  final String unescaped = html
+      .replaceAll(r'\/', '/')
+      .replaceAll(r'\"', '"')
+      .replaceAll('&amp;', '&');
+  String? full;
+  String? medium;
+  for (final RegExpMatch m in RegExp(
+    r'https://art\.ngfiles\.com/(medium_views|images)/[^"\s<>]+',
+  ).allMatches(unescaped)) {
+    final String url = m.group(0)!;
+    if (m.group(1) == 'medium_views') {
+      medium ??= url;
+    } else {
+      full ??= url;
+    }
+  }
+  final String? file = full ?? medium;
+  if (file == null) return null;
+  int? width;
+  int? height;
+  final RegExpMatch? scale = RegExp(
+    r'data-smart-scale="(\d+),(\d+)"',
+  ).firstMatch(unescaped);
+  if (scale != null) {
+    width = int.tryParse(scale.group(1) ?? '');
+    height = int.tryParse(scale.group(2) ?? '');
+  } else {
+    final RegExpMatch? img = RegExp(
+      r'<img\b[^>]*itemprop="image"[^>]*>',
+      caseSensitive: false,
+    ).firstMatch(unescaped);
+    final String tag = img?.group(0) ?? '';
+    width = int.tryParse(
+      RegExp(r'\bwidth="(\d+)"').firstMatch(tag)?.group(1) ?? '',
+    );
+    height = int.tryParse(
+      RegExp(r'\bheight="(\d+)"').firstMatch(tag)?.group(1) ?? '',
+    );
+  }
+  return (file: file, preview: medium, width: width, height: height);
 }
 
 List<Post> newgroundsPostsFromSocialHtml(String html, {String? section}) {

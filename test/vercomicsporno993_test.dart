@@ -12,7 +12,8 @@ void main() {
     expect(isCommunityGallerySource(host), isFalse);
     expect(isNsfwClassifiedSourceHost(host), isTrue);
     expect(sourceGuestAllowed(host), isTrue);
-    expect(sourceWebsiteSessionOnly(host), isTrue);
+    expect(sourceGuestOnly(host), isTrue); // §1042
+    expect(sourceWebsiteSessionOnly(host), isFalse);
     expect(sourceOffersApiKeyField(host), isFalse);
     expect(isKnownNonBooruHost(host), isTrue);
   });

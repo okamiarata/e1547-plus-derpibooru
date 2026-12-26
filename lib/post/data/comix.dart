@@ -826,9 +826,7 @@ bool _looksLikeWall(String html) {
 const String _wallMessage =
     'Comix respondió con comprobación de Cloudflare o '
     'token. Reconecta la sesión web en Editar cuenta y '
-    'confirma con la palomita, luego reintenta. Si '
-    'sigue, hace falta un HAR sanitizado de Home, '
-    'browse página 2, detalle y lector.';
+    'confirma con la palomita, luego reintenta.';
 
 Future<String> _fetchHtml(
   Dio dio,
@@ -922,6 +920,71 @@ String comixListUrl(String tags, int page, {bool? nsfwHidden}) {
   return qs.isEmpty ? '$comixBaseUrl/browse' : '$comixBaseUrl/browse?$qs';
 }
 
+/// §1031 (Okami 2026-12-25 20:15 CST Android, genre
+/// Philosophical Failed Cloudflare/token: «Y da error
+/// al abrir una categoria en comix»): the browse page
+/// leg can answer the wall even though the HAR §1010
+/// list API is plain JSON. Genre/category opens read
+/// that API: order[chapter_updated_at]=desc, page,
+/// limit=28, content_rating[] per rating (NSFW toggle
+/// §1005), genres_in[]=<id>, genres_mode=and, keyword.
+/// The `_` signature in the HAR is the site client's;
+/// the fetch runs inside the hidden page (same origin,
+/// clearance cookies) and Dio is the second leg, so
+/// nothing is forged here.
+String comixApiListUrl(String tags, int page, {bool? nsfwHidden}) {
+  final String? genre = comixGenreFromQuery(tags);
+  final int? genreId =
+      comixGenreIdFromQuery(tags) ??
+      (genre == null ? null : comixGenreId(genre));
+  final List<String> text = [
+    for (final String word in tags.trim().split(RegExp(r'\s+')))
+      if (word.isNotEmpty && !word.contains(':') && !word.startsWith('-'))
+        word.replaceAll('_', ' '),
+  ];
+  final List<(String, String)> query = [
+    ('order[chapter_updated_at]', 'desc'),
+    ('page', '$page'),
+    ('limit', '28'),
+    for (final String rating in comixContentRating(
+      nsfwHidden: nsfwHidden,
+    ).split(','))
+      ('content_rating[]', rating),
+    if (genreId != null) ('genres_in[]', '$genreId'),
+    if (genreId != null) ('genres_mode', 'and'),
+    if (text.isNotEmpty) ('keyword', text.join(' ')),
+  ];
+  final String qs = query
+      .map(
+        (e) =>
+            '${Uri.encodeQueryComponent(e.$1)}='
+            '${Uri.encodeQueryComponent(e.$2)}',
+      )
+      .join('&');
+  return '$comixBaseUrl/api/v1/manga?$qs';
+}
+
+/// §1031: API list body ({result:{items:[...]}}) into
+/// cards, same item shape and hard block as §1010.
+List<Post> parseComixApiList(Object? decoded) {
+  final Map<String, Post> byHid = {};
+  _collectComixInitialTitles(decoded, byHid);
+  return byHid.values.toList();
+}
+
+/// §1031: fetch the list API inside the hidden page so
+/// the site's own session/clearance applies; posts
+/// back only status + body.
+String comixApiListScript(String apiUrl) =>
+    '(function(){'
+    'fetch(${jsonEncode(apiUrl)}, {credentials: "include",'
+    'headers: {"Accept": "application/json"}})'
+    '.then(function(r){ return r.text().then(function(t){'
+    'post(JSON.stringify({status: r.status, body: t})); }); })'
+    '.catch(function(e){'
+    'post(JSON.stringify({status: 0, body: ""})); });'
+    '})();';
+
 /// Script for the hidden page: wait for the site's own
 /// client to render cards, then read them back. The
 /// site signs/decrypts; nothing is forged here.
@@ -963,34 +1026,167 @@ String comixDomCardsScript() => r'''
 
 /// Script for the hidden reader page: wait for page
 /// images the site's client decrypted, read them back.
-String comixDomReaderScript() => r'''
+String comixDomReaderScript() => r"""
 (function(){
-  var deadline = Date.now() + 20000;
+  // §1030 (Okami 2026-12-25 20:14 CST: «Comix repite
+  // portada y no muestra todas las paginas»): reader
+  // pages lazy-load below the fold, so returning at
+  // >=3 images showed only the first pages. Scroll
+  // through the chapter collecting page images until
+  // the bottom is reached and the count is stable.
+  var deadline = Date.now() + 45000;
+  var seen = {}, pages = [], stable = 0, lastCount = -1;
   var read = function(){
-    var seen = {}, pages = [];
     document.querySelectorAll('img').forEach(function(img){
-      var url = img.currentSrc || img.src || '';
+      var url = img.currentSrc || img.src ||
+        img.getAttribute('data-src') ||
+        img.getAttribute('data-lazy-src') || '';
       if (!url || url.indexOf('data:') === 0) return;
       if (url.indexOf('/covers/') >= 0) return;
       if (url.indexOf('/avatars/') >= 0) return;
+      if (url.indexOf('@280') >= 0) return;
       if (!/\.(jpe?g|png|webp|gif|avif)(\?|$)/i.test(url)) return;
       if (seen[url]) return;
       seen[url] = true;
       pages.push(url);
     });
-    return pages;
   };
-  var poll = function(){
-    var pages = read();
-    if (pages.length >= 3 || Date.now() > deadline) {
+  var step = function(){
+    read();
+    var doc = document.documentElement;
+    var bottom = window.innerHeight + window.scrollY >=
+      doc.scrollHeight - 4;
+    if (pages.length === lastCount) { stable++; } else { stable = 0; }
+    lastCount = pages.length;
+    if ((bottom && stable >= 3) || Date.now() > deadline) {
+      window.scrollTo(0, 0);
       post(JSON.stringify(pages));
       return;
     }
-    setTimeout(poll, 700);
+    window.scrollBy(0, Math.max(600, window.innerHeight));
+    setTimeout(step, 450);
   };
-  poll();
+  step();
 })();
-''';
+""";
+
+/// §1030: chapter anchors only exist after the site's
+/// client renders the detail (the chapters API is
+/// x-enc, §1010), so Dio detail knew only first/latest
+/// and the pool repeated the cover twice. Scroll the
+/// rendered detail collecting every chapter href.
+String comixDomChaptersScript() => r"""
+(function(){
+  var deadline = Date.now() + 30000;
+  var seen = {}, chapters = [], stable = 0, lastCount = -1;
+  var read = function(){
+    document.querySelectorAll('a[href*="/title/"]').forEach(function(a){
+      var href = a.href || a.getAttribute('href') || '';
+      if (!/\/title\/[a-z0-9]+-[^\/?#]+\/[^\/?#]+/.test(href)) return;
+      if (seen[href]) return;
+      seen[href] = true;
+      chapters.push(href);
+    });
+  };
+  var step = function(){
+    read();
+    var doc = document.documentElement;
+    var bottom = window.innerHeight + window.scrollY >=
+      doc.scrollHeight - 4;
+    if (chapters.length === lastCount) { stable++; } else { stable = 0; }
+    lastCount = chapters.length;
+    if ((bottom && stable >= 3) || Date.now() > deadline) {
+      window.scrollTo(0, 0);
+      post(JSON.stringify(chapters));
+      return;
+    }
+    window.scrollBy(0, Math.max(600, window.innerHeight));
+    setTimeout(step, 450);
+  };
+  step();
+})();
+""";
+
+/// §1030: merge rendered chapter hrefs into the detail
+/// chapters, deduped by chapter path and sorted by
+/// chapter number, reusing the title cover/tags/rating.
+List<Post> mergeComixChapters(
+  ({Post post, List<Post> chapters}) detail,
+  ComixRef ref,
+  Object? decoded,
+) {
+  final Map<String, Post> byChapter = {
+    for (final Post c in detail.chapters)
+      if (comixChapterPathForId(c.id) != null) comixChapterPathForId(c.id)!: c,
+  };
+  if (decoded is List) {
+    for (final Object? raw in decoded) {
+      final parsed = comixParseTitlePath(raw.toString());
+      if (parsed == null ||
+          parsed.chapter == null ||
+          parsed.ref.hid != ref.hid) {
+        continue;
+      }
+      final String chapter = parsed.chapter!;
+      if (byChapter.containsKey(chapter)) continue;
+      final RegExpMatch? num = RegExp(
+        r'chapter-([0-9]+(?:\.[0-9]+)?)',
+      ).firstMatch(chapter);
+      final int id = comixId('chapter:${ref.hid}:$chapter');
+      _chapterPathById[id] = chapter;
+      final Post post = Post(
+        id: id,
+        file: detail.post.file,
+        sample: detail.post.sample,
+        preview: detail.post.preview,
+        width: 0,
+        height: 0,
+        ext: 'jpg',
+        size: 0,
+        variants: null,
+        tags: detail.post.tags,
+        uploaderId: 0,
+        uploaderName: detail.post.uploaderName,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+        updatedAt: null,
+        score: 0,
+        vote: null,
+        isDeleted: false,
+        rating: detail.post.rating,
+        favCount: 0,
+        isFavorited: false,
+        commentCount: 0,
+        description:
+            '${detail.post.description.split('\n').first} — '
+            '${num == null ? chapter : 'Chapter ${num.group(1)}'}',
+        sources: ['${ref.url}/$chapter'],
+        pools: [comixId('title:${ref.hid}')],
+        relationships: Relationships(
+          parentId: comixId('title:${ref.hid}'),
+          hasChildren: false,
+          hasActiveChildren: false,
+          children: const [],
+        ),
+      );
+      registerComixPost(post, ref);
+      byChapter[chapter] = post;
+    }
+  }
+  double numberOf(String chapter) =>
+      double.tryParse(
+        RegExp(
+              r'chapter-([0-9]+(?:\.[0-9]+)?)',
+            ).firstMatch(chapter)?.group(1) ??
+            '',
+      ) ??
+      double.infinity;
+  final List<String> keys = byChapter.keys.toList()
+    ..sort((a, b) {
+      final int byNumber = numberOf(a).compareTo(numberOf(b));
+      return byNumber != 0 ? byNumber : a.compareTo(b);
+    });
+  return [for (final String k in keys) byChapter[k]!];
+}
 
 /// §1004: tick the site's own genre checkbox on
 /// /browse (label text verbatim from Okami's
@@ -1034,14 +1230,46 @@ Future<List<Post>> comixSearch(
   CancelToken? cancelToken,
 }) async {
   final String url = comixListUrl(tags, page);
-  final String? genre = page <= 1 ? comixGenreFromQuery(tags) : null;
+  // §1031: genre survives page 2+ (was page 1 only, so
+  // paging a category dropped its filter).
+  final String? genre = comixGenreFromQuery(tags);
   // §1005: discovered/explicit id navigates the real
   // browse?genres_in=<id> route directly, any page.
   final int? genreId =
       comixGenreIdFromQuery(tags) ??
       (genre == null ? null : comixGenreId(genre));
-  // Hidden page first: its client signs the API itself.
   final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  // §1031: category/genre reads the HAR list API inside
+  // the hidden page first; the browse DOM leg below is
+  // the fallback, never the wall error alone.
+  if (genreId != null && runner != null) {
+    try {
+      final String text = await runner(
+        pageUrl: url,
+        script: comixApiListScript(comixApiListUrl(tags, page)),
+      ).timeout(const Duration(seconds: 25));
+      final Object? decoded = jsonDecode(text);
+      int status = 0;
+      List<Post> posts = const [];
+      if (decoded is Map) {
+        status = (decoded['status'] as num?)?.toInt() ?? 0;
+        final Object? body = decoded['body'];
+        if (body is String && body.isNotEmpty) {
+          posts = parseComixApiList(jsonDecode(body));
+        }
+      }
+      _logger.info(
+        'Comix leg leg=api-hidden outcome='
+        '${posts.isEmpty ? 'empty' : 'ok'} status=$status '
+        'page=$page posts=${posts.length} '
+        'genre=${genre ?? 'none'} genreId=present',
+      );
+      if (posts.isNotEmpty) return posts;
+    } on Object {
+      _logger.info('Comix leg leg=api-hidden outcome=error page=$page');
+    }
+  }
+  // Hidden page first: its client signs the API itself.
   if (runner != null) {
     try {
       final String text = await runner(
@@ -1063,6 +1291,30 @@ Future<List<Post>> comixSearch(
       _logger.info('Comix leg leg=hidden outcome=error page=$page');
     }
   }
+  // §1031: Dio list API second leg for a genre, before
+  // the browse HTML that answered the wall.
+  if (genreId != null) {
+    try {
+      final Response<dynamic> response = await dio.get<dynamic>(
+        comixApiListUrl(tags, page),
+        options: Options(
+          responseType: ResponseType.json,
+          headers: {'Accept': 'application/json', 'Referer': url},
+        ),
+        cancelToken: cancelToken,
+      );
+      final List<Post> apiPosts = parseComixApiList(response.data);
+      _logger.info(
+        'Comix leg leg=api-dio outcome='
+        '${apiPosts.isEmpty ? 'empty' : 'ok'} '
+        'status=${response.statusCode} page=$page '
+        'posts=${apiPosts.length} genreId=present',
+      );
+      if (apiPosts.isNotEmpty) return apiPosts;
+    } on Object {
+      _logger.info('Comix leg leg=api-dio outcome=error page=$page');
+    }
+  }
   final String html = await _fetchHtml(dio, url, cancelToken: cancelToken);
   final List<Post> posts = parseComixList(html);
   _logger.info(
@@ -1081,9 +1333,42 @@ Future<({Post post, List<Post> chapters})> comixDetail(
   CancelToken? cancelToken,
 }) async {
   final String html = await _fetchHtml(dio, ref.url, cancelToken: cancelToken);
-  final detail = parseComixDetail(html, ref);
+  var detail = parseComixDetail(html, ref);
   if (_prohibited(detail.post)) {
     throw UnsupportedError(prohibitedContentMessage);
+  }
+  // §1030: rendered detail carries every chapter anchor;
+  // Dio initial-data only first/latest.
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  if (runner != null) {
+    try {
+      final String text = await runner(
+        pageUrl: ref.url,
+        script: comixDomChaptersScript(),
+      ).timeout(const Duration(seconds: 38));
+      final List<Post> chapters = mergeComixChapters(
+        detail,
+        ref,
+        jsonDecode(text),
+      );
+      if (chapters.length > detail.chapters.length) {
+        detail = (
+          post: _titlePost(
+            ref: ref,
+            title: detail.post.description.split('\n').first,
+            cover: detail.post.file,
+            tags: detail.post.tags['general'] ?? const [],
+            author: detail.post.uploaderName,
+            description: detail.post.description.split('\n').skip(1).join('\n'),
+            rating: detail.post.rating,
+            children: [for (final Post c in chapters) c.id],
+          ),
+          chapters: chapters,
+        );
+      }
+    } on Object {
+      _logger.info('Comix leg leg=hidden outcome=chapters-error');
+    }
   }
   _logger.info('Comix leg outcome=detail chapters=${detail.chapters.length}');
   return detail;
@@ -1103,7 +1388,7 @@ Future<List<Post>> comixReaderPages(
       final String text = await runner(
         pageUrl: url,
         script: comixDomReaderScript(),
-      ).timeout(const Duration(seconds: 28));
+      ).timeout(const Duration(seconds: 55));
       final Object? decoded = jsonDecode(text);
       if (decoded is List && decoded.isNotEmpty) {
         final List<Post> pages = parseComixReader(

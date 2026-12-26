@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -3440,6 +3441,18 @@ Future<void> openDownloadGalleryPost(
   if (!context.mounted) return;
   Post? post = downloadGalleryPost(d);
   if (post == null) return;
+  // §1023: name the leg that paints a Downloads open —
+  // local file, SAF document or remote fallback — so a
+  // black viewer is diagnosable from the exported log.
+  Logger('DownloadsOpen').info(
+    'DownloadsOpen leg outcome='
+    '${postImageIsSafContent(post.file)
+        ? 'saf'
+        : postImageLocalFile(post.file) != null
+        ? 'local'
+        : 'remote'} '
+    'ext=${post.ext}',
+  );
   post = await _downloadPostWithRealImageSize(post, d);
   if (!context.mounted) return;
   // §524: a downloaded song with no recorded thumbnail

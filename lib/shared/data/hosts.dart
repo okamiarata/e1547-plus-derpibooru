@@ -308,6 +308,17 @@ bool isTumblrHost(String input) {
   return name == 'tumblr.com' || name.endsWith('.tumblr.com');
 }
 
+/// §1029: the saved Tumblr website session only
+/// travels to tumblr.com and blog subdomains, never
+/// the media CDN or linked hosts.
+bool tumblrSessionCookieAllowed(String host) {
+  final String name = host.toLowerCase();
+  return name == 'tumblr.com' ||
+      (name.endsWith('.tumblr.com') &&
+          name != 'media.tumblr.com' &&
+          !name.endsWith('.media.tumblr.com'));
+}
+
 /// §681 Tumblr guest is one public blog: normalize the
 /// typed blog username (`@name`, `name.tumblr.com`, or a
 /// blog URL) to the bare blog name, or null when it is
@@ -476,7 +487,6 @@ bool isReadComicsOnlineHost(String input) =>
 bool isBatCaveHost(String input) => _isDomainFamily(input, ['batcave.biz']);
 bool isBilibiliMangaHost(String input) =>
     _isDomainFamily(input, ['manga.bilibili.com']);
-
 
 /// §1007 VerMangaPorno host (adult manga/doujinshi in
 /// Spanish, Manga/Series only, guest HTML reads).

@@ -57,10 +57,14 @@ Dio createDefaultDio(
     // base Cookie header leaking to FxTwitter.
     headers.remove(HttpHeaders.cookieHeader);
   }
-  if (isInkbunnyHost(identity.host)) {
-    // Guest API only: no website cookie is captured or sent.
-    headers.remove(HttpHeaders.cookieHeader);
-  }
+  // §1020 (Okami 2026-12-25 19:52 CST): the Inkbunny
+  // website-session cookie must stay. Removing it here
+  // (the old guest-API-only rule) meant the §335 fav/watch
+  // page reads went out as guest — no fav widget, heart
+  // answered «Failed to add Post #… to favorites» — while
+  // the interceptor below only ever scoped the cookie
+  // off-host, never re-added it. It rides verbatim over
+  // dart:io and is stripped off inkbunny.net/www below.
   headers.remove(rule34ApiKeyHeader);
   // Komga (§289): marker + API key are per-identity config,
   // never base headers; the key rides only as X-API-Key to
@@ -193,6 +197,14 @@ Dio createDefaultDio(
             // while the HAR desktop shape answers 200.
             ? philomenaBrowserUserAgent(identity.headers) ??
                   browserUserAgentForPlatform
+            // §1017 (Okami, 2026-12-25 16:56 CST): blep
+            // and Tantabus still did not load while e621
+            // did. Both AI boorus wall the app agent on
+            // the phone; captured agent wins, a browser
+            // agent otherwise, like VerComicsPorno §1007.
+            : isAiSourceHost(identity.host)
+            ? philomenaBrowserUserAgent(identity.headers) ??
+                  browserUserAgentForPlatform
             : isPhilomenaHost(identity.host) ||
                   isFurAffinityHost(identity.host) ||
                   isFListHost(identity.host) ||
@@ -209,7 +221,12 @@ Dio createDefaultDio(
             // on the phone. Captured agent wins, browser
             // agent otherwise.
             : isVerComicsPornoHost(identity.host) ||
-                  isVerMangaPornoHost(identity.host)
+                  isVerMangaPornoHost(identity.host) ||
+                  // §1044: HentaiDB guest reads wall the
+                  // app agent (Streaming Could not browse
+                  // on the phone); HAR shape is a browser
+                  // agent, guest only, no session to mint.
+                  isHentaiDbHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   browserUserAgentForPlatform
             : AppInfo.instance.userAgent,
@@ -293,10 +310,45 @@ Dio createDefaultDio(
       // Cloudflare; dart:io like the other HTML sources
       // it scores, manual session cookie verbatim.
       isVerComicsPornoHost(identity.host) ||
-      isVerMangaPornoHost(identity.host)) {
+      isVerMangaPornoHost(identity.host) ||
+      // §1044: HentaiDB guest HTML/API behind
+      // Cloudflare; dart:io like the other scored
+      // HTML sources, no cookie ever (guest only).
+      isHentaiDbHost(identity.host) ||
+      // §1016: e621/e926/blep carry a manual Basic
+      // Authorization and/or website-session Cookie;
+      // Cronet regenerates the Cookie header from its
+      // own store (the Philomena/PawPalz failure), so
+      // the saved session never reached the API as
+      // saved and every file came back hidden — Image
+      // read «No posts» with the site up. dart:io
+      // sends both verbatim.
+      isDanbooruUploadHost(identity.host) ||
+      // §1029 (Okami 2026-12-25 20:09 CST): Tumblr
+      // Hot Failed with the saved session — it was
+      // in neither list, so Cronet regenerated the
+      // Cookie and the session never reached its
+      // JSON API. dart:io sends it verbatim.
+      isTumblrHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();
+  }
+  if (isDanbooruUploadHost(identity.host) || isPhilomenaHost(identity.host)) {
+    // §1016/§1017 guest retry of a public listing whose saved
+    // auth/cookie hid every file: marker stays in the
+    // app, Authorization and Cookie stay home.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.extra.remove(danbooruGuestRetryExtra) == true) {
+            options.headers.remove(HttpHeaders.authorizationHeader);
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
   }
   if (isTwitterHost(identity.host)) {
     // Nitter challenge cookies live per instance in the stored
@@ -526,6 +578,23 @@ Dio createDefaultDio(
           options.headers.remove(customHostWebStorageSessionHeader);
           final String host = options.uri.host.toLowerCase();
           if (host != 'inkbunny.net' && host != 'www.inkbunny.net') {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isTumblrHost(identity.host)) {
+    // §1029: Tumblr website session only to
+    // tumblr.com and blog subdomains, never the
+    // media CDN or linked hosts.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.remove(HttpHeaders.authorizationHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
+          if (!tumblrSessionCookieAllowed(options.uri.host)) {
             options.headers.remove(HttpHeaders.cookieHeader);
           }
           handler.next(options);

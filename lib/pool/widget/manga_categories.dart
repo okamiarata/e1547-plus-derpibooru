@@ -153,6 +153,21 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
           ),
       ];
     }
+    if (isTmoHentaiHost(client.identity.host)) {
+      // §1035: site types + live `/tags` index;
+      // prohibited tags never listed. All explicit,
+      // hidden while NSFW is off.
+      final categories = await client.posts.tmoHentaiCategoryList();
+      return [
+        for (final category in categories)
+          _Category(
+            name: category.name,
+            groupLabel: category.group,
+            query: category.query,
+            hiddenWithNsfw: true,
+          ),
+      ];
+    }
     if (isMangaDexHost(client.identity.host)) {
       final List<MangaDexCategory> categories = await client.posts
           .mangaDexCategoryList();
@@ -281,6 +296,7 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
     final bool comix = isComixHost(client.identity.host);
     final bool batCave = isBatCaveHost(client.identity.host);
     final bool myGallery = isMyGalleryHost(client.identity.host);
+    final bool tmoHentai = isTmoHentaiHost(client.identity.host);
     // §718: same buttons on both sources; MangaDex
     // adds the extra Content column.
     final List<String> groups = nhentai
@@ -291,6 +307,8 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
         ? const ['Characters']
         : myGallery
         ? const ['Categories']
+        : tmoHentai
+        ? const ['Types', 'Tags']
         : ['Genres', 'Themes', 'Formats', if (mangaDex) 'Content'];
     if (!groups.contains(_group)) _group = groups.first;
     return RouterDrawerEntry<MangaCategoriesPage>(
@@ -328,7 +346,8 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
                       !nhentai &&
                       !comix &&
                       !batCave &&
-                      !myGallery
+                      !myGallery &&
+                      !tmoHentai
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),

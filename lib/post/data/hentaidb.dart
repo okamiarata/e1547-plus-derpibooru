@@ -61,6 +61,23 @@ void registerHentaiDbPost(Post post, String path) {
 String? hentaiDbPathForId(int id) => _pathById[id];
 Post? hentaiDbKnownPost(int id) => _knownPosts[id];
 
+/// §1032 detail already read in this run (book + pages),
+/// keyed by path. Opening the pool from a loaded detail
+/// must not refetch: Okami 2026-12-25 20:16 CST detail
+/// painted, pool answered Failed on the second read.
+final Map<String, ({Post post, List<Post> pages})> _detailByPath = {};
+
+({Post post, List<Post> pages})? hentaiDbCachedDetail(String path) =>
+    _detailByPath[path];
+
+/// HAR reader route (§1009): /comics/<id>/read, pages
+/// under /cm/<key>/. Only for comic detail paths.
+String? hentaiDbReaderRoute(String path) {
+  final List<String> seg = path.split('/').where((s) => s.isNotEmpty).toList();
+  if (seg.length == 2 && seg.first == 'comics') return '$path/read';
+  return null;
+}
+
 const Set<String> _reservedSegments = {
   'login',
   'register',
@@ -560,8 +577,27 @@ const String _wallMessage =
     'HentaiDB respondió con comprobación de Cloudflare '
     'o sin tarjetas guest. No crees cuenta ni des tu '
     'contraseña en ese dominio nuevo; reintenta en un '
-    'momento y, si sigue, hace falta un HAR sanitizado '
-    'de Home (guest, sin sesión).';
+    'momento y, si sigue, exporta el log (línea '
+    'HentaiDb leg) sin reenviar HAR ya servidos.';
+
+/// §1044 (Okami 2026-12-25 20:43 CST): Streaming
+/// answered Could not browse Cloudflare/sin tarjetas
+/// while the HAR §1009 guest pages carry cards. The
+/// Streaming face reads through a bare Dio (no app
+/// agent, no browser agent) and the identity Dio sent
+/// the app agent; Cloudflare walls both shapes on this
+/// host, the VerComicsPorno §1007 failure. Every guest
+/// read carries the HAR shape: browser agent matching
+/// platform + own Referer, never a cookie (guest only,
+/// §1038: no account/session/API key exists here).
+Map<String, String> hentaiDbGuestHeaders({bool api = false}) => {
+  'User-Agent': browserUserAgentForPlatform,
+  'Referer': '$hentaiDbBaseUrl/',
+  'Accept': api
+      ? 'application/json'
+      : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'es-MX,es;q=0.9,en;q=0.8',
+};
 
 Future<String> _fetchHtml(
   Dio dio,
@@ -571,7 +607,10 @@ Future<String> _fetchHtml(
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
       url,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: hentaiDbGuestHeaders(),
+      ),
       cancelToken: cancelToken,
     );
     final String html = response.data?.toString() ?? '';
@@ -641,7 +680,10 @@ Future<String> _fetchApi(
   final Response<dynamic> response = await dio.get<dynamic>(
     '$hentaiDbBaseUrl$path',
     queryParameters: query,
-    options: Options(responseType: ResponseType.plain),
+    options: Options(
+      responseType: ResponseType.plain,
+      headers: hentaiDbGuestHeaders(api: true),
+    ),
     cancelToken: cancelToken,
   );
   return response.data?.toString() ?? '';
@@ -773,8 +815,14 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
         html,
       ).where((HentaiDbCard c) => c.section == 'Anime H'),
     );
-  } on Object {
-    _logger.info('HentaiDb leg face=video section=anime outcome=error');
+  } on Object catch (e) {
+    // §1044: name the leg and its status; a bare
+    // outcome=error could not tell wall from parser.
+    _logger.info(
+      'HentaiDb leg face=video section=anime outcome=error '
+      'status=${e is DioException ? e.response?.statusCode : null} '
+      'wall=${e is HentaiDbException}',
+    );
   }
   // R34 videos only (v=1), never galleries.
   try {
@@ -785,8 +833,14 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
       if (q.isNotEmpty) 'q': q,
     }, cancelToken: cancelToken);
     cards.addAll(parseHentaiDbApiCards(body, section: 'R34'));
-  } on Object {
-    _logger.info('HentaiDb leg face=video section=r34 outcome=error');
+  } on Object catch (e) {
+    // §1044: name the leg and its status; a bare
+    // outcome=error could not tell wall from parser.
+    _logger.info(
+      'HentaiDb leg face=video section=r34 outcome=error '
+      'status=${e is DioException ? e.response?.statusCode : null} '
+      'wall=${e is HentaiDbException}',
+    );
   }
   // 3D animations listing HTML (detail short codes
   // live only in its anchors).
@@ -805,8 +859,14 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
     cards.addAll(
       parseHentaiDbVideoList(html).where((HentaiDbCard c) => c.section == '3D'),
     );
-  } on Object {
-    _logger.info('HentaiDb leg face=video section=3d outcome=error');
+  } on Object catch (e) {
+    // §1044: name the leg and its status; a bare
+    // outcome=error could not tell wall from parser.
+    _logger.info(
+      'HentaiDb leg face=video section=3d outcome=error '
+      'status=${e is DioException ? e.response?.statusCode : null} '
+      'wall=${e is HentaiDbException}',
+    );
   }
   _logger.info(
     'HentaiDb leg face=video outcome=${cards.isEmpty ? 'empty' : 'ok'} '
@@ -842,7 +902,17 @@ Future<({Post post, List<Post> pages})> hentaiDbDetail(
   Dio dio,
   String path, {
   CancelToken? cancelToken,
+  bool preferCache = false,
 }) async {
+  if (preferCache) {
+    final cached = _detailByPath[path];
+    if (cached != null && cached.pages.isNotEmpty) {
+      _logger.info(
+        'HentaiDb leg outcome=pool-cache pages=${cached.pages.length}',
+      );
+      return cached;
+    }
+  }
   final String html = await _fetchHtml(
     dio,
     '$hentaiDbBaseUrl$path',
@@ -850,8 +920,12 @@ Future<({Post post, List<Post> pages})> hentaiDbDetail(
   );
   ({Post post, List<Post> pages}) detail = parseHentaiDbDetail(html, path);
   String reader = 'none';
+  // §1032: detail alone often carries only the cover;
+  // the HAR reader route carries every /cm/ page. Try
+  // the linked reader first, then the proven route.
   if (detail.pages.length <= 1) {
-    final String? readerPath = parseHentaiDbReaderPath(html, path);
+    final String? readerPath =
+        parseHentaiDbReaderPath(html, path) ?? hentaiDbReaderRoute(path);
     if (readerPath != null) {
       reader = 'present';
       try {
@@ -877,8 +951,9 @@ Future<({Post post, List<Post> pages})> hentaiDbDetail(
             pages: read.pages,
           );
         }
-      } on HentaiDbException {
-        // Reader wall: keep whatever the detail carried.
+      } on Object {
+        // Reader wall/error: keep whatever detail carried,
+        // never lose a loaded book to the second read.
         reader = 'wall';
       }
     }
@@ -894,9 +969,9 @@ Future<({Post post, List<Post> pages})> hentaiDbDetail(
     throw const HentaiDbException(
       'HentaiDB cargó la portada pero no entregó las '
       'páginas guest del lector. No crees cuenta en ese '
-      'dominio nuevo; hace falta un HAR sanitizado guest '
-      'de abrir un cómic y su lector.',
+      'dominio nuevo; reintenta en un momento.',
     );
   }
+  _detailByPath[path] = detail;
   return detail;
 }

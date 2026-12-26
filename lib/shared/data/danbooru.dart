@@ -30,6 +30,29 @@ bool isDanbooruUploadHost(String host) =>
 /// must use rating `s`.
 bool isE926Host(String host) => _normalizedHostName(host) == 'e926.net';
 
+/// §1016 (Okami, 2026-12-25 16:52 CST): e621 Image read
+/// «No posts» while the site was up. A page whose every
+/// post arrives with a hidden (null) file is dropped whole
+/// by the list filter, so the grid declared the source
+/// empty. Hidden files mean the saved auth/cookie is being
+/// read as safe-mode/guest-blacklisted by the site; one
+/// guest retry of the public listing (marker in request
+/// extra, interceptor strips Authorization/Cookie) tells
+/// a broken saved session from a truly empty search.
+const String danbooruGuestRetryExtra = 'fluffyDanbooruGuestRetry';
+
+/// Whether every post in a Danbooru-family page arrived
+/// with its file hidden (null url), the §1016 all-hidden
+/// page that must not read as «No posts».
+bool danbooruAllFilesHidden(Iterable<String?> fileUrls) {
+  bool any = false;
+  for (final String? url in fileUrls) {
+    any = true;
+    if (url != null && url.isNotEmpty) return false;
+  }
+  return any;
+}
+
 /// §549: honest Danbooru-family failure message. A raw
 /// DioException ("DioException [bad response]: ... status
 /// code of 503") reached the phone when e621 answered 503;

@@ -429,6 +429,18 @@ String pawpalzProfileSummary(Object? data) {
 /// saved on the manual check — never an API key.
 String? pawpalzXsrfTokenFromHeaders(Map<String, String>? headers) {
   if (headers == null) return null;
+  // §1021 (Okami 2026-12-25 19:53 CST: «Pawpalz no
+  // funciona», Search Failed posts with the saved
+  // session, build §999–§1015): the HAR feed request
+  // carries NO Cookie at all — auth is the long
+  // (~340 char) opaque `x-xsrf-token` alone. §974
+  // returned a short cookie XSRF-TOKEN first and
+  // never reached the long storage token, and §984's
+  // cookie belt could not fix a token leg. The
+  // longest plausible candidate wins now, wherever
+  // it lives; a lone short cookie token still works
+  // when it is all the session saved (§984).
+  final List<String> candidates = [];
   for (final MapEntry<String, String> entry in headers.entries) {
     if (entry.key.toLowerCase() != 'cookie') continue;
     for (final String part in entry.value.split(';')) {
@@ -436,18 +448,17 @@ String? pawpalzXsrfTokenFromHeaders(Map<String, String>? headers) {
       if (eq <= 0) continue;
       if (part.substring(0, eq).trim().toLowerCase() == 'xsrf-token') {
         final String value = part.substring(eq + 1).trim();
-        if (value.isEmpty) return null;
+        if (value.isEmpty) continue;
         try {
-          return Uri.decodeComponent(value);
+          candidates.add(Uri.decodeComponent(value));
         } on FormatException {
-          return value;
+          candidates.add(value);
         }
       }
     }
   }
   // Web Storage session saved on the manual check
-  // (customHostWebStorageSessionHeader): prefer an
-  // xsrf-named entry, then any long token-shaped value.
+  // (customHostWebStorageSessionHeader).
   for (final MapEntry<String, String> entry in headers.entries) {
     if (entry.key.toLowerCase() != 'x-fluffyhoof-web-storage-session') {
       continue;
@@ -455,23 +466,98 @@ String? pawpalzXsrfTokenFromHeaders(Map<String, String>? headers) {
     try {
       final Object? decoded = jsonDecode(entry.value);
       if (decoded is! Map) continue;
-      String? fallback;
       for (final MapEntry<Object?, Object?> item in decoded.entries) {
         final String key = item.key.toString().toLowerCase();
         final Object? value = item.value;
         if (value is! String || value.trim().length < 20) continue;
-        if (key.contains('xsrf')) return value.trim();
-        if (key.contains('token') || key.contains('auth')) {
-          fallback ??= value.trim();
+        if (key.contains('xsrf') ||
+            key.contains('token') ||
+            key.contains('auth')) {
+          candidates.add(value.trim());
         }
       }
-      if (fallback != null) return fallback;
     } on Object {
       continue;
     }
   }
-  return null;
+  if (candidates.isEmpty) return null;
+  candidates.sort((a, b) => b.length.compareTo(a.length));
+  return candidates.first;
 }
+
+/// §1021: hidden-session leg, AnimeOnsen §982 shape.
+/// The saved token can be stale/rotated or never have
+/// been captured under a recognised storage key, and
+/// Dio then answers no readable posts although the
+/// site itself loads signed in. Run the read as a
+/// page script standing on pawpalz.us: it scans the
+/// page's own Web Storage for long opaque token
+/// candidates (the HAR token shape), tries them as
+/// `x-xsrf-token` inside the page — the token never
+/// leaves the page — and posts back only status +
+/// token presence + body. Saved token is the in-page
+/// fallback candidate.
+String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
+    '''
+    const collect = () => {
+      const found = [];
+      const scan = (value, depth) => {
+        if (depth > 5 || value == null) return;
+        if (typeof value === 'string') {
+          const t = value.trim().replace(/^Bearer\\s+/i, '');
+          if (t.length >= 100 && /^[A-Za-z0-9._~+/=-]+\$/.test(t)) {
+            found.push(t);
+          } else if ((t.startsWith('{') || t.startsWith('[')) && depth < 5) {
+            try { scan(JSON.parse(t), depth + 1); } catch (e) {}
+          }
+          return;
+        }
+        if (typeof value === 'object') {
+          for (const k of Object.keys(value)) scan(value[k], depth + 1);
+        }
+      };
+      for (const store of [window.localStorage, window.sessionStorage]) {
+        try {
+          for (let i = 0; i < store.length; i++) {
+            scan(store.getItem(store.key(i) || ''), 0);
+          }
+        } catch (e) {}
+      }
+      return [...new Set(found)].sort((a, b) => b.length - a.length);
+    };
+    let candidates = collect();
+    if (!candidates.length) {
+      await new Promise((r) => setTimeout(r, 1500));
+      candidates = collect();
+    }
+    const saved = ${jsonEncode(savedToken)};
+    if (saved && !candidates.includes(saved)) candidates.push(saved);
+    let status = 0;
+    let body = '';
+    for (const token of candidates.slice(0, 6)) {
+      try {
+        const res = await fetch(${jsonEncode(url)}, {
+          credentials: 'include',
+          headers: {
+            'accept': 'application/json, text/plain, */*',
+            'x-date': new Date().toString().slice(0, 33),
+            'x-xsrf-token': token,
+          },
+        });
+        status = res.status;
+        body = await res.text();
+        if (status === 200 && body.includes('"data"')) break;
+      } catch (e) {
+        status = 0;
+        body = '';
+      }
+    }
+    post(JSON.stringify({
+      status: status,
+      hasToken: candidates.length > 0,
+      body: body,
+    }));
+    ''';
 
 /// JS `Date.toString()` shape the HARs carry in
 /// `x-date`, in local time with its GMT offset.

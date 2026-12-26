@@ -94,14 +94,23 @@ String inkbunnyPoolUrl(int id) =>
     '$inkbunnyBaseUrl/poolview_process.php?pool_id=$id';
 
 /// Synthetic child id for file/page [page] (>0) of submission
-/// [submissionId]. Submission ids are far below 10^11, so
-/// `id * 1000 + page` cannot collide with a real submission id
-/// for any plausible page count (<1000), mirroring Pixiv.
+/// [submissionId]: `id * 1000 + page`, mirroring Pixiv.
+///
+/// §1019: the decode threshold was 10^11, but a real child id
+/// is far smaller (submission 4010487 page 1 = 4010487001), so
+/// children never decoded: the Children thumbnail fetched the
+/// synthetic id as a real submission, failed with the warning
+/// tile, and only painted after opening the child through
+/// search seeded it. Real submission ids are in the millions;
+/// a synthetic id of any submission past 100k exceeds 10^8,
+/// so that is the threshold. Callers that fetch verify the
+/// exact child exists and fall back to the id itself, so a
+/// future real id past 10^8 still resolves.
 int inkbunnyPagePostId(int submissionId, int page) =>
     page <= 0 ? submissionId : submissionId * 1000 + page;
 
 ({int submissionId, int page})? inkbunnyDecodePagePostId(int postId) {
-  if (postId <= 100000000000) return null;
+  if (postId <= 100000000) return null;
   final int page = postId % 1000;
   if (page <= 0) return null;
   return (submissionId: postId ~/ 1000, page: page);
@@ -736,6 +745,21 @@ bool hasInkbunnySession(Map<String, String>? headers) {
   return false;
 }
 
+/// §1020: the saved website-session cookie, whatever
+/// capitalization it was stored under, for the explicit
+/// Cookie header on fav/watch page reads and writes —
+/// the PawPalz §984 belt: never rely on base headers
+/// alone to carry the session.
+String? inkbunnyCookieHeader(Map<String, String>? headers) {
+  if (headers == null) return null;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'cookie' && entry.value.trim().isNotEmpty) {
+      return entry.value;
+    }
+  }
+  return null;
+}
+
 /// Manual-save proof (§335 HAR): cookie plus a signed page —
 /// the unread-submissions link and page token only render
 /// signed in; the account's own profile link confirms who.
@@ -768,9 +792,15 @@ const String inkbunnyLoginUrl = 'https://inkbunny.net/login.php';
 /// Page token (`general-global_token` hidden input, §335
 /// HAR). Memory only: never logged or persisted.
 String? inkbunnyPageToken(String html) {
-  final RegExpMatch? match = RegExp(
-    r"""id=['"]general-global_token['"][^>]*value=['"]([^'"]+)['"]""",
-  ).firstMatch(html);
+  // §1020: attribute order is the site's choice — value
+  // may precede id.
+  final RegExpMatch? match =
+      RegExp(
+        r"""id=['"]general-global_token['"][^>]*value=['"]([^'"]+)['"]""",
+      ).firstMatch(html) ??
+      RegExp(
+        r"""value=['"]([^'"]+)['"][^>]*id=['"]general-global_token['"]""",
+      ).firstMatch(html);
   final String? token = match?.group(1)?.trim();
   return token == null || token.isEmpty ? null : token;
 }
@@ -799,7 +829,7 @@ bool _inkbunnyHidden(String tag) =>
 /// Null when the page offers no fav widget (guest).
 bool? inkbunnyFavState(String html) {
   final RegExpMatch? remove = RegExp(
-    r"""<span[^>]*id=['"]fav_block_remove['"][^>]*>""",
+    r"""<[a-z]+[^>]*id=['"]fav_block_remove['"][^>]*>""",
   ).firstMatch(html);
   if (remove == null) return null;
   return !_inkbunnyHidden(remove.group(0)!);

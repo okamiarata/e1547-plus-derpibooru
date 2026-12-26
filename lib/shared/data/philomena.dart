@@ -726,6 +726,34 @@ const Map<String, int> philomenaFilterIds = {
 int? philomenaFilterIdForHost(String host) =>
     philomenaFilterIds[_normalizedHostName(host)];
 
+/// §1018 (Okami, 2026-12-25 19:46 CST): Tantabus still did
+/// not load (blep did) and then «Aparecio el error de Host
+/// unavailable». The availability probe with a saved key
+/// (`my:faves`) or a signed-in search can hit a bot
+/// challenge / refused key while the public listing loads
+/// guest (verified live 2026-12-25: guest `q=*&filter_id=2`
+/// answers total>0 on tantabus.ai). Reading must not block
+/// on that: one guest probe/search without key or cookie,
+/// session untouched, never worse. Only refusal-shaped
+/// statuses retry guest; a 5xx keeps its transient retry.
+bool philomenaGuestRetryOnError(int? status) =>
+    status == 400 || status == 401 || status == 403 || status == 501;
+
+/// Availability probe query: signed-in proves the key with
+/// `my:faves`; guest proves the public listing with `q=*`
+/// and the host Everything filter (no `q` answers total 0
+/// and proves nothing about loading).
+Map<String, String> philomenaProbeQuery({
+  String? key,
+  int? filterId,
+  bool guest = false,
+}) => {
+  'per_page': '1',
+  'q': !guest && key != null ? 'my:faves' : '*',
+  if (!guest && key != null) 'key': key,
+  if (filterId != null) 'filter_id': '$filterId',
+};
+
 /// Translates an e621-style tag query to a Philomena `q` value.
 ///
 /// Philomena separates tags with commas, and spaces are part of a tag

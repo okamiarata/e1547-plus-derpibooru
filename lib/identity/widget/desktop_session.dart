@@ -488,7 +488,14 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         isToonkotsuHost(widget.identity.host) ||
         isPicartoHost(widget.identity.host) ||
         isItakuHost(widget.identity.host) ||
-        isPawchiveHost(widget.identity.host)) {
+        isPawchiveHost(widget.identity.host) ||
+        // §1037: manga web-session presets (mobile
+        // capture twin); Confirm never lit signed in.
+        isMyGalleryHost(widget.identity.host) ||
+        isNhentaiHost(widget.identity.host) ||
+        isTmoHentaiHost(widget.identity.host) ||
+        isComixHost(widget.identity.host) ||
+        isBatCaveHost(widget.identity.host)) {
       return customHostCaptureSessionReady(
         cookies: _cookies,
         pageHtml: html,
@@ -699,7 +706,13 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       // text + hrefs probe like their §701 sisters.
       isPicartoHost(widget.identity.host) ||
       isItakuHost(widget.identity.host) ||
-      isPawchiveHost(widget.identity.host);
+      isPawchiveHost(widget.identity.host) ||
+      // §1037: see the readiness branch above.
+      isMyGalleryHost(widget.identity.host) ||
+      isNhentaiHost(widget.identity.host) ||
+      isTmoHentaiHost(widget.identity.host) ||
+      isComixHost(widget.identity.host) ||
+      isBatCaveHost(widget.identity.host);
 
   Future<({String pageHtml, Map<String, String> webStorage})?>
   _readCaptureProbe(Webview webview) async {

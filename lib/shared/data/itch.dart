@@ -216,6 +216,7 @@ class ItchSearchQuery {
     this.collectionId,
     this.feedFilter = 'new_games',
     this.feedPath = '/my-feed',
+    this.alsoPaths = const [],
   });
   final ItchQueryKind kind;
   final String terms;
@@ -231,6 +232,10 @@ class ItchSearchQuery {
   /// following filters ride /my-feed. They are not the
   /// same route and must never collapse into one.
   final String feedPath;
+
+  /// §1024: Reading spans two HAR shops (comics + books);
+  /// the client merges both listings, deduped.
+  final List<String> alsoPaths;
 }
 
 const Map<String, String> _itchCategories = {
@@ -270,6 +275,7 @@ ItchSearchQuery itchSearchQuery(String tags) {
   final List<String> tagSlugs = [];
   String? creator;
   String? path;
+  List<String> alsoPaths = const [];
   bool hot = false;
   ItchQueryKind kind = ItchQueryKind.browse;
   for (final String token in tags.trim().split(RegExp(r'\s+'))) {
@@ -293,7 +299,27 @@ ItchSearchQuery itchSearchQuery(String tags) {
           path = '/games/genre-${_itchSlug(value)}';
           kind = ItchQueryKind.tag;
           continue;
-        case 'category' || 'type':
+        case 'type':
+          // §1024: Gallery chips onto HAR shop categories.
+          // The chip handler never wrote the token for itch
+          // and this parser dropped unknown type: values
+          // into search terms, so Reading showed mixed
+          // games. Video has no itch shop; it drops to the
+          // plain listing instead of inventing a route.
+          final List<String>? shops = switch (_itchSlug(value)) {
+            'reading' => const ['/comics', '/books'],
+            'music' => const ['/soundtracks'],
+            'web' => const ['/games'],
+            'image' => const ['/game-assets'],
+            _ => null,
+          };
+          if (shops != null) {
+            path = shops.first;
+            alsoPaths = shops.skip(1).toList();
+            kind = ItchQueryKind.category;
+          }
+          continue;
+        case 'category':
           final String? category = _itchCategories[_itchSlug(value)];
           if (category != null) {
             path = category;
@@ -368,6 +394,10 @@ ItchSearchQuery itchSearchQuery(String tags) {
     return ItchSearchQuery(
       kind: kind,
       path: hot ? path : '$path/new-and-popular',
+      alsoPaths: [
+        for (final String extra in alsoPaths)
+          hot ? extra : '$extra/new-and-popular',
+      ],
     );
   }
   if (tagSlugs.isEmpty && kind == ItchQueryKind.browse) {
