@@ -614,18 +614,39 @@ Future<String> _fetchHtml(
       cancelToken: cancelToken,
     );
     final String html = response.data?.toString() ?? '';
-    if (_looksLikeWall(html)) {
-      _logger.info('HentaiDb leg outcome=wall');
-      throw const HentaiDbException(_wallMessage);
-    }
-    return html;
+    if (!_looksLikeWall(html)) return html;
+    _logger.info('HentaiDb leg outcome=wall');
   } on DioException catch (e) {
     _logger.info('HentaiDb leg outcome=error status=${e.response?.statusCode}');
-    if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
-      throw const HentaiDbException(_wallMessage);
+    if (e.response?.statusCode != 403 && e.response?.statusCode != 503) {
+      rethrow;
     }
-    rethrow;
   }
+  // §1045 (Okami 2026-12-25 21:32 CST): Manga also
+  // answered Failed Cloudflare on device even with the
+  // §1044 HAR shape — plain HTTP is walled on this host
+  // from the phone. Second leg: read the same guest
+  // page inside the hidden WebView (real browser,
+  // pattern Comix §1031/PawPalz §1021). Guest only: no
+  // account/session is saved or offered; any clearance
+  // stays inside the WebView transport.
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader != null) {
+    try {
+      final String html = await reader(
+        host: hentaiDbBaseUrl,
+        url: url,
+      ).timeout(const Duration(seconds: 25));
+      if (html.isNotEmpty && !_looksLikeWall(html)) {
+        _logger.info('HentaiDb leg leg=hidden outcome=ok');
+        return html;
+      }
+      _logger.info('HentaiDb leg leg=hidden outcome=empty');
+    } on Object {
+      _logger.info('HentaiDb leg leg=hidden outcome=error');
+    }
+  }
+  throw const HentaiDbException(_wallMessage);
 }
 
 /// §1009 HAR API rows: comics/r34 rows carry
@@ -677,16 +698,52 @@ Future<String> _fetchApi(
   Map<String, String> query, {
   CancelToken? cancelToken,
 }) async {
-  final Response<dynamic> response = await dio.get<dynamic>(
+  final Uri uri = Uri.parse(
     '$hentaiDbBaseUrl$path',
-    queryParameters: query,
-    options: Options(
-      responseType: ResponseType.plain,
-      headers: hentaiDbGuestHeaders(api: true),
-    ),
-    cancelToken: cancelToken,
-  );
-  return response.data?.toString() ?? '';
+  ).replace(queryParameters: query);
+  try {
+    final Response<dynamic> response = await dio.get<dynamic>(
+      uri.toString(),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: hentaiDbGuestHeaders(api: true),
+      ),
+      cancelToken: cancelToken,
+    );
+    final String body = response.data?.toString() ?? '';
+    if (body.isNotEmpty && !_looksLikeWall(body)) return body;
+  } on DioException catch (e) {
+    _logger.info(
+      'HentaiDb leg leg=api-dio outcome=error '
+      'status=${e.response?.statusCode}',
+    );
+    if (e.response?.statusCode != 403 && e.response?.statusCode != 503) {
+      rethrow;
+    }
+  }
+  // §1045: same hidden guest leg for the JSON API,
+  // standing on the face page (Comics for manga, home
+  // for video) so the XHR carries the site shape.
+  final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+  if (fetcher != null) {
+    try {
+      final String body = await fetcher(
+        pageUrl: path.contains('comics')
+            ? '$hentaiDbBaseUrl/comics'
+            : '$hentaiDbBaseUrl/',
+        url: uri.toString(),
+        headers: const {'Accept': 'application/json'},
+      ).timeout(const Duration(seconds: 25));
+      if (body.isNotEmpty && !_looksLikeWall(body)) {
+        _logger.info('HentaiDb leg leg=api-hidden outcome=ok');
+        return body;
+      }
+      _logger.info('HentaiDb leg leg=api-hidden outcome=empty');
+    } on Object {
+      _logger.info('HentaiDb leg leg=api-hidden outcome=error');
+    }
+  }
+  throw const HentaiDbException(_wallMessage);
 }
 
 /// §1009 manga face from the HAR routes: Home is
@@ -744,10 +801,11 @@ Future<List<Post>> hentaiDbMangaSearch(
       ))
         _bookPost(path: card.path, title: card.title, cover: card.cover),
     ].where((Post p) => !_prohibited(p)).toList();
-  } on DioException catch (e) {
+  } on Object catch (e) {
     _logger.info(
       'HentaiDb leg face=manga outcome=api-error '
-      'status=${e.response?.statusCode}',
+      'status=${e is DioException ? e.response?.statusCode : null} '
+      'wall=${e is HentaiDbException}',
     );
   }
   if (posts.isEmpty && page == 1) {

@@ -24,11 +24,12 @@ class PostFullscreenAppBar extends StatelessWidget
           actions: isEditing
               ? null
               : [
-                  PopupMenuButton<VoidCallback>(
+                  // §1055: options sheet, no anchored menu.
+                  IconButton(
                     icon: const Icon(Icons.more_vert),
-                    onSelected: (value) => value(),
-                    itemBuilder: (context) =>
-                        postMenuPostActions(context, post),
+                    tooltip: context.tr('Options'),
+                    onPressed: () =>
+                        showPostOptionsSheet(context, post, userActions: false),
                   ),
                 ],
         ),

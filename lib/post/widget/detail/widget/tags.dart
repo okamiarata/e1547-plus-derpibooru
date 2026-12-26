@@ -162,6 +162,15 @@ class _TagDisplayState extends State<TagDisplay> {
                 ? entry.key == TagCategory.artist.name
                       ? 'artist:$tag'
                       : tag
+                : isMyGalleryHost(host)
+                // §1051: tap sends tag:<name> (§1048),
+                // never the bare title-matching word.
+                ? myGalleryTagSearchTag(entry.key, tag)
+                : isNhentaiHost(host)
+                // §1050: tap searches the site field
+                // (tag:/artist:/parody:/character:/
+                // group:/language:/category:), §1013.
+                ? nhentaiTagSearchTag(entry.key, tag)
                 : isPawchiveHost(host)
                 // §872: a Pawchive general tag opens the
                 // site tag page; the artist tag is the

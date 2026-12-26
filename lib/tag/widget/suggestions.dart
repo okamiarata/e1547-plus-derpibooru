@@ -2,6 +2,8 @@ import 'package:e1547/client/client.dart';
 // ignore: feature_layering
 import 'package:e1547/pool/pool.dart';
 // ignore: feature_layering
+import 'package:e1547/post/data/mygallery.dart';
+// ignore: feature_layering
 import 'package:e1547/post/data/nhentai.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
@@ -63,6 +65,7 @@ Future<List<TagSuggestion>> suggestTerm(
         client.dio,
         type: type,
         query: typedValue,
+        cookie: nhentaiSessionCookie(client.identity.headers),
       );
       return [
         for (final row in rows)
@@ -77,6 +80,34 @@ Future<List<TagSuggestion>> suggestTerm(
     return [
       for (final String match in nhentaiSearchFunctionMatches(value))
         named(match, complete: false),
+    ];
+  }
+  // §1048 MyGallery (Okami 2026-12-25 21:41 CST):
+  // typing a word that matches a site tag suggests
+  // it in the `tag:<name>` form that actually
+  // tag-searches (plain words title-match), from
+  // the site's own `/tags?suggest=1` route only.
+  // Prohibited names never suggest.
+  if (isMyGalleryHost(client.identity.host)) {
+    final String lower = value.toLowerCase();
+    final String typed = lower.startsWith('tag:')
+        ? value.substring(4).replaceAll('"', '').trim()
+        : value.trim();
+    if (typed.length < 2) {
+      return [
+        if ('tag:'.startsWith(lower) && lower.isNotEmpty)
+          named('tag:', complete: false),
+      ];
+    }
+    if (typed.contains(':')) return const [];
+    final List<String> rows = await myGalleryTagSuggestions(
+      client.dio,
+      client.identity.host,
+      typed,
+    );
+    return [
+      for (final String row in rows)
+        TagSuggestion(name: '$prefix$row', category: TagCategory.meta.id),
     ];
   }
   // §688 Kurosearch supertags: `super:<name>` (count =

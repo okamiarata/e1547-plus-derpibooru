@@ -1064,11 +1064,24 @@ class StreamingSource {
 /// honestly has no account (guest-only preset).
 enum StreamingSessionAction { signIn, reconnect, disconnect }
 
+/// §1045 (Okami 2026-12-25 21:28 CST): HentaiDB in
+/// Streaming asked for an API key it does not have.
+/// §1038/§1009: guest only — no account, password,
+/// website session or API key, in either face. A saved
+/// source from before carries username/authKind/secret;
+/// none of that may resurrect a Sign in entry point.
+bool streamingSourceGuestOnly(StreamingSource source) =>
+    source.kind == StreamingSourceKind.hentaiDb;
+
 bool streamingSourceCanSignIn(StreamingSource source) =>
-    source.isOwnServer ||
-    streamingPreset(source.kind).authOptions.any((option) => option != 'none');
+    !streamingSourceGuestOnly(source) &&
+    (source.isOwnServer ||
+        streamingPreset(
+          source.kind,
+        ).authOptions.any((option) => option != 'none'));
 
 List<StreamingSessionAction> streamingSessionActions(StreamingSource source) {
+  if (streamingSourceGuestOnly(source)) return const [];
   if (source.isSignedIn) {
     return const [
       StreamingSessionAction.reconnect,
@@ -1087,6 +1100,7 @@ List<StreamingSessionAction> streamingSessionActions(StreamingSource source) {
 /// disconnecting a website session keeps the account.
 StreamingSource disconnectedStreamingSource(StreamingSource source) =>
     source.copyWith(
+      username: streamingSourceGuestOnly(source) ? '' : null,
       secret: '',
       // §741: disconnect never lands back on guest
       // where the preset offers none (Twitch): it
@@ -11332,7 +11346,7 @@ List<StreamingWatchStatus> streamingStatusesFor(StreamingSourceKind kind) =>
       StreamingSourceKind.hentaila ||
       StreamingSourceKind.hanime ||
       StreamingSourceKind.hentaiDb ||
-          StreamingSourceKind.hentaiHaven ||
+      StreamingSourceKind.hentaiHaven ||
       StreamingSourceKind.animeonsen ||
       StreamingSourceKind.animeav1 ||
       StreamingSourceKind.anivexa => const [

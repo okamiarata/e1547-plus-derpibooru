@@ -153,6 +153,26 @@ bool _nhentaiQueryBlocked(List<String> terms) {
   return false;
 }
 
+/// §1049 (Okami 2026-12-25 21:42 CST: «nhentai no
+/// funciona al iniciar sesion», Search Failed): the
+/// saved website-session cookie, any capitalization
+/// (pattern Tumblr §1029). Guest reads worked; signed
+/// reads rode Cronet, which regenerates the Cookie
+/// header from its own store, so the saved session
+/// never reached the API as saved.
+String? nhentaiSessionCookie(Map<String, String>? headers) {
+  if (headers == null) return null;
+  for (final entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'cookie' && entry.value.trim().isNotEmpty) {
+      return entry.value;
+    }
+  }
+  return null;
+}
+
+Options? _nhentaiOptions(String? cookie) =>
+    cookie == null ? null : Options(headers: {'Cookie': cookie});
+
 class NhentaiException implements Exception {
   const NhentaiException(this.message);
   final String message;
@@ -184,6 +204,52 @@ int? nhentaiInt(Object? value) => switch (value) {
 
 void registerNhentaiPost(Post post) => _knownPosts[post.id] = post;
 Post? nhentaiKnownPost(int id) => _knownPosts[id];
+
+/// §1050 (Okami 2026-12-25 21:48 CST: «No aparecen
+/// los tags en nhentai», detalle sin tags ni artista
+/// vs sitio Parodies/Characters/Tags/Artists): list
+/// rows carry no tags (only tag ids), so a list card
+/// is a partial — opening it must fetch the detail,
+/// never serve the seeded card from cache as the
+/// full post (pattern Pixiv/EH §672). Detail and
+/// page posts carry the tag map.
+bool isNhentaiPartialPost(Post post) => post.allTags.isEmpty;
+
+/// §1050: detail tag tap searches the site's own
+/// field (§1013), never the plain word: artist,
+/// parody (copyright bucket), character, group
+/// (contributor bucket), language and category
+/// (general bucket, known names), else tag:.
+String nhentaiTagSearchTag(String category, String tag) {
+  const Set<String> languages = {
+    'english',
+    'japanese',
+    'chinese',
+    'translated',
+    'rewrite',
+    'speechless',
+    'text_cleaned',
+  };
+  const Set<String> categories = {
+    'doujinshi',
+    'manga',
+    'artist_cg',
+    'game_cg',
+    'western',
+    'non-h',
+    'image_set',
+    'misc',
+  };
+  return switch (category) {
+    'artist' => 'artist:$tag',
+    'contributor' => 'group:$tag',
+    'copyright' => 'parody:$tag',
+    'character' => 'character:$tag',
+    _ when languages.contains(tag) => 'language:$tag',
+    _ when categories.contains(tag) => 'category:$tag',
+    _ => 'tag:$tag',
+  };
+}
 
 /// Page child id: gallery id scaled past any page
 /// count, so detail/pool resolution stays exact.
@@ -292,7 +358,9 @@ List<Post> parseNhentaiList(Object? data) {
     if (name.isEmpty) continue;
     final String bucket = switch (type) {
       'artist' => 'artist',
-      'group' => 'artist',
+      // §1050: group keeps its own bucket so a tap
+      // searches group:, not artist:.
+      'group' => 'contributor',
       'parody' => 'copyright',
       'character' => 'character',
       'language' => 'general',
@@ -447,22 +515,36 @@ Future<Object?> _getJson(
   Map<String, dynamic>? query,
   CancelToken? cancelToken,
   bool retryTransient = false,
+  String? cookie,
 }) async {
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
       '$nhentaiBaseUrl$path',
       queryParameters: query,
       cancelToken: cancelToken,
+      options: _nhentaiOptions(cookie),
     );
     return response.data;
   } on DioException catch (e) {
     final int? status = e.response?.statusCode;
     // §1034: one bounded retry on rate-limit/server
     // walls; some pools hit them, most do not.
-    if (retryTransient && (status == 429 || (status ?? 0) >= 500)) {
+    // §1049: signed first load Failed and only loaded
+    // after reloading several times (Okami 2026-12-25
+    // 21:43 CST) — the saved session warms up on the
+    // first request, so a 403 wall retries once too,
+    // bounded, never a loop.
+    if (retryTransient &&
+        (status == 403 || status == 429 || (status ?? 0) >= 500)) {
       _logger.info('Nhentai leg outcome=retry status=$status');
       await Future<void>.delayed(const Duration(milliseconds: 900));
-      return _getJson(dio, path, query: query, cancelToken: cancelToken);
+      return _getJson(
+        dio,
+        path,
+        query: query,
+        cancelToken: cancelToken,
+        cookie: cookie,
+      );
     }
     _logger.info('Nhentai leg outcome=error status=$status');
     if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
@@ -481,6 +563,7 @@ Future<List<Post>> nhentaiSearch(
   String tags = '',
   int page = 1,
   CancelToken? cancelToken,
+  String? cookie,
 }) async {
   final route = nhentaiListRoute(tags, page);
   if (route == null) {
@@ -492,11 +575,14 @@ Future<List<Post>> nhentaiSearch(
     route.path,
     query: route.query,
     cancelToken: cancelToken,
+    cookie: cookie,
+    retryTransient: true,
   );
   final List<Post> posts = parseNhentaiList(data);
   _logger.info(
     'Nhentai leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
-    'page=$page posts=${posts.length}',
+    'page=$page posts=${posts.length} '
+    'cookie=${cookie == null ? 'none' : 'present'}',
   );
   return posts;
 }
@@ -506,6 +592,7 @@ Future<({Post post, List<Post> pages})> nhentaiDetail(
   int galleryId, {
   CancelToken? cancelToken,
   bool preferCache = false,
+  String? cookie,
 }) async {
   final cached = nhentaiCachedDetail(galleryId);
   if (preferCache && cached != null) {
@@ -519,6 +606,7 @@ Future<({Post post, List<Post> pages})> nhentaiDetail(
       '/api/v2/galleries/$galleryId',
       cancelToken: cancelToken,
       retryTransient: true,
+      cookie: cookie,
     );
   } on Object {
     // §1034: never Failed over a gallery already read.
@@ -541,23 +629,36 @@ Future<({Post post, List<Post> pages})> nhentaiDetail(
   if (_prohibited(detail.post)) {
     throw UnsupportedError(prohibitedContentMessage);
   }
-  _logger.info('Nhentai leg outcome=detail pages=${detail.pages.length}');
+  _logger.info(
+    'Nhentai leg outcome=detail pages=${detail.pages.length} '
+    'tags=${detail.post.allTags.length}',
+  );
   return detail;
 }
 
 /// Random draw: the site random route answers an id;
 /// a prohibited draw is redrawn, bounded.
-Future<Post> nhentaiRandom(Dio dio, {CancelToken? cancelToken}) async {
+Future<Post> nhentaiRandom(
+  Dio dio, {
+  CancelToken? cancelToken,
+  String? cookie,
+}) async {
   for (int attempt = 0; attempt < 5; attempt++) {
     final Object? data = await _getJson(
       dio,
       '/api/v2/galleries/random',
       cancelToken: cancelToken,
+      cookie: cookie,
     );
     final int? id = data is Map ? nhentaiInt(data['id']) : null;
     if (id == null) continue;
     try {
-      final detail = await nhentaiDetail(dio, id, cancelToken: cancelToken);
+      final detail = await nhentaiDetail(
+        dio,
+        id,
+        cancelToken: cancelToken,
+        cookie: cookie,
+      );
       _logger.info('Nhentai leg outcome=random');
       return detail.post;
     } on Object catch (e) {
@@ -598,6 +699,7 @@ Future<List<Post>> nhentaiFavorites(
   int page = 1,
   required bool hasSession,
   CancelToken? cancelToken,
+  String? cookie,
 }) async {
   if (!hasSession) {
     throw const NhentaiException(
@@ -611,6 +713,8 @@ Future<List<Post>> nhentaiFavorites(
     '/api/v2/favorites',
     query: {'page': page},
     cancelToken: cancelToken,
+    cookie: cookie,
+    retryTransient: true,
   );
   final List<Post> posts = [
     for (final Post post in parseNhentaiList(data))
@@ -634,6 +738,7 @@ Future<void> nhentaiSetFavorite(
   required bool favorite,
   required bool hasSession,
   CancelToken? cancelToken,
+  String? cookie,
 }) async {
   if (!hasSession) {
     throw const NhentaiException(
@@ -647,10 +752,12 @@ Future<void> nhentaiSetFavorite(
         ? await dio.post<dynamic>(
             '$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite',
             cancelToken: cancelToken,
+            options: _nhentaiOptions(cookie),
           )
         : await dio.delete<dynamic>(
             '$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite',
             cancelToken: cancelToken,
+            options: _nhentaiOptions(cookie),
           );
     final Object? data = response.data;
     final bool? state = data is Map ? data['favorited'] as bool? : null;
@@ -728,6 +835,7 @@ Future<List<({int id, String type, String name, int count})>> nhentaiTagSearch(
   required String type,
   required String query,
   CancelToken? cancelToken,
+  String? cookie,
 }) async {
   final String value = query.trim();
   if (value.length < 2 || !nhentaiAutocompleteTypes.contains(type)) {
@@ -738,6 +846,7 @@ Future<List<({int id, String type, String name, int count})>> nhentaiTagSearch(
       '$nhentaiBaseUrl/api/v2/tags/search',
       data: {'limit': 10, 'type': type, 'query': value},
       cancelToken: cancelToken,
+      options: _nhentaiOptions(cookie),
     );
     final rows = parseNhentaiTagSearch(response.data);
     _logger.info(

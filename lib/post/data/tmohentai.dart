@@ -50,6 +50,31 @@
 /// enriched from its detail panel before it paints
 /// (cached, bounded), so shota/loli works drop in
 /// list, detail and pool. No unlock.
+/// §1052 (Okami 2026-12-25 21:54 CST Android,
+/// `tag:bisex…` placeholders: «A veces tarda mucho
+/// en cargar tmohentai»): enrichment waited in
+/// batches of four, so the slowest detail of each
+/// batch (20 s receive timeout) gated the next
+/// batch and the whole page sat on placeholders.
+/// Enrichment is now a continuous pool of eight
+/// workers (Itaku §658 precedent), cached/prohibited
+/// slugs resolve before any request, and the
+/// enrichment parse is meta-only (tags/artist/
+/// synopsis, no page images). No card paints before
+/// its enrichment resolves, so the loli/shota hard
+/// block is unchanged.
+/// §1053 (Okami 2026-12-25 21:55 CST Android,
+/// detail «no artist» vs site AUTOR JAMES HOWARD:
+/// «Tampoco esta marcando el artista»): the AUTOR,
+/// UPLOADED BY and LANGUAGE chips carry an icon or
+/// flag element beside their text, and the chip
+/// reader only accepted childless leaves, so tags
+/// and TYPE (plain chips) painted while artist,
+/// uploader and language silently dropped. A chip
+/// whose children carry no text (icon/flag only)
+/// now reads by its own text; artist marks as the
+/// artist tag and UPLOADED BY stays the uploader,
+/// never conflated. Loli/shota block unchanged.
 library;
 
 import 'package:dio/dio.dart';
@@ -278,15 +303,26 @@ String _labelKey(String text) =>
 bool _isLabelElement(Element el, Set<String> labels) =>
     labels.contains(_labelKey(_ownText(el)));
 
-/// Leaf chip texts inside [scope]: short, few words,
+/// Leaf chip texts inside a scope: short, few words,
 /// never a metadata label itself.
+/// §1053: a chip is a leaf by text, not by markup —
+/// AUTOR/UPLOADED BY chips hold an icon element and
+/// LANGUAGE a flag beside the name, so childless-only
+/// reading dropped artist/uploader/language while
+/// plain TAGS/TYPE chips painted.
+bool _isChipLeaf(Element el) =>
+    el.children.every((child) => child.text.trim().isEmpty);
+
+String _chipText(Element el) =>
+    _ownText(el).isNotEmpty ? _ownText(el) : el.text.trim();
+
 List<String> _chipTexts(Element scope) {
   final List<String> values = [];
   for (final Element el in scope.querySelectorAll(
     'a, span, li, button, div, p, td, dd',
   )) {
-    if (el.children.isNotEmpty) continue;
-    final String text = el.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (!_isChipLeaf(el)) continue;
+    final String text = _chipText(el).replaceAll(RegExp(r'\s+'), ' ');
     if (text.isEmpty || text.length > 40) continue;
     if (text.split(' ').length > 4) continue;
     if (_metaLabels.contains(_labelKey(text))) continue;
@@ -371,14 +407,14 @@ String? _sectionText(Element root, Set<String> labels) {
 List<String> _chipClassTags(Element root) {
   final List<String> tags = [];
   for (final Element el in root.querySelectorAll('a, span, li, button, div')) {
-    if (el.children.isNotEmpty) continue;
+    if (!_isChipLeaf(el)) continue;
     final String cls = _fold(el.className);
     if (!RegExp(
       r'(tag|genre|genero|categoria|category|chip|badge)',
     ).hasMatch(cls)) {
       continue;
     }
-    final String text = el.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final String text = _chipText(el).replaceAll(RegExp(r'\s+'), ' ');
     if (text.length <= 40 && text.split(' ').length <= 4) {
       _addTag(tags, text);
     }
@@ -421,6 +457,7 @@ Post _comicPost({
   String? cover,
   List<String> tags = const [],
   String? artist,
+  String? uploader,
   String description = '',
   List<int> children = const [],
 }) {
@@ -440,7 +477,9 @@ Post _comicPost({
       if (artist != null && artist.isNotEmpty) 'artist': [_tag(artist)],
     },
     uploaderId: 0,
-    uploaderName: artist,
+    // §1053: AUTOR is the artist tag; UPLOADED BY
+    // is the uploader — distinct, never conflated.
+    uploaderName: uploader ?? artist,
     createdAt: DateTime.fromMillisecondsSinceEpoch(0),
     updatedAt: null,
     score: 0,
@@ -466,6 +505,16 @@ Post _comicPost({
 
 bool _prohibited(Post post) =>
     postIsProhibited(host: tmoHentaiBaseUrl, post: post);
+
+/// General tags only — the artist category rides
+/// separately so a rebuild never duplicates the
+/// artist into general (§1053).
+List<String> _generalTags(Post post) => [
+  for (final MapEntry<String, List<String>> entry in post.tags.entries)
+    if (entry.key != 'artist') ...entry.value,
+];
+
+String? _artistTag(Post post) => post.tags['artist']?.firstOrNull;
 
 /// Work types under `/library/<type>/<id>/<slug>`.
 const Set<String> _libraryTypes = {
@@ -647,8 +696,9 @@ List<Post> _pagePosts(
   String slug,
   String title,
   List<String> tags,
-  String? artist,
-) {
+  String? artist, [
+  String? uploader,
+]) {
   final int comicId = tmoHentaiId('comic:$slug');
   final List<Post> pages = [
     for (int i = 0; i < images.length; i++)
@@ -667,7 +717,7 @@ List<Post> _pagePosts(
           if (artist != null) 'artist': [_tag(artist)],
         },
         uploaderId: 0,
-        uploaderName: artist,
+        uploaderName: uploader ?? artist,
         createdAt: DateTime.fromMillisecondsSinceEpoch(0),
         updatedAt: null,
         score: 0,
@@ -732,15 +782,18 @@ List<Post> parseTmoHentaiReaderPages(
   required String title,
   List<String> tags = const [],
   String? artist,
-}) => _pagePosts(_scopeImages(parse(html)), slug, title, tags, artist);
+  String? uploader,
+}) =>
+    _pagePosts(_scopeImages(parse(html)), slug, title, tags, artist, uploader);
 
 /// Detail: title, tags, artist, cover, the reader
 /// upload ids the page itself links (`/view_uploads/
 /// <id>`, §1000) and any page images inline.
 ({Post post, List<Post> pages, List<String> uploads}) parseTmoHentaiDetail(
   String html,
-  String slug,
-) {
+  String slug, {
+  bool metaOnly = false,
+}) {
   final Document doc = parse(html);
   final String title =
       doc.querySelector('h1')?.text.trim() ??
@@ -782,7 +835,8 @@ List<Post> parseTmoHentaiReaderPages(
     'uploaded by',
     'subido por',
   }).firstOrNull;
-  artist ??= uploader;
+  // §1053: no fallback conflation — a missing AUTOR
+  // stays no artist; UPLOADED BY is only uploader.
   for (final Element a in doc.querySelectorAll('a[href]')) {
     final String href = a.attributes['href'] ?? '';
     final List<String> seg =
@@ -809,7 +863,8 @@ List<Post> parseTmoHentaiReaderPages(
           ? seg.last.replaceAll('-', ' ')
           : a.text.trim();
     }
-    if (seg.length == 2 &&
+    if (!metaOnly &&
+        seg.length == 2 &&
         seg.first == 'view_uploads' &&
         int.tryParse(seg[1]) != null &&
         !uploads.contains(seg[1])) {
@@ -858,7 +913,9 @@ List<Post> parseTmoHentaiReaderPages(
           ?.attributes['content']
           ?.trim() ??
       '';
-  final List<String> images = _scopeImages(doc);
+  // §1052: enrichment needs only tags/artist/
+  // synopsis; page images are detail/pool work.
+  final List<String> images = metaOnly ? const [] : _scopeImages(doc);
   final String? ogImage = doc
       .querySelector('meta[property="og:image"]')
       ?.attributes['content']
@@ -866,13 +923,21 @@ List<Post> parseTmoHentaiReaderPages(
   final String? cover = (ogImage != null && _isContentImage(ogImage))
       ? Uri.parse(tmoHentaiBaseUrl).resolve(ogImage).toString()
       : images.firstOrNull;
-  final List<Post> pages = _pagePosts(images, slug, title, tags, artist);
+  final List<Post> pages = _pagePosts(
+    images,
+    slug,
+    title,
+    tags,
+    artist,
+    uploader,
+  );
   final Post post = _comicPost(
     slug: slug,
     title: title,
     cover: cover,
     tags: tags,
     artist: artist,
+    uploader: uploader,
     // §1033: synopsis rides in the description, so a
     // minor signal named there blocks even if a tag
     // chip form changes again.
@@ -1007,83 +1072,105 @@ bool tmoHentaiQueryProhibited(String tags) {
 final Map<String, Post> _detailMetaBySlug = {};
 final Set<String> _prohibitedSlugs = {};
 
-Future<({List<Post> posts, int enriched, int blocked, int unknown})>
+Future<({List<Post> posts, int enriched, int blocked, int unknown, int ms})>
 _enrichTaglessCards(
   Dio dio,
   List<Post> posts, {
   CancelToken? cancelToken,
 }) async {
+  final Stopwatch watch = Stopwatch()..start();
   final List<Post?> result = List<Post?>.of(posts);
   int enriched = 0;
   int blocked = 0;
   int unknown = 0;
-  final List<int> pending = [
-    for (int i = 0; i < posts.length; i++)
-      if (posts[i].allTags.isEmpty) i,
-  ];
-  for (int start = 0; start < pending.length; start += 4) {
-    final List<int> batch = pending.skip(start).take(4).toList();
-    await Future.wait([
-      for (final int i in batch)
-        () async {
-          final Post card = posts[i];
-          final String? slug = tmoHentaiSlugForId(card.id);
-          if (slug == null) {
-            unknown++;
-            return;
-          }
-          if (_prohibitedSlugs.contains(slug)) {
-            result[i] = null;
-            blocked++;
-            return;
-          }
-          try {
-            Post? meta = _detailMetaBySlug[slug];
-            if (meta == null) {
-              final String html = await _fetchHtml(
-                dio,
-                '$tmoHentaiBaseUrl/$slug',
-                cancelToken: cancelToken,
-              );
-              meta = parseTmoHentaiDetail(html, slug).post;
-              _detailMetaBySlug[slug] = meta;
-            }
-            final String title = card.description.split('\n').first;
-            final String synopsis = meta.description
-                .split('\n')
-                .skip(1)
-                .join('\n')
-                .trim();
-            final Post merged = _comicPost(
-              slug: slug,
-              title: title,
-              cover: card.preview ?? meta.preview,
-              tags: meta.allTags.toList(),
-              artist: meta.uploaderName,
-              description: synopsis,
-            );
-            if (_prohibited(merged)) {
-              _prohibitedSlugs.add(slug);
-              result[i] = null;
-              blocked++;
-            } else {
-              result[i] = merged;
-              enriched++;
-            }
-          } on Object {
-            // Wall/network on enrichment: keep the
-            // card as before (detail still blocks on
-            // open); the log names the unknown count.
-            unknown++;
-          }
-        }(),
-    ]);
+
+  // Merge one card with its detail metadata; a
+  // prohibited merge drops the card (§1033).
+  void merge(int i, String slug, Post meta) {
+    final Post card = posts[i];
+    final String title = card.description.split('\n').first;
+    final String synopsis = meta.description
+        .split('\n')
+        .skip(1)
+        .join('\n')
+        .trim();
+    final Post merged = _comicPost(
+      slug: slug,
+      title: title,
+      cover: card.preview ?? meta.preview,
+      tags: _generalTags(meta),
+      artist: _artistTag(meta),
+      uploader: meta.uploaderName,
+      description: synopsis,
+    );
+    if (_prohibited(merged)) {
+      _prohibitedSlugs.add(slug);
+      result[i] = null;
+      blocked++;
+    } else {
+      result[i] = merged;
+      enriched++;
+    }
   }
+
+  // §1052: cached metadata and proven-prohibited
+  // slugs resolve synchronously, before any
+  // request; only the rest queue for the network.
+  final List<int> queue = [];
+  for (int i = 0; i < posts.length; i++) {
+    if (posts[i].allTags.isNotEmpty) continue;
+    final String? slug = tmoHentaiSlugForId(posts[i].id);
+    if (slug == null) {
+      unknown++;
+    } else if (_prohibitedSlugs.contains(slug)) {
+      result[i] = null;
+      blocked++;
+    } else if (_detailMetaBySlug[slug] case final Post meta) {
+      merge(i, slug, meta);
+    } else {
+      queue.add(i);
+    }
+  }
+
+  // §1052: continuous worker pool, no batch
+  // barrier — a slow detail never gates the next
+  // cards (batches of four sat on placeholders,
+  // Okami 2026-12-25 21:54 CST). Eight in flight,
+  // the Itaku §658 precedent. Every card still
+  // resolves before the page paints, so a
+  // shota/loli work never shows (§1033).
+  int cursor = 0;
+  Future<void> worker() async {
+    while (cursor < queue.length) {
+      final int i = queue[cursor++];
+      final String slug = tmoHentaiSlugForId(posts[i].id)!;
+      try {
+        final String html = await _fetchHtml(
+          dio,
+          '$tmoHentaiBaseUrl/$slug',
+          cancelToken: cancelToken,
+        );
+        final Post meta = parseTmoHentaiDetail(html, slug, metaOnly: true).post;
+        _detailMetaBySlug[slug] = meta;
+        merge(i, slug, meta);
+      } on Object {
+        // Wall/network on enrichment: keep the
+        // card as before (detail still blocks on
+        // open); the log names the unknown count.
+        unknown++;
+      }
+    }
+  }
+
+  final int workers = queue.length < 8 ? queue.length : 8;
+  await Future.wait([for (int w = 0; w < workers; w++) worker()]);
+  watch.stop();
   return (
     posts: [for (final Post? p in result) ?p],
     enriched: enriched,
     blocked: blocked,
     unknown: unknown,
+    ms: watch.elapsedMilliseconds,
   );
 }
 
@@ -1128,7 +1215,7 @@ Future<List<Post>> tmoHentaiSearch(
     'next=${next == null ? 'none' : 'present'} '
     'tagged=${posts.where((p) => p.allTags.isNotEmpty).length} '
     'enriched=${enriched.enriched} blocked=${enriched.blocked} '
-    'unknown=${enriched.unknown}',
+    'unknown=${enriched.unknown} enrichMs=${enriched.ms}',
   );
   return posts;
 }
@@ -1166,8 +1253,9 @@ Future<({Post post, List<Post> pages})> tmoHentaiDetail(
         readerHtml,
         slug: slug,
         title: detail.post.description.split('\n').first,
-        tags: detail.post.allTags.toList(),
-        artist: detail.post.uploaderName,
+        tags: _generalTags(detail.post),
+        artist: _artistTag(detail.post),
+        uploader: detail.post.uploaderName,
       );
       if (readerPages.isNotEmpty) {
         pages = readerPages;
@@ -1185,8 +1273,9 @@ Future<({Post post, List<Post> pages})> tmoHentaiDetail(
           slug: slug,
           title: detail.post.description.split('\n').first,
           cover: detail.post.preview,
-          tags: detail.post.allTags.toList(),
-          artist: detail.post.uploaderName,
+          tags: _generalTags(detail.post),
+          artist: _artistTag(detail.post),
+          uploader: detail.post.uploaderName,
           description: detail.post.description
               .split('\n')
               .skip(1)
@@ -1197,7 +1286,8 @@ Future<({Post post, List<Post> pages})> tmoHentaiDetail(
   _logger.info(
     'TmoHentai leg outcome=detail pages=${pages.length} '
     'uploads=${detail.uploads.length} reader=$reader '
-    'tags=${post.allTags.length}',
+    'tags=${post.allTags.length} '
+    'artist=${_artistTag(post) == null ? 'none' : 'present'}',
   );
   return (post: post, pages: pages);
 }

@@ -94,6 +94,8 @@ Post _workPost({
   required String title,
   String? cover,
   List<String> tags = const [],
+  Map<String, List<String>>? tagGroups,
+  String? artist,
   List<int> children = const [],
   int favCount = 0,
 }) {
@@ -109,11 +111,13 @@ Post _workPost({
     ext: 'jpg',
     size: 0,
     variants: null,
-    tags: {
-      'general': [for (final String t in tags) _tag(t)],
-    },
+    tags:
+        tagGroups ??
+        {
+          'general': [for (final String t in tags) _tag(t)],
+        },
     uploaderId: 0,
-    uploaderName: null,
+    uploaderName: artist,
     createdAt: DateTime.fromMillisecondsSinceEpoch(0),
     updatedAt: null,
     score: 0,
@@ -265,6 +269,148 @@ List<({int id, String name})> parseMyGalleryCategories(
   return out;
 }
 
+/// §1051 detail tags (Okami 2026-12-25 21:49 CST:
+/// «Tampoco aparecen en mymangagallery»): the site
+/// detail panel labels Categories / Artists /
+/// Parodies / Groups with chips that are not the old
+/// `/<prefix>/category/<id>` anchors §1008 read, so
+/// the detail showed no tags and no artist. Read the
+/// labelled panel (anchors or plain chips), plus
+/// tag/artist/parody/group anchors anywhere as a
+/// fallback. Prohibited names stay in the map so
+/// the hard block fires on detail/pool; they are
+/// never listed or navigable.
+Map<String, List<String>> parseMyGalleryDetailTags(String html, String host) {
+  final config = myGalleryConfig(host);
+  final Document doc = parse(html);
+  final Map<String, List<String>> out = {};
+  void add(String category, String raw) {
+    final String name = raw
+        .trim()
+        .split('\n')
+        .first
+        .replaceAll(RegExp(r'\s*\(\d[\d.,]*[kKmM]?\)\s*$'), '')
+        .trim();
+    if (name.isEmpty || name.length > 90) return;
+    if (RegExp(
+      r'^(categories|artists|parodies|groups|characters|languages|pages|favorites?|support the artist)\s*:?$',
+      caseSensitive: false,
+    ).hasMatch(name)) {
+      return;
+    }
+    final String tag = _tag(name);
+    if (tag.isEmpty) return;
+    final List<String> list = out.putIfAbsent(category, () => []);
+    if (!list.contains(tag)) list.add(tag);
+  }
+
+  const Map<String, String> labels = {
+    'categories': 'general',
+    'category': 'general',
+    'tags': 'general',
+    'genres': 'general',
+    'artists': 'artist',
+    'artist': 'artist',
+    'parodies': 'copyright',
+    'parody': 'copyright',
+    'series': 'copyright',
+    'groups': 'contributor',
+    'group': 'contributor',
+    'characters': 'character',
+    'character': 'character',
+    'languages': 'meta',
+    'language': 'meta',
+  };
+  for (final Element el in doc.querySelectorAll(
+    'div, li, p, tr, section, article, span, dt, dd, td, th',
+  )) {
+    final String direct = el.nodes
+        .whereType<Text>()
+        .map((t) => t.text)
+        .join(' ')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ');
+    final RegExpMatch? label = RegExp(
+      r'^(categories|category|tags|genres|artists|artist|parodies|parody|series|groups|group|characters|character|languages|language)\s*:$',
+      caseSensitive: false,
+    ).firstMatch(direct);
+    if (label == null) continue;
+    final String category = labels[label.group(1)!.toLowerCase()]!;
+    final List<Element> scopes = [
+      el,
+      if (el.parent != null) el.parent!,
+      if (el.nextElementSibling != null) el.nextElementSibling!,
+      if (el.parent?.nextElementSibling != null) el.parent!.nextElementSibling!,
+    ];
+    for (final Element scope in scopes) {
+      final List<Element> chips = scope
+          .querySelectorAll('a, button')
+          .where((c) => c != el)
+          .toList();
+      if (chips.isNotEmpty) {
+        for (final Element chip in chips) {
+          final String href = chip.attributes['href'] ?? '';
+          final List<String> seg =
+              Uri.tryParse(
+                Uri.parse(config.base).resolve(href).toString(),
+              )?.pathSegments.where((e) => e.isNotEmpty).toList() ??
+              const [];
+          if (seg.length == 2 &&
+              seg.first == config.prefix &&
+              int.tryParse(seg[1]) != null) {
+            continue;
+          }
+          add(category, chip.text);
+        }
+        break;
+      }
+      final List<Element> spans = scope
+          .querySelectorAll('[class*="tag"], [class*="chip"], [class*="badge"]')
+          .where((c) => c != el)
+          .toList();
+      if (spans.isNotEmpty) {
+        for (final Element chip in spans) {
+          add(category, chip.text);
+        }
+        break;
+      }
+    }
+  }
+  for (final Element a in doc.querySelectorAll('a[href]')) {
+    final Uri? uri = Uri.tryParse(
+      Uri.parse(config.base).resolve(a.attributes['href'] ?? '').toString(),
+    );
+    if (uri == null || !isMyGalleryHost(uri.host)) continue;
+    final List<String> seg = uri.pathSegments
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final String name = a.text.trim();
+    if (name.isEmpty) continue;
+    if (seg.length == 3 && seg.first == config.prefix && seg[1] == 'category') {
+      add('general', name);
+    } else if (seg.contains('artist') || seg.contains('artists')) {
+      add('artist', name);
+    } else if (seg.contains('parody') || seg.contains('parodies')) {
+      add('copyright', name);
+    } else if (seg.contains('group') || seg.contains('groups')) {
+      add('contributor', name);
+    } else if (seg.contains('character') || seg.contains('characters')) {
+      add('character', name);
+    } else if (seg.contains('tag') ||
+        seg.contains('tags') ||
+        uri.queryParameters.keys.any((k) => k.startsWith('tags'))) {
+      add('general', name);
+    }
+  }
+  return out;
+}
+
+/// §1051: clicking any detail tag (category, artist,
+/// parody, group) sends `tag:<name>` (§1048), never
+/// the bare word, which title-matches on the site.
+String myGalleryTagSearchTag(String category, String tag) =>
+    'tag:${tag.trim().replaceAll(' ', '_')}';
+
 /// Detail: title, category tags, favourite count and
 /// every page thumbnail; page files are the reader
 /// originals (`/thumbnail/` → `/original/`, HAR).
@@ -285,18 +431,11 @@ List<({int id, String name})> parseMyGalleryCategories(
   title = title
       .replaceAll(RegExp(r'\s*[–-]\s*(Hentai.*|My .*Gallery).*$'), '')
       .trim();
-  final List<String> tags = [];
-  for (final Element a in doc.querySelectorAll('a[href]')) {
-    final List<String> seg =
-        Uri.tryParse(
-          Uri.parse(config.base).resolve(a.attributes['href'] ?? '').toString(),
-        )?.pathSegments.where((e) => e.isNotEmpty).toList() ??
-        const [];
-    if (seg.length == 3 && seg.first == config.prefix && seg[1] == 'category') {
-      final String name = a.text.trim().split('\n').first.trim();
-      if (name.isNotEmpty && !tags.contains(name)) tags.add(name);
-    }
-  }
+  final Map<String, List<String>> tagGroups = parseMyGalleryDetailTags(
+    html,
+    host,
+  );
+  final List<String> tags = tagGroups['general'] ?? const [];
   final int favCount =
       int.tryParse(
         doc.querySelector('.js__count_favorite')?.text.trim() ?? '',
@@ -322,11 +461,9 @@ List<({int id, String name})> parseMyGalleryCategories(
         ext: 'jpg',
         size: 0,
         variants: null,
-        tags: {
-          'general': [for (final String t in tags) _tag(t)],
-        },
+        tags: tagGroups,
         uploaderId: 0,
-        uploaderName: null,
+        uploaderName: tagGroups['artist']?.firstOrNull,
         createdAt: DateTime.fromMillisecondsSinceEpoch(0),
         updatedAt: null,
         score: 0,
@@ -356,6 +493,8 @@ List<({int id, String name})> parseMyGalleryCategories(
     title: title,
     cover: thumbs.firstOrNull,
     tags: tags,
+    tagGroups: tagGroups,
+    artist: tagGroups['artist']?.firstOrNull,
     children: [for (final Post p in pages) p.id],
     favCount: favCount,
   );
@@ -434,27 +573,33 @@ String myGalleryListUrl(String host, String tags, int page) {
             : '${config.base}/${config.prefix}/category/$id/$p';
       }
     }
-    if (lower.startsWith('tagid:')) {
-      final String id = word.substring('tagid:'.length);
-      if (int.tryParse(id) != null) {
-        return '${config.base}/search/$p?tags%5B0%5D=$id';
-      }
-    }
   }
+  // §1048: resolved `tag:` filters ride as
+  // `tags[0]=<id>&tags[1]=<id>` (verified live: two
+  // filters intersect), and plain words beside them
+  // stay the title `query=` the site combines.
+  final List<int> tagIds = [
+    for (final String word in words)
+      if (word.toLowerCase().startsWith('tagid:'))
+        if (int.tryParse(word.substring('tagid:'.length)) case final int id) id,
+  ];
   final List<String> text = [
     for (final String word in words)
       if (!word.contains(':') && !word.startsWith('-'))
         word.replaceAll('_', ' '),
   ];
-  if (text.isEmpty) return '${config.base}/gpage/$p';
-  final String query = Uri.encodeQueryComponent(text.join(' '));
-  return p <= 1
-      ? '${config.base}/search?query=$query'
-      : '${config.base}/search/$p?query=$query';
+  if (tagIds.isEmpty && text.isEmpty) return '${config.base}/gpage/$p';
+  final List<String> params = [
+    for (int i = 0; i < tagIds.length; i++) 'tags%5B$i%5D=${tagIds[i]}',
+    if (text.isNotEmpty) 'query=${Uri.encodeQueryComponent(text.join(' '))}',
+  ];
+  return '${config.base}/search/$p?${params.join('&')}';
 }
 
 /// A query naming a prohibited tag never navigates.
 bool myGalleryQueryProhibited(String tags) {
+  // §1048: quoted `tag:"loli"` counts too.
+  if (myGalleryTagTerms(tags).any(isProhibitedTag)) return true;
   for (final String word in tags.trim().split(RegExp(r'\s+'))) {
     final String bare = word
         .toLowerCase()
@@ -491,6 +636,212 @@ Future<List<({int id, String name})>> myGalleryCategories(
   return categories;
 }
 
+/// Exact site filter (artist/category/group/parody)
+/// from the unified-search suggestions endpoint
+/// `/tags?suggest=1&term=` (verified live §1047:
+/// `furry` → category 41). Plain `query=` search is
+/// title-only on the site, so a category word like
+/// `furry` returns no posts until it is sent as the
+/// `tags[0]=<id>` filter the site's own search box
+/// builds. Only an exact name match counts, and a
+/// prohibited name never resolves.
+int? parseMyGalleryExactFilterId(String body, String term) {
+  final String wanted = term.trim().replaceAll('_', ' ').toLowerCase();
+  if (wanted.isEmpty || isProhibitedTag(wanted)) return null;
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(body);
+  } on Object {
+    return null;
+  }
+  if (decoded is! List) return null;
+  // §1048: a category can carry alias segments
+  // (`Lesbian | Yuri | Girls Only`, id 61 live), so
+  // `tag:yuri` matches its segment; an exact whole
+  // name and a category still win over an alias or
+  // another filter type naming the same word.
+  int? aliasId;
+  for (final Object? item in decoded) {
+    if (item is! Map) continue;
+    final String text = '${item['text'] ?? ''}'.trim().toLowerCase();
+    final String type = '${item['type'] ?? ''}'.trim().toLowerCase();
+    if (!{'artist', 'category', 'group', 'parody'}.contains(type)) continue;
+    final int? id = item['id'] is num
+        ? (item['id'] as num).toInt()
+        : int.tryParse('${item['id']}');
+    if (id == null) continue;
+    if (text == wanted) {
+      if (type == 'category') return id;
+      aliasId ??= id;
+    } else if (text.split('|').map((s) => s.trim()).contains(wanted)) {
+      if (type == 'category') return id;
+      aliasId ??= id;
+    }
+  }
+  return aliasId;
+}
+
+/// §1048 `tag:<name>` terms (Okami 2026-12-25 21:39
+/// CST): plain words search the title on the site,
+/// so a tag search is spelled `tag:<tagname>` —
+/// quoted for spaces (`tag:"monster girl"`) or with
+/// underscores (`tag:monster_girl`). Clicking a tag
+/// in the detail sends this form, never the bare
+/// word that title-matches.
+List<String> myGalleryTagTerms(String tags) {
+  final List<String> terms = [];
+  final RegExp pattern = RegExp(
+    r'''(?:^|\s)(?:tag|etiqueta|categoria|category):(?:"([^"]+)"|'([^']+)'|([^\s]+))''',
+    caseSensitive: false,
+  );
+  for (final RegExpMatch match in pattern.allMatches(tags)) {
+    final String term = (match.group(1) ?? match.group(2) ?? match.group(3)!)
+        .replaceAll('_', ' ')
+        .trim()
+        .toLowerCase();
+    // `category:<id>` is the numeric listing route,
+    // not a tag name to resolve.
+    if (term.isEmpty || int.tryParse(term) != null) continue;
+    if (!terms.contains(term)) terms.add(term);
+  }
+  return terms;
+}
+
+/// §1048 tag suggestions while typing (Okami
+/// 2026-12-25 21:41 CST): the site's own unified
+/// search endpoint `/tags?suggest=1&term=` — the
+/// only real route, never invented. Each row
+/// becomes the `tag:<name>` form to insert; an
+/// alias category (`Lesbian | Yuri | Girls Only`)
+/// suggests the segment the user typed (`tag:yuri`).
+/// Prohibited names never suggest.
+List<String> parseMyGalleryTagSuggestions(String body, String term) {
+  final String wanted = term.trim().replaceAll('_', ' ').toLowerCase();
+  if (wanted.length < 2 || isProhibitedTag(wanted)) return const [];
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(body);
+  } on Object {
+    return const [];
+  }
+  if (decoded is! List) return const [];
+  final List<String> suggestions = [];
+  for (final Object? item in decoded) {
+    if (item is! Map) continue;
+    final String text = '${item['text'] ?? ''}'.trim();
+    final String type = '${item['type'] ?? ''}'.trim().toLowerCase();
+    if (text.isEmpty ||
+        !{'artist', 'category', 'group', 'parody'}.contains(type)) {
+      continue;
+    }
+    if (isProhibitedTag(text)) continue;
+    final List<String> segments = text
+        .split('|')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    String? segment;
+    for (final String s in segments) {
+      if (s.toLowerCase().startsWith(wanted)) {
+        segment = s;
+        break;
+      }
+    }
+    final String name = segment ?? text;
+    if (isProhibitedTag(name)) continue;
+    final String insert = 'tag:${name.toLowerCase().replaceAll(' ', '_')}';
+    if (!suggestions.contains(insert)) suggestions.add(insert);
+  }
+  return suggestions;
+}
+
+Future<List<String>> myGalleryTagSuggestions(
+  Dio dio,
+  String host,
+  String term, {
+  CancelToken? cancelToken,
+}) async {
+  final config = myGalleryConfig(host);
+  try {
+    final Response<dynamic> response = await dio.get<dynamic>(
+      '${config.base}/tags',
+      queryParameters: {'suggest': '1', 'term': term},
+      options: Options(responseType: ResponseType.plain),
+      cancelToken: cancelToken,
+    );
+    final List<String> suggestions = parseMyGalleryTagSuggestions(
+      response.data?.toString() ?? '',
+      term,
+    );
+    _logger.info(
+      'MyGallery leg outcome=tag-suggest '
+      'posts=${suggestions.length}',
+    );
+    return suggestions;
+  } on Object {
+    return const [];
+  }
+}
+
+String _stripMyGalleryTagTerms(String tags) => tags
+    .replaceAllMapped(
+      RegExp(
+        r'''(?:^|\s)(?:tag|etiqueta|categoria|category):(?:"[^"]+"|'[^']+'|[^\s]+)''',
+        caseSensitive: false,
+      ),
+      // Keep the numeric `category:<id>` listing route.
+      (match) =>
+          RegExp(r'category:\d+$', caseSensitive: false).hasMatch(match[0]!)
+          ? match[0]!
+          : ' ',
+    )
+    .trim();
+
+/// §1048: resolve one `tag:<name>` to the site
+/// filter id its unified search submits
+/// (`tags[n]=<id>`): suggestions first (exact or
+/// alias segment), category taxonomy as fallback
+/// when suggestions are walled. Never guessed.
+Future<int?> _myGalleryResolveTagId(
+  Dio dio,
+  String host,
+  String term, {
+  CancelToken? cancelToken,
+}) async {
+  if (isProhibitedTag(term)) return null;
+  try {
+    final config = myGalleryConfig(host);
+    final Response<dynamic> response = await dio.get<dynamic>(
+      '${config.base}/tags',
+      queryParameters: {'suggest': '1', 'term': term},
+      options: Options(responseType: ResponseType.plain),
+      cancelToken: cancelToken,
+    );
+    final int? id = parseMyGalleryExactFilterId(
+      response.data?.toString() ?? '',
+      term,
+    );
+    if (id != null) return id;
+  } on Object {
+    // Suggestions walled: taxonomy below.
+  }
+  try {
+    for (final category in await myGalleryCategories(
+      dio,
+      host,
+      cancelToken: cancelToken,
+    )) {
+      final String name = category.name.toLowerCase();
+      if (name == term || name.split('|').map((s) => s.trim()).contains(term)) {
+        return category.id;
+      }
+    }
+  } on Object {
+    return null;
+  }
+  return null;
+}
+
 Future<List<Post>> myGallerySearch(
   Dio dio,
   String host, {
@@ -502,26 +853,38 @@ Future<List<Post>> myGallerySearch(
     _logger.info('MyGallery leg outcome=blocked page=$page posts=0');
     return const [];
   }
+  // §1048 (Okami 2026-12-25 21:39-21:40 CST): plain
+  // words search the title (`query=`); a tag search
+  // is `tag:<tagname>`, and clicking a tag sends
+  // that form. Each `tag:` resolves to its real
+  // site filter; one that cannot resolve is an
+  // honest empty, never a title search in disguise.
+  // This supersedes the §1047 plain-word filter
+  // retry, which blurred exactly that distinction.
+  final List<String> tagTerms = myGalleryTagTerms(tags);
   String query = tags;
-  // `tag:<name>` resolves to the site's category id
-  // (HAR tag search `tags[0]=<id>`), never guessed.
-  final RegExpMatch? tagMatch = RegExp(
-    r'(?:^|\s)tag:([^\s]+)',
-  ).firstMatch(tags);
-  if (tagMatch != null) {
-    final String wanted = tagMatch.group(1)!.replaceAll('_', ' ').toLowerCase();
-    final List<({int id, String name})> categories = await myGalleryCategories(
-      dio,
-      host,
-      cancelToken: cancelToken,
-    );
-    for (final category in categories) {
-      if (category.name.toLowerCase() == wanted) {
-        query = 'tagid:${category.id}';
-        break;
+  if (tagTerms.isNotEmpty) {
+    final List<int> tagIds = [];
+    for (final String term in tagTerms) {
+      final int? id = await _myGalleryResolveTagId(
+        dio,
+        host,
+        term,
+        cancelToken: cancelToken,
+      );
+      if (id == null) {
+        _logger.info(
+          'MyGallery leg outcome=tag-unresolved '
+          'page=$page posts=0',
+        );
+        return const [];
       }
+      if (!tagIds.contains(id)) tagIds.add(id);
     }
-    if (query == tags) query = wanted;
+    query = [
+      for (final int id in tagIds) 'tagid:$id',
+      _stripMyGalleryTagTerms(tags),
+    ].join(' ').trim();
   }
   final String url = myGalleryListUrl(host, query, page);
   final String html = await _fetchHtml(
@@ -533,7 +896,8 @@ Future<List<Post>> myGallerySearch(
   final List<Post> posts = parseMyGalleryList(html, host);
   _logger.info(
     'MyGallery leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
-    'page=$page posts=${posts.length}',
+    'page=$page posts=${posts.length}'
+    '${tagTerms.isEmpty ? '' : ' tagTerms=${tagTerms.length}'}',
   );
   return posts;
 }
@@ -555,7 +919,10 @@ Future<({Post post, List<Post> pages})> myGalleryDetail(
   if (_prohibited(host, detail.post)) {
     throw UnsupportedError(prohibitedContentMessage);
   }
-  _logger.info('MyGallery leg outcome=detail pages=${detail.pages.length}');
+  _logger.info(
+    'MyGallery leg outcome=detail pages=${detail.pages.length} '
+    'tags=${detail.post.allTags.length}',
+  );
   return detail;
 }
 

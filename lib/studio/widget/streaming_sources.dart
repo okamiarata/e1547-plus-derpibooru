@@ -1130,10 +1130,11 @@ Future<StreamingSource?> showEditStreamingSourcePage(
             Row(
               children: [
                 Icon(
-                  current.isSignedIn
+                  current.isSignedIn && !streamingSourceGuestOnly(current)
                       ? Icons.check_circle
                       : Icons.account_circle_outlined,
-                  color: current.isSignedIn
+                  color:
+                      current.isSignedIn && !streamingSourceGuestOnly(current)
                       ? Theme.of(context).colorScheme.primary
                       : null,
                 ),
@@ -1141,7 +1142,9 @@ Future<StreamingSource?> showEditStreamingSourcePage(
                 Expanded(
                   child: Text(
                     context.tr(
-                      current.isSignedIn && current.username.trim().isNotEmpty
+                      current.isSignedIn &&
+                              !streamingSourceGuestOnly(current) &&
+                              current.username.trim().isNotEmpty
                           ? 'Signed in as ${current.username.trim()}'
                           : streamingSessionLabel(current),
                     ),
@@ -1152,7 +1155,12 @@ Future<StreamingSource?> showEditStreamingSourcePage(
             const SizedBox(height: 8),
             Text(
               context.tr(
-                current.isOwnServer
+                streamingSourceGuestOnly(current)
+                    ? 'Guest only: this source has no sign-in, '
+                          'website session or API key in the app. '
+                          'Guest browsing is the complete setup; '
+                          'save works with Bookmarks.'
+                    : current.isOwnServer
                     ? 'Your own server/instance: username plus API '
                           'key, token or app password, stored only '
                           'on this device.'
@@ -1243,21 +1251,24 @@ Future<StreamingSource?> showEditStreamingSourcePage(
     ),
   );
   if (ok != true || !context.mounted) return null;
+  final bool guestOnly = streamingSourceGuestOnly(current);
   final StreamingSource edited = StreamingSource(
     id: current.id,
     name: name.text.trim().isEmpty ? current.name : name.text.trim(),
     kind: current.kind,
     baseUrl: base.text.trim(),
-    username: user.text.trim(),
-    secret: current.secret,
-    authKind: current.authKind,
+    username: guestOnly ? '' : user.text.trim(),
+    secret: guestOnly ? '' : current.secret,
+    authKind: guestOnly ? 'none' : current.authKind,
     nsfw: nsfw,
     categoryOverride: current.categoryOverride,
   );
   final StreamingSource normalized = normalizedOwnServerSource(edited);
-  await StreamingSourcesRepository(
+  final StreamingSourcesRepository repository = StreamingSourcesRepository(
     database: context.read<AppStorage>().sqlite,
-  ).update(normalized);
+  );
+  await repository.update(normalized);
+  if (guestOnly) await repository.updateSecret(normalized);
   return normalized;
 }
 
@@ -1427,20 +1438,21 @@ class _MultimediaSourcesAdminPageState
                         icon: const Icon(Icons.more_vert),
                         onSelected: (value) => value(),
                         itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: () async {
-                              final StreamingSource? signed =
-                                  await showStreamingSignInPage(
-                                    context,
-                                    source,
-                                  );
-                              if (signed != null && mounted) _reload();
-                            },
-                            child: ListTile(
-                              leading: Icon(Icons.login_outlined),
-                              title: Text(context.tr('Sign in')),
+                          if (streamingSourceCanSignIn(source))
+                            PopupMenuItem(
+                              value: () async {
+                                final StreamingSource? signed =
+                                    await showStreamingSignInPage(
+                                      context,
+                                      source,
+                                    );
+                                if (signed != null && mounted) _reload();
+                              },
+                              child: ListTile(
+                                leading: const Icon(Icons.login_outlined),
+                                title: Text(context.tr('Sign in')),
+                              ),
                             ),
-                          ),
                           PopupMenuItem(
                             value: () => _edit(source),
                             child: ListTile(
@@ -2169,6 +2181,7 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
 /// Gallery's account status — signed in, guest, or
 /// sign-in required. Never shows the secret itself.
 String streamingSessionLabel(StreamingSource source) {
+  if (streamingSourceGuestOnly(source)) return 'Guest';
   if (source.isSignedIn) return 'Signed in';
   return switch (streamingSignInKind(source)) {
     StreamingSignInKind.guestOptional => 'Guest',
@@ -2186,6 +2199,9 @@ Future<StreamingSource?> showStreamingSignInPage(
   BuildContext context,
   StreamingSource source,
 ) async {
+  // §1045: guest-only never opens a sign-in page, even
+  // from a stale entry point or saved credential.
+  if (!streamingSourceCanSignIn(source)) return null;
   final TextEditingController user = TextEditingController(
     text: source.username,
   );
@@ -3556,6 +3572,7 @@ class KickWebSessionPage extends StatelessWidget {
 /// source, or null when that source signs in directly
 /// (own server credential) or has no account sign-in.
 ({String name, String url})? streamingWebSessionTarget(StreamingSource source) {
+  if (streamingSourceGuestOnly(source)) return null;
   if (source.isOwnServer) return null;
   final StreamingPreset preset = streamingPreset(source.kind);
   if (!streamingPresetOffersWebSession(preset) &&
@@ -5819,11 +5836,12 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                   onPressed: _createLocalPlaylist,
                 ),
               // §709: search bubble below, no top magnifier.
-              IconButton(
-                icon: const Icon(Icons.login_outlined),
-                tooltip: context.tr('Sign in'),
-                onPressed: _signIn,
-              ),
+              if (streamingSourceCanSignIn(_source))
+                IconButton(
+                  icon: const Icon(Icons.login_outlined),
+                  tooltip: context.tr('Sign in'),
+                  onPressed: _signIn,
+                ),
               // §671 Gallery parity: refresh, grid quilt and
               // sort, same controls as Gallery where they apply.
               IconButton(
@@ -6124,14 +6142,16 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                           // Retry; never a raw DioException.
                           onRetry:
                               sessionErrorNeedsSignIn(
-                                friendlySourceError('${snapshot.error}'),
-                              )
+                                    friendlySourceError('${snapshot.error}'),
+                                  ) &&
+                                  streamingSourceCanSignIn(_source)
                               ? null
                               : _retry,
                           onSignIn:
                               sessionErrorNeedsSignIn(
-                                friendlySourceError('${snapshot.error}'),
-                              )
+                                    friendlySourceError('${snapshot.error}'),
+                                  ) &&
+                                  streamingSourceCanSignIn(_source)
                               ? _signIn
                               : sessionErrorNeedsEditAccount(
                                   friendlySourceError('${snapshot.error}'),
@@ -6140,8 +6160,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                               : null,
                           signInLabel:
                               sessionErrorNeedsSignIn(
-                                friendlySourceError('${snapshot.error}'),
-                              )
+                                    friendlySourceError('${snapshot.error}'),
+                                  ) &&
+                                  streamingSourceCanSignIn(_source)
                               ? 'Sign in'
                               : 'Edit account',
                         ),

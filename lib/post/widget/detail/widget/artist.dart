@@ -178,6 +178,11 @@ class ArtistDisplay extends StatelessWidget {
                     // searched titles. Subscribe artist:<name>.
                     isMangaDexHost(host) || isToonkotsuHost(host)
                     ? uploaderSearchTag(host, artistHandleFor(post, host: host))
+                    // §1050: nhentai artist subscribes as
+                    // artist:<tag>, never the plain name.
+                    : isNhentaiHost(host) &&
+                          filterArtists(post.tags['artist'] ?? []).isNotEmpty
+                    ? 'artist:${filterArtists(post.tags['artist'] ?? []).first}'
                     : (isBooruArtistTagHost(host) || !byHandle) &&
                           !isPixiv &&
                           filterArtists(post.tags['artist'] ?? []).isNotEmpty
@@ -232,6 +237,20 @@ class ArtistDisplay extends StatelessWidget {
                               ? PostsPage(
                                   params: PostParams(tags: 'user:$yerfSlug'),
                                 )
+                              // §1050: nhentai has no user
+                              // page; the artist row opens
+                              // artist:<tag> search, never
+                              // UserLoadingPage(0).
+                              : isNhentaiHost(host) &&
+                                    filterArtists(
+                                      post.tags['artist'] ?? [],
+                                    ).isNotEmpty
+                              ? PostsPage(
+                                  params: PostParams(
+                                    tags:
+                                        'artist:${filterArtists(post.tags['artist'] ?? []).first}',
+                                  ),
+                                )
                               : byHandle
                               ? UserLoadingPage.name(
                                   isBooruArtistTagHost(host) &&
@@ -256,7 +275,9 @@ class ArtistDisplay extends StatelessWidget {
                                   (isBooruArtistTagHost(host) &&
                                           (post.uploaderName ?? '').isNotEmpty
                                       ? post.uploaderName!
-                                      : byHandle || isPixiv
+                                      : byHandle ||
+                                            isPixiv ||
+                                            isNhentaiHost(host)
                                       ? artistHandleFor(post, host: host)
                                       : post.uploaderId.toString()),
                               maxLines: 1,
@@ -590,7 +611,8 @@ class _ArtistNameState extends State<ArtistName> {
         children: [
           for (String artist in artists)
             TagGesture(
-              tag: artist,
+              // §1050: nhentai artist tap = artist:<tag>.
+              tag: isNhentaiHost(host) ? 'artist:$artist' : artist,
               child: Padding(
                 padding: const EdgeInsets.all(4),
                 child: Row(

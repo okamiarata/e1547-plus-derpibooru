@@ -66,7 +66,9 @@ void main() {
       expect(detail.post.allTags, contains('big_breast'));
       expect(detail.post.allTags, contains('doujinshi'));
       expect(detail.post.allTags, contains('espanol'));
-      expect(detail.post.uploaderName, 'Karma Tatsurou');
+      // §1053: AUTOR marks artist; UPLOADED BY is uploader.
+      expect(detail.post.tags['artist'], ['karma_tatsurou']);
+      expect(detail.post.uploaderName, 'DokutaScan');
       expect(detail.post.description, contains('viven juntos'));
       expect(
         postIsProhibited(host: tmoHentaiBaseUrl, post: detail.post),

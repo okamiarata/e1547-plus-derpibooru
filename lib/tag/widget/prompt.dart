@@ -45,19 +45,23 @@ Future<void> showTagSearchPrompt({
         title: InkWell(
           onTap: () {
             Navigator.of(context).maybePop();
+            // §1048 (Okami 2026-12-25 21:40 CST):
+            // MyGallery plain words title-match, so a
+            // clicked tag searches `tag:<name>`, never
+            // the bare word. Other sources keep the
+            // bare tag (Philomena names hold spaces,
+            // searches split on whitespace).
+            final String searchTag =
+                client != null && isMyGalleryHost(client.identity.host)
+                ? 'tag:${tag.replaceAll(' ', '_')}'
+                : tag.replaceAll(' ', '_');
             Navigator.of(context).push(
               MaterialPageRoute(
-                // See TagCard: Philomena tag names hold spaces, and
-                // searches split on whitespace.
                 builder: (context) => client == null
-                    ? PostsPage(
-                        params: PostParams(tags: tag.replaceAll(' ', '_')),
-                      )
+                    ? PostsPage(params: PostParams(tags: searchTag))
                     : Provider<Client>.value(
                         value: client,
-                        child: PostsPage(
-                          params: PostParams(tags: tag.replaceAll(' ', '_')),
-                        ),
+                        child: PostsPage(params: PostParams(tags: searchTag)),
                       ),
               ),
             );

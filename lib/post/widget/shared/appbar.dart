@@ -226,3 +226,61 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
     ),
   ];
 }
+
+/// §1055: post options as a bottom sheet from the page
+/// context — the tile-anchored PopupMenuButton sometimes
+/// died opening with "Bad state: RenderBox was not laid
+/// out: RenderFractionalTranslation" and replaced the whole
+/// grid body with the error card (Okami, 2026-12-25 22:00
+/// CST, tag:furry grid; same death as Downloads §533).
+/// The sheet needs no tile anchor: a masonry tile resizing
+/// as its image aspect resolves, or recycling under the
+/// tap, can no longer take the menu (or the body) down.
+/// Same actions, same order, divider kept.
+Future<void> showPostOptionsSheet(
+  BuildContext context,
+  Post post, {
+  bool userActions = true,
+}) {
+  final List<PopupMenuItem<VoidCallback>> user = userActions
+      ? postMenuUserActions(context, post)
+      : const [];
+  final List<PopupMenuEntry<VoidCallback>> entries = [
+    ...postMenuPostActions(context, post),
+    if (user.isNotEmpty) ...[const PopupMenuDivider(), ...user],
+  ];
+  return showPopupEntriesSheet(context, entries);
+}
+
+/// §1055: render popup-menu entries as a bottom sheet
+/// (see [showPostOptionsSheet]). Tapping an entry closes
+/// the sheet first, then runs its action, exactly like
+/// selecting from the anchored menu did.
+Future<void> showPopupEntriesSheet(
+  BuildContext context,
+  List<PopupMenuEntry<VoidCallback>> entries,
+) async {
+  final VoidCallback? action = await showModalBottomSheet<VoidCallback>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) => SafeArea(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final PopupMenuEntry<VoidCallback> entry in entries)
+              if (entry is PopupMenuDivider)
+                const Divider(height: 1)
+              else if (entry is PopupMenuTile<VoidCallback>)
+                ListTile(
+                  leading: Icon(entry.icon),
+                  title: Text(entry.title),
+                  onTap: () => Navigator.pop(sheetContext, entry.value),
+                ),
+          ],
+        ),
+      ),
+    ),
+  );
+  action?.call();
+}

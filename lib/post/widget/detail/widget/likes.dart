@@ -43,6 +43,16 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // Bookmarks.
     !isVerComicsPornoHost(host) &&
     !isVerMangaPornoHost(host) &&
+    // §1054: TMOHentai reads only in the app; no
+    // verified account favourite route, so its heart
+    // could only fail («Failed to add Post #… to
+    // favorites», Okami 2026-12-25 21:59 CST). No
+    // local like: Bookmarks. Same read-only manga
+    // siblings HentaiDB/Comix/BatCave swept here.
+    !isTmoHentaiHost(host) &&
+    !isHentaiDbHost(host) &&
+    !isComixHost(host) &&
+    !isBatCaveHost(host) &&
     // §814: Hanime community images have no like on the
     // site (the card only links the full image, HAR
     // hanime-gallery); the heart fell through to the

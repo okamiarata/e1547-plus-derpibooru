@@ -16,13 +16,11 @@ class PostDetailAppBar extends StatelessWidget implements PreferredSizeWidget {
       child: TransparentAppBar(
         child: DefaultAppBar(
           actions: [
-            PopupMenuButton<VoidCallback>(
+            // §1055: options sheet, no anchored menu.
+            IconButton(
               icon: const Icon(Icons.more_vert),
-              onSelected: (value) => value(),
-              itemBuilder: (context) => [
-                ...postMenuPostActions(context, post),
-                ...postMenuUserActions(context, post),
-              ],
+              tooltip: context.tr('Options'),
+              onPressed: () => showPostOptionsSheet(context, post),
             ),
           ],
         ),

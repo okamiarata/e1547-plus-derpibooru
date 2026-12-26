@@ -1795,6 +1795,7 @@ class PoolClient {
         id,
         cancelToken: cancelToken,
         preferCache: true,
+        cookie: nhentaiSessionCookie(identity.headers),
       );
       return _nhentaiPool(detail.post, detail.pages);
     } on NhentaiException catch (e) {
@@ -1813,6 +1814,7 @@ class PoolClient {
         tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
         page: page ?? 1,
         cancelToken: cancelToken,
+        cookie: nhentaiSessionCookie(identity.headers),
       );
       return [
         for (final Post g in galleries) _nhentaiPool(g, [g]),

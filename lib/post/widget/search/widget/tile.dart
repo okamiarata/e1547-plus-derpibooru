@@ -674,7 +674,10 @@ class PostTileStrip extends StatelessWidget {
               SizedBox(
                 width: 36,
                 height: 36,
-                child: PopupMenuButton<VoidCallback>(
+                // §1055: options sheet, no tile anchor (the
+                // anchored menu sometimes killed the grid
+                // body with a RenderBox layout error).
+                child: IconButton(
                   padding: EdgeInsets.zero,
                   icon: const Icon(
                     Icons.more_vert,
@@ -682,13 +685,7 @@ class PostTileStrip extends StatelessWidget {
                     size: 20,
                   ),
                   tooltip: context.tr('Options'),
-                  onSelected: (value) => value(),
-                  itemBuilder: (context) => [
-                    ...postMenuPostActions(context, post),
-                    if (postMenuUserActions(context, post).isNotEmpty)
-                      const PopupMenuDivider(),
-                    ...postMenuUserActions(context, post),
-                  ],
+                  onPressed: () => showPostOptionsSheet(context, post),
                 ),
               ),
             ],
@@ -1273,11 +1270,12 @@ class PostFeedTile extends StatelessWidget {
     }
 
     Widget menu() {
-      return PopupMenuButton<VoidCallback>(
+      // §1055: options sheet, no tile anchor.
+      return IconButton(
         icon: Icon(Icons.more_vert, color: dimTextColor(context)),
         iconSize: 18,
-        onSelected: (value) => value(),
-        itemBuilder: (context) => [
+        tooltip: context.tr('Options'),
+        onPressed: () => showPopupEntriesSheet(context, [
           // §491: Share/Export with the format chooser,
           // like the detail menu.
           PopupMenuTile(
@@ -1361,7 +1359,7 @@ class PostFeedTile extends StatelessWidget {
             title: context.tr('Copy URL'),
             icon: Icons.link,
           ),
-        ],
+        ]),
       );
     }
 

@@ -134,6 +134,13 @@ extension PostQuerying on PostClient {
                   !isNewgroundsPartialPost(existing)
               ? existing
               : incoming
+        // §1050: an nhentai list card (no tags) must
+        // never overwrite the detail already cached.
+        : isNhentaiHost(identity.host)
+        ? (existing, incoming) =>
+              isNhentaiPartialPost(incoming) && !isNhentaiPartialPost(existing)
+              ? existing
+              : incoming
         // §672: EH/EX pool thumbs must never overwrite the
         // full page detail already cached.
         : isEhentaiFamilyHost(identity.host)
@@ -197,6 +204,10 @@ extension PostQuerying on PostClient {
       // §925: Newgrounds movie/audio detail resolves
       // its media file on open, never the seeded card.
       isNewgroundsHost(identity.host) ||
+      // §1050: nhentai list cards carry no tags or
+      // artist; detail fetches on open, never the
+      // seeded card (Okami: «No aparecen los tags»).
+      isNhentaiHost(identity.host) ||
       isYerfHost(identity.host) ||
       isRedditHost(identity.host);
 

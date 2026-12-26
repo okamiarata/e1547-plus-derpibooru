@@ -442,21 +442,31 @@ class TagSearchActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<PostParamsController>();
+    // §1048: MyGallery plain words title-match, so
+    // adding a clicked tag adds `tag:<name>`; the
+    // site has no verified tag exclusion, so no
+    // Subtract there.
+    final Client? client = context.read<Client?>();
+    final bool myGallery =
+        client != null && isMyGalleryHost(client.identity.host);
+    final String effective = myGallery
+        ? 'tag:${tag.replaceAll(' ', '_')}'
+        : tag;
 
-    if (tag.contains(' ')) {
+    if (tag.contains(' ') && !myGallery) {
       return const SizedBox.shrink();
     }
 
-    bool isSearched = controller.hasTag(tag);
+    bool isSearched = controller.hasTag(effective);
 
     if (isSearched) {
-      return RemoveTagAction(tag: tag);
+      return RemoveTagAction(tag: effective);
     } else {
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          AddTagAction(tag: tag),
-          SubtractTagAction(tag: tag),
+          AddTagAction(tag: effective),
+          if (!myGallery) SubtractTagAction(tag: tag),
         ],
       );
     }

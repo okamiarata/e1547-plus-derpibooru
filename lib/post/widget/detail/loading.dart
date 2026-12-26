@@ -48,7 +48,11 @@ class PostLoadingPage extends StatelessWidget {
                     isAnthroArtPartialPost(data)) ||
                 (isNewgroundsHost(client.identity.host) &&
                     (isNewgroundsPartialPost(data) ||
-                        newgroundsArtNeedsDetail(data))));
+                        newgroundsArtNeedsDetail(data))) ||
+                // §1050: nhentai list card has no tags;
+                // skeleton until the detail replaces it.
+                (isNhentaiHost(client.identity.host) &&
+                    isNhentaiPartialPost(data)));
         final Object? error = state.error;
         // Hard prohibited category (Okami, 2026-12-12): a
         // direct link is denied soberly, with no image and
@@ -161,7 +165,11 @@ class PostFullscreenLoadingPage extends StatelessWidget {
                     isAnthroArtPartialPost(data)) ||
                 (isNewgroundsHost(client.identity.host) &&
                     (isNewgroundsPartialPost(data) ||
-                        newgroundsArtNeedsDetail(data))));
+                        newgroundsArtNeedsDetail(data))) ||
+                // §1050: nhentai list card has no tags;
+                // skeleton until the detail replaces it.
+                (isNhentaiHost(client.identity.host) &&
+                    isNhentaiPartialPost(data)));
         if (data != null &&
             postIsProhibited(host: client.identity.host, post: data)) {
           return const Scaffold(

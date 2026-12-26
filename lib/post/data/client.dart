@@ -8250,6 +8250,7 @@ class PostClient {
           page: page ?? 1,
           hasSession: _nhentaiHasSession,
           cancelToken: cancelToken,
+          cookie: nhentaiSessionCookie(identity.headers),
         );
       } on NhentaiException catch (e) {
         throw UnsupportedError(e.message);
@@ -8274,6 +8275,7 @@ class PostClient {
         tags: tags,
         page: page ?? 1,
         cancelToken: cancelToken,
+        cookie: nhentaiSessionCookie(identity.headers),
       );
     } on NhentaiException catch (e) {
       throw UnsupportedError(e.message);
@@ -8294,6 +8296,7 @@ class PostClient {
         dio,
         galleryId,
         cancelToken: cancelToken,
+        cookie: nhentaiSessionCookie(identity.headers),
       );
       return id == detail.post.id
           ? detail.post
@@ -8307,14 +8310,14 @@ class PostClient {
   /// gallery, prohibited draws redrawn in the adapter.
   Future<Post> nhentaiRandomClient() async {
     try {
-      return await nhentaiRandom(dio);
+      return await nhentaiRandom(dio, cookie: nhentaiSessionCookie(identity.headers));
     } on NhentaiException catch (e) {
       throw UnsupportedError(e.message);
     }
   }
 
   bool get _nhentaiHasSession {
-    final String cookie = identity.headers?[HttpHeaders.cookieHeader] ?? '';
+    final String cookie = nhentaiSessionCookie(identity.headers) ?? '';
     final String username = identity.username?.trim().toLowerCase() ?? '';
     return cookie.trim().isNotEmpty &&
         username.isNotEmpty &&
@@ -8331,6 +8334,7 @@ class PostClient {
         galleryId,
         favorite: favorite,
         hasSession: _nhentaiHasSession,
+        cookie: nhentaiSessionCookie(identity.headers),
       );
     } on NhentaiException catch (e) {
       throw UnsupportedError(e.message);

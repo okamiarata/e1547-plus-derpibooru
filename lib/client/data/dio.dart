@@ -222,6 +222,11 @@ Dio createDefaultDio(
             // agent otherwise.
             : isVerComicsPornoHost(identity.host) ||
                   isVerMangaPornoHost(identity.host) ||
+                  // §1049: nhentai session minted under
+                  // the captured browser agent; guest
+                  // worked, signed Search Failed under
+                  // the app agent.
+                  isNhentaiHost(identity.host) ||
                   // §1044: HentaiDB guest reads wall the
                   // app agent (Streaming Could not browse
                   // on the phone); HAR shape is a browser
@@ -329,7 +334,13 @@ Dio createDefaultDio(
       // in neither list, so Cronet regenerated the
       // Cookie and the session never reached its
       // JSON API. dart:io sends it verbatim.
-      isTumblrHost(identity.host)) {
+      isTumblrHost(identity.host) ||
+      // §1049 (Okami 2026-12-25 21:42 CST): nhentai
+      // Search Failed after sign-in — it was in
+      // neither list, so Cronet regenerated the
+      // Cookie and the saved session never reached
+      // its JSON API as saved. dart:io verbatim.
+      isNhentaiHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();
@@ -596,6 +607,23 @@ Dio createDefaultDio(
           options.headers.remove(customHostWebStorageSessionHeader);
           if (!tumblrSessionCookieAllowed(options.uri.host)) {
             options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isNhentaiHost(identity.host)) {
+    // §1049: nhentai website session only to
+    // nhentai.net/www, never t/i media CDNs.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.remove(HttpHeaders.authorizationHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
+          if (!nhentaiSessionCookieAllowed(options.uri.host)) {
+            options.headers.remove(HttpHeaders.cookieHeader);
+            options.headers.remove('Cookie');
           }
           handler.next(options);
         },

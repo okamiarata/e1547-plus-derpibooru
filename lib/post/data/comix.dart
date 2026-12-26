@@ -763,18 +763,30 @@ List<Post> parseComixReader(
 }) {
   final Document doc = parse(html);
   final List<String> images = [];
+  final Set<String> stems = {};
   for (final Element img in doc.querySelectorAll('img')) {
     final String? url = _imgUrl(img);
-    if (url == null || !_isContentImage(url) || images.contains(url)) {
+    if (url == null || !_isContentImage(url)) continue;
+    // §1046 (Okami 2026-12-25 21:31 CST: «Comix sigue
+    // repitiendo la portada en todas las paginas»):
+    // the cover came back as every page in size/query
+    // variants (@280 excluded, @560/@720/?v= not), so
+    // exact-URL dedupe kept them all. Covers/posters/
+    // thumbnails in any variant are out, and pages
+    // dedupe by normalized stem (query, @size and
+    // -WxH suffix stripped): one image, one page.
+    final String lower = url.toLowerCase();
+    if (lower.contains('/covers/') ||
+        lower.contains('/avatars/') ||
+        lower.contains('poster') ||
+        lower.contains('thumbnail')) {
       continue;
     }
-    // Covers/thumbnails are small variants; reader pages
-    // are the large images the chapter rendered.
-    if (url.contains('/covers/') ||
-        url.contains('/avatars/') ||
-        url.contains('@280')) {
-      continue;
-    }
+    final String stem = lower
+        .split('?').first.split('#').first
+        .replaceAll(RegExp(r'@\d+(?=\.)'), '')
+        .replaceAll(RegExp(r'-\d+x\d+(?=\.)'), '');
+    if (!stems.add(stem)) continue;
     images.add(url);
   }
   return [
@@ -1038,16 +1050,24 @@ String comixDomReaderScript() => r"""
   var seen = {}, pages = [], stable = 0, lastCount = -1;
   var read = function(){
     document.querySelectorAll('img').forEach(function(img){
-      var url = img.currentSrc || img.src ||
-        img.getAttribute('data-src') ||
-        img.getAttribute('data-lazy-src') || '';
+      // §1046: lazy real page wins over a cover
+      // placeholder in src/currentSrc.
+      var url = img.getAttribute('data-src') ||
+        img.getAttribute('data-lazy-src') ||
+        img.getAttribute('data-original') ||
+        img.currentSrc || img.src || '';
       if (!url || url.indexOf('data:') === 0) return;
-      if (url.indexOf('/covers/') >= 0) return;
-      if (url.indexOf('/avatars/') >= 0) return;
-      if (url.indexOf('@280') >= 0) return;
+      var lower = url.toLowerCase();
+      if (lower.indexOf('/covers/') >= 0) return;
+      if (lower.indexOf('/avatars/') >= 0) return;
+      if (lower.indexOf('poster') >= 0) return;
+      if (lower.indexOf('thumbnail') >= 0) return;
       if (!/\.(jpe?g|png|webp|gif|avif)(\?|$)/i.test(url)) return;
-      if (seen[url]) return;
-      seen[url] = true;
+      var stem = lower.split('?')[0].split('#')[0]
+        .replace(/@\d+(?=\.)/, '')
+        .replace(/-\d+x\d+(?=\.)/, '');
+      if (seen[stem]) return;
+      seen[stem] = true;
       pages.push(url);
     });
   };
@@ -1058,7 +1078,8 @@ String comixDomReaderScript() => r"""
       doc.scrollHeight - 4;
     if (pages.length === lastCount) { stable++; } else { stable = 0; }
     lastCount = pages.length;
-    if ((bottom && stable >= 3) || Date.now() > deadline) {
+    if ((bottom && stable >= 3 && pages.length > 0) ||
+        Date.now() > deadline) {
       window.scrollTo(0, 0);
       post(JSON.stringify(pages));
       return;

@@ -470,6 +470,15 @@ bool _isDomainFamily(String input, List<String> domains) {
 }
 
 bool isNhentaiHost(String input) => _isDomainFamily(input, ['nhentai.net']);
+
+/// §1049: the saved nhentai website session only
+/// travels to nhentai.net/www, never the t/i media
+/// CDNs or linked hosts.
+bool nhentaiSessionCookieAllowed(String host) {
+  final String name = host.trim().toLowerCase();
+  return name == 'nhentai.net' || name == 'www.nhentai.net';
+}
+
 bool isComixHost(String input) =>
     _isDomainFamily(input, ['comix.ws', 'comix.li', 'comix.st', 'comix.to']);
 bool isHentaiDbHost(String input) => _isDomainFamily(input, ['hentaidb.xyz']);
