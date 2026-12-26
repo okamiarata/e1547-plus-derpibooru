@@ -473,6 +473,18 @@ bool isEpisodePageUrl(String url) {
     return segments.isEmpty ||
         const {'watch', 'details', 'anime'}.contains(segments[0]);
   }
+  // §1068 (Okami 2026-12-26 00:42 CST Android:
+  // «Hentaidb ds error en la reproduccion», detail
+  // «Video did not play»): /watch, /r34 and /3d pages
+  // were neither episode nor embed URLs, so the post
+  // file (the page itself) went to mpv as media and
+  // could never play. They are episode pages like
+  // the §1015 desktop kind; series /s and manga
+  // /comics never are.
+  if (hostIs('hentaidb.xyz')) {
+    return segments.length >= 2 &&
+        const {'watch', 'r34', '3d'}.contains(segments[0]);
+  }
   if (hostIs('hentaihaven.xxx')) {
     // §878: an R34 video page (/rule34/video/<slug>/)
     // is an episode page with the site's own player,
@@ -2722,6 +2734,12 @@ bool mobileNativeIntegratedUrl(String url) {
       kind == DesktopIntegratedKind.anikoto ||
       kind == DesktopIntegratedKind.hanime ||
       kind == DesktopIntegratedKind.hentaiHaven ||
+      // §1068: HentaiDB joins the mobile native stage
+      // too — its §1015 resolver is guest direct Dart
+      // plus hidden-session retry, headers already
+      // shaped; failure falls back to the isolated
+      // WebView, never native «Video did not play».
+      kind == DesktopIntegratedKind.hentaiDb ||
       kind == DesktopIntegratedKind.kick ||
       kind == DesktopIntegratedKind.bilibili) {
     return true;

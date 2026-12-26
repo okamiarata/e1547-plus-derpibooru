@@ -91,9 +91,29 @@ String danbooruHonestErrorMessage(String host, int? statusCode) {
 /// search: `artist:<name>` / `creator:<name>` become the tag,
 /// and `uploader:<name>` becomes `user:<name>` (the uploads
 /// search those hosts actually answer).
+/// §1066 (Okami, 2026-12-26 00:20 CST): e621 Image
+/// «No posts» again — the Gallery chip token
+/// `type:image` restored into the home tags reached
+/// e621 verbatim and e621 answers `[]` for it
+/// (verified live), while the chip already filters
+/// locally. Chip tokens never travel to Danbooru.
+const Set<String> danbooruGalleryChipTokens = {
+  'type:image',
+  'type:video',
+  'type:music',
+  'type:reading',
+  'type:web',
+  'type:manga',
+  'type:ugoira',
+};
+
 String danbooruArtistQuery(String tags) => tags
     .split(RegExp(r'\s+'))
-    .where((token) => token.isNotEmpty)
+    .where(
+      (token) =>
+          token.isNotEmpty &&
+          !danbooruGalleryChipTokens.contains(token.toLowerCase()),
+    )
     .map((token) {
       final String lower = token.toLowerCase();
       for (final String prefix in const ['artist:', 'creator:']) {

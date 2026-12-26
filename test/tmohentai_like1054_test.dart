@@ -8,8 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 /// like», Failed to add Post to favorites.
 void main() {
   test('§1054 TMOHentai heart hidden, synced intact', () {
-    expect(supportsPostFavorite('https://tmohentai.app'), isFalse);
-    expect(supportsPostFavorite('https://www.tmohentai.app'), isFalse);
+    // §1062 supersedes: heart = Favorito toggle.
+    expect(supportsPostFavorite('https://tmohentai.app'), isTrue);
+    expect(supportsPostFavorite('https://www.tmohentai.app'), isTrue);
     // Read-only manga siblings swept: same Failed.
     expect(supportsPostFavorite('https://hentaidb.xyz'), isFalse);
     expect(supportsPostFavorite('https://comix.ws'), isFalse);
@@ -22,19 +23,12 @@ void main() {
 
   test('§1054 client throws honest, Bookmarks no local like', () {
     final String client = File('lib/post/data/client.dart').readAsStringSync();
-    expect(
-      client,
-      contains("_throwIfTmoHentai('Adding server-side favorites')"),
-    );
-    expect(
-      client,
-      contains("_throwIfTmoHentai('Removing server-side favorites')"),
-    );
+    expect(client, contains('_tmoHentaiSetFavorite(postId, favorite: true)'));
     expect(client, contains('Use local bookmarks'));
     final String likes = File(
       'lib/post/widget/detail/widget/likes.dart',
     ).readAsStringSync();
-    expect(likes, contains('!isTmoHentaiHost(host)'));
+    expect(likes, contains('§1062'));
     expect(likes, contains('Bookmarks'));
   });
 

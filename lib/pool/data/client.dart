@@ -1797,7 +1797,13 @@ class PoolClient {
         preferCache: true,
         cookie: nhentaiSessionCookie(identity.headers),
       );
-      return _nhentaiPool(detail.post, detail.pages);
+      // §1060: a detail naming no pages still opens
+      // its pool with the gallery itself, never Failed
+      // over a cover already on screen.
+      return _nhentaiPool(
+        detail.post,
+        detail.pages.isEmpty ? [detail.post] : detail.pages,
+      );
     } on NhentaiException catch (e) {
       throw UnsupportedError(e.message);
     }
@@ -1847,7 +1853,14 @@ class PoolClient {
       );
     }
     try {
-      final detail = await tmoHentaiDetail(dio, slug, cancelToken: cancelToken);
+      // §1061: pool reuses the detail just loaded
+      // instead of re-fetching detail + reader.
+      final detail = await tmoHentaiDetail(
+        dio,
+        slug,
+        cancelToken: cancelToken,
+        preferCache: true,
+      );
       return _tmoHentaiPool(detail.post, detail.pages);
     } on TmoHentaiException catch (e) {
       throw UnsupportedError(e.message);

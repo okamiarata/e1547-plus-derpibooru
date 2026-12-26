@@ -862,12 +862,36 @@ class VideoBar extends StatefulWidget {
   State<VideoBar> createState() => _VideoBarState();
 }
 
+/// §1056 (Okami 2026-12-25 22:22 CST, Hanime Android:
+/// «Si muevo la barra de reproduccion debajo del video
+/// no se sincroniza con la de abajo» — detail bar at
+/// 10:13, playback bar still at 00:44): every VideoBar
+/// over one player shares ONE position. The position
+/// stream alone left a bar stale after a seek on the
+/// other surface (paused seek / a drag whose
+/// onChangeEnd never landed kept `seeking` latched),
+/// so a bar re-reads the player's real position
+/// whenever it is not actively dragging, and a drag
+/// older than [staleSeek] no longer blocks sync.
+Duration videoBarSyncedPosition({
+  required Duration local,
+  required Duration player,
+  required bool seeking,
+  required Duration seekAge,
+  Duration staleSeek = const Duration(seconds: 3),
+}) {
+  if (seeking && seekAge < staleSeek) return local;
+  return player;
+}
+
 class _VideoBarState extends State<VideoBar> {
   bool playing = false;
   bool seeking = false;
+  DateTime? _seekStartedAt;
   Duration position = Duration.zero;
   Duration duration = Duration.zero;
   Duration buffer = Duration.zero;
+  Timer? _syncTimer;
 
   List<StreamSubscription> subscriptions = [];
 
@@ -875,6 +899,42 @@ class _VideoBarState extends State<VideoBar> {
   void initState() {
     super.initState();
     _subscribe();
+    // §1056: shared-position heartbeat — a seek made
+    // on any other surface (detail bar, playback bar,
+    // fullscreen) lands here within half a second
+    // even when no position event follows it.
+    _syncTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (!mounted) return;
+      // §1067 (Okami 2026-12-26 00:31 CST, Hanime
+      // Android detail 02:28 vs playback bar 02:11:
+      // «Sigue bugeada la barra de reproduccion»):
+      // repaint unconditionally and let build read
+      // the player's real position — a bar whose
+      // position stream went quiet (background bar
+      // under the detail) can never sit 17 s behind
+      // the sounding player again.
+      setState(() {
+        position = videoBarSyncedPosition(
+          local: position,
+          player: widget.player.state.position,
+          seeking: seeking,
+          seekAge: _seekStartedAt == null
+              ? Duration.zero
+              : DateTime.now().difference(_seekStartedAt!),
+        );
+        if (seeking &&
+            _seekStartedAt != null &&
+            DateTime.now().difference(_seekStartedAt!) >=
+                const Duration(seconds: 3)) {
+          seeking = false;
+          _seekStartedAt = null;
+        }
+        playing = widget.player.state.playing;
+        if (widget.player.state.duration > Duration.zero) {
+          duration = widget.player.state.duration;
+        }
+      });
+    });
   }
 
   @override
@@ -898,6 +958,9 @@ class _VideoBarState extends State<VideoBar> {
         if (!mounted) return;
         setState(() {
           playing = event;
+          // §1056: play/pause on another surface also
+          // re-syncs the shared position.
+          if (!seeking) position = widget.player.state.position;
         });
       }),
       widget.player.stream.completed.listen((event) {
@@ -929,6 +992,7 @@ class _VideoBarState extends State<VideoBar> {
 
   @override
   void dispose() {
+    _syncTimer?.cancel();
     for (final s in subscriptions) {
       s.cancel();
     }
@@ -937,6 +1001,11 @@ class _VideoBarState extends State<VideoBar> {
 
   @override
   Widget build(BuildContext context) {
+    // §1067: never paint a stale local position —
+    // outside an active drag the bar shows the
+    // sounding player's real position, so detail
+    // bar, playback bar and fullscreen agree.
+    if (!seeking) position = widget.player.state.position;
     // The audio bar rides inside the ContentHero flight,
     // whose shuttle sits in the Navigator overlay outside
     // any Material: unstyled times inherited the fallback
@@ -1021,6 +1090,7 @@ class _VideoBarState extends State<VideoBar> {
                           ),
                     onChangeStart: (e) {
                       seeking = true;
+                      _seekStartedAt = DateTime.now();
                       widget.onSeekStart?.call();
                     },
                     onChanged: !live && duration.inMilliseconds > 0
@@ -1032,6 +1102,7 @@ class _VideoBarState extends State<VideoBar> {
                         : null,
                     onChangeEnd: (e) {
                       seeking = false;
+                      _seekStartedAt = null;
                       if (!live) {
                         widget.player.seek(Duration(milliseconds: e ~/ 1));
                       }
@@ -3737,34 +3808,54 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                     ),
                     const ColoredBox(color: Color(0x59000000)),
                   ],
-                  LeasedVideo(
-                    key: widget.fill
-                        ? const ValueKey('playback-fullscreen-video')
-                        : null,
-                    player: player,
-                    controls: widget.fill ? NoVideoControls : null,
-                    fit: BoxFit.contain,
-                  ),
-                  StreamBuilder<bool>(
-                    stream: player.stream.playing,
-                    builder: (context, snapshot) {
-                      final bool playing =
-                          snapshot.data ?? player.state.playing;
-                      return GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () =>
-                            unawaited(playing ? player.pause() : player.play()),
-                        child: playing
-                            ? const SizedBox.expand()
-                            : const Center(
-                                child: Icon(
-                                  Icons.play_circle_outline,
-                                  color: Colors.white70,
-                                  size: 56,
+                  // §1057: only the frame reserves the
+                  // bar height; the blurred fill above
+                  // runs the whole stage behind the
+                  // transparent bar (one blur, §951) —
+                  // padding the whole boxed stage ended
+                  // the blur above the bar and §987's
+                  // copy inside it never matched.
+                  Positioned.fill(
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        bottom: widget.fill ? widget.fillBottomInset : 0,
+                      ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          LeasedVideo(
+                            key: widget.fill
+                                ? const ValueKey('playback-fullscreen-video')
+                                : null,
+                            player: player,
+                            controls: widget.fill ? NoVideoControls : null,
+                            fit: BoxFit.contain,
+                          ),
+                          StreamBuilder<bool>(
+                            stream: player.stream.playing,
+                            builder: (context, snapshot) {
+                              final bool playing =
+                                  snapshot.data ?? player.state.playing;
+                              return GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => unawaited(
+                                  playing ? player.pause() : player.play(),
                                 ),
-                              ),
-                      );
-                    },
+                                child: playing
+                                    ? const SizedBox.expand()
+                                    : const Center(
+                                        child: Icon(
+                                          Icons.play_circle_outline,
+                                          color: Colors.white70,
+                                          size: 56,
+                                        ),
+                                      ),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -4152,7 +4243,14 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                     Positioned.fill(child: posterBackground),
                   Positioned.fill(
                     child: Padding(
-                      padding: EdgeInsets.only(bottom: widget.fillBottomInset),
+                      // §1057: integrated stage pads only
+                      // its frame (blur runs behind the
+                      // bar); WebView fallback keeps the
+                      // whole stage above the bar reserve,
+                      // its poster blur already full-fill.
+                      padding: EdgeInsets.only(
+                        bottom: showIntegrated ? 0 : widget.fillBottomInset,
+                      ),
                       child: showIntegrated
                           ? boxed
                           : LayoutBuilder(

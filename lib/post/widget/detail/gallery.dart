@@ -51,6 +51,12 @@ bool postNeedsDetailFetch(Client? client, Post post) {
       // detail must fetch the full page, not paint the
       // blurry thumb / broken sprite as the page.
       (isEhentaiFamilyHost(host) && isEhentaiPartialPost(post)) ||
+      // §1065 (Okami 2026-12-25 23:37 CST: «Siguen sin
+      // tener tags tambien», detalle no artist sin tags
+      // en build con §1050): §1050 wired useGet/loading
+      // but not this gate, so the grid tap painted the
+      // list card (no tags/artist) straight as detail.
+      (isNhentaiHost(host) && isNhentaiPartialPost(post)) ||
       // DeviantArt list items carry no tags: the detail fetch
       // (oEmbed/metadata) fills them, so never render the seeded
       // list post.

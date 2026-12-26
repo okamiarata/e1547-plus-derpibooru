@@ -1614,9 +1614,8 @@ Future<void> pushResolvedPostDetail(
     }
   }
   client ??= readOrNull<Client?>();
-  if (client != null &&
-      isFurAffinityHost(client.identity.host) &&
-      isFurAffinityPartialPost(post)) {
+  // §1065: same for an nhentai list card (no tags/artist).
+  if (client != null && postNeedsDetailFetch(client, post)) {
     pushPostLoadingPage(context, post.id, clientOverride: client);
     return;
   }

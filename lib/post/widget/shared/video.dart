@@ -591,6 +591,12 @@ class PostVideoWidget extends StatelessWidget {
       return EmbeddedPagePlayer(
         url: post.file!,
         fill: fill,
+        // §1057: fullscreen frame reserves the bar
+        // height while the one blur runs behind it.
+        fillBottomInset: fill
+            ? 112 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.25) +
+                  MediaQuery.viewPaddingOf(context).bottom
+            : 0,
         controlScope: session,
         embedShouldPlay: () =>
             session.playerKey != post.file || !session.embedPaused,

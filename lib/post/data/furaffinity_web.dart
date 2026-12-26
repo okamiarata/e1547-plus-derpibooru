@@ -188,6 +188,13 @@ abstract final class FurAffinityWebExecutor {
                 // poll burned its full wait and the
                 // reload under the script killed it.
                 html.indexOf('img.toonkotsu.com') !== -1 ||
+                // §1069 HentaiDB Manga: a solved /comics
+                // page carries book links while the
+                // challenge script lingers; without this
+                // the poll burned its wait and the reload
+                // killed the read (Failed Cloudflare on
+                // device, Streaming home already loaded).
+                html.indexOf('/comics/') !== -1 ||
                 html.indexOf('/manga/') !== -1) {
               return false;
             }
@@ -258,6 +265,9 @@ abstract final class FurAffinityWebExecutor {
               const html = document.documentElement.innerHTML.toLowerCase();
               if (html.indexOf('story_container') !== -1 ||
                   html.indexOf('img.toonkotsu.com') !== -1 ||
+                  // §1069: solved HentaiDB /comics page
+                  // standing for its API fetch, as above.
+                  html.indexOf('/comics/') !== -1 ||
                   html.indexOf('/manga/') !== -1 ||
                   html.indexOf('web.kick.com') !== -1 ||
                   html.indexOf('__next_data__') !== -1) {

@@ -19,9 +19,12 @@
 /// tag id/name, never a navigable category.
 library;
 
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
 
 final _logger = Logger('Nhentai');
 
@@ -516,6 +519,7 @@ Future<Object?> _getJson(
   CancelToken? cancelToken,
   bool retryTransient = false,
   String? cookie,
+  bool guestFallback = false,
 }) async {
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
@@ -527,6 +531,30 @@ Future<Object?> _getJson(
     return response.data;
   } on DioException catch (e) {
     final int? status = e.response?.statusCode;
+    // §1060 (Okami 2026-12-25 22:52 CST: «No cargan
+    // los pools de nhentai», Pool Failed y detalle sin
+    // tags/artista): public reads are guest-readable
+    // (verified live: gallery detail 200 guest with
+    // pages/tags), so a saved session the site walls
+    // (expired/rotated cookie) must not kill detail,
+    // pool or search — retry once guest, session kept
+    // for account surfaces (favourites/heart never
+    // fall back). Pattern Philomena §1018.
+    if (guestFallback &&
+        cookie != null &&
+        (status == 401 ||
+            status == 403 ||
+            status == 429 ||
+            (status ?? 0) >= 500)) {
+      _logger.info('Nhentai leg outcome=guest-fallback status=$status');
+      return _getJson(
+        dio,
+        path,
+        query: query,
+        cancelToken: cancelToken,
+        retryTransient: retryTransient,
+      );
+    }
     // §1034: one bounded retry on rate-limit/server
     // walls; some pools hit them, most do not.
     // §1049: signed first load Failed and only loaded
@@ -577,6 +605,7 @@ Future<List<Post>> nhentaiSearch(
     cancelToken: cancelToken,
     cookie: cookie,
     retryTransient: true,
+    guestFallback: true,
   );
   final List<Post> posts = parseNhentaiList(data);
   _logger.info(
@@ -607,6 +636,7 @@ Future<({Post post, List<Post> pages})> nhentaiDetail(
       cancelToken: cancelToken,
       retryTransient: true,
       cookie: cookie,
+      guestFallback: true,
     );
   } on Object {
     // §1034: never Failed over a gallery already read.
@@ -649,6 +679,7 @@ Future<Post> nhentaiRandom(
       '/api/v2/galleries/random',
       cancelToken: cancelToken,
       cookie: cookie,
+      guestFallback: true,
     );
     final int? id = data is Map ? nhentaiInt(data['id']) : null;
     if (id == null) continue;
@@ -708,14 +739,62 @@ Future<List<Post>> nhentaiFavorites(
       'cuenta. Sin sesión usa Bookmarks.',
     );
   }
-  final Object? data = await _getJson(
-    dio,
-    '/api/v2/favorites',
-    query: {'page': page},
-    cancelToken: cancelToken,
-    cookie: cookie,
-    retryTransient: true,
-  );
+  Object? data;
+  try {
+    data = await _getJson(
+      dio,
+      '/api/v2/favorites',
+      query: {'page': page},
+      cancelToken: cancelToken,
+      cookie: cookie,
+      retryTransient: true,
+    );
+  } on Object catch (e) {
+    if (e is DioException && CancelToken.isCancel(e)) rethrow;
+    // §1063 (Okami 2026-12-25 23:27 CST Android,
+    // Favorites «Failed to load posts»: «No aparecen
+    // los favoritos de nhentai»): favourites are
+    // account-only, so the §1060 guest fallback for
+    // public reads must never serve them — but the
+    // same walled saved cookie kills this leg while
+    // the browser's live website session (where
+    // Okami signed in and confirmed) still holds.
+    // Second leg: the same HAR route fetched inside
+    // the hidden WebView standing on /favorites/,
+    // pattern HentaiDB §1045 / FANBOX §304. Only a
+    // decoded list shape wins; a login wall or error
+    // page falls through to the honest reconnect
+    // message, never a guest/empty list dressed as
+    // the account's.
+    final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+    if (fetcher != null) {
+      try {
+        final String body = await fetcher(
+          pageUrl: '$nhentaiBaseUrl/favorites/',
+          url: '$nhentaiBaseUrl/api/v2/favorites?page=$page',
+          headers: const {'Accept': 'application/json'},
+        ).timeout(const Duration(seconds: 25));
+        final Object? decoded = jsonDecode(body);
+        if (decoded is Map && decoded['result'] is List) {
+          _logger.info('Nhentai leg leg=hidden outcome=favorites');
+          data = decoded;
+        } else {
+          _logger.info('Nhentai leg leg=hidden outcome=favorites-empty');
+        }
+      } on Object {
+        _logger.info('Nhentai leg leg=hidden outcome=favorites-error');
+      }
+    }
+    if (data == null) {
+      if (e is NhentaiException) rethrow;
+      throw const NhentaiException(
+        'nhentai no entregó tus favoritos: la sesión '
+        'guardada no vale o el sitio la amuralló. '
+        'Reconecta la sesión web en Editar cuenta, '
+        'confirma con la palomita y reintenta.',
+      );
+    }
+  }
   final List<Post> posts = [
     for (final Post post in parseNhentaiList(data))
       post.copyWith(isFavorited: true),
@@ -726,12 +805,60 @@ Future<List<Post>> nhentaiFavorites(
   return posts;
 }
 
+/// §1064 hidden-session heart script: the same HAR
+/// POST/DELETE favourite route fetched inside the
+/// page, so the browser's live cookies carry it and
+/// any CSRF cookie is read and sent in-page only —
+/// neither value ever reaches Dart. Answers an
+/// envelope {status, body} through post().
+String nhentaiFavoriteHiddenScript({
+  required int galleryId,
+  required bool favorite,
+}) =>
+    '''
+    let status = 0;
+    let body = '';
+    try {
+      const headers = { 'accept': 'application/json' };
+      const csrf = document.cookie.split(';')
+        .map((part) => part.trim())
+        .find((part) => part.startsWith('csrftoken='));
+      if (csrf) headers['x-csrftoken'] = csrf.slice('csrftoken='.length);
+      const res = await fetch(
+        ${jsonEncode('$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite')},
+        {
+          method: ${jsonEncode(favorite ? 'POST' : 'DELETE')},
+          credentials: 'include',
+          headers: headers,
+        });
+      status = res.status;
+      body = await res.text();
+    } catch (e) {
+      status = 0;
+      body = '';
+    }
+    post(JSON.stringify({ status: status, body: body }));
+    ''';
+
 /// §1014 heart = account favourite (HAR
 /// favourite-unfavourite: POST adds, DELETE removes,
 /// both answer `{favorited, num_favorites}` with the
 /// saved website session; no CSRF header in the
 /// capture). Confirmed by the answered state; guest
 /// never writes a local like.
+/// §1064 (Okami 2026-12-25 23:33 CST Android,
+/// «Failed to add Post #638033 to favorites»: «No
+/// deja dar like en nhentai»): the same walled saved
+/// cookie that killed pools (§1060) and the
+/// favourites list (§1063) kills this Dio write too,
+/// while the browser's live website session still
+/// holds. Second leg: the identical HAR route run
+/// as a page script in the hidden WebView standing
+/// on the gallery page (PawPalz §1021 shape); only
+/// the answered `favorited` state matching the tap
+/// wins, never a local like dressed as synced.
+/// POST/DELETE are set operations, so the retry
+/// cannot double-toggle.
 Future<void> nhentaiSetFavorite(
   Dio dio,
   int galleryId, {
@@ -747,6 +874,13 @@ Future<void> nhentaiSetFavorite(
       'cuenta. Sin sesión usa Bookmarks.',
     );
   }
+  // Hard block: a prohibited gallery is never
+  // favourited (removing one stays allowed).
+  final Post? known = nhentaiKnownPost(galleryId);
+  if (favorite && known != null && _prohibited(known)) {
+    throw UnsupportedError(prohibitedContentMessage);
+  }
+  late Exception failure;
   try {
     final Response<dynamic> response = favorite
         ? await dio.post<dynamic>(
@@ -764,25 +898,57 @@ Future<void> nhentaiSetFavorite(
     _logger.info(
       'NhentaiLike leg outcome=${state == favorite ? 'ok' : 'unconfirmed'}',
     );
-    if (state != favorite) {
-      throw const NhentaiException(
-        'nhentai no confirmó el favorito. Reconecta la '
-        'sesión web y reintenta.',
-      );
-    }
+    if (state == favorite) return;
+    failure = const NhentaiException(
+      'nhentai no confirmó el favorito. Reconecta la '
+      'sesión web y reintenta.',
+    );
   } on DioException catch (e) {
+    if (CancelToken.isCancel(e)) rethrow;
     _logger.info(
       'NhentaiLike leg outcome=error status=${e.response?.statusCode}',
     );
-    if (e.response?.statusCode == 401 || e.response?.statusCode == 403) {
-      throw const NhentaiException(
-        'nhentai rechazó el favorito: la sesión guardada '
-        'no vale. Reconecta la sesión web en Editar '
-        'cuenta, confirma con la palomita y reintenta.',
-      );
-    }
-    rethrow;
+    failure = (e.response?.statusCode == 401 || e.response?.statusCode == 403)
+        ? const NhentaiException(
+            'nhentai rechazó el favorito: la sesión guardada '
+            'no vale. Reconecta la sesión web en Editar '
+            'cuenta, confirma con la palomita y reintenta.',
+          )
+        : e;
   }
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  if (runner != null && !(cancelToken?.isCancelled ?? false)) {
+    try {
+      final String envelope = await runner(
+        pageUrl: '$nhentaiBaseUrl/g/$galleryId/',
+        script: nhentaiFavoriteHiddenScript(
+          galleryId: galleryId,
+          favorite: favorite,
+        ),
+      ).timeout(const Duration(seconds: 25));
+      final Object? decoded = jsonDecode(envelope);
+      int status = 0;
+      bool? state;
+      if (decoded is Map) {
+        status = nhentaiInt(decoded['status']) ?? 0;
+        final Object? body = decoded['body'];
+        if (body is String && body.isNotEmpty) {
+          final Object? parsed = jsonDecode(body);
+          if (parsed is Map) state = parsed['favorited'] as bool?;
+        }
+      }
+      _logger.info(
+        'NhentaiLike leg=hidden '
+        'outcome=${state == favorite ? 'ok' : 'unconfirmed'} '
+        'status=$status',
+      );
+      if (state == favorite) return;
+    } on Object {
+      _logger.info('NhentaiLike leg=hidden outcome=error');
+      if (cancelToken?.isCancelled ?? false) rethrow;
+    }
+  }
+  throw failure;
 }
 
 /// §1014 value autocomplete (HAR search/search-filters:

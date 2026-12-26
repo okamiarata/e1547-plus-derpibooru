@@ -74,6 +74,17 @@ String _tag(String value) => value
     .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
     .replaceAll(RegExp(r'^_+|_+$'), '');
 
+/// §1059: cover thumbnails carry alt text
+/// `Cover of <title>`; that prefix is image
+/// chrome, never part of the work title. A title
+/// that genuinely starts with those words loses
+/// only the first occurrence, same as the site's
+/// own heading shows it without the prefix.
+String myGalleryCleanTitle(String value) => value
+    .trim()
+    .replaceFirst(RegExp(r'^cover\s+of\s*:?\s+', caseSensitive: false), '')
+    .trim();
+
 String? _imgUrl(Element img, String base) {
   for (final String attr in ['data-src', 'data-lazy-src', 'src']) {
     final String? value = img.attributes[attr]?.trim();
@@ -168,7 +179,7 @@ List<Post> parseMyGalleryList(String html, String host) {
     if (cover == null || !_isPageImage(cover)) continue;
     // Card container: smallest ancestor holding only
     // this work, for title/tags beside the cover.
-    String title = img?.attributes['alt']?.trim() ?? '';
+    String title = myGalleryCleanTitle(img?.attributes['alt'] ?? '');
     final List<String> tags = [];
     Element? scope = a.parent;
     for (int depth = 0; scope != null && depth < 5; depth++) {
@@ -428,9 +439,9 @@ String myGalleryTagSearchTag(String category, String tag) =>
           ?.attributes['content']
           ?.trim() ??
       'Obra $workId';
-  title = title
-      .replaceAll(RegExp(r'\s*[–-]\s*(Hentai.*|My .*Gallery).*$'), '')
-      .trim();
+  title = myGalleryCleanTitle(
+    title.replaceAll(RegExp(r'\s*[–-]\s*(Hentai.*|My .*Gallery).*$'), ''),
+  );
   final Map<String, List<String>> tagGroups = parseMyGalleryDetailTags(
     html,
     host,

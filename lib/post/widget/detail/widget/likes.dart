@@ -43,13 +43,13 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // Bookmarks.
     !isVerComicsPornoHost(host) &&
     !isVerMangaPornoHost(host) &&
-    // §1054: TMOHentai reads only in the app; no
-    // verified account favourite route, so its heart
-    // could only fail («Failed to add Post #… to
-    // favorites», Okami 2026-12-25 21:59 CST). No
-    // local like: Bookmarks. Same read-only manga
-    // siblings HentaiDB/Comix/BatCave swept here.
-    !isTmoHentaiHost(host) &&
+    // §1062: TMOHentai heart = the account Favorito
+    // status toggle the detail itself serves
+    // (Okami 2026-12-25 23:19 CST: «no muestra los
+    // corazones»); guest taps get the sign-in hint,
+    // tile bubble is session-only. Read-only manga
+    // siblings HentaiDB/Comix/BatCave (§1054) stay
+    // heartless: Bookmarks.
     !isHentaiDbHost(host) &&
     !isComixHost(host) &&
     !isBatCaveHost(host) &&
@@ -129,6 +129,9 @@ bool postFavoriteSessionReady(Client client) {
         (identity.username?.trim().isNotEmpty ?? false) &&
         identity.username?.trim().toLowerCase() != 'anonymous';
   }
+  // §1062: TMOHentai Favorito rides the website
+  // session, which may carry no username.
+  if (isTmoHentaiHost(host)) return hasCustomHostSession(headers);
   // §938: Newgrounds vote rides the website session,
   // which may carry no username.
   if (isNewgroundsHost(host)) return newgroundsHasSessionCookie(headers);

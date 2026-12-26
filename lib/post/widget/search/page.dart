@@ -176,6 +176,17 @@ class GalleryContentTypeBar extends StatelessWidget {
           selected: selected == type,
           onSelected: (_) {
             controller.value = type;
+            // §1066: clear restored chip tokens first so
+            // the tap always wins; branches below re-add
+            // their server-side token for the new chip.
+            final PostParamsController? chipParams = context
+                .read<PostParamsController?>();
+            if (chipParams != null) {
+              chipParams.update(
+                (value) =>
+                    value.copyWith(tags: stripGalleryChipTokens(value.tags)),
+              );
+            }
             // SoFurry filters server-side by browse category
             // (loaded-page filtering showed an empty Video):
             // All=browse latest, Image=artwork+photography,

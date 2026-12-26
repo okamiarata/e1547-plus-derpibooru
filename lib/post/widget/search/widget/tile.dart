@@ -871,6 +871,11 @@ void defaultPushPostDetail(BuildContext context, Post post) {
           client: client,
           child: params != null
               ? PostDetailGallery(initialPostId: post.id)
+              // §1065: no-params surfaces (Status/Following/
+              // Random) must not paint a partial card as
+              // detail either (nhentai no tags/artist).
+              : postNeedsDetailFetch(client, post)
+              ? PostLoadingPage(post.id)
               : PostDetail(post: post),
         ),
       ),

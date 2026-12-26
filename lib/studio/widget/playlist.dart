@@ -2153,7 +2153,12 @@ class _MarqueeTitleState extends State<_MarqueeTitle>
 /// fullscreen (from the bar or a detail fullscreen), so
 /// the bar's title-row arrow points down (minimize)
 /// instead of up (expand).
-final ValueNotifier<bool> playbackExpanded = ValueNotifier<bool>(false);
+final ValueNotifier<bool> playbackExpanded = ValueNotifier<bool>(false)
+  // §1057: mirror into the shell so the bar reserve
+  // lifts while the stage lives (one blur, §951).
+  ..addListener(() {
+    playbackStageExpanded.value = playbackExpanded.value;
+  });
 
 /// §968: expanded surfaces alive (detail fullscreen
 /// marker + expanded page). The §648 generation guard
@@ -2164,16 +2169,74 @@ final ValueNotifier<bool> playbackExpanded = ValueNotifier<bool>(false);
 /// where the live video background belongs (Okami
 /// 2026-12-24 12:42 CST). Count owners; last out
 /// clears, a newer surface keeps it true.
-int _expandedSurfaceCount = 0;
+///
+/// §1058 (Okami 2026-12-25 22:25 CST Android, Hanime
+/// detail): «Se perdio el boton de cerrar y el de
+/// flechita» — the bar again sat in expanded layout
+/// (controls + timeline, no title row) with neither
+/// button anywhere. A bare count cannot tell WHO is
+/// still alive, and the detail-fullscreen marker has
+/// no Figma title bar (§935) carrying minimize + X,
+/// so that surface stranded the bar without them.
+/// Owners are tokens now: each surface registers and
+/// unregisters only itself, the expanded page claims
+/// its token synchronously on expand (§934), and the
+/// bar itself paints flechita + X whenever no Figma
+/// page is alive to carry them. A flag with no owner
+/// left self-heals back to the collapsed bar.
+class _ExpandedSurface {
+  _ExpandedSurface(this.token, {required this.isPage});
 
-void _registerExpandedSurface() {
-  _expandedSurfaceCount++;
+  final Object token;
+
+  /// The §935 expanded page carries minimize + X in
+  /// its title bar; the detail marker does not.
+  final bool isPage;
+  VoidCallback? minimize;
+}
+
+final List<_ExpandedSurface> _expandedSurfaces = [];
+
+bool get _expandedPageAlive =>
+    _expandedSurfaces.any((surface) => surface.isPage);
+
+void _registerExpandedSurface(_ExpandedSurface surface) {
+  if (!_expandedSurfaces.contains(surface)) {
+    _expandedSurfaces.add(surface);
+  }
   playbackExpanded.value = true;
 }
 
-void _unregisterExpandedSurface() {
-  if (_expandedSurfaceCount > 0) _expandedSurfaceCount--;
-  if (_expandedSurfaceCount == 0) playbackExpanded.value = false;
+void _unregisterExpandedSurface(_ExpandedSurface surface) {
+  _expandedSurfaces.remove(surface);
+  if (_expandedSurfaces.isEmpty) {
+    // §1058: dispose runs with the tree locked, so
+    // flipping the notifier synchronously throws
+    // markNeedsBuild; the token is already out, the
+    // flag follows next frame (still mid-slide).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_expandedSurfaces.isEmpty) {
+        playbackExpanded.value = false;
+      }
+    });
+  }
+}
+
+/// §1058: flechita in the bar while expanded — pop
+/// the topmost expanded surface, or clear a stranded
+/// flag (no owner) without popping the page below.
+void minimizePlaybackExpanded() {
+  if (_expandedSurfaces.isEmpty) {
+    playbackExpanded.value = false;
+    return;
+  }
+  final _ExpandedSurface surface = _expandedSurfaces.last;
+  final VoidCallback? minimize = surface.minimize;
+  if (minimize != null) {
+    minimize();
+  } else {
+    _unregisterExpandedSurface(surface);
+  }
 }
 
 /// §626: marker for detail/fullscreen routes.
@@ -2187,21 +2250,26 @@ class PlaybackExpandedMarker extends StatefulWidget {
 }
 
 class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker> {
+  // §1058: own token — disposing unregisters only
+  // this marker, never a newer expanded page, so no
+  // post-frame deferral is needed anymore.
+  final _ExpandedSurface _surface = _ExpandedSurface(Object(), isPage: false);
+
   @override
   void initState() {
     super.initState();
+    _surface.minimize = () {
+      _unregisterExpandedSurface(_surface);
+      if (mounted) Navigator.of(context).maybePop();
+    };
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _registerExpandedSurface();
+      if (mounted) _registerExpandedSurface(_surface);
     });
   }
 
   @override
   void dispose() {
-    // §968: post-frame so a quick minimize->expand
-    // registers the new page before this clears.
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _unregisterExpandedSurface(),
-    );
+    _unregisterExpandedSurface(_surface);
     super.dispose();
   }
 
@@ -2241,7 +2309,10 @@ void expandPlaybackFullscreen(
   // second page while already expanded; the page's
   // generation guard still owns clearing it on exit.
   if (playbackExpanded.value) return;
-  playbackExpanded.value = true;
+  // §1058: claim the page token synchronously, so
+  // the bar never sees expanded=true with no owner.
+  final _ExpandedSurface surface = _ExpandedSurface(Object(), isPage: true);
+  _registerExpandedSurface(surface);
   // §665: unroll upward from the bar to real
   // fullscreen instead of a plain page push.
   navigator.push(
@@ -2258,6 +2329,7 @@ void expandPlaybackFullscreen(
           item: item,
           playerKey: key,
           hasInlineMenu: hasInlineMenu,
+          surface: surface,
         ),
       ),
       transitionsBuilder: (_, animation, _, child) => SlideTransition(
@@ -2276,10 +2348,15 @@ class _PlaybackFullscreenPage extends StatefulWidget {
     required this.item,
     required this.playerKey,
     this.hasInlineMenu = false,
+    required this.surface,
   });
 
   final PlaylistItem item;
   final String playerKey;
+
+  /// §1058: token claimed on expand; this page
+  /// unregisters only itself on minimize/dispose.
+  final _ExpandedSurface surface;
 
   /// §968: panel carries the inline collapsed rail;
   /// the expanded stage lives in the content area only.
@@ -2342,8 +2419,11 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
   @override
   void initState() {
     super.initState();
+    // §1058: adopt the token claimed on expand and
+    // let the bar flechita minimize this page.
+    widget.surface.minimize = _minimize;
+    _registerExpandedSurface(widget.surface);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _registerExpandedSurface();
       _scheduleHide();
     });
   }
@@ -2358,9 +2438,9 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
     // when a newer fullscreen generation took over
     // (the generation guard only owns playbackExpanded).
     _menuHide.release();
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _unregisterExpandedSurface(),
-    );
+    // §1058: token unregister is exact — a newer
+    // surface keeps expanded alive on its own token.
+    _unregisterExpandedSurface(widget.surface);
     super.dispose();
   }
 
@@ -2398,7 +2478,10 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
   }
 
   void _minimize() {
-    playbackExpanded.value = false;
+    // §1058: unregister first so the bar restores
+    // title + flechita + X during the slide back;
+    // a marker still alive keeps expanded honestly.
+    _unregisterExpandedSurface(widget.surface);
     _menuHide.release();
     // §626: this page was pushed by expand; pop it
     // directly (maybePop can be vetoed by scopes in
@@ -3247,45 +3330,64 @@ class PlaylistPlaybackBar extends StatelessWidget {
               // always works.
               builder: (context, modalMenus, _) => ValueListenableBuilder<bool>(
                 valueListenable: playbackExpanded,
-                builder: (context, expanded, _) => Stack(
-                  children: [
-                    IgnorePointer(
-                      ignoring: modalMenus > 0,
-                      // §852 (Okami 2026-12-21 14:27 CST:
-                      // «en la barra de reproducción el
-                      // botón de cerrar sale asi» — an
-                      // asterisk): the §731 overlay X
-                      // painted over the bar's own X a few
-                      // pixels off, doubling the glyph.
-                      // With a modal menu up the bar hides
-                      // its X (same-size placeholder, no
-                      // layout jump) and the overlay X
-                      // above is the only one painted.
-                      child: _buildBarContent(
-                        context,
-                        hideClose: modalMenus > 0,
-                        expanded: expanded,
-                      ),
-                    ),
-                    if (modalMenus > 0)
-                      Positioned(
-                        right: 4,
-                        top: 0,
-                        child: IconButton(
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 40,
-                            minHeight: 40,
-                          ),
-                          iconSize: 24,
-                          icon: const Icon(Icons.close),
-                          tooltip: context.tr('Close bar'),
-                          onPressed: () => _closeBar(context),
+                builder: (context, expanded, _) {
+                  // §1058: expanded with no owner left
+                  // is stranded — heal back to the
+                  // collapsed bar (title + flechita + X)
+                  // instead of painting controls only.
+                  if (expanded && _expandedSurfaces.isEmpty) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (_expandedSurfaces.isEmpty) {
+                        playbackExpanded.value = false;
+                      }
+                    });
+                  }
+                  return Stack(
+                    children: [
+                      IgnorePointer(
+                        ignoring: modalMenus > 0,
+                        // §852 (Okami 2026-12-21 14:27 CST:
+                        // «en la barra de reproducción el
+                        // botón de cerrar sale asi» — an
+                        // asterisk): the §731 overlay X
+                        // painted over the bar's own X a few
+                        // pixels off, doubling the glyph.
+                        // With a modal menu up the bar hides
+                        // its X (same-size placeholder, no
+                        // layout jump) and the overlay X
+                        // above is the only one painted.
+                        child: _buildBarContent(
+                          context,
+                          hideClose: modalMenus > 0,
+                          expanded: expanded,
+                          // §1058: only the §935 page title
+                          // bar carries minimize + X; every
+                          // other expanded state (detail
+                          // fullscreen marker, stranded flag)
+                          // gets them in the bar itself.
+                          expandedBarButtons: expanded && !_expandedPageAlive,
                         ),
                       ),
-                  ],
-                ),
+                      if (modalMenus > 0)
+                        Positioned(
+                          right: 4,
+                          top: 0,
+                          child: IconButton(
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 40,
+                              minHeight: 40,
+                            ),
+                            iconSize: 24,
+                            icon: const Icon(Icons.close),
+                            tooltip: context.tr('Close bar'),
+                            onPressed: () => _closeBar(context),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
             );
           },
@@ -3318,6 +3420,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
     BuildContext context, {
     bool hideClose = false,
     bool expanded = false,
+    bool expandedBarButtons = false,
   }) {
     final PlaylistPlayback session = playback ?? PlaylistPlayback.of(context);
     final ValueNotifier<double> height = heightNotifier ?? playbackBarHeight;
@@ -3446,54 +3549,17 @@ class PlaylistPlaybackBar extends StatelessWidget {
             color: Colors.transparent,
             child: Stack(
               children: [
-                // §987 (Okami 2026-12-24 16:37 CST:
-                // «en la barra de reproducción no se
-                // esta agregando el fondo con blur»):
-                // §951 made the expanded bar transparent
-                // over the stage's one general blur, but
-                // the §971 reserve ends the content
-                // (stage included) above the bar, so the
-                // transparent bar sat on black. The bar
-                // paints the continuation of that same
-                // blur — same source, sigma and darkening
-                // as the stage (§951/§936), never a
-                // second fondo of its own.
-                if (expanded)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: Stack(
-                        key: const ValueKey('playback-bar-expanded-blur'),
-                        fit: StackFit.expand,
-                        children: [
-                          const ColoredBox(color: Colors.black),
-                          ClipRect(
-                            child: Transform.scale(
-                              scale: 1.25,
-                              child: ImageFiltered(
-                                imageFilter: ImageFilter.blur(
-                                  sigmaX:
-                                      MediaQuery.sizeOf(context).shortestSide <
-                                          600
-                                      ? 16
-                                      : 28,
-                                  sigmaY:
-                                      MediaQuery.sizeOf(context).shortestSide <
-                                          600
-                                      ? 16
-                                      : 28,
-                                ),
-                                child: _PlaybackBarBackground(
-                                  item: item,
-                                  player: player,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const ColoredBox(color: Color(0x59000000)),
-                        ],
-                      ),
-                    ),
-                  ),
+                // §1057 (Okami 2026-12-25 22:24 CST:
+                // «sigue mostrando un blur diferente
+                // que el del fondo en vez de usar el
+                // mismo»): supersedes §987's blur copy
+                // inside the bar — cropped to the bar
+                // box at 0.6 opacity it never matched
+                // the stage. Expanded, the bar paints
+                // NOTHING: the reserve lifts
+                // (playbackStageExpanded) and the
+                // stage's one general blur (§951) runs
+                // behind these transparent controls.
                 if (!expanded) ...[
                   // §534: opaque grey base under the artwork —
                   // without it the page content showed through
@@ -3776,7 +3842,47 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                     // the session; disabled honestly
                                     // when no surface is mounted
                                     // (desktop open-externally card).
-                                    if (embed)
+                                    if (embed && player != null)
+                                      // §1056: an integrated
+                                      // embed sounds in the
+                                      // native player — the bar
+                                      // icon reads THAT player,
+                                      // so pausing/seeking on
+                                      // the detail surface and
+                                      // this bar never disagree
+                                      // (Hanime 10:13 vs 00:44).
+                                      StreamBuilder<bool>(
+                                        stream: player!.stream.playing,
+                                        initialData: player.state.playing,
+                                        builder: (context, snapshot) {
+                                          final bool playing =
+                                              snapshot.data ?? false;
+                                          return barButton(
+                                            icon: playing
+                                                ? Icons.pause
+                                                : Icons.play_arrow,
+                                            iconSize: 34,
+                                            tooltip: playing ? 'Pause' : 'Play',
+                                            onPressed: () {
+                                              // Drive the sounding
+                                              // player directly and
+                                              // mirror the session
+                                              // flag (setEmbedPaused
+                                              // alone early-returns
+                                              // when the flag already
+                                              // matches a stale
+                                              // session state).
+                                              session.embedPaused = playing;
+                                              unawaited(
+                                                playing
+                                                    ? player!.pause()
+                                                    : player!.play(),
+                                              );
+                                            },
+                                          );
+                                        },
+                                      )
+                                    else if (embed)
                                       barButton(
                                         icon: session.embedPaused
                                             ? Icons.play_arrow
@@ -3921,6 +4027,49 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                           return const SizedBox.shrink();
                                         },
                                       ),
+                                    // §1058 (Okami 2026-12-25
+                                    // 22:25 CST): «Se perdio el
+                                    // boton de cerrar y el de
+                                    // flechita» — expanded
+                                    // without the §935 title
+                                    // bar, the bar carries
+                                    // both itself, compact so
+                                    // the row still fits the
+                                    // phone beside the rail.
+                                    if (expandedBarButtons) ...[
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 40,
+                                          minHeight: 48,
+                                        ),
+                                        iconSize: 26,
+                                        icon: const Icon(
+                                          Icons.keyboard_arrow_down,
+                                        ),
+                                        tooltip: context.tr('Minimize'),
+                                        onPressed: minimizePlaybackExpanded,
+                                      ),
+                                      if (hideClose)
+                                        const SizedBox(width: 40, height: 48)
+                                      else
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 40,
+                                            minHeight: 48,
+                                          ),
+                                          iconSize: 24,
+                                          icon: const Icon(Icons.close),
+                                          tooltip: context.tr('Close bar'),
+                                          onPressed: () {
+                                            minimizePlaybackExpanded();
+                                            _closeBar(context);
+                                          },
+                                        ),
+                                    ],
                                   ],
                                 ),
                               ),

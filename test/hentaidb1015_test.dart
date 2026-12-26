@@ -11,8 +11,9 @@ void main() {
         'https://hentaidb.xyz/3d/qwe',
       ]) {
         expect(desktopIntegratedKind(url), DesktopIntegratedKind.hentaiDb);
-        // PC scope: Android stage unchanged this round.
-        expect(mobileNativeIntegratedUrl(url), isFalse);
+        // §1068: Android joined after «Video did not
+        // play» on the detail.
+        expect(mobileNativeIntegratedUrl(url), isTrue);
       }
       expect(desktopIntegratedKind('https://hentaidb.xyz/s/abc'), isNull);
       expect(desktopIntegratedKind('https://hentaidb.xyz/comics/abc'), isNull);

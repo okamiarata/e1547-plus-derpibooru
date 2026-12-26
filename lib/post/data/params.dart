@@ -516,6 +516,25 @@ bool postMatchesGalleryContentTypes(
   return types.contains(post.contentType);
 }
 
+/// §1066 (Okami, 2026-12-26 00:23 CST): Home stuck on
+/// Image, chip taps did nothing, not only e621 — a
+/// restored chip token in the tags outranked the
+/// controller on every rebuild (§653 read-back), and
+/// sources without a token-writing branch never
+/// cleared it. Tapping a chip first strips every chip
+/// token; server-side branches re-add their own.
+String stripGalleryChipTokens(String? tags) => (tags ?? '')
+    .split(RegExp(r'\s+'))
+    .where((token) {
+      final String lower = token.toLowerCase();
+      return token.isNotEmpty &&
+          !lower.startsWith('type:') &&
+          lower != 'animated:true' &&
+          lower != 'animated:false' &&
+          !lower.startsWith('category:');
+    })
+    .join(' ');
+
 class GalleryContentTypeController extends ValueNotifier<GalleryContentType> {
   GalleryContentTypeController([GalleryContentType? initial])
     : super(initial ?? GalleryContentType.all);

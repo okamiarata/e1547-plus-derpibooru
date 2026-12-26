@@ -75,7 +75,38 @@
 /// now reads by its own text; artist marks as the
 /// artist tag and UPLOADED BY stays the uploader,
 /// never conflated. Loli/shota block unchanged.
+/// §1061 (Okami 2026-12-25 22:57 CST Android, pool
+/// placeholders then «Failed to load pool»: «Los
+/// pools en tmohentai tardan mucho en cargar»):
+/// opening a pool re-fetched detail + reader in
+/// series even when the detail had just loaded,
+/// and a reader timeout (non-wall Dio error)
+/// propagated and failed the whole pool although
+/// inline pages existed. Full detail+pages now
+/// cache by slug (pool preferCache, pattern
+/// HentaiDB §1032/nhentai §1034), a failed refetch
+/// falls back to that cache, and any reader error
+/// falls back to the inline pages. A prohibited
+/// work is never cached or served from cache.
+/// §1062 (Okami 2026-12-25 23:19 CST: «Es
+/// tmohentai, que no muestra los corazones para dar
+/// like»): §1054 hid the heart for lack of a
+/// verified route, but the live detail (guest,
+/// verified from the VM) serves a signed-in status
+/// toggle «Favorito / Pendiente»
+/// (`#status-btn-group[data-url]` +
+/// `.status-btn[data-status]`, POST `_token` +
+/// `status`, answers `{active}`; clicking the
+/// active status clears it). The heart now drives
+/// that own toggle: it reads the detail with the
+/// saved session, takes the URL/CSRF/status values
+/// the page itself serves (never an invented
+/// route), and confirms by the answered `active`.
+/// No local like; guest gets the sign-in hint and
+/// Bookmarks. Loli/shota block unchanged.
 library;
+
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/logs/logs.dart';
@@ -1220,10 +1251,56 @@ Future<List<Post>> tmoHentaiSearch(
   return posts;
 }
 
+/// §1061: full detail+pages by slug, so opening a
+/// pool after the detail (or reopening it) does not
+/// re-fetch detail + reader in series. Never holds
+/// a prohibited work.
+final Map<String, ({Post post, List<Post> pages})> _detailCacheBySlug = {};
+
 Future<({Post post, List<Post> pages})> tmoHentaiDetail(
   Dio dio,
   String slug, {
   CancelToken? cancelToken,
+  bool preferCache = false,
+}) async {
+  final Stopwatch watch = Stopwatch()..start();
+  if (_prohibitedSlugs.contains(slug)) {
+    _logger.info('TmoHentai leg outcome=blocked-detail cached=prohibited');
+    throw UnsupportedError(prohibitedContentMessage);
+  }
+  final ({Post post, List<Post> pages})? cached = _detailCacheBySlug[slug];
+  if (preferCache && cached != null && cached.pages.isNotEmpty) {
+    _logger.info(
+      'TmoHentai leg outcome=pool-cache pages=${cached.pages.length}',
+    );
+    return cached;
+  }
+  try {
+    return await _tmoHentaiDetailFresh(
+      dio,
+      slug,
+      cancelToken: cancelToken,
+      watch: watch,
+    );
+  } on Object {
+    // §1061: a wall/timeout on refetch never fails
+    // a pool whose pages already loaded once.
+    if (cached != null && cached.pages.isNotEmpty) {
+      _logger.info(
+        'TmoHentai leg outcome=pool-cache-fallback '
+        'pages=${cached.pages.length}',
+      );
+      return cached;
+    }
+    rethrow;
+  }
+}
+
+Future<({Post post, List<Post> pages})> _tmoHentaiDetailFresh(
+  Dio dio,
+  String slug, {
+  CancelToken? cancelToken,
+  required Stopwatch watch,
 }) async {
   final String html = await _fetchHtml(
     dio,
@@ -1234,6 +1311,7 @@ Future<({Post post, List<Post> pages})> tmoHentaiDetail(
   _detailMetaBySlug[slug] = detail.post;
   if (_prohibited(detail.post)) {
     _prohibitedSlugs.add(slug);
+    _detailCacheBySlug.remove(slug);
     _logger.info(
       'TmoHentai leg outcome=blocked-detail '
       'tags=${detail.post.allTags.length}',
@@ -1263,8 +1341,12 @@ Future<({Post post, List<Post> pages})> tmoHentaiDetail(
       } else {
         reader = 'empty';
       }
-    } on TmoHentaiException {
-      reader = 'wall';
+    } on Object {
+      // §1061: wall, timeout or any reader error
+      // falls back to the inline pages — it never
+      // fails the whole pool (Okami 2026-12-25
+      // 22:57 CST «Failed to load pool»).
+      reader = 'error-inline';
     }
   }
   final Post post = pages == detail.pages
@@ -1283,13 +1365,17 @@ Future<({Post post, List<Post> pages})> tmoHentaiDetail(
               .trim(),
           children: [for (final Post p in pages) p.id],
         );
+  final ({Post post, List<Post> pages}) result = (post: post, pages: pages);
+  if (pages.isNotEmpty) _detailCacheBySlug[slug] = result;
+  watch.stop();
   _logger.info(
     'TmoHentai leg outcome=detail pages=${pages.length} '
     'uploads=${detail.uploads.length} reader=$reader '
     'tags=${post.allTags.length} '
-    'artist=${_artistTag(post) == null ? 'none' : 'present'}',
+    'artist=${_artistTag(post) == null ? 'none' : 'present'} '
+    'detailMs=${watch.elapsedMilliseconds}',
   );
-  return (post: post, pages: pages);
+  return result;
 }
 
 /// §1035 (Okami 2026-12-25 20:22 CST Android
@@ -1386,5 +1472,133 @@ Future<List<TmoHentaiCategory>> tmoHentaiCategories(
   } on Object catch (_) {
     _logger.info('TmoHentai leg outcome=categories-wall tags=0');
     return tmoHentaiTypeCategories;
+  }
+}
+
+/// §1062: the detail's own Favorito/Pendiente
+/// status toggle as the page serves it to a
+/// signed-in session. Null when absent (guest
+/// markup carries only its CSS/JS, verified live).
+({String url, String csrf, String favoriteStatus, String? activeStatus})?
+parseTmoHentaiStatusToggle(String html) {
+  final Document doc = parse(html);
+  final Element? group = doc.querySelector('#status-btn-group');
+  final String? url = group?.attributes['data-url']?.trim();
+  if (group == null || url == null || url.isEmpty) return null;
+  final Uri? uri = Uri.tryParse(
+    Uri.parse(tmoHentaiBaseUrl).resolve(url).toString(),
+  );
+  if (uri == null || !isTmoHentaiHost(uri.host)) return null;
+  String? favoriteStatus;
+  String? activeStatus;
+  for (final Element btn in group.querySelectorAll('.status-btn')) {
+    final String? status = btn.attributes['data-status']?.trim();
+    if (status == null || status.isEmpty) continue;
+    if (btn.classes.contains('active')) activeStatus = status;
+    final String label = _fold(btn.text);
+    if (label.contains('favorit') ||
+        _fold(status).contains('fav') ||
+        btn.querySelector('.fa-heart, .glyphicon-heart') != null) {
+      favoriteStatus = status;
+    }
+  }
+  if (favoriteStatus == null) return null;
+  final String csrf =
+      doc
+          .querySelector('meta[name="csrf-token"]')
+          ?.attributes['content']
+          ?.trim() ??
+      '';
+  return (
+    url: uri.toString(),
+    csrf: csrf,
+    favoriteStatus: favoriteStatus,
+    activeStatus: activeStatus,
+  );
+}
+
+/// §1062 heart = the account's Favorito status,
+/// toggled through the detail's own control and
+/// confirmed by its `{active}` answer. Setting an
+/// already-set state is success without a second
+/// toggle; removing never touches Pendiente.
+Future<void> tmoHentaiSetFavorite(
+  Dio dio,
+  String slug, {
+  required bool favorite,
+  required bool hasSession,
+  String? cookie,
+}) async {
+  if (!hasSession) {
+    throw const TmoHentaiException(
+      'Inicia sesión en TMOHentai (Editar cuenta, '
+      'sesión web y palomita) para guardar favoritos '
+      'en tu cuenta. Sin sesión usa Bookmarks.',
+    );
+  }
+  final Post? known = tmoHentaiKnownPost(tmoHentaiId('comic:$slug'));
+  if (_prohibitedSlugs.contains(slug) ||
+      (known != null && _prohibited(known))) {
+    throw const TmoHentaiException('Esa obra está bloqueada en la app.');
+  }
+  final Map<String, String> headers = {
+    if (cookie != null && cookie.trim().isNotEmpty) 'cookie': cookie,
+  };
+  final String detailUrl = '$tmoHentaiBaseUrl/$slug';
+  final Response<dynamic> page = await dio.get<dynamic>(
+    detailUrl,
+    options: Options(responseType: ResponseType.plain, headers: headers),
+  );
+  final toggle = parseTmoHentaiStatusToggle(page.data?.toString() ?? '');
+  if (toggle == null) {
+    _logger.info('TmoHentaiLike leg outcome=no-toggle');
+    throw const TmoHentaiException(
+      'TMOHentai no mostró el botón Favorito con tu '
+      'sesión. Reconecta la sesión web (Editar '
+      'cuenta, palomita) y reintenta; si sigue, '
+      'hace falta un HAR sanitizado dando Favorito '
+      'en el sitio. Mientras, Bookmarks guarda.',
+    );
+  }
+  final bool isFavorite = toggle.activeStatus == toggle.favoriteStatus;
+  if (isFavorite == favorite) {
+    _logger.info('TmoHentaiLike leg outcome=already');
+    return;
+  }
+  final Response<dynamic> response = await dio.post<dynamic>(
+    toggle.url,
+    data: {'_token': toggle.csrf, 'status': toggle.favoriteStatus},
+    options: Options(
+      responseType: ResponseType.plain,
+      contentType: Headers.formUrlEncodedContentType,
+      headers: {
+        ...headers,
+        'x-requested-with': 'XMLHttpRequest',
+        'referer': detailUrl,
+        if (toggle.csrf.isNotEmpty) 'x-csrf-token': toggle.csrf,
+      },
+    ),
+  );
+  Object? decoded = response.data;
+  if (decoded is String) {
+    try {
+      decoded = jsonDecode(decoded);
+    } on Object {
+      decoded = null;
+    }
+  }
+  final String? active = decoded is Map ? decoded['active']?.toString() : null;
+  final bool confirmed = favorite
+      ? active == toggle.favoriteStatus
+      : active != toggle.favoriteStatus;
+  _logger.info(
+    'TmoHentaiLike leg outcome=${confirmed ? 'ok' : 'unconfirmed'} '
+    'status=${response.statusCode}',
+  );
+  if (!confirmed) {
+    throw const TmoHentaiException(
+      'TMOHentai no confirmó el favorito. '
+      'Reconecta la sesión web y reintenta.',
+    );
   }
 }

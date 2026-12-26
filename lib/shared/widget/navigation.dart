@@ -39,6 +39,21 @@ final ValueNotifier<bool> splitModeDragActive = ValueNotifier<bool>(false);
 /// fullscreen pages cannot unhide each other.
 final ValueNotifier<int> fullscreenMenuHiddenCount = ValueNotifier<int>(0);
 
+/// §1057 (Okami 2026-12-25 22:24 CST Android expandido:
+/// «La barra de reproduccion de abajo sigue mostrando
+/// un blur diferente que el del fondo en vez de usar
+/// el mismo»): true while the expanded/fullscreen
+/// stage lives. The bar reserve §971 then ends the
+/// content ABOVE the bar, so §987 painted a second
+/// blur copy inside the bar — cropped to the bar box
+/// at 0.6 opacity, a different blur than the stage's.
+/// While expanded the reserve is zero instead: the
+/// stage's ONE general blur (§951) runs the whole
+/// content height behind the transparent bar, and
+/// the stage itself reserves the bar height for its
+/// frame so controls never cover subtitles (§904).
+final ValueNotifier<bool> playbackStageExpanded = ValueNotifier<bool>(false);
+
 /// §799 (Okami 2026-12-20: «El menu de la app
 /// desaparecio» after Anikoto fullscreen): one owner's
 /// hold on the hidden menu. Owners used to write the
@@ -406,6 +421,7 @@ class PlaybackShellPadding extends StatelessWidget {
       fullscreenMenuHiddenCount,
       drawerExpandedSwitch,
       modalMenuCount,
+      playbackStageExpanded,
     ]),
     builder: (context, _) {
       // Bar hidden behind menu/fullscreen: no gap.
@@ -413,7 +429,10 @@ class PlaybackShellPadding extends StatelessWidget {
       // reserved height) painted underneath, so no
       // black strip or jump when options open/close.
       final bool hidden =
-          fullscreenMenuHiddenCount.value > 0 || drawerExpandedSwitch.value;
+          fullscreenMenuHiddenCount.value > 0 ||
+          drawerExpandedSwitch.value ||
+          // §1057: expanded stage runs behind the bar.
+          playbackStageExpanded.value;
       return Padding(
         padding: EdgeInsets.only(
           bottom: hidden ? 0 : (heightNotifier ?? playbackBarHeight).value,
@@ -1659,11 +1678,14 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
                             playbackBarHeight,
                         fullscreenMenuHiddenCount,
                         drawerExpandedSwitch,
+                        playbackStageExpanded,
                       ]),
                       builder: (context, _) {
                         final bool barHidden =
                             fullscreenMenuHiddenCount.value > 0 ||
-                            drawerExpandedSwitch.value;
+                            drawerExpandedSwitch.value ||
+                            // §1057: one blur behind the bar.
+                            playbackStageExpanded.value;
                         final double barReserve = barHidden
                             ? 0
                             : (PlaybackBarHeightScope.maybeOf(context) ??

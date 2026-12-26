@@ -2991,6 +2991,17 @@ class PostClient {
           // listing; a visible guest page wins, an
           // equally hidden one keeps the signed-in
           // result (never worse, session untouched).
+          // §1066: an empty signed page gets the same
+          // one guest retry (Philomena §1017 twin) — a
+          // stale saved session/blacklist can answer []
+          // where the public listing loads.
+          if (!guest && posts.isEmpty) {
+            final List<Post> guestPosts = await fetchDanbooru(
+              tags,
+              guest: true,
+            );
+            if (guestPosts.isNotEmpty) return guestPosts;
+          }
           if (!guest &&
               danbooruAllFilesHidden(posts.map((post) => post.file))) {
             final List<Post> guestPosts = await fetchDanbooru(
@@ -4663,7 +4674,7 @@ class PostClient {
     _throwIfVerComicsPorno('Adding server-side favorites');
     _throwIfVerMangaPorno('Adding server-side favorites');
     if (_isNhentai) return _nhentaiSetFavorite(postId, favorite: true);
-    _throwIfTmoHentai('Adding server-side favorites');
+    if (_isTmoHentai) return _tmoHentaiSetFavorite(postId, favorite: true);
     _throwIfHentaiDb('Adding server-side favorites');
     if (_isMyGallery) return _myGallerySetFavorite(postId, favorite: true);
     _throwIfBatCave('Adding server-side favorites');
@@ -4767,7 +4778,7 @@ class PostClient {
     _throwIfVerComicsPorno('Removing server-side favorites');
     _throwIfVerMangaPorno('Removing server-side favorites');
     if (_isNhentai) return _nhentaiSetFavorite(postId, favorite: false);
-    _throwIfTmoHentai('Removing server-side favorites');
+    if (_isTmoHentai) return _tmoHentaiSetFavorite(postId, favorite: false);
     _throwIfHentaiDb('Removing server-side favorites');
     if (_isMyGallery) {
       return _myGallerySetFavorite(postId, favorite: false);
@@ -8310,7 +8321,10 @@ class PostClient {
   /// gallery, prohibited draws redrawn in the adapter.
   Future<Post> nhentaiRandomClient() async {
     try {
-      return await nhentaiRandom(dio, cookie: nhentaiSessionCookie(identity.headers));
+      return await nhentaiRandom(
+        dio,
+        cookie: nhentaiSessionCookie(identity.headers),
+      );
     } on NhentaiException catch (e) {
       throw UnsupportedError(e.message);
     }
@@ -8624,6 +8638,32 @@ class PostClient {
           ? detail.post
           : (myGalleryKnownPost(id) ?? detail.post);
     } on MyGalleryException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §1062 heart = account Favorito status toggle.
+  Future<void> _tmoHentaiSetFavorite(
+    int postId, {
+    required bool favorite,
+  }) async {
+    final String? slug = tmoHentaiSlugForId(postId);
+    if (slug == null) {
+      throw UnsupportedError(
+        'That TMOHentai work is not loaded yet. '
+        'Open it from Manga search or Home first.',
+      );
+    }
+    final String cookie = identity.headers?[HttpHeaders.cookieHeader] ?? '';
+    try {
+      await tmoHentaiSetFavorite(
+        dio,
+        slug,
+        favorite: favorite,
+        hasSession: cookie.trim().isNotEmpty,
+        cookie: cookie,
+      );
+    } on TmoHentaiException catch (e) {
       throw UnsupportedError(e.message);
     }
   }

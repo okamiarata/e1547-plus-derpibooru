@@ -658,22 +658,66 @@ List<HentaiDbCard> parseHentaiDbApiCards(
   required String section,
 }) {
   final Object? decoded = jsonDecode(body);
-  final List<dynamic> rows = decoded is Map && decoded['rows'] is List
-      ? decoded['rows'] as List<dynamic>
-      : const [];
+  // §1069: tolerate the row containers/field spellings
+  // the guest API answers with on device (rows list,
+  // bare list, data/items/comics/results; t/title/name,
+  // h/href/url/path, c/p/cover/image/thumb). A body the
+  // hidden leg fetched fine must not parse to zero and
+  // fall through to the wall message.
+  List<dynamic> rows = const [];
+  if (decoded is List) {
+    rows = decoded;
+  } else if (decoded is Map) {
+    for (final String key in ['rows', 'data', 'items', 'comics', 'results']) {
+      if (decoded[key] is List) {
+        rows = decoded[key] as List<dynamic>;
+        break;
+      }
+    }
+  }
+  String field(Map<dynamic, dynamic> row, List<String> keys) {
+    for (final String key in keys) {
+      final String value = '${row[key] ?? ''}'.trim();
+      if (value.isNotEmpty && value != 'null') return value;
+    }
+    return '';
+  }
+
   final List<HentaiDbCard> cards = [];
   for (final dynamic row in rows) {
     if (row is! Map) continue;
-    final String title = '${row['t'] ?? ''}'.trim();
+    final String title = field(row, ['t', 'title', 'name']);
     if (title.isEmpty) continue;
     final bool isVideoRow = row['v'] == 1 || section == '3D';
     if (section == 'R34' && !isVideoRow) continue;
-    String path = '${row['h'] ?? ''}'.trim();
-    if (path.isEmpty && section == '3D') continue;
-    final String? coverRaw = (row['c'] ?? row['p'])?.toString();
+    String path = field(row, ['h', 'href', 'url', 'path']);
+    if (path.startsWith('http')) {
+      path = Uri.tryParse(path)?.path ?? path;
+    }
+    if (path.isEmpty && section == 'Comics') {
+      final String id = field(row, ['k', 'id']);
+      if (id.isNotEmpty) path = '/comics/$id';
+    }
+    if (path.isEmpty) continue;
+    if (!path.startsWith('/')) path = '/$path';
+    // Faces never mix: the manga face keeps only book
+    // routes, the video face never takes a book route.
+    if (section == 'Comics' && !path.startsWith('/comics/')) continue;
+    if (section != 'Comics' && path.startsWith('/comics/')) continue;
+    final String coverRaw = field(row, [
+      'c',
+      'p',
+      'cover',
+      'image',
+      'thumb',
+      'thumbnail',
+    ]);
     if (prohibitedSignals(
       host: hentaiDbBaseUrl,
-      tags: [title, '${row['a'] ?? ''}'],
+      tags: [
+        title,
+        field(row, ['a', 'artist']),
+      ],
       description: title,
       rating: Rating.e,
     )) {
@@ -682,7 +726,7 @@ List<HentaiDbCard> parseHentaiDbApiCards(
     cards.add((
       path: path,
       title: title,
-      cover: coverRaw == null
+      cover: coverRaw.isEmpty
           ? null
           : Uri.parse(hentaiDbBaseUrl).resolve(coverRaw).toString(),
       face: section == 'Comics' ? HentaiDbFace.manga : HentaiDbFace.video,
@@ -726,21 +770,32 @@ Future<String> _fetchApi(
   // for video) so the XHR carries the site shape.
   final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
   if (fetcher != null) {
-    try {
-      final String body = await fetcher(
-        pageUrl: path.contains('comics')
-            ? '$hentaiDbBaseUrl/comics'
-            : '$hentaiDbBaseUrl/',
-        url: uri.toString(),
-        headers: const {'Accept': 'application/json'},
-      ).timeout(const Duration(seconds: 25));
-      if (body.isNotEmpty && !_looksLikeWall(body)) {
-        _logger.info('HentaiDb leg leg=api-hidden outcome=ok');
-        return body;
+    // §1069 (Okami 2026-12-26 00:49 CST: «Hentaidb no
+    // funciona en manga» while Streaming home loaded):
+    // standing on /comics can itself be the walled leg,
+    // so the comics API retries standing on the guest
+    // home that already clears. Guest only either way.
+    final List<String> standings = path.contains('comics')
+        ? ['$hentaiDbBaseUrl/comics', '$hentaiDbBaseUrl/']
+        : ['$hentaiDbBaseUrl/'];
+    for (final String standing in standings) {
+      try {
+        final String body = await fetcher(
+          pageUrl: standing,
+          url: uri.toString(),
+          headers: const {'Accept': 'application/json'},
+        ).timeout(const Duration(seconds: 25));
+        if (body.isNotEmpty && !_looksLikeWall(body)) {
+          _logger.info(
+            'HentaiDb leg leg=api-hidden outcome=ok '
+            'standing=${standing.endsWith('/comics') ? 'comics' : 'home'}',
+          );
+          return body;
+        }
+        _logger.info('HentaiDb leg leg=api-hidden outcome=empty');
+      } on Object {
+        _logger.info('HentaiDb leg leg=api-hidden outcome=error');
       }
-      _logger.info('HentaiDb leg leg=api-hidden outcome=empty');
-    } on Object {
-      _logger.info('HentaiDb leg leg=api-hidden outcome=error');
     }
   }
   throw const HentaiDbException(_wallMessage);
@@ -815,12 +870,30 @@ Future<List<Post>> hentaiDbMangaSearch(
           if (e.key != 'o' && e.key != 'n') e.key: e.value,
       },
     );
-    final String html = await _fetchHtml(
-      dio,
-      uri.toString(),
-      cancelToken: cancelToken,
-    );
-    posts = parseHentaiDbMangaList(html);
+    try {
+      final String html = await _fetchHtml(
+        dio,
+        uri.toString(),
+        cancelToken: cancelToken,
+      );
+      posts = parseHentaiDbMangaList(html);
+    } on Object {
+      // §1069: the sorted/search listing leg can wall
+      // while plain /comics clears; one plain retry
+      // before the honest wall message. Search/tag
+      // queries keep their own route (no fake results).
+      if (words.isNotEmpty || query.containsKey('tag')) rethrow;
+      final String html = await _fetchHtml(
+        dio,
+        '$hentaiDbBaseUrl/comics',
+        cancelToken: cancelToken,
+      );
+      posts = parseHentaiDbMangaList(html);
+      _logger.info(
+        'HentaiDb leg face=manga outcome=plain-retry '
+        'posts=${posts.length}',
+      );
+    }
   }
   _logger.info(
     'HentaiDb leg face=manga outcome=${posts.isEmpty ? 'empty' : 'ok'} '
