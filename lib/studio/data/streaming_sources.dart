@@ -1528,6 +1528,10 @@ bool streamingIsCategoryFolderUrl(String url) {
   if (uri.scheme == 'fluffy-hanimu') {
     return uri.host != 'series' && uri.host != 'video';
   }
+  // §1108: HentaiDB Categories folders (Anime H / R34
+  // / 3D) open that kind's listing, never a series'
+  // seasons and never the mixed Home again.
+  if (uri.scheme == 'fluffy-hentaidb') return true;
   if (uri.queryParameters.containsKey('genre') ||
       uri.queryParameters.containsKey('tag')) {
     return true;
@@ -2470,9 +2474,23 @@ Future<List<StreamingEntry>> _browseHentaiDb(
     if (path != null && path.contains('/s/')) {
       cards = await hentaiDbSeriesEpisodes(client, Uri.parse(path).path);
     } else {
+      // §1108: a Categories folder carries its kind
+      // (fluffy-hentaidb://categories/anime|r34|3d) and
+      // lists only that kind; Home/Hot stay mixed.
+      final Uri? folderUri = path == null ? null : Uri.tryParse(path);
+      final String? kind =
+          folderUri != null && folderUri.scheme == 'fluffy-hentaidb'
+          ? folderUri.pathSegments
+                .where((segment) => segment.isNotEmpty)
+                .lastOrNull
+          : null;
       cards = await hentaiDbVideoSearch(
         client,
-        section: path == 'popular' ? 'popular' : 'home',
+        section: const {'anime', 'r34', '3d'}.contains(kind)
+            ? kind!
+            : path == 'popular'
+            ? 'popular'
+            : 'home',
         query: query,
       );
     }
@@ -8640,6 +8658,26 @@ List<StreamingEntry> streamingDefinedCategories(
     StreamingSourceKind.hentaiHaven => [
       folder('Uncensored', 'https://hentaihaven.xxx/series/uncensored/'),
     ],
+    // §1108 (Okami 2026-12-27 02:31 CST): HentaiDB
+    // Categories repeated Home because no defined
+    // categories existed and the section fell through
+    // to the mixed listing. Its real kinds are the
+    // three video faces (§1009/§1071) — Anime H, R34
+    // and 3D, each opening only its own leg, never
+    // Manga cards. NSFW-only source: no folders with
+    // NSFW off.
+    StreamingSourceKind.hentaiDb =>
+      nsfwAllowed
+          ? [
+              folder(
+                'Anime H',
+                'fluffy-hentaidb://categories/anime',
+                adult: true,
+              ),
+              folder('R34', 'fluffy-hentaidb://categories/r34', adult: true),
+              folder('3D', 'fluffy-hentaidb://categories/3d', adult: true),
+            ]
+          : const [],
     _ => const [],
   };
 }
@@ -11381,6 +11419,10 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
       nsfwAllowed: nsfwAllowed,
     );
     if (defined.isNotEmpty) return defined;
+    // §1108: HentaiDB Categories is its three kind
+    // folders or, NSFW off, honestly empty — never the
+    // mixed Home listing under the Categories name.
+    if (source.kind == StreamingSourceKind.hentaiDb) return defined;
   }
   // §743 Hentai Haven account sections via HAR API.
   if (source.kind == StreamingSourceKind.hentaiHaven) {

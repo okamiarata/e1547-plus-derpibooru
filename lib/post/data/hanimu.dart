@@ -518,7 +518,8 @@ Map<String, dynamic>? hanimuSearchQuery(String tags, int page) {
   final List<String> text = [];
   for (final String term in _terms(tags.trim())) {
     final String lower = term.toLowerCase();
-    if (lower == 'order:score' ||
+    if (lower == 'order:rank' ||
+        lower == 'order:score' ||
         lower == 'order:favcount' ||
         lower == 'order:popular') {
       sort = 'popular';

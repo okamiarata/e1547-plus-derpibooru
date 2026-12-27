@@ -385,7 +385,11 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
         tooltip: context.tr('Add to Fiction'),
         onPressed: () => showAddFictionMenu(context),
       ),
+      // §1112: Home fills the content width (PC/tablet),
+      // never the 600px reading column: At a glance and
+      // every section grid use the whole window.
       body: LimitedWidthLayout.builder(
+        maxWidth: double.infinity,
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: CharacterRepository.version,
           // §669: silent refresh — a like bumps the
@@ -632,19 +636,11 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    GridView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 2,
-                            mainAxisSpacing: 8,
-                            crossAxisSpacing: 8,
-                            childAspectRatio: 1 / 1.2,
-                          ),
-                      itemCount: comics.length,
-                      itemBuilder: (context, index) =>
-                          _ComicHomeTile(comic: comics[index]),
+                    _HomeGrid(
+                      tiles: [
+                        for (final CreatorComic comic in comics)
+                          _ComicHomeTile(comic: comic),
+                      ],
                     ),
                   ],
                   if (loreEntries.isNotEmpty) ...[
@@ -822,6 +818,27 @@ class _MissionCard extends StatelessWidget {
 /// A 2-column mosaic of characters, same proportions as the
 /// Characters gallery and Creator post grids (aspect 1/1.2) — characters are images, so
 /// the Home shows them as a grid, never as a list.
+/// §1112: Home section columns follow the available
+/// width and the user's tile-size setting (the shared
+/// Gallery sizing), never a fixed 2: phone keeps 2,
+/// PC/tablet fill the row. An exact column choice for
+/// the mode (§961) still wins.
+SliverGridDelegate homeGridDelegate(
+  BuildContext context,
+  double maxWidth,
+) {
+  final Settings settings = context.read<Settings>();
+  final int chosen = chosenGridColumns(context, settings);
+  return SliverGridDelegateWithFixedCrossAxisCount(
+    crossAxisCount: chosen > 0
+        ? chosen
+        : tileCrossAxisCount(maxWidth, settings.tileSize.value),
+    mainAxisSpacing: 8,
+    crossAxisSpacing: 8,
+    childAspectRatio: 1 / 1.2,
+  );
+}
+
 class _CharacterGrid extends StatelessWidget {
   const _CharacterGrid({required this.characters, required this.repository});
 
@@ -830,19 +847,16 @@ class _CharacterGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GridView.builder(
+    return LayoutBuilder(
+      builder: (context, constraints) => GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-        childAspectRatio: 1 / 1.2,
-      ),
+      gridDelegate: homeGridDelegate(context, constraints.maxWidth),
       itemCount: characters.length,
       itemBuilder: (context, index) => CharacterPostTile(
         character: characters[index],
         repository: repository,
+      ),
       ),
     );
   }
@@ -1021,17 +1035,14 @@ class _HomeGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-        childAspectRatio: 1 / 1.2,
+    return LayoutBuilder(
+      builder: (context, constraints) => GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate: homeGridDelegate(context, constraints.maxWidth),
+        itemCount: tiles.length,
+        itemBuilder: (context, index) => tiles[index],
       ),
-      itemCount: tiles.length,
-      itemBuilder: (context, index) => tiles[index],
     );
   }
 }

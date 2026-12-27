@@ -397,6 +397,18 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     fallback = host.endsWith('vermangasporno.com')
         ? 'https://vermangasporno.com/'
         : 'https://vercomicsporno.com/';
+  } else if (host == 'hentaidb.xyz' || host.endsWith('.hentaidb.xyz')) {
+    // §1106 (Okami 2026-12-27 02:29 CST): HentaiDB
+    // Manga Home titles/artists loaded, every cover
+    // stayed a hexagon/warning tile. §1044 reads the
+    // listing with a browser agent + own Referer
+    // because Cloudflare walls the app agent on this
+    // host; the covers/pages/posters on the same host
+    // (/cm/<key>/…, /i/320/cm/…) were then requested
+    // bare and walled the same way — the VerComicsPorno
+    // §1036 failure. Referer + browser UA below, both
+    // faces; guest only, no cookie ever rides here.
+    fallback = 'https://hentaidb.xyz/';
   } else if (host == 'preview.redd.it' ||
       host == 'i.redd.it' ||
       host == 'external-preview.redd.it' ||
@@ -480,6 +492,7 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
         fallback == 'https://www.newgrounds.com/' ||
         fallback == 'https://vercomicsporno.com/' ||
         fallback == 'https://vermangasporno.com/' ||
+        fallback == 'https://hentaidb.xyz/' ||
         fallback == 'https://www.fanbox.cc/' ||
         (fallback?.startsWith('https://e-hentai.org/') ?? false) ||
         (fallback?.startsWith('https://exhentai.org/') ?? false))

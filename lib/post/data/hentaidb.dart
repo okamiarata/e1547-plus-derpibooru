@@ -369,8 +369,28 @@ bool _prohibited(Post post) =>
 /// seeded card as the full post (nhentai §1065).
 /// Detail books carry page children; page posts
 /// carry their parent.
-bool isHentaiDbPartialPost(Post post) =>
-    post.relationships.parentId == null && post.relationships.children.isEmpty;
+bool isHentaiDbPartialPost(Post post) {
+  if (post.relationships.parentId != null ||
+      post.relationships.children.isNotEmpty) {
+    return false;
+  }
+  // §1107 (Okami 2026-12-27 02:30 CST PC Streaming:
+  // «En streaming no cargan los videos de los
+  // episodios», detalle «That HentaiDB book is not
+  // loaded yet»): only a Manga book card is partial.
+  // A Streaming episode opens as the synthetic
+  // playlist post (negative id, /watch//r34//3d/
+  // source, no children); calling it partial sent
+  // its detail to the Manga book loader, which
+  // knows no such id, and the episode never painted.
+  // The two faces never mix (§996).
+  if (post.id <= 0) return false;
+  final String source = post.sources.firstOrNull ?? '';
+  final String path = Uri.tryParse(source)?.path ?? source;
+  final List<String> seg = path.split('/').where((e) => e.isNotEmpty).toList();
+  if (seg.isEmpty) return true;
+  return _mangaSegments.contains(seg.first);
+}
 
 /// §1072: a «Page not found» document (hidden-leg
 /// 404 shape) is never a book: its h1 became the
@@ -1136,6 +1156,7 @@ Future<List<Post>> hentaiDbMangaSearch(
 }) async {
   final Map<String, String> query = {'o': '${(page - 1) * 60}', 'n': '60'};
   final List<String> words = [];
+  bool hot = false;
   for (final String token in tags.trim().split(RegExp(r'\s+'))) {
     if (token.isEmpty) continue;
     final String lower = token.toLowerCase();
@@ -1144,7 +1165,14 @@ Future<List<Post>> hentaiDbMangaSearch(
     } else if (lower.startsWith('parody:')) {
       query['parody'] = token.substring(7).replaceAll('_', ' ');
     } else if (lower.startsWith('order:')) {
-      if (!lower.contains('score') && !lower.contains('popular')) {
+      if (lower.contains('rank') ||
+          lower.contains('score') ||
+          lower.contains('popular')) {
+        // §1104: Hot is the default popular listing
+        // (no sort); the Home default below must not
+        // overwrite it back to sort=new.
+        hot = true;
+      } else {
         query['sort'] = 'new';
       }
     } else if (!token.contains(':') && !token.startsWith('-')) {
@@ -1152,7 +1180,7 @@ Future<List<Post>> hentaiDbMangaSearch(
     }
   }
   if (words.isNotEmpty) query['q'] = words.join(' ');
-  if (!query.containsKey('sort') && query.length == 2) {
+  if (!hot && !query.containsKey('sort') && query.length == 2) {
     query['sort'] = 'new';
   }
   if (prohibitedSignals(
@@ -1248,6 +1276,16 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
   CancelToken? cancelToken,
 }) async {
   final bool popular = section == 'popular';
+  // §1108 (Okami 2026-12-27 02:31 CST: «Se repite la
+  // home en categories en vez de separar Hentai, 3D y
+  // R34»): a Categories folder asks for one face kind
+  // only ('anime'/'r34'/'3d') and runs only that leg;
+  // Home/Hot/search keep all three, faces never mixed
+  // with Manga either way.
+  final bool onlyAnime = section == 'anime';
+  final bool onlyR34 = section == 'r34';
+  final bool only3d = section == '3d';
+  final bool oneKind = onlyAnime || onlyR34 || only3d;
   final String q = query.trim();
   // §1071: searching the blocked tags themselves
   // (loli, shota, tag:loli, tag:"shota"…) answers
@@ -1269,7 +1307,7 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
   }
   final List<HentaiDbCard> cards = [];
   // Anime h: home/search HTML cards (/s, /watch).
-  try {
+  if (!oneKind || onlyAnime) try {
     final Uri animeUri = Uri.parse('$hentaiDbBaseUrl/').replace(
       queryParameters: {
         if (q.isNotEmpty) 'q': q,
@@ -1296,7 +1334,7 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
     );
   }
   // R34 videos only (v=1), never galleries.
-  try {
+  if (!oneKind || onlyR34) try {
     final String body = await _fetchApi(dio, '/api/r34', {
       'o': '0',
       'n': '60',
@@ -1315,7 +1353,7 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
   }
   // 3D animations listing HTML (detail short codes
   // live only in its anchors).
-  try {
+  if (!oneKind || only3d) try {
     final Uri uri3d = Uri.parse('$hentaiDbBaseUrl/3d').replace(
       queryParameters: {
         if (q.isNotEmpty) 'q': q,

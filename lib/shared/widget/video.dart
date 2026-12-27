@@ -1495,6 +1495,7 @@ class EmbeddedPagePlayer extends StatefulWidget {
     this.fill = false,
     this.fillBottomInset = 0,
     this.fillBackgroundUrl = '',
+    this.onFillActivity,
   });
 
   final String url;
@@ -1526,6 +1527,12 @@ class EmbeddedPagePlayer extends StatefulWidget {
   /// funcionando el blur»): blurred poster, never
   /// plain black.
   final String fillBackgroundUrl;
+
+  /// §1102: pointer activity on the fill stage (tap or
+  /// hover), so the owning fullscreen page can reveal
+  /// its bottom interface and reschedule the
+  /// inactivity hide (Hanimu controls + bar).
+  final VoidCallback? onFillActivity;
 
   @override
   State<EmbeddedPagePlayer> createState() => _EmbeddedPagePlayerState();
@@ -4883,7 +4890,14 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                 )
               : null;
           return Listener(
-            onPointerDown: (_) => _revealFillChrome(),
+            onPointerDown: (_) {
+              _revealFillChrome();
+              widget.onFillActivity?.call();
+            },
+            onPointerHover: (_) {
+              _revealFillChrome();
+              widget.onFillActivity?.call();
+            },
             child: ColoredBox(
               color: Colors.black,
               child: Stack(
@@ -4901,13 +4915,26 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                       builder: (context, hidden, child) => AnimatedPadding(
                         duration: const Duration(milliseconds: 200),
                         padding: EdgeInsets.only(
-                          // §1097: Hanimu stage always ends
-                          // above the floating bar plus its
-                          // own controls row — the bar sits
-                          // below the stage, never over the
-                          // image, even when chrome hides.
+                          // §1097: Hanimu stage ends above
+                          // the floating bar plus its own
+                          // controls row — below the stage,
+                          // never over the image.
+                          // §1102 (Okami 2026-12-27 02:22
+                          // CST PC: «los controles no se
+                          // esconden y el video no se
+                          // agranda despues de
+                          // inactividad»): the reserve was
+                          // unconditional, so even a hidden
+                          // interface left the video small.
+                          // §1079 rule now applies: hidden
+                          // by inactivity, reserve lifts
+                          // and the video grows into the
+                          // bar + controls space; reveal
+                          // brings the reserve back.
                           bottom: _isHanimu
-                              ? widget.fillBottomInset + 52
+                              ? hidden > 0
+                                    ? 0
+                                    : widget.fillBottomInset + 52
                               : showIntegrated || hidden > 0
                               ? 0
                               : widget.fillBottomInset,
@@ -4940,9 +4967,29 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                       left: 0,
                       right: 0,
                       bottom: widget.fillBottomInset,
-                      child: ColoredBox(
-                        color: Colors.black,
-                        child: _hanimuControls(context),
+                      // §1102: the controls row hides with
+                      // the rest of the bottom interface
+                      // on inactivity (fade + no taps),
+                      // like the episode choices below;
+                      // it never paints over the grown
+                      // video, and reveal restores it.
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: fullscreenMenuHiddenCount,
+                        builder: (context, hidden, child) =>
+                            AnimatedOpacity(
+                              duration: const Duration(
+                                milliseconds: 200,
+                              ),
+                              opacity: hidden > 0 ? 0 : 1,
+                              child: IgnorePointer(
+                                ignoring: hidden > 0,
+                                child: child,
+                              ),
+                            ),
+                        child: ColoredBox(
+                          color: Colors.black,
+                          child: _hanimuControls(context),
+                        ),
                       ),
                     ),
                   if (choices != null)

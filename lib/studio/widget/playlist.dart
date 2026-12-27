@@ -2275,7 +2275,8 @@ class PlaybackExpandedMarker extends StatefulWidget {
   State<PlaybackExpandedMarker> createState() => _PlaybackExpandedMarkerState();
 }
 
-class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker> {
+class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker>
+    with DefaultRouteAware<PlaybackExpandedMarker> {
   // §1058: own token — disposing unregisters only
   // this marker, never a newer expanded page, so no
   // post-frame deferral is needed anymore.
@@ -2286,6 +2287,34 @@ class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker> {
     isPage: widget.carriesTitleBar,
   );
 
+  // §1103 (Okami 2026-12-27 02:23 CST PC Hanimu:
+  // «Los controles de la barra de reproducción se
+  // quedaron flotando»): leaving fullscreen for the
+  // grid left the bar in its expanded layout —
+  // transparent controls only, no title, no artwork
+  // background — floating over the cards. The token
+  // stayed registered while this route sat covered
+  // under the page on top, so playbackExpanded never
+  // cleared (§1058 heal only fires with no owner).
+  // Covered suspends the token (bar collapses back
+  // to title + flechita + X over its artwork);
+  // uncovered re-registers it. Same covered rule
+  // the expanded page already had for the menu
+  // hold (§910).
+  bool _covered = false;
+
+  @override
+  void didPushNext() {
+    _covered = true;
+    _unregisterExpandedSurface(_surface);
+  }
+
+  @override
+  void didPopNext() {
+    _covered = false;
+    if (mounted) _registerExpandedSurface(_surface);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -2294,7 +2323,7 @@ class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker> {
       if (mounted) Navigator.of(context).maybePop();
     };
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _registerExpandedSurface(_surface);
+      if (mounted && !_covered) _registerExpandedSurface(_surface);
     });
   }
 
@@ -2434,11 +2463,20 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
     _covered = true;
     _hideTimer?.cancel();
     _menuHide.release();
+    // §1103: covered, this page no longer owns the
+    // expanded bar layout — suspend its token so
+    // the bar over the page on top (grid) collapses
+    // to title + flechita + X instead of floating
+    // transparent controls over the cards.
+    _unregisterExpandedSurface(widget.surface);
   }
 
   @override
   void didPopNext() {
     _covered = false;
+    // §1103: uncovered again, reclaim the expanded
+    // layout before rescheduling the hide timer.
+    if (mounted) _registerExpandedSurface(widget.surface);
     _scheduleHide();
   }
 
@@ -2480,16 +2518,33 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
     // §698: an embed keeps the bar visible — its WebView
     // owns taps (its own controls), so a hidden bar could
     // not be brought back by tapping the media.
-    if (isEmbedPlayerUrl(widget.playerKey)) return;
+    // §1102 (Okami 2026-12-27 02:22 CST PC Hanimu: «Y
+    // los controles no se esconden y el video no se
+    // agranda despues de inactividad»): Hanimu is the
+    // exception — its controls are the app's own row
+    // below the video (§1097, nothing over the image),
+    // mouse move/wheel/tap reveal through
+    // FullscreenExitScope + onFillActivity, and the
+    // §1101 title bar with minimize/X stays in flow
+    // above the stage, never hidden. Only the bottom
+    // interface (Hanimu row + playback bar) hides, and
+    // the stage reserve lifts so the video grows into
+    // the bar's space (§1079). Other embeds keep §698.
+    final bool hanimu = isHanimuPlayerUrl(widget.playerKey);
+    if (isEmbedPlayerUrl(widget.playerKey) && !hanimu) return;
     // §910: never hide while covered by another route,
     // and never from the split secondary panel.
     if (_covered || !_hideApplies) return;
+    final PlaylistPlayback session =
+        PlaylistPlayback.maybeOf(context) ?? PlaylistPlayback.instance;
     // §603: while playing, the interface (bar + menu)
     // auto-hides; tap on the media brings it back.
     _hideTimer = Timer(const Duration(seconds: 3), () {
       if (!mounted || _covered || !_hideApplies) return;
-      final VideoPlayer? player = _player();
-      if (player?.state.playing ?? false) {
+      final bool playing = hanimu
+          ? !session.embedPaused
+          : (_player()?.state.playing ?? false);
+      if (playing) {
         _menuHide.set(true);
       }
     });
@@ -2676,39 +2731,56 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
       // §912: Esc exits this page's own navigator
       // even for an embed (the bar arrow was the only
       // way out, and only while it stayed visible).
+      // §1101 (Okami 2026-12-27 02:21 CST PC Hanimu:
+      // «No aparece boton para regresar o salir de
+      // pantalla completa»): the title bar floated as
+      // an overlay over the embed stage and hid with
+      // the fullscreen interface count, while the bar
+      // below suppressed its own flechita/X trusting
+      // this page to carry them (§1058) — on the
+      // desktop inline WebView texture (Hanimu §1097)
+      // no minimize/X ever painted, and mouse move
+      // revealed nothing (no onReveal here). An embed
+      // keeps its exit visible (§698: its WebView owns
+      // taps, a hidden exit cannot be tapped back):
+      // the title bar now sits in flow above the
+      // stage, always painted, never over the video
+      // rectangle (Hanimu's rule: nothing drawn over
+      // the image), and mouse move/wheel releases any
+      // stale interface hold like the native branch.
       return FullscreenExitScope(
+        // §1102: reveal also reschedules the inactivity
+        // hide (Hanimu bottom controls + bar; the title
+        // bar above stays, §1101).
+        onReveal: () {
+          _menuHide.release();
+          _scheduleHide();
+        },
         onExit: _minimize,
         child: Scaffold(
           backgroundColor: Colors.black,
-          // §951: one general blurred background for
-          // the whole screen (integrated video blur, or
-          // poster/thumbnail blur in the WebView
-          // fallback — Anikoto «no esta funcionando el
-          // blur», Okami 10:10 CST); title and bar float
-          // transparent over it, chips sit above the
-          // bar reserve, nothing paints its own fondo.
-          body: Stack(
-            fit: StackFit.expand,
+          body: Column(
             children: [
-              EmbeddedPagePlayer(
-                url: widget.playerKey,
-                controlScope: session,
-                embedShouldPlay: () =>
-                    session.dismissedEmbedKey == widget.playerKey ||
-                    (session.item != null && !session.embedPaused),
-                embedMuted: () => session.embedMuted,
-                fill: true,
-                fillBottomInset: _expandedBarHeight(context),
-                fillBackgroundUrl: item.thumbnailUrl,
-              ),
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: ValueListenableBuilder<int>(
-                  valueListenable: fullscreenMenuHiddenCount,
-                  builder: (context, hidden, _) =>
-                      hidden == 0 ? _titleBar(item) : const SizedBox.shrink(),
+              _titleBar(item),
+              Expanded(
+                child: EmbeddedPagePlayer(
+                  url: widget.playerKey,
+                  controlScope: session,
+                  embedShouldPlay: () =>
+                      session.dismissedEmbedKey == widget.playerKey ||
+                      (session.item != null && !session.embedPaused),
+                  embedMuted: () => session.embedMuted,
+                  fill: true,
+                  // §1102: taps/hover on the stage or its
+                  // controls row count as activity —
+                  // reveal the bottom interface and push
+                  // the inactivity hide out again.
+                  onFillActivity: () {
+                    _menuHide.release();
+                    _scheduleHide();
+                  },
+                  fillBottomInset: _expandedBarHeight(context),
+                  fillBackgroundUrl: item.thumbnailUrl,
                 ),
               ),
             ],

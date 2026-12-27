@@ -193,8 +193,32 @@ Options? _nhentaiOptions(String? cookie, {bool guest = false}) => guest
 /// sigue dando error al dar like»): write leg sends
 /// site XHR shape; csrftoken already inside saved
 /// cookie rides as header too (never logged).
+/// §1098 (Okami 2026-12-27 02:11 CST, build
+/// §1095-§1097: «Sigue dando error el like en
+/// nhentai», Post #709449): with the §1096 id fixed
+/// both legs still answered 401 (log 00:24 CST:
+/// Dio 401, hidden 401) — unauthenticated, not
+/// CSRF. The saved cookie can carry the same name
+/// twice (host + domain variants from capture);
+/// sending both lets the server read a stale
+/// session/csrf pair. First occurrence wins, the
+/// pair the capture listed first.
+String nhentaiDedupeCookie(String cookie) {
+  final Set<String> seen = {};
+  final List<String> kept = [];
+  for (final String part in cookie.split(';')) {
+    final String item = part.trim();
+    if (item.isEmpty) continue;
+    final String name = item.split('=').first.trim().toLowerCase();
+    if (!seen.add(name)) continue;
+    kept.add(item);
+  }
+  return kept.join('; ');
+}
+
 Options? _nhentaiFavoriteOptions(String? cookie) {
   if (cookie == null) return null;
+  cookie = nhentaiDedupeCookie(cookie);
   final Map<String, String> headers = {
     'Cookie': cookie,
     'Origin': nhentaiBaseUrl,
@@ -563,7 +587,9 @@ List<Post> parseNhentaiList(Object? data) {
   final List<String> terms = [];
   for (final String word in _nhentaiTerms(tags.trim())) {
     final String lower = word.toLowerCase();
-    if (lower == 'order:score' || lower == 'order:favcount') {
+    if (lower == 'order:rank' ||
+        lower == 'order:score' ||
+        lower == 'order:favcount') {
       sort = 'popular';
     } else if (lower == 'order:popular-today') {
       sort = 'popular-today';
@@ -936,6 +962,7 @@ String nhentaiFavoriteHiddenScript({
     '''
     let status = 0;
     let body = '';
+    let auth = 'cookie';
     try {
       const headers = { 'accept': 'application/json' };
       // §1073: csrftoken cookie may be HttpOnly on
@@ -949,20 +976,62 @@ String nhentaiFavoriteHiddenScript({
          '');
       if (csrf) headers['x-csrftoken'] = csrf;
       headers['x-requested-with'] = 'XMLHttpRequest';
-      const res = await fetch(
-        ${jsonEncode('$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite')},
-        {
-          method: ${jsonEncode(favorite ? 'POST' : 'DELETE')},
-          credentials: 'include',
-          headers: headers,
-        });
+      const url =
+        ${jsonEncode('$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite')};
+      const method = ${jsonEncode(favorite ? 'POST' : 'DELETE')};
+      let res = await fetch(url, {
+        method: method,
+        credentials: 'include',
+        headers: headers,
+      });
       status = res.status;
       body = await res.text();
+      // §1098: 401 on both legs is unauthenticated,
+      // not CSRF — the cookie alone does not carry
+      // this write. The site's own page keeps its
+      // session token in Web Storage (PawPalz §1021
+      // shape): scan token-like keys in-page, retry
+      // with each as Bearer until one is accepted.
+      // Values never leave the page; only the auth
+      // shape that answered rides the envelope.
+      if (status === 401 || status === 403) {
+        const candidates = [];
+        for (const store of [window.localStorage, window.sessionStorage]) {
+          try {
+            for (let i = 0; i < store.length; i++) {
+              const key = store.key(i) || '';
+              if (!/token|auth|jwt|session/i.test(key)) continue;
+              const value = store.getItem(key) || '';
+              const match = value.match(/[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}/) ||
+                (value.length >= 20 && value.length <= 4096 &&
+                 !/\\s/.test(value) ? [value] : null);
+              if (match && !candidates.includes(match[0])) {
+                candidates.push(match[0]);
+              }
+            }
+          } catch (e) {}
+        }
+        for (const token of candidates.slice(0, 6)) {
+          res = await fetch(url, {
+            method: method,
+            credentials: 'include',
+            headers: Object.assign({}, headers, {
+              'authorization': 'Bearer ' + token,
+            }),
+          });
+          status = res.status;
+          body = await res.text();
+          if (status !== 401 && status !== 403) {
+            auth = 'storage';
+            break;
+          }
+        }
+      }
     } catch (e) {
       status = 0;
       body = '';
     }
-    post(JSON.stringify({ status: status, body: body }));
+    post(JSON.stringify({ status: status, body: body, auth: auth }));
     ''';
 
 /// §1014 heart = account favourite (HAR
@@ -1099,8 +1168,11 @@ Future<void> nhentaiSetFavorite(
       }
       int status = 0;
       bool? state;
+      String auth = 'cookie';
       if (decoded is Map) {
         status = nhentaiInt(decoded['status']) ?? 0;
+        // §1098: which auth shape answered, never a value.
+        if (decoded['auth'] == 'storage') auth = 'storage';
         final Object? body = decoded['body'];
         if (body is String && body.isNotEmpty) {
           try {
@@ -1114,7 +1186,7 @@ Future<void> nhentaiSetFavorite(
       _logger.info(
         'NhentaiLike leg=hidden '
         'outcome=${state == favorite ? 'ok' : 'unconfirmed'} '
-        'status=$status',
+        'status=$status auth=$auth',
       );
       if (state == favorite) return;
     } on Object {

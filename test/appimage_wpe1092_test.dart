@@ -122,4 +122,23 @@ void main() {
     expect(surface, contains('embedded.launch(widget.initialUrl)'));
     expect(surface, contains('Confirm session button is below'));
   });
+
+  test('§1109 refused subframe navigation never blanks sign-in', () {
+    final String surface = File(
+      'lib/shared/widget/inline_desktop_webview.dart',
+    ).readAsStringSync();
+    // Okami 2026-12-27 02:33 CST: embedded nhentai sign-in
+    // went white after logging in, Confirm never lit. The
+    // plugin reports every frame; stop()+relaunch on a
+    // refused ad/captcha iframe looped the main load blank.
+    expect(surface, isNot(contains('embedded.stop()')));
+    expect(surface, contains('_verifyRefusedNavigation'));
+    expect(surface, contains("'location.href'"));
+    expect(surface, contains('outcome=subframe-ignored'));
+    expect(surface, contains('outcome=hijack-recovered'));
+    // A real main-frame hijack still returns to the last
+    // allowed page; the guard itself is untouched.
+    expect(surface, contains('embedded.launch(lastAllowed())'));
+    expect(surface, contains('widget.shouldAllowNavigation(current)'));
+  });
 }

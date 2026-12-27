@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
+import 'package:e1547/logs/logs.dart' show Logger;
 import 'package:flutter/material.dart';
 import 'package:telosnex_inappwebview/telosnex_inappwebview.dart' as inline;
 import 'package:webkit_webview_wayland_view/webkit_webview_wayland_view.dart'
@@ -243,6 +245,10 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
   StreamSubscription<WebviewLoadError>? _errors;
   String? _failure;
 
+  // §1109: refused-navigation verification (see _openLinux).
+  Timer? _refusedCheck;
+  final Set<String> _refusedHostsLogged = {};
+
   @override
   void initState() {
     super.initState();
@@ -281,12 +287,26 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
         final Uri? uri = Uri.tryParse(url);
         if (uri == null) return false;
         if (!widget.shouldAllowNavigation(uri)) {
-          // The plugin callback only reports navigation, it
-          // cannot veto it: stop and return to the last
-          // allowed page (OAuth callback capture stays
-          // synchronous in the caller, as on other surfaces).
-          unawaited(embedded.stop());
-          embedded.launch(lastAllowed);
+          // §1109 (Okami 2026-12-27 02:33 CST: embedded
+          // nhentai sign-in went white after logging in
+          // and Confirm never lit): the plugin reports
+          // EVERY frame's navigation (decide-policy has
+          // no main-frame flag), so an ad/captcha iframe
+          // on a foreign host was treated as a popup
+          // hijack: stop() killed the main load and
+          // launch(lastAllowed) restarted it, the fresh
+          // page loaded the same iframe, and the loop
+          // left a blank white page whose session proof
+          // never saw the signed-in nav. The guard is
+          // main-frame only (§703), so a refused report
+          // is verified against the page's real
+          // location.href first: still on an allowed
+          // host means subframe — ignore it and let the
+          // sign-in finish; actually landed on the
+          // refused host means hijack — return to the
+          // last allowed page. OAuth callback capture
+          // stays synchronous in the caller.
+          _verifyRefusedNavigation(embedded, uri, () => lastAllowed);
           return false;
         }
         lastAllowed = url;
@@ -297,6 +317,10 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
         if (!mounted || _embedded != embedded) return;
         _embedded = null;
         widget.controller._embedded = null;
+        // §1109: repaint now, or the dead embedded
+        // texture stays as a blank white page while the
+        // fallback window opens (or if it fails).
+        setState(() {});
         unawaited(embedded.dispose());
         unawaited(_openFallbackWindow());
       });
@@ -306,6 +330,67 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
     } on Object {
       if (mounted) await _openFallbackWindow();
     }
+  }
+
+  /// §1109: a refused navigation report from the embedded
+  /// page is only a hijack if the main frame really landed
+  /// there. Subframe reports (ads, captcha, analytics) are
+  /// ignored so the sign-in load is never stopped; a real
+  /// main-frame landing on a refused host returns to the
+  /// last allowed page. Debounced: a burst of iframe
+  /// reports verifies once, against the latest.
+  void _verifyRefusedNavigation(
+    wk.WebkitWaylandController embedded,
+    Uri refused,
+    String Function() lastAllowed,
+  ) {
+    _refusedCheck?.cancel();
+    _refusedCheck = Timer(const Duration(milliseconds: 1200), () async {
+      if (!mounted || _embedded != embedded) return;
+      String? href;
+      try {
+        final String? raw = await embedded.evaluateJavaScript(
+          'location.href',
+        );
+        // The embedded bridge JSON-encodes string results.
+        href = raw == null ? null : _decodeEmbeddedString(raw);
+      } on Object {
+        href = null;
+      }
+      if (!mounted || _embedded != embedded) return;
+      final Uri? current = Uri.tryParse(href ?? '');
+      if (current == null || current.host.isEmpty) return;
+      if (widget.shouldAllowNavigation(current)) {
+        // Subframe report: the sign-in page itself is
+        // fine. Keep the controller URL honest too.
+        widget.controller._setUrl(current.toString());
+        if (_refusedHostsLogged.add(refused.host)) {
+          Logger('SessionDetect').info(
+            'SessionDetect leg host=${refused.host} '
+            'outcome=subframe-ignored',
+          );
+        }
+        return;
+      }
+      Logger('SessionDetect').info(
+        'SessionDetect leg host=${current.host} '
+        'outcome=hijack-recovered',
+      );
+      embedded.launch(lastAllowed());
+    });
+  }
+
+  static String? _decodeEmbeddedString(String raw) {
+    final String value = raw.trim();
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+      try {
+        final Object? decoded = jsonDecode(value);
+        if (decoded is String) return decoded;
+      } on FormatException {
+        // Fall through: use the raw value.
+      }
+    }
+    return value.isEmpty ? null : value;
   }
 
   /// §1092 Linux fallback: the sign-in page opens in the
@@ -349,6 +434,7 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
 
   @override
   void dispose() {
+    _refusedCheck?.cancel();
     unawaited(_errors?.cancel());
     final wk.WebkitWaylandController? embedded = _embedded;
     _embedded = null;

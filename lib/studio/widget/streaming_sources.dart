@@ -3993,7 +3993,16 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
               // §868: AnimeOnsen Home index paginates
               // start/limit=30 on scroll.
               (_source.kind == StreamingSourceKind.animeonsen &&
-                  _mode == StreamingBrowseMode.newStreams)) ||
+                  _mode == StreamingBrowseMode.newStreams) ||
+              // §1099: Hanimu Home/Hot paginate the
+              // catalogue by offset on scroll; without
+              // this the grouped first page (60 episodes
+              // collapsing to a handful of series) was
+              // the whole Home — cut short (Okami
+              // 2026-12-27 02:13 CST).
+              (_source.kind == StreamingSourceKind.hanimu &&
+                  (_mode == StreamingBrowseMode.newStreams ||
+                      _mode == StreamingBrowseMode.popular))) ||
           // §859: Anikoto rooms paginate ?page=<n>.
           (_source.kind == StreamingSourceKind.anikoto &&
               _mode == StreamingBrowseMode.watch2gether)) &&
@@ -4469,14 +4478,40 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         streamingIsCategoryFolderUrl(widget.path ?? '')) {
       return raw;
     }
-    // §1097: Hanimu Random/Favourites/History and an
-    // opened account/public playlist are specific
-    // episodes, listed flat — grouping them into
-    // series folders would hide which episode was
-    // liked/watched/saved. Listings already arrive
-    // as series folders and pass through grouping.
+    // §1108: HentaiDB Categories paints its three kind
+    // folders as they arrive, and an opened kind lists
+    // only that kind — Anime H series folders open
+    // their episodes (§1071), R34/3D cards play direct,
+    // never regrouped into a title group whose origin
+    // was the mixed Home.
+    if (_source.kind == StreamingSourceKind.hentaiDb &&
+        (_mode == StreamingBrowseMode.categories ||
+            (widget.path ?? '').startsWith(
+              'fluffy-hentaidb://categories/',
+            ))) {
+      return raw;
+    }
+    final bool searching = _searchQuery.trim().isNotEmpty;
+    // §1097/§1100: Hanimu listings already arrive
+    // grouped by the catalogue client — series cover
+    // folders plus standalone episodes (series: null,
+    // e.g. «Aoi Kokuhaku» inside a Categories tag).
+    // Regrouping here turned a standalone episode into
+    // a title group folder whose origin was recorded
+    // as Home, so opening it regrouped the Home listing
+    // and errored «answered without episodes for this
+    // series in that listing» (Okami 2026-12-27 02:16
+    // CST). A series-level or searching Hanimu listing
+    // paints as it arrived: folders open their series,
+    // standalone episodes play. Random/Favourites/
+    // History and an opened account/public playlist are
+    // specific episodes, listed flat for the same
+    // reason — grouping would hide which episode was
+    // liked/watched/saved.
     if (_source.kind == StreamingSourceKind.hanimu &&
-        (_mode == StreamingBrowseMode.random ||
+        (widget.folderLevel == StreamingFolderLevel.series ||
+            searching ||
+            _mode == StreamingBrowseMode.random ||
             _mode == StreamingBrowseMode.favourites ||
             _mode == StreamingBrowseMode.history ||
             (widget.path ?? '').startsWith('fluffy-hanimu://playlist/') ||
@@ -4485,7 +4520,6 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
             ))) {
       return raw;
     }
-    final bool searching = _searchQuery.trim().isNotEmpty;
     if (widget.folderLevel == StreamingFolderLevel.series || searching) {
       if (_source.kind == StreamingSourceKind.anivexa && !searching) {
         return streamingSeasonFolders(
@@ -4554,6 +4588,35 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       // resolution even if the origin listing fails.
       if (_source.kind == StreamingSourceKind.hentaila) {
         return fetchHentaiLaSeriesEpisodes(_source, key);
+      }
+      // §1100: a Hanimu title group folder can only be
+      // a leftover from before listings passed through
+      // (or a Status row saved from one). Resolve it
+      // through the catalogue search for that title —
+      // a standalone episode answers flat, a series
+      // answers its folder, whose episodes load from
+      // the series route — never by regrouping Home.
+      if (_source.kind == StreamingSourceKind.hanimu) {
+        final List<StreamingEntry> found = await searchStreamingSource(
+          _source,
+          key,
+        );
+        final List<StreamingEntry> episodes = [
+          for (final StreamingEntry entry in found)
+            if (!entry.isFolder && streamingSeriesKey(entry) == key) entry,
+        ];
+        if (episodes.isNotEmpty) return episodes;
+        for (final StreamingEntry entry in found) {
+          if (entry.isFolder &&
+              entry.url.startsWith('fluffy-hanimu://series/') &&
+              streamingSeriesKey(entry) == key) {
+            return browseStreamingSource(_source, path: entry.url);
+          }
+        }
+        throw StateError(
+          'Hanimu answered without episodes for this '
+          'series. Search the series name to regroup it.',
+        );
       }
       final List<StreamingEntry> listing = switch (params['origin']) {
         'search' => await searchStreamingSource(_source, params['query'] ?? ''),

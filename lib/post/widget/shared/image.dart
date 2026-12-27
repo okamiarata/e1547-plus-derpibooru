@@ -507,6 +507,17 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     // was never tried and the tile stayed a hexagon /
     // warning although the post itself had loaded.
     final List<String?> candidates = [
+      // §1110 (Okami 2026-12-27 02:45 CST, new-tab
+      // search «beastars» on e926: «Salio asi al usar
+      // la barra de busqueda del new tab» — every tile
+      // hexagon/warning): the §658 e621 mirror sat
+      // LAST, behind the e926 sample and the huge e926
+      // file, each burning its retries/timeout against
+      // the same Cloudflare challenge before the mirror
+      // was ever tried, so the grid never recovered.
+      // The mirror of the same tier is the first
+      // fallback now; the e926 tiers stay after it.
+      ..._e926MirrorUrls(widget.post, widget.size),
       ...switch (widget.size) {
         PostImageSize.preview => [widget.post.sample, widget.post.file],
         // §526: a failed sample falls back to the tile-sized
@@ -524,14 +535,6 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       // 2026-12-11: Favorites warning tiles that loaded on
       // open, where the detail @600 replaced the thumb).
       ..._furAffinityThumbSizes(current),
-      // §658: only e926 thumbs fail in the Flatpak grid
-      // while e621 and blep load (Okami, 2026-12-17):
-      // static1.e926.net sits behind a Cloudflare
-      // challenge for app requests, static1.e621.net
-      // serves the same md5 layout directly. Mirror the
-      // same tier path to the e621 CDN as last resort;
-      // the post itself stays e926.
-      ..._e926MirrorUrls(widget.post),
     ];
     for (final String? candidate in candidates) {
       // §712: never fall back to a media file the image
@@ -548,8 +551,24 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     return null;
   }
 
-  static Iterable<String> _e926MirrorUrls(PostSummary post) sync* {
-    for (final String? url in [post.preview, post.sample, post.file]) {
+  /// §658: only e926 thumbs fail in the Flatpak grid
+  /// while e621 and blep load (Okami, 2026-12-17):
+  /// static1.e926.net sits behind a Cloudflare
+  /// challenge for app requests, static1.e621.net
+  /// serves the same md5 layout directly. Mirror the
+  /// same tier path to the e621 CDN; the post itself
+  /// stays e926. §1110: requested tier first, so a
+  /// grid preview mirrors to the preview, never
+  /// straight to the huge file.
+  static Iterable<String> _e926MirrorUrls(
+    PostSummary post,
+    PostImageSize size,
+  ) sync* {
+    for (final String? url in switch (size) {
+      PostImageSize.preview => [post.preview, post.sample, post.file],
+      PostImageSize.sample => [post.sample, post.preview, post.file],
+      PostImageSize.file => [post.file, post.sample, post.preview],
+    }) {
       if (url == null) continue;
       final Uri? uri = Uri.tryParse(url);
       if (uri == null ||

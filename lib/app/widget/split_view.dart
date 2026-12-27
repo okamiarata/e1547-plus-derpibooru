@@ -714,7 +714,33 @@ class _PanelSourceScopeState extends State<PanelSourceScope> {
           ),
         );
       }
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      // §1111 (Okami 2026-12-27 02:47 CST): «Con blep
+      // ni siquiera se hace la busqueda, solo me lleva
+      // a search». Searching from the new tab on a
+      // source the tab was not on yet activates it
+      // here first; the spinner unmounted the tab
+      // Navigator for a frame, disposing its stack —
+      // the pushed results page included — and the
+      // remounted Navigator reopened at the tab's
+      // saved route, '/search' with no query. Keep
+      // the child mounted while the first own bundle
+      // activates, served by the providers above like
+      // a later switch keeps the previous bundle; the
+      // providers swap in place when it is ready and
+      // the open page rebuilds on the new source with
+      // its params intact. The spinner overlays the
+      // mounted child instead of replacing it.
+      return Stack(
+        children: [
+          widget.child,
+          const Positioned.fill(
+            child: ColoredBox(
+              color: Color(0x66000000),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          ),
+        ],
+      );
     }
     // While the next source activates, the previous
     // bundle keeps serving the mounted child.

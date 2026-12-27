@@ -358,6 +358,11 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
               ),
             ),
             Expanded(
+              // §1105: Hanimu belongs here too — its
+              // Tags load in _load above, but the gate
+              // omitted it, so Categories painted the
+              // ToonKotsu/MangaDex notice instead of
+              // the site's own tags (Okami 2026-12-27).
               child:
                   !toonkotsu &&
                       !mangaDex &&
@@ -365,7 +370,8 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
                       !comix &&
                       !batCave &&
                       !myGallery &&
-                      !tmoHentai
+                      !tmoHentai &&
+                      !hanimu
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),

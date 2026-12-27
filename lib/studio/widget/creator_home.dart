@@ -255,7 +255,9 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
         tooltip: context.tr('Add to Creator'),
         onPressed: () => showAddCreatorMenu(context),
       ),
+      // §1112: same full-width Home as Fiction.
       body: LimitedWidthLayout.builder(
+        maxWidth: double.infinity,
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: StudioRepository.version,
           // §669: silent refresh, same as Fiction Home.

@@ -904,7 +904,9 @@ String comixListUrl(String tags, int page, {bool? nsfwHidden}) {
         genreId ??= comixGenreId(genre);
         if (genreId == null) text.add(genre);
       }
-    } else if (lower == 'order:score' || lower == 'order:popular') {
+    } else if (lower == 'order:rank' ||
+        lower == 'order:score' ||
+        lower == 'order:popular') {
       hot = true;
     } else if (lower.contains(':') || word.startsWith('-')) {
       continue;

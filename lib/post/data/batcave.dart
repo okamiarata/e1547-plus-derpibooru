@@ -504,7 +504,8 @@ String? batCaveListUrl(String tags, int page) {
       .split(RegExp(r'\s+'))
       .where((w) => w.isNotEmpty)
       .toList();
-  final bool hot = words.any((w) => w.toLowerCase() == 'order:score');
+  final bool hot = words.any((w) => w.toLowerCase() == 'order:rank' ||
+        w.toLowerCase() == 'order:score');
   final List<String> rest = [
     for (final String w in words)
       if (!w.toLowerCase().startsWith('order:')) w,
