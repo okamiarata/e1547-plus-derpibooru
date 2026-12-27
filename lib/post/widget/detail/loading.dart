@@ -85,6 +85,13 @@ class PostLoadingPage extends StatelessWidget {
         // while the full page loads instead of a metadata
         // skeleton, and let the image upgrade in place.
         // Errors still surface with Retry below.
+        // §1090: a partial that the finished query
+        // returned is the loaded detail (e.g. nhentai
+        // gallery with pages but no tags): skeleton
+        // only while the fetch is actually running,
+        // never eternal after success.
+        final bool partialLoading =
+            partial && (state.isLoading || state.isInitial);
         final bool ehMetadataReady =
             partial &&
             isEhentaiFamilyHost(client.identity.host) &&
@@ -93,9 +100,10 @@ class PostLoadingPage extends StatelessWidget {
             !state.isError;
         return LoadingPage(
           isLoading:
-              (state.isLoading || state.isInitial || partial) && !state.isError,
+              (state.isLoading || state.isInitial || partialLoading) &&
+              !state.isError,
           isError: state.isError,
-          isEmpty: (data == null || partial) && !ehMetadataReady,
+          isEmpty: (data == null || partialLoading) && !ehMetadataReady,
           skeleton: (context) => PostDetail(
             post: const PostGhost(),
             summary: client.posts.partialPostCache.get(id) ?? data,
@@ -192,7 +200,9 @@ class PostFullscreenLoadingPage extends StatelessWidget {
             ),
           );
         }
-        if (data == null || partial) {
+        if (data == null ||
+            (partial &&
+                (state.isLoading || state.isInitial || state.isError))) {
           return Scaffold(
             body: Center(
               child: state.isError

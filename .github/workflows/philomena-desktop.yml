@@ -107,7 +107,7 @@ jobs:
             libgtk-3-dev liblzma-dev libmpv-dev mpv rpm flatpak flatpak-builder \
             libwebkit2gtk-4.1-dev libsoup-3.0-dev \
             libabsl20260107 libavif16 libgav1-2 libinput10 libmtdev1t64 libwacom9 libyuv0 \
-            libsecret-1-dev libepoxy-dev libwayland-dev
+            libsecret-1-dev libepoxy-dev libwayland-dev patchelf
 
       - name: parse flutter version
         run: |
@@ -131,6 +131,13 @@ jobs:
 
       - name: build bundle
         run: bundle exec fastlane linux build
+
+      # §1088: the WPE SDK bundled by the inline-login plugin expects
+      # Ubuntu runtime sonames (libjpeg.so.8…) that Fedora-family
+      # systems do not have; copy the dependency closure into the
+      # bundle so every Linux artifact opens there too.
+      - name: bundle runtime library closure
+        run: bash tool/linux_bundle_runtime_deps.sh build/linux/x64/release/bundle
 
       - name: build DEB
         env:

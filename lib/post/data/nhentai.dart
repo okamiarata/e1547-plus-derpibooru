@@ -261,7 +261,20 @@ Post? nhentaiKnownPost(int id) => _knownPosts[id];
 /// never serve the seeded card from cache as the
 /// full post (pattern Pixiv/EH §672). Detail and
 /// page posts carry the tag map.
-bool isNhentaiPartialPost(Post post) => post.allTags.isEmpty;
+bool isNhentaiPartialPost(Post post) =>
+    // §1090 (Okami 2026-12-26 20:34 CST Android:
+    // «Nhentai sigue sin cargar al abrir un manga»,
+    // skeleton eterno tras §1086): a detail that
+    // loaded with pages but no tags (or no pages and
+    // no tags) is still a loaded detail, not the
+    // list card. Tags alone marked it partial
+    // forever, so the loading page never left the
+    // skeleton even though the detail query had
+    // finished. The list card has neither tags,
+    // children nor a known detail.
+    post.allTags.isEmpty &&
+    post.relationships.children.isEmpty &&
+    !identical(_knownDetails[post.id]?.post, post);
 
 /// §1050: detail tag tap searches the site's own
 /// field (§1013), never the plain word: artist,
@@ -506,7 +519,13 @@ List<Post> parseNhentaiList(Object? data) {
   );
   registerNhentaiPost(post);
   final detail = (post: post, pages: pages);
-  if (pages.isNotEmpty && !_prohibited(post)) _knownDetails[id] = detail;
+  if (!_prohibited(post) &&
+      (pages.isNotEmpty ||
+          tags.isNotEmpty ||
+          data['pages'] is List ||
+          data['tags'] is List)) {
+    _knownDetails[id] = detail;
+  }
   return detail;
 }
 

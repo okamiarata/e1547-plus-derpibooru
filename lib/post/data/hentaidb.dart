@@ -757,13 +757,44 @@ String? parseHentaiDbVideoStream(String html) {
   return null;
 }
 
-bool _looksLikeWall(String html) {
+bool hentaiDbLooksLikeWall(String html) {
   final String lower = html.toLowerCase();
-  return lower.contains('just a moment') ||
-      lower.contains('cf-challenge') ||
-      lower.contains('checking your browser') ||
-      lower.contains('attention required');
+  // §1089: a solved detail page still carries the
+  // Cloudflare challenge script (§915/§1069), so a
+  // bare cf-challenge marker rejected the very page
+  // the hidden leg had just cleared and the detail
+  // fell to the wall message. Real book/series
+  // content wins over lingering markers.
+  if (lower.contains('/cm/') ||
+      (lower.contains('<h1') &&
+          (lower.contains('/comics/') ||
+              lower.contains('/watch/') ||
+              lower.contains('/s/')))) {
+    return false;
+  }
+  // §1091 (Okami 2026-12-26 20:38 CST Android:
+  // «Hentaidb no carga en streaming», Could not
+  // browse): the solved Streaming home has no <h1>,
+  // so §1089 content-wins never fired and the
+  // lingering cf-challenge script rejected the very
+  // listing the hidden leg had cleared. Card anchors
+  // are content too; a real interstitial carries
+  // none of them.
+  int cardAnchors = 0;
+  for (final String route in ['/s/', '/watch/', '/3d/', '/r34/', '/comics/']) {
+    cardAnchors += route.allMatches(lower).length;
+  }
+  if (cardAnchors >= 3) return false;
+  final String stripped = lower
+      .split('challenge-platform/scripts/jsd')
+      .join('');
+  return stripped.contains('just a moment') ||
+      stripped.contains('cf-challenge') ||
+      stripped.contains('checking your browser') ||
+      stripped.contains('attention required');
 }
+
+bool _looksLikeWall(String html) => hentaiDbLooksLikeWall(html);
 
 const String _wallMessage =
     'HentaiDB respondió con comprobación de Cloudflare '
@@ -795,6 +826,7 @@ Future<String> _fetchHtml(
   Dio dio,
   String url, {
   CancelToken? cancelToken,
+  bool hiddenLeg = true,
 }) async {
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
@@ -822,7 +854,23 @@ Future<String> _fetchHtml(
   // pattern Comix §1031/PawPalz §1021). Guest only: no
   // account/session is saved or offered; any clearance
   // stays inside the WebView transport.
-  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  // §1089 (Okami 2026-12-26 20:29 CST Android: «Da
+  // error al abrir un manga en hentaidb», detail
+  // skeleton then the wall message): listing
+  // enrichment (§1071/§1072) fanned 8 workers into
+  // the hidden WebView, whose queue is sequential —
+  // each queued read burned its 25 s timeout waiting
+  // behind the others, and opening a book queued
+  // behind the whole enrichment backlog, so the
+  // detail itself timed out into the wall message
+  // while the listing had loaded. Enrichment is
+  // best-effort metadata: it reads Dio-only and
+  // never occupies the hidden queue; the detail and
+  // reader the user actually opened keep the hidden
+  // leg, alone in the queue.
+  final WebsiteDocumentReader? reader = hiddenLeg
+      ? websiteDocumentReader
+      : null;
   if (reader != null) {
     try {
       final String html = await reader(
@@ -1036,6 +1084,7 @@ Future<List<Post>> hentaiDbEnrichBookPosts(
             dio,
             '$hentaiDbBaseUrl$path',
             cancelToken: cancelToken,
+            hiddenLeg: false,
           );
           meta = parseHentaiDbBookMeta(html, path);
           if (hentaiDbTitleIsNotFound(meta.title)) {
@@ -1477,6 +1526,7 @@ Future<List<HentaiDbCard>> hentaiDbEnrichSeriesCards(
             dio,
             '$hentaiDbBaseUrl${card.path}',
             cancelToken: cancelToken,
+            hiddenLeg: false,
           );
           meta = parseHentaiDbSeriesMeta(html);
           _seriesMetaByPath[card.path] = meta;
