@@ -146,6 +146,10 @@ dev_dependencies:
   json_serializable: ^6.9.5
 
 dependency_overrides:
+  webkit_webview:
+    path: third_party/webkit_webview
+  wayland_native_view:
+    path: third_party/wayland_native_view
   # per call site shouldFetch, see clragon/cached_query
   cached_query:
     git:
