@@ -141,7 +141,11 @@ platform :linux do
 
   desc "Builds the linux bundle"
   lane :build do
-    sh("DESTDIR='' flutter build linux --release")
+    # §1093: --no-pub so the build cannot re-run pub get and
+    # regenerate the plugin registrant, which would put the WPE
+    # inline-login plugin (§1092) back into the Linux binary.
+    # CI runs pub get, then tool/linux_drop_wpe_plugin.sh, first.
+    sh("DESTDIR='' flutter build linux --release --no-pub")
   end
 
   desc "Installs the linux bundle"

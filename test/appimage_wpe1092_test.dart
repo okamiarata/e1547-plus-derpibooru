@@ -49,4 +49,60 @@ void main() {
     }
     expect(File('tool/linux_drop_wpe_plugin.sh').existsSync(), isTrue);
   });
+
+  test('§1093 Linux bundle carries no Ubuntu shadow libraries', () {
+    // §1088's runtime closure copied Ubuntu sonames (icu, jpeg…)
+    // into the bundle with RUNPATH; host WebKitGTK/JSC then loaded
+    // Ubuntu copies beside Fedora builds and died with the same
+    // pas panic even after §1092 dropped WPE. The packaging that
+    // worked before §1074 (run 51913561094) had no closure.
+    expect(File('tool/linux_bundle_runtime_deps.sh').existsSync(), isFalse);
+    for (final String path in [
+      '.github/workflows/philomena-desktop.yml',
+      '.github/workflows/philomena-release.yml',
+    ]) {
+      final String workflow = File(path).readAsStringSync();
+      expect(workflow, isNot(contains('linux_bundle_runtime_deps')),
+          reason: path);
+      expect(workflow, contains('libjavascriptcore'), reason: path);
+      expect(workflow, contains('libicu'), reason: path);
+    }
+  });
+
+  test('§1094 Linux embedded sign-in spike with §1093 fallback', () {
+    final String surface = File(
+      'lib/shared/widget/inline_desktop_webview.dart',
+    ).readAsStringSync();
+    // Embedded on the system WebKitGTK first; the §1093 window
+    // remains the fallback when embedding is unavailable or the
+    // host process fails to start.
+    expect(surface, contains('WebkitWaylandController.create'));
+    expect(surface, contains('isEmbeddingAvailable'));
+    expect(surface, contains('_openFallbackWindow'));
+    expect(surface, contains('WebkitWaylandView'));
+    // Vendored because upstream needs Dart ^3.14.2; the fork
+    // builds Dart 3.13, so the vendored constraints must fit.
+    final String pubspec = File('pubspec.yaml').readAsStringSync();
+    expect(pubspec, contains('third_party/webkit_webview_wayland_view'));
+    for (final String path in [
+      'third_party/webkit_webview_wayland_view/pubspec.yaml',
+      'third_party/wayland_native_view/pubspec.yaml',
+    ]) {
+      final String vendored = File(path).readAsStringSync();
+      expect(vendored, contains('sdk: ^3.13.0'), reason: path);
+      expect(vendored, isNot(contains('3.14.2')), reason: path);
+    }
+    // CI installs the compositor build deps and the smoke test
+    // still rejects WPE/shadow libraries while allowing our
+    // WebKitGTK plugin library.
+    for (final String path in [
+      '.github/workflows/philomena-desktop.yml',
+      '.github/workflows/philomena-release.yml',
+    ]) {
+      final String workflow = File(path).readAsStringSync();
+      expect(workflow, contains('libxkbcommon-dev'), reason: path);
+      expect(workflow, contains('libwebkit_webview_plugin'), reason: path);
+      expect(workflow, contains('libwebkit2gtk'), reason: path);
+    }
+  });
 }

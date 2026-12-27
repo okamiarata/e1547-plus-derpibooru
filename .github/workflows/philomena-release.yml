@@ -113,7 +113,8 @@ jobs:
             libgtk-3-dev liblzma-dev libmpv-dev mpv rpm flatpak flatpak-builder \
             libwebkit2gtk-4.1-dev libsoup-3.0-dev \
             libabsl20260107 libavif16 libgav1-2 libinput10 libmtdev1t64 libwacom9 libyuv0 \
-            libsecret-1-dev libepoxy-dev libwayland-dev patchelf
+            libsecret-1-dev libepoxy-dev libwayland-dev patchelf \
+            libxkbcommon-dev libpixman-1-dev libegl-dev
 
       - name: parse flutter version
         run: |
@@ -145,12 +146,11 @@ jobs:
       - name: build bundle
         run: bundle exec fastlane linux build
 
-      # §1088: the WPE SDK bundled by the inline-login plugin expects
-      # Ubuntu runtime sonames (libjpeg.so.8…) that Fedora-family
-      # systems do not have; copy the dependency closure into the
-      # bundle so every Linux artifact opens there too.
-      - name: bundle runtime library closure
-        run: bash tool/linux_bundle_runtime_deps.sh build/linux/x64/release/bundle
+      # §1093: no runtime-library closure. §1088 copied Ubuntu
+      # sonames into the bundle for the WPE SDK; §1092 dropped WPE
+      # from the binary, so the closure only shadows Bazzite's own
+      # libraries with Ubuntu builds via RUNPATH — the packaging
+      # that worked before §1074 (run 51913561094) had no closure.
 
       - name: build DEB
         env:
@@ -189,16 +189,18 @@ jobs:
           chmod +x appimagetool
           ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool FluffyHoofs.AppDir fluffyhoofs-linux.AppImage
 
-      # §1092 smoke: extract the AppImage just built and prove the
-      # loader resolves the executable and the WPE helpers with no
+      # §1092/§1093 smoke: extract the AppImage just built and prove
+      # the loader resolves the executable and helpers with no
       # LD_LIBRARY_PATH help; a "not found" here fails CI instead of
       # shipping an AppImage that does not open on Okami's PC.
       - name: smoke test AppImage loader
         run: |
           chmod +x fluffyhoofs-linux.AppImage
           ./fluffyhoofs-linux.AppImage --appimage-extract >/dev/null
-          # §1092: no WPE WebKit in the bundle, ever.
-          ! ls squashfs-root/usr/lib | grep -qi 'libWPE\|libjpeg\.so\.8'
+          # §1092/§1093: no WPE WebKit and no Ubuntu shadow
+          # libraries in the bundle, ever — host WebKitGTK/JSC
+          # must load Bazzite's own icu/jpeg, not Ubuntu copies.
+          ! ls squashfs-root/usr/lib | grep -v '^libwebkit_webview_plugin\.so$' | grep -qi 'libWPE\|libjpeg\|libicu\|libjavascriptcore\|libwebkit2gtk\|telosnex'
           ! readelf -d squashfs-root/usr/fluffyhoofs | grep -qi wpe
           fail=0
           for elf in squashfs-root/usr/fluffyhoofs $(find squashfs-root/usr/libexec -type f 2>/dev/null); do

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/material.dart';
 import 'package:telosnex_inappwebview/telosnex_inappwebview.dart' as inline;
+import 'package:webkit_webview_wayland_view/webkit_webview_wayland_view.dart'
+    as wk;
 
 /// §1074: the sign-in WebView lives inside FluffyHoofs on
 /// desktop. Windows uses the inline WebView2 surface.
@@ -19,21 +21,42 @@ import 'package:telosnex_inappwebview/telosnex_inappwebview.dart' as inline;
 /// §1074. The confirmer stays in the app page either way, opaque
 /// until a real session, saved only on Okami's Confirm tap.
 ///
+/// §1094 spike: Linux sign-in embedded in the app window on the
+/// system WebKitGTK — the same engine as the hidden legs, so no
+/// second JavaScriptCore — through a nested Wayland compositor
+/// texture (webkit_webview_wayland_view, vendored under
+/// third_party/ because upstream needs Dart ^3.14.2 and this
+/// fork builds Dart 3.13). Each embedded page runs in its own
+/// host process; if embedding is unavailable or the host fails
+/// to start, sign-in falls back to the §1093 WebKitGTK window
+/// with the confirmer still in the app. Windows keeps inline
+/// WebView2. Nothing here is proven on Okami's Bazzite PC until
+/// that verdict.
+///
 /// This adapter is deliberately only the surface: each caller
 /// keeps its existing session proof and manual Confirm tap.
-bool get inlineDesktopWebViewSupported => !Platform.isLinux;
+bool get inlineDesktopWebViewSupported =>
+    !Platform.isLinux || wk.WebkitWindow.isEmbeddingAvailable;
 
 class InlineDesktopWebViewController {
   inline.InAppWebViewController? _controller;
   Webview? _window;
+  wk.WebkitWaylandController? _embedded;
   String? _url;
   bool _disposed = false;
 
   String? get url => _url;
-  bool get isReady => (_controller != null || _window != null) && !_disposed;
+  bool get isReady =>
+      (_controller != null || _window != null || _embedded != null) &&
+      !_disposed;
 
   void _attach(inline.InAppWebViewController controller, String? url) {
     _controller = controller;
+    _url = url;
+  }
+
+  void _attachEmbedded(wk.WebkitWaylandController embedded, String? url) {
+    _embedded = embedded;
     _url = url;
   }
 
@@ -48,6 +71,8 @@ class InlineDesktopWebViewController {
 
   Future<Object?> evaluateJavaScript(String source) async {
     if (_disposed) return null;
+    final wk.WebkitWaylandController? embedded = _embedded;
+    if (embedded != null) return embedded.evaluateJavaScript(source);
     final Webview? window = _window;
     if (window != null) return window.evaluateJavaScript(source);
     final inline.InAppWebViewController? controller = _controller;
@@ -58,6 +83,11 @@ class InlineDesktopWebViewController {
   Future<void> launch(String url) async {
     if (_disposed) return;
     _url = url;
+    final wk.WebkitWaylandController? embedded = _embedded;
+    if (embedded != null) {
+      embedded.launch(url);
+      return;
+    }
     final Webview? window = _window;
     if (window != null) {
       await window.launch(url);
@@ -72,6 +102,11 @@ class InlineDesktopWebViewController {
 
   Future<void> reload() async {
     if (_disposed) return;
+    final wk.WebkitWaylandController? embedded = _embedded;
+    if (embedded != null) {
+      await embedded.reload();
+      return;
+    }
     final Webview? window = _window;
     if (window != null) {
       await window.reload();
@@ -88,6 +123,28 @@ class InlineDesktopWebViewController {
   /// its host/domain selection rules unchanged.
   Future<List<WebviewCookie>> cookiesFor(Iterable<String> urls) async {
     if (_disposed) return const [];
+    final wk.WebkitWaylandController? embedded = _embedded;
+    if (embedded != null) {
+      try {
+        final List<wk.WebkitCookie> cookies =
+            await embedded.getAllCookies();
+        return [
+          for (final wk.WebkitCookie cookie in cookies)
+            WebviewCookie(
+              name: cookie.name,
+              value: cookie.value,
+              domain: cookie.domain,
+              path: cookie.path,
+              expires: cookie.expires,
+              secure: cookie.secure,
+              httpOnly: cookie.httpOnly,
+              sessionOnly: cookie.sessionOnly,
+            ),
+        ];
+      } on Object {
+        return const [];
+      }
+    }
     final Webview? window = _window;
     if (window != null) {
       try {
@@ -97,8 +154,8 @@ class InlineDesktopWebViewController {
       }
     }
     if (Platform.isLinux) {
-      // No window yet: never touch the inline plugin on Linux,
-      // it is not in the binary (§1092).
+      // No embedded page or window yet: never touch the WPE
+      // inline plugin on Linux, it is not in the binary (§1092).
       return const [];
     }
     final inline.CookieManager manager = inline.CookieManager.instance();
@@ -147,6 +204,11 @@ class InlineDesktopWebViewController {
   void dispose() {
     _disposed = true;
     _controller = null;
+    final wk.WebkitWaylandController? embedded = _embedded;
+    _embedded = null;
+    if (embedded != null) {
+      unawaited(embedded.dispose().then((_) {}, onError: (Object _) {}));
+    }
     final Webview? window = _window;
     _window = null;
     if (window != null) {
@@ -177,6 +239,7 @@ class InlineDesktopWebView extends StatefulWidget {
 
 class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
   Webview? _window;
+  wk.WebkitWaylandController? _embedded;
   StreamSubscription<WebviewLoadError>? _errors;
   String? _failure;
 
@@ -228,6 +291,11 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
   @override
   void dispose() {
     unawaited(_errors?.cancel());
+    final wk.WebkitWaylandController? embedded = _embedded;
+    _embedded = null;
+    if (embedded != null) {
+      unawaited(embedded.dispose().then((_) {}, onError: (Object _) {}));
+    }
     final Webview? window = _window;
     _window = null;
     if (window != null) {
@@ -239,6 +307,10 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
   @override
   Widget build(BuildContext context) {
     if (Platform.isLinux) {
+      final wk.WebkitWaylandController? embedded = _embedded;
+      if (embedded != null) {
+        return wk.WebkitWaylandView(controller: embedded);
+      }
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
