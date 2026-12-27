@@ -58,13 +58,43 @@ excluded() {
   esac
 }
 
-# soname -> path, from the loader cache (build machine paths).
+# §1092: the §1088 AppImage still did not open on Okami's Bazzite PC.
+# Harden every way the closure could silently ship broken: materialize
+# symlinks (a dangling or absolute symlink in lib/ is invisible to
+# find -type f, gets no RUNPATH, and cp onto it writes through to the
+# target outside the bundle), take only loader-cache entries for this
+# architecture (an i386 entry for the same soname must never win), and
+# verify each copied library matches the executable's ELF class/machine.
+is_elf() { head -c4 "$1" 2>/dev/null | grep -q "$(printf '\177ELF')"; }
+
+while IFS= read -r link; do
+  if [ ! -e "$link" ]; then
+    echo "dangling symlink in bundle: ${link#"$bundle"/} -> $(readlink "$link")" >&2
+    exit 1
+  fi
+  tmp="$link.materialize.$$"
+  cp -L "$link" "$tmp"
+  chmod --reference="$link" "$tmp" 2>/dev/null || true
+  mv "$tmp" "$link"
+done < <(find "$bundle" -maxdepth 1 -type l
+         find "$bundle/lib" "$bundle/libexec" -type l 2>/dev/null)
+
+case "$(uname -m)" in
+  x86_64) ldarch='x86-64' ;;
+  aarch64|arm64) ldarch='AArch64' ;;
+  *) ldarch=$(uname -m) ;;
+esac
 declare -A cache=()
 while read -r soname _ path _; do
   [ -n "${path:-}" ] && cache["$soname"]="$path"
-done < <(ldconfig -p 2>/dev/null | sed -n 's/^\t\([^ ]*\) (.*) => \(.*\)$/\1 x \2/p')
+done < <(ldconfig -p 2>/dev/null |
+         sed -n "s/^\t\([^ ]*\) (libc6,$ldarch) => \(.*\)\$/\1 x \2/p")
 
-is_elf() { head -c4 "$1" 2>/dev/null | grep -q "$(printf '\177ELF')"; }
+elf_id() { readelf -h "$1" 2>/dev/null | sed -n 's/^ *Class: *//p;s/^ *Machine: *//p' | paste -sd/ -; }
+exe_id=""
+while IFS= read -r f; do
+  if is_elf "$f"; then exe_id=$(elf_id "$f"); break; fi
+done < <(find "$bundle" -maxdepth 1 -type f)
 
 # Seed queue: executable(s), bundled libraries, helper processes.
 queue=()
@@ -89,6 +119,11 @@ while [ ${#queue[@]} -gt 0 ]; do
       missing+=("$soname (needed by ${elf#"$bundle"/})")
       continue
     fi
+    if [ -n "$exe_id" ] && [ "$(elf_id "$src")" != "$exe_id" ]; then
+      missing+=("$soname (wrong ELF class/machine: $(elf_id "$src") != $exe_id)")
+      continue
+    fi
+    rm -f "$bundle/lib/$soname"
     cp -L "$src" "$bundle/lib/$soname"
     chmod u+w "$bundle/lib/$soname"
     copied+=("$soname")
@@ -122,5 +157,31 @@ while IFS= read -r f; do
 done < <(find "$bundle" -maxdepth 1 -type f
          find "$bundle/lib" "$bundle/libexec" -type f 2>/dev/null)
 
+# Final audit: every DT_NEEDED of every bundled ELF is either inside
+# the bundle or on the host excludelist; anything else fails CI here
+# instead of shipping an AppImage that does not open. The excludelist
+# actually relied on is printed so a missing host library is named in
+# the log before Okami's PC has to find it.
+declare -A relied=()
+unresolved=()
+while IFS= read -r f; do
+  is_elf "$f" || continue
+  while read -r soname; do
+    [ -n "$soname" ] || continue
+    [ -e "$bundle/lib/$soname" ] && continue
+    if excluded "$soname"; then relied["$soname"]=1; continue; fi
+    unresolved+=("$soname (needed by ${f#"$bundle"/})")
+  done < <(readelf -d "$f" 2>/dev/null |
+           sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p')
+done < <(find "$bundle" -maxdepth 1 -type f
+         find "$bundle/lib" "$bundle/libexec" -type f 2>/dev/null)
+if [ ${#unresolved[@]} -gt 0 ]; then
+  echo "DT_NEEDED not in bundle and not host-excluded:" >&2
+  printf '  %s\n' "${unresolved[@]}" >&2
+  exit 1
+fi
+
 echo "bundled ${#copied[@]} runtime libraries into $bundle/lib:"
 printf '  %s\n' "${copied[@]}" | sort
+echo "host libraries relied on (excludelist):"
+printf '  %s\n' "${!relied[@]}" | sort

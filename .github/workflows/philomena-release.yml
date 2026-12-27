@@ -129,6 +129,13 @@ jobs:
       - name: get flutter dependencies
         run: flutter pub get
 
+      # §1092: the WPE WebKit inline-login plugin must stay out of
+      # the Linux binary — a second JavaScriptCore beside WebKitGTK
+      # kills the app at startup (pas panic on Okami's Bazzite PC).
+      # Linux sign-in falls back to the WebKitGTK window.
+      - name: exclude WPE inline-login plugin on Linux
+        run: bash tool/linux_drop_wpe_plugin.sh
+
       - name: setup ruby
         uses: ruby/setup-ruby@v1
         with:
@@ -181,6 +188,27 @@ jobs:
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
           ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool FluffyHoofs.AppDir fluffyhoofs-linux.AppImage
+
+      # §1092 smoke: extract the AppImage just built and prove the
+      # loader resolves the executable and the WPE helpers with no
+      # LD_LIBRARY_PATH help; a "not found" here fails CI instead of
+      # shipping an AppImage that does not open on Okami's PC.
+      - name: smoke test AppImage loader
+        run: |
+          chmod +x fluffyhoofs-linux.AppImage
+          ./fluffyhoofs-linux.AppImage --appimage-extract >/dev/null
+          # §1092: no WPE WebKit in the bundle, ever.
+          ! ls squashfs-root/usr/lib | grep -qi 'libWPE\|libjpeg\.so\.8'
+          ! readelf -d squashfs-root/usr/fluffyhoofs | grep -qi wpe
+          fail=0
+          for elf in squashfs-root/usr/fluffyhoofs $(find squashfs-root/usr/libexec -type f 2>/dev/null); do
+            head -c4 "$elf" | grep -q "$(printf '\177ELF')" || continue
+            if ldd "$elf" 2>/dev/null | grep -q 'not found'; then
+              echo "unresolved libraries for $elf:"; ldd "$elf" | grep 'not found'; fail=1
+            fi
+          done
+          rm -rf squashfs-root
+          exit $fail
 
       - name: upload AppImage to artifacts
         uses: actions/upload-artifact@v7

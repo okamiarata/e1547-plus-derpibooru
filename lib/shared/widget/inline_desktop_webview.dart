@@ -1,26 +1,44 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:desktop_webview_window/desktop_webview_window.dart'
-    show WebviewCookie;
+import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/material.dart';
 import 'package:telosnex_inappwebview/telosnex_inappwebview.dart' as inline;
 
 /// §1074: the sign-in WebView lives inside FluffyHoofs on
-/// desktop too. Windows uses WebView2 and Linux the bundled
-/// WPE WebKit texture; neither opens a second native window.
+/// desktop. Windows uses the inline WebView2 surface.
+///
+/// §1092: Linux must not load the inline plugin's bundled WPE
+/// WebKit. The app already links WebKitGTK (the hidden session
+/// legs), and a second JavaScriptCore in the process — its PAS
+/// allocator interposing malloc — killed the AppImage at startup
+/// on Okami's Bazzite PC (`pas panic: deallocation did fail`),
+/// before any login opened. The Linux plugin is excluded from
+/// the binary (tool/linux_drop_wpe_plugin.sh) and sign-in falls
+/// back to the WebKitGTK window, the surface that worked before
+/// §1074. The confirmer stays in the app page either way, opaque
+/// until a real session, saved only on Okami's Confirm tap.
+///
 /// This adapter is deliberately only the surface: each caller
 /// keeps its existing session proof and manual Confirm tap.
+bool get inlineDesktopWebViewSupported => !Platform.isLinux;
+
 class InlineDesktopWebViewController {
   inline.InAppWebViewController? _controller;
+  Webview? _window;
   String? _url;
   bool _disposed = false;
 
   String? get url => _url;
-  bool get isReady => _controller != null && !_disposed;
+  bool get isReady => (_controller != null || _window != null) && !_disposed;
 
   void _attach(inline.InAppWebViewController controller, String? url) {
     _controller = controller;
+    _url = url;
+  }
+
+  void _attachWindow(Webview window, String? url) {
+    _window = window;
     _url = url;
   }
 
@@ -29,33 +47,60 @@ class InlineDesktopWebViewController {
   }
 
   Future<Object?> evaluateJavaScript(String source) async {
+    if (_disposed) return null;
+    final Webview? window = _window;
+    if (window != null) return window.evaluateJavaScript(source);
     final inline.InAppWebViewController? controller = _controller;
-    if (controller == null || _disposed) return null;
+    if (controller == null) return null;
     return controller.evaluateJavascript(source: source);
   }
 
   Future<void> launch(String url) async {
-    final inline.InAppWebViewController? controller = _controller;
-    if (controller == null || _disposed) return;
+    if (_disposed) return;
     _url = url;
+    final Webview? window = _window;
+    if (window != null) {
+      await window.launch(url);
+      return;
+    }
+    final inline.InAppWebViewController? controller = _controller;
+    if (controller == null) return;
     await controller.loadUrl(
       urlRequest: inline.URLRequest(url: inline.WebUri(url)),
     );
   }
 
   Future<void> reload() async {
-    final inline.InAppWebViewController? controller = _controller;
-    if (controller == null || _disposed) return;
-    await controller.reload();
+    if (_disposed) return;
+    final Webview? window = _window;
+    if (window != null) {
+      await window.reload();
+      return;
+    }
+    await _controller?.reload();
   }
 
-  /// Cookies for [urls], plus the current page. Linux can read
-  /// the whole jar; Windows reads each URL through this
-  /// controller so partitioned/session cookies are included.
-  /// The returned shape is the existing desktop capture shape,
-  /// preserving its host/domain selection rules unchanged.
+  /// Cookies for [urls], plus the current page. The Linux
+  /// fallback window reads its whole WebKitGTK jar; Windows
+  /// reads each URL through the inline controller so
+  /// partitioned/session cookies are included. The returned
+  /// shape is the existing desktop capture shape, preserving
+  /// its host/domain selection rules unchanged.
   Future<List<WebviewCookie>> cookiesFor(Iterable<String> urls) async {
     if (_disposed) return const [];
+    final Webview? window = _window;
+    if (window != null) {
+      try {
+        return await window.getAllCookies();
+      } on Object {
+        return const [];
+      }
+    }
+    if (Platform.isLinux) {
+      // No window yet: never touch the inline plugin on Linux,
+      // it is not in the binary (§1092).
+      return const [];
+    }
     final inline.CookieManager manager = inline.CookieManager.instance();
     final Map<String, WebviewCookie> found = {};
     void add(inline.Cookie cookie, String fallbackDomain) {
@@ -76,15 +121,6 @@ class InlineDesktopWebViewController {
       );
     }
 
-    if (Platform.isLinux) {
-      try {
-        for (final inline.Cookie cookie in await manager.getAllCookies()) {
-          add(cookie, Uri.tryParse(_url ?? '')?.host ?? '');
-        }
-      } on Object {
-        // Per-URL reads below remain as the fallback.
-      }
-    }
     final Set<String> targets = {
       ...urls.where((url) => url.trim().isNotEmpty),
       ?_url,
@@ -111,6 +147,11 @@ class InlineDesktopWebViewController {
   void dispose() {
     _disposed = true;
     _controller = null;
+    final Webview? window = _window;
+    _window = null;
+    if (window != null) {
+      unawaited(window.close().then((_) {}, onError: (Object _) {}));
+    }
   }
 }
 
@@ -135,8 +176,98 @@ class InlineDesktopWebView extends StatefulWidget {
 }
 
 class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
+  Webview? _window;
+  StreamSubscription<WebviewLoadError>? _errors;
+  String? _failure;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isLinux) unawaited(_openFallbackWindow());
+  }
+
+  /// §1092 Linux fallback: the sign-in page opens in the
+  /// WebKitGTK window; this page keeps the confirmer and the
+  /// session proof, exactly as the inline surface does.
+  Future<void> _openFallbackWindow() async {
+    try {
+      final Webview window = await WebviewWindow.create(
+        configuration: const CreateConfiguration(
+          title: 'FluffyHoofs sign-in',
+          windowWidth: 1100,
+          windowHeight: 800,
+        ),
+      );
+      if (!mounted) {
+        await window.close();
+        return;
+      }
+      _window = window;
+      widget.controller._attachWindow(window, widget.initialUrl);
+      await window.setOnUrlRequestCallback((String url) {
+        final Uri? uri = Uri.tryParse(url);
+        if (uri == null) return false;
+        widget.controller._setUrl(url);
+        return widget.shouldAllowNavigation(uri);
+      });
+      window.navigationState.addListener(() {
+        widget.controller._setUrl(window.navigationState.value.url);
+      });
+      _errors = window.onLoadError.listen((WebviewLoadError error) {
+        widget.onLoadError?.call(error.url, error.description);
+      });
+      await window.launch(widget.initialUrl);
+      widget.onCreated?.call();
+      if (mounted) setState(() {});
+    } on Object catch (e) {
+      if (mounted) setState(() => _failure = '$e');
+      widget.onLoadError?.call(widget.initialUrl, '$e');
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_errors?.cancel());
+    final Webview? window = _window;
+    _window = null;
+    if (window != null) {
+      unawaited(window.close().then((_) {}, onError: (Object _) {}));
+    }
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (Platform.isLinux) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.open_in_browser, size: 40),
+              const SizedBox(height: 16),
+              Text(
+                _failure ??
+                    'The sign-in page opened in its own window. '
+                        'Sign in there, then come back here and '
+                        'tap Confirm.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: _window == null
+                    ? null
+                    : () => unawaited(
+                        widget.controller.launch(widget.initialUrl),
+                      ),
+                child: const Text('Reload sign-in page'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return inline.InAppWebView(
       initialUrlRequest: inline.URLRequest(
         url: inline.WebUri(widget.initialUrl),
@@ -185,6 +316,7 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
 
 /// §1074 wiring guard used by tests: desktop sign-in surfaces
 /// must name the inline surface, never the native-window one.
+/// (§1092: the Linux fallback lives inside the surface itself.)
 bool desktopSignInUsesInlineWebView(String source) =>
     source.contains('InlineDesktopWebView') &&
     !source.contains('WebviewWindow.create');
