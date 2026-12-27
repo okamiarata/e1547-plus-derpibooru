@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
@@ -255,7 +254,9 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
         tooltip: context.tr('Add to Creator'),
         onPressed: () => showAddCreatorMenu(context),
       ),
-      // §1112: same full-width Home as Fiction.
+      // §1112/§1118: same full-width Home as Fiction —
+      // At a glance, recent grids and activity fill the
+      // content width, never the 600px column.
       body: LimitedWidthLayout.builder(
         maxWidth: double.infinity,
         builder: (context) => ValueListenableBuilder<int>(
@@ -524,7 +525,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                     ],
                   );
                 },
-              );
+              ),
             },
           ),
         ),
@@ -1178,23 +1179,14 @@ class _HomeRecentGrid extends StatelessWidget {
       builder: (context, _, _) => ValueListenableBuilder<int>(
         valueListenable: context.read<Settings>().tileSize,
         builder: (context, tileSize, _) => LayoutBuilder(
-          builder: (context, constraints) {
-            final int chosen = chosenGridColumns(
-              context,
-              context.read<Settings>(),
-            );
-            final int crossAxisCount = chosen > 0
-                ? chosen
-                : max(2, (constraints.maxWidth / tileSize).round());
-            return GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: crossAxisCount,
-                childAspectRatio: 1 / 1.2,
-              ),
-              itemCount: entries.length,
-              itemBuilder: (context, index) => ManualPublishedTile(
+          // §1118: shared responsive delegate (Fiction
+          // Home §1112), not Creator's own column formula.
+          builder: (context, constraints) => GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: homeGridDelegate(context, constraints.maxWidth),
+            itemCount: entries.length,
+            itemBuilder: (context, index) => ManualPublishedTile(
                 entry: entries[index],
                 repository: repository,
                 siblings: [
@@ -1206,8 +1198,7 @@ class _HomeRecentGrid extends StatelessWidget {
                 ],
                 siblingIndex: index,
               ),
-            );
-          },
+            ),
         ),
       ),
     );
@@ -1397,25 +1388,15 @@ class _HomeTileGrid extends StatelessWidget {
       builder: (context, _, _) => ValueListenableBuilder<int>(
         valueListenable: context.read<Settings>().tileSize,
         builder: (context, tileSize, _) => LayoutBuilder(
-          builder: (context, constraints) {
-            final int chosen = chosenGridColumns(
-              context,
-              context.read<Settings>(),
-            );
-            final int crossAxisCount = chosen > 0
-                ? chosen
-                : max(2, (constraints.maxWidth / tileSize).round());
-            return GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: crossAxisCount,
-                childAspectRatio: 1 / 1.2,
-              ),
-              itemCount: tiles.length,
-              itemBuilder: (context, index) => tiles[index],
-            );
-          },
+          // §1118: shared responsive delegate (Fiction
+          // Home §1112), not Creator's own column formula.
+          builder: (context, constraints) => GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: homeGridDelegate(context, constraints.maxWidth),
+            itemCount: tiles.length,
+            itemBuilder: (context, index) => tiles[index],
+            ),
         ),
       ),
     );

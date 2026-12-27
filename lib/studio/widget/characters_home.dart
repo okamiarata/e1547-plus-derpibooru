@@ -825,8 +825,12 @@ class _MissionCard extends StatelessWidget {
 /// the mode (§961) still wins.
 SliverGridDelegate homeGridDelegate(
   BuildContext context,
-  double maxWidth,
-) {
+  double maxWidth, {
+  // §1114: fixed-height cards (the wiki Card's 180px
+  // cover) keep their height at any column width
+  // instead of the tile aspect.
+  double? mainAxisExtent,
+}) {
   final Settings settings = context.read<Settings>();
   final int chosen = chosenGridColumns(context, settings);
   return SliverGridDelegateWithFixedCrossAxisCount(
@@ -836,6 +840,7 @@ SliverGridDelegate homeGridDelegate(
     mainAxisSpacing: 8,
     crossAxisSpacing: 8,
     childAspectRatio: 1 / 1.2,
+    mainAxisExtent: mainAxisExtent,
   );
 }
 

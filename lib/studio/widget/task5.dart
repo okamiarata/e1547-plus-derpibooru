@@ -3553,6 +3553,8 @@ Future<void> openDownloadGalleryPost(
     post!,
     clientOverride: override,
     syntheticMultimedia: !original,
+    // §1119: downloaded copy opens offline complete.
+    downloadedCopy: true,
     originHost: host.isEmpty ? null : host,
   );
 }

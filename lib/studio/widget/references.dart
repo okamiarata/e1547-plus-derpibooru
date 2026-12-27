@@ -1551,6 +1551,9 @@ Future<void> pushResolvedPostDetail(
   Post post, {
   Client? clientOverride,
   bool syntheticMultimedia = false,
+  // §1119: a downloaded copy is complete offline;
+  // never refetch its detail from the source.
+  bool downloadedCopy = false,
   String? originHost,
   VoidCallback? onOpenArtist,
   // §879: origin like inside the synthetic detail.
@@ -1615,7 +1618,16 @@ Future<void> pushResolvedPostDetail(
   }
   client ??= readOrNull<Client?>();
   // §1065: same for an nhentai list card (no tags/artist).
-  if (client != null && postNeedsDetailFetch(client, post)) {
+  // §1119: the rebuilt download (file + recorded
+  // metadata) paints as-is. Its synthetic source id
+  // (Hanimu/Comix/BatCave/…) only resolves in the
+  // in-memory registry of a loaded listing, so the
+  // partial-detail gate sent a cold Downloads open
+  // to a fetch that answered «not loaded yet»
+  // instead of showing the downloaded post offline.
+  if (!downloadedCopy &&
+      client != null &&
+      postNeedsDetailFetch(client, post)) {
     pushPostLoadingPage(context, post.id, clientOverride: client);
     return;
   }

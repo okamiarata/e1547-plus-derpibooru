@@ -253,6 +253,9 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
       // on this first route and the menu is unreachable.
       drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
+        // §1116: full content width, two Card columns
+        // on PC like the Feeds stream.
+        maxWidth: double.infinity,
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: StudioRepository.version,
           builder: (context, _, _) => FutureBuilder<List<FeedMark>>(
@@ -277,7 +280,11 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
                   if (marks.isEmpty)
                     _emptyState()
                   else
-                    for (final FeedMark mark in marks) _markCard(mark),
+                    FeedCardColumns(
+                      cards: [
+                        for (final FeedMark mark in marks) _markCard(mark),
+                      ],
+                    ),
                 ],
               );
             },

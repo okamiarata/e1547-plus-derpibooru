@@ -382,7 +382,14 @@ class _StoriesPageState extends State<StoriesPage> {
         children: [
           SectionFoldersStrip(section: 'stories', label: context.tr('Stories')),
           Expanded(
+            // §1113/§1115: Stories/Fanfics and its mark
+            // views (Favorites/Read/Watch Later, same
+            // page via initialMark) fill the content
+            // width like Fiction Home (§1112), never the
+            // 600px column; grids below use the shared
+            // responsive delegate (phone keeps 2).
             child: LimitedWidthLayout.builder(
+              maxWidth: double.infinity,
               builder: (context) {
                 return Column(
                   children: [
@@ -700,13 +707,12 @@ class _StoriesPageState extends State<StoriesPage> {
                                         shrinkWrap: true,
                                         physics:
                                             const NeverScrollableScrollPhysics(),
-                                        gridDelegate:
-                                            const SliverGridDelegateWithFixedCrossAxisCount(
-                                              crossAxisCount: 2,
-                                              mainAxisSpacing: 8,
-                                              crossAxisSpacing: 8,
-                                              childAspectRatio: 1 / 1.2,
-                                            ),
+                                        gridDelegate: homeGridDelegate(
+                                          context,
+                                          LimitedWidthLayout.of(
+                                            context,
+                                          ).contentWidth,
+                                        ),
                                         itemCount: characters.length,
                                         itemBuilder: (context, index) =>
                                             CharacterPostTile(
@@ -728,13 +734,12 @@ class _StoriesPageState extends State<StoriesPage> {
                                         shrinkWrap: true,
                                         physics:
                                             const NeverScrollableScrollPhysics(),
-                                        gridDelegate:
-                                            const SliverGridDelegateWithFixedCrossAxisCount(
-                                              crossAxisCount: 2,
-                                              mainAxisSpacing: 8,
-                                              crossAxisSpacing: 8,
-                                              childAspectRatio: 1 / 1.2,
-                                            ),
+                                        gridDelegate: homeGridDelegate(
+                                          context,
+                                          LimitedWidthLayout.of(
+                                            context,
+                                          ).contentWidth,
+                                        ),
                                         itemCount: comics.length,
                                         itemBuilder: (context, index) =>
                                             _MarkedComicTile(
@@ -755,13 +760,12 @@ class _StoriesPageState extends State<StoriesPage> {
                                         shrinkWrap: true,
                                         physics:
                                             const NeverScrollableScrollPhysics(),
-                                        gridDelegate:
-                                            const SliverGridDelegateWithFixedCrossAxisCount(
-                                              crossAxisCount: 2,
-                                              mainAxisSpacing: 8,
-                                              crossAxisSpacing: 8,
-                                              childAspectRatio: 1 / 1.2,
-                                            ),
+                                        gridDelegate: homeGridDelegate(
+                                          context,
+                                          LimitedWidthLayout.of(
+                                            context,
+                                          ).contentWidth,
+                                        ),
                                         itemCount: lore.length,
                                         itemBuilder: (context, index) =>
                                             LorePostTile(entry: lore[index]),
@@ -776,13 +780,12 @@ class _StoriesPageState extends State<StoriesPage> {
                                         shrinkWrap: true,
                                         physics:
                                             const NeverScrollableScrollPhysics(),
-                                        gridDelegate:
-                                            const SliverGridDelegateWithFixedCrossAxisCount(
-                                              crossAxisCount: 2,
-                                              mainAxisSpacing: 8,
-                                              crossAxisSpacing: 8,
-                                              childAspectRatio: 1 / 1.2,
-                                            ),
+                                        gridDelegate: homeGridDelegate(
+                                          context,
+                                          LimitedWidthLayout.of(
+                                            context,
+                                          ).contentWidth,
+                                        ),
                                         itemCount: stories.length,
                                         itemBuilder: (context, index) =>
                                             StoryCard(

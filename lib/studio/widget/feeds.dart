@@ -2701,6 +2701,10 @@ class _FeedsPageState extends State<FeedsPage> {
               },
             )
           : LimitedWidthLayout.builder(
+              // §1116: full content width so the Cards can
+              // use two columns on PC, never the 600px
+              // column.
+              maxWidth: double.infinity,
               builder: (context) => ListenableBuilder(
                 listenable: Listenable.merge([
                   nsfwHiddenSwitch,
@@ -2863,34 +2867,46 @@ class _FeedsPageState extends State<FeedsPage> {
                                 ),
                               )
                             else
-                              for (final _StreamRow row in merged)
-                                if (row.journal != null)
-                                  // A journal row renders with its journal
-                                  // card — the same card the Journal page
-                                  // and the Favorites page use, with its
-                                  // own like heart and "+" quick-save.
-                                  // Tapping it opens the journal detail
-                                  // (the card's default tap).
-                                  JournalEntryCard(
-                                    key: ValueKey('journal:${row.journal!.id}'),
-                                    note: row.journal!,
-                                  )
-                                else if (row.story != null)
-                                  // A story row renders with its story
-                                  // card — the same card the Stories list
-                                  // uses. Tapping it opens the story
-                                  // detail (the card's default tap).
-                                  StoryCard(
-                                    key: ValueKey('story:${row.story!.id}'),
-                                    story: row.story!,
-                                  )
-                                else
-                                  FeedItemCard(
-                                    key: ValueKey(row.item!.link),
-                                    item: row.item!,
-                                    readerContentBuilder:
-                                        widget.readerContentBuilder,
-                                  ),
+                              // §1116: two Card columns on
+                              // PC/wide, one on phone.
+                              FeedCardColumns(
+                                cards: [
+                                  for (final _StreamRow row in merged)
+                                    if (row.journal != null)
+                                      // A journal row renders with its
+                                      // journal card — the same card the
+                                      // Journal page and the Favorites
+                                      // page use, with its own like
+                                      // heart and "+" quick-save.
+                                      // Tapping it opens the journal
+                                      // detail (the card's default tap).
+                                      JournalEntryCard(
+                                        key: ValueKey(
+                                          'journal:${row.journal!.id}',
+                                        ),
+                                        note: row.journal!,
+                                      )
+                                    else if (row.story != null)
+                                      // A story row renders with its
+                                      // story card — the same card the
+                                      // Stories list uses. Tapping it
+                                      // opens the story detail (the
+                                      // card's default tap).
+                                      StoryCard(
+                                        key: ValueKey(
+                                          'story:${row.story!.id}',
+                                        ),
+                                        story: row.story!,
+                                      )
+                                    else
+                                      FeedItemCard(
+                                        key: ValueKey(row.item!.link),
+                                        item: row.item!,
+                                        readerContentBuilder:
+                                            widget.readerContentBuilder,
+                                      ),
+                                ],
+                              ),
                           ],
                         ],
                       );
@@ -3610,8 +3626,9 @@ class _FeedsPageState extends State<FeedsPage> {
             ),
           );
         }
-        return Column(
-          children: [
+        // §1116: same two Card columns as the stream.
+        return FeedCardColumns(
+          cards: [
             for (final FeedMark mark in marks) FeedMarkCard(mark: mark),
           ],
         );
@@ -3931,6 +3948,54 @@ mixin _FeedMarkWatcher<T extends StatefulWidget> on State<T> {
     if (mounted && key == markKey) {
       setState(() => mark = loaded);
     }
+  }
+}
+
+/// §1116: Feeds Cards in two columns on PC/wide windows
+/// (Okami 2026-12-27: «En pc las feeds deben mostrar 2
+/// colunbas de cards para que se aproveche el espacio»),
+/// one column on phone/narrow. Cards keep their own
+/// variable height (tags, summary), so the columns are
+/// alternating stacks — even cards left, odd cards right,
+/// chronological order zigzags — never a fixed-height
+/// grid that would crop or stretch a Card. Shared by the
+/// Feeds stream, its Saved view, the saved sections
+/// (Favorites/History/Saved/Watch Later) and Feeds
+/// search, so every Feeds Card surface matches.
+class FeedCardColumns extends StatelessWidget {
+  const FeedCardColumns({super.key, required this.cards});
+
+  final List<Widget> cards;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 900 || cards.length < 2) {
+          return Column(children: cards);
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                children: [
+                  for (int i = 0; i < cards.length; i += 2) cards[i],
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                children: [
+                  for (int i = 1; i < cards.length; i += 2) cards[i],
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 }
 

@@ -119,6 +119,9 @@ class _FeedsSearchPageState extends State<FeedsSearchPage>
       // on this first route and the menu is unreachable.
       drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
+        // §1116: full content width, two Card columns
+        // on PC like the Feeds stream.
+        maxWidth: double.infinity,
         builder: (context) => Column(
           children: [
             // The tabs live in the body, not the app bar:
@@ -396,9 +399,13 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
       children: [
         // Feed items render as Cards, never as list rows (the
         // same Card as the Feeds stream — with the like heart
-        // and the "+" quick-save).
-        for (final FeedItem item in _items)
-          FeedItemCard(key: ValueKey(item.link), item: item),
+        // and the "+" quick-save). §1116: two columns on PC.
+        FeedCardColumns(
+          cards: [
+            for (final FeedItem item in _items)
+              FeedItemCard(key: ValueKey(item.link), item: item),
+          ],
+        ),
       ],
     );
   }
@@ -707,12 +714,16 @@ class _WikiTabState extends State<_WikiTab> {
       ).padding.add(defaultActionListPadding),
       children: [
         if (_savedWikis.isNotEmpty) _savedSection(),
-        for (final WikiSearchResult result in _results)
-          WikiSearchResultCard(
-            key: ValueKey(result.url),
-            result: result,
-            wikiClient: _client,
-          ),
+        FeedCardColumns(
+          cards: [
+            for (final WikiSearchResult result in _results)
+              WikiSearchResultCard(
+                key: ValueKey(result.url),
+                result: result,
+                wikiClient: _client,
+              ),
+          ],
+        ),
         for (final MapEntry<WikiSite, String> error in _errors.entries)
           Card(
             child: Padding(
@@ -756,7 +767,12 @@ class _WikiTabState extends State<_WikiTab> {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 4),
-          for (final FeedMark mark in _savedWikis) FeedMarkCard(mark: mark),
+          FeedCardColumns(
+            cards: [
+              for (final FeedMark mark in _savedWikis)
+                FeedMarkCard(mark: mark),
+            ],
+          ),
         ],
       ),
     );

@@ -624,7 +624,12 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
         children: [
           SectionFoldersStrip(section: 'lore', label: 'Lore / Wiki'),
           Expanded(
+            // §1114: Lore/Wiki fills the content width
+            // like Stories/Fanfics (§1113), never the
+            // 600px column; entries use the shared
+            // responsive delegate (phone keeps 2).
             child: LimitedWidthLayout.builder(
+              maxWidth: double.infinity,
               builder: (context) {
                 return Column(
                   children: [
@@ -735,15 +740,23 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
                                 ),
                               );
                             }
-                            return ListView.builder(
+                            // §1114: the same wiki Cards in
+                            // responsive columns, never one
+                            // stretched full-width column.
+                            // 188 = the Card's 180px cover
+                            // plus its margins.
+                            return GridView.builder(
                               padding: LimitedWidthLayout.of(
                                 context,
                               ).padding.add(defaultActionListPadding),
-                              itemCount: entries.length,
-                              itemBuilder: (context, index) => Padding(
-                                padding: const EdgeInsets.only(bottom: 8),
-                                child: _loreTile(entries[index]),
+                              gridDelegate: homeGridDelegate(
+                                context,
+                                LimitedWidthLayout.of(context).contentWidth,
+                                mainAxisExtent: 188,
                               ),
+                              itemCount: entries.length,
+                              itemBuilder: (context, index) =>
+                                  _loreTile(entries[index]),
                             );
                           },
                         ),

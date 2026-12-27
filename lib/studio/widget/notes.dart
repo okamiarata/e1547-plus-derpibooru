@@ -223,6 +223,12 @@ class _JournalPageState extends State<JournalPage> {
           ),
           Expanded(
             child: LimitedWidthLayout.builder(
+              // §1117: full content width so Journal/Notes
+              // Cards can use two columns on PC, never the
+              // 600px column (Okami 2026-12-27: «En
+              // journals y notes tambien serian 2
+              // columnas»).
+              maxWidth: double.infinity,
               builder: (context) {
                 return Column(
                   children: [
@@ -401,24 +407,37 @@ class _JournalPageState extends State<JournalPage> {
                                 ),
                               );
                             }
-                            return ListView.builder(
+                            // §1117: two Card columns on
+                            // PC/wide, one on phone — the
+                            // shared Feeds helper §1116, so
+                            // Journal/Notes Cards keep their
+                            // variable height, never cropped
+                            // or stretched.
+                            return ListView(
                               padding: LimitedWidthLayout.of(
                                 context,
                               ).padding.add(defaultActionListPadding),
-                              itemCount: notes.length,
-                              itemBuilder: (context, index) {
-                                final StudioNote note = notes[index];
-                                if (note.isJournal) {
-                                  return JournalEntryCard(
-                                    note: note,
-                                    onTap: () => _openJournal(note),
-                                  );
-                                }
-                                return NoteCard(
-                                  note: note,
-                                  onTap: () => _openEditor(note),
-                                );
-                              },
+                              children: [
+                                FeedCardColumns(
+                                  cards: [
+                                    for (final StudioNote note in notes)
+                                      if (note.isJournal)
+                                        JournalEntryCard(
+                                          key: ValueKey(
+                                            'journal:${note.id}',
+                                          ),
+                                          note: note,
+                                          onTap: () => _openJournal(note),
+                                        )
+                                      else
+                                        NoteCard(
+                                          key: ValueKey('note:${note.id}'),
+                                          note: note,
+                                          onTap: () => _openEditor(note),
+                                        ),
+                                  ],
+                                ),
+                              ],
                             );
                           },
                         ),
