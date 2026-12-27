@@ -239,7 +239,12 @@ class NewSubmissionsPage extends StatefulWidget {
     this.scopedIdentityId,
     this.comicsTimeline = false,
     this.activeIdentityId,
+    this.embedded = false,
   });
+
+  /// §1080: section inside the browser-style new
+  /// tab's left column — no own app bar or drawer.
+  final bool embedded;
 
   /// Test seam: the source answering instead of the live post
   /// clients. Production passes nothing and the page builds a
@@ -530,8 +535,10 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
     final Client? client = _maybeClient(context);
     final Widget page = RouterDrawerEntry<NewSubmissionsPage>(
       child: AdaptiveScaffold(
-        appBar: DefaultAppBar(title: Text(widget.title)),
-        drawer: routerDrawerFor(context),
+        appBar: widget.embedded
+            ? null
+            : DefaultAppBar(title: Text(widget.title)),
+        drawer: widget.embedded ? null : routerDrawerFor(context),
         // §586: Multimedia Favourites/Bookmarks (and every
         // New Submissions/Timeline surface) ends above the
         // playback bar, never covered by it.
@@ -2267,7 +2274,12 @@ class NewComicsPage extends StatefulWidget {
     this.activeSourceOnly = false,
     this.activeIdentityId,
     this.activeHost,
+    this.embedded = false,
   });
+
+  /// §1080: section inside the browser-style new
+  /// tab's left column — no own app bar or drawer.
+  final bool embedded;
   final NewSubmissionsSource? source;
 
   /// §228 Gallery New Comics (below Gallery New
@@ -2633,8 +2645,10 @@ class _NewComicsPageState extends State<NewComicsPage> {
     final int poolsCount = _records.length + poolsRelated.length;
     return RouterDrawerEntry<NewComicsPage>(
       child: AdaptiveScaffold(
-        appBar: DefaultAppBar(title: Text(context.tr('New Comics'))),
-        drawer: routerDrawerFor(context),
+        appBar: widget.embedded
+            ? null
+            : DefaultAppBar(title: Text(context.tr('New Comics'))),
+        drawer: widget.embedded ? null : routerDrawerFor(context),
         body: _loading
             ? const Center(child: HexagonalLoadingIndicator())
             : Column(

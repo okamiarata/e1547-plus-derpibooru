@@ -542,6 +542,28 @@ class ModalMenuObserver extends NavigatorObserver {
     }
   }
 
+  /// §1077 (Okami 2026-12-26 11:28 CST PC, Anikoto):
+  /// «Ninguno de los controles de la barra de
+  /// reproducción funciona». A PopupRoute whose
+  /// Navigator was disposed (tab/panel switch with a
+  /// menu up) never fires didPop/didRemove, so the
+  /// count stayed > 0 forever and the whole playback
+  /// bar sat in IgnorePointer (§633) — only the §731/
+  /// §1076 overlay flechita + X still took taps.
+  /// Prune routes that are no longer active on a live
+  /// Navigator; a genuinely open modal is active and
+  /// keeps the bar yielding taps as before.
+  static void pruneStale() {
+    final int before = _allOpen.length;
+    _allOpen.removeWhere(
+      (Route<dynamic> route) =>
+          !route.isActive || route.navigator?.mounted != true,
+    );
+    if (_allOpen.length != before) {
+      modalMenuCount.value = _allOpen.length;
+    }
+  }
+
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
       _add(route);
@@ -923,8 +945,10 @@ Widget _collapseSplitRow(
 }) {
   // §605: button on desktop at any window size (split
   // engages at >=1024); never a dead/error button.
+  // §1081: off desktop only where the tabs/windows
+  // system is enabled — tablet, never a wide phone.
   final bool wide =
-      Theme.of(context).isDesktop || MediaQuery.sizeOf(context).width >= 1024;
+      Theme.of(context).isDesktop || tabsWindowsEnabledForContext(context);
   return Row(
     children: [
       Expanded(

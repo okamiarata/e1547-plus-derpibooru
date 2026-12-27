@@ -2988,7 +2988,57 @@ class ReferenceEditorPage extends StatefulWidget {
   State<ReferenceEditorPage> createState() => _ReferenceEditorPageState();
 }
 
-class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
+class _ReferenceEditorPageState extends State<ReferenceEditorPage>
+    with WidgetsBindingObserver, EditorDraftMixin<ReferenceEditorPage> {
+  Map<String, TextEditingController> get _draftControllers => {
+    'title': _titleController,
+    'path': _pathController,
+    'note': _noteController,
+    'categoryValue': _categoryValueController,
+  };
+
+  @override
+  String get draftKey => widget.reference?.id != null
+      ? 'editor_draft_1083_reference_edit_${widget.reference!.id}'
+      : 'editor_draft_1083_reference_new';
+
+  @override
+  bool get draftIsNew => widget.reference == null;
+
+  @override
+  Map<String, dynamic> draftStateJson() => {
+    'controllers': draftControllersJson(_draftControllers),
+    'kind': _kind.name,
+    'category': _category.name,
+    'workId': _workId,
+    'medium': _medium?.name,
+    'thumbnailRemoved': _thumbnailRemoved,
+    'existingRemoved': _existingRemoved,
+    'nsfw': _nsfw,
+  };
+
+  @override
+  void applyDraftStateJson(Map<String, dynamic> json) {
+    applyDraftControllers(_draftControllers, json);
+    setState(() {
+      _kind = draftEnum(StudioReferenceKind.values, json['kind'], _kind);
+      _category = draftEnum(
+        StudioReferenceCategory.values,
+        json['category'],
+        _category,
+      );
+      _workId = json['workId'] as int?;
+      _medium = draftEnumOrNull(StudioMedium.values, json['medium']);
+      _thumbnailRemoved = json['thumbnailRemoved'] as bool? ?? false;
+      _existingRemoved = json['existingRemoved'] as bool? ?? false;
+      _nsfw = json['nsfw'] as bool? ?? false;
+    });
+  }
+
+  @override
+  bool draftStateIsEmpty(Map<String, dynamic> json) =>
+      draftControllersEmpty(json);
+
   late final StudioRepository _repository = StudioRepository(
     database: context.read<AppStorage>().sqlite,
   );
@@ -3095,7 +3145,15 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
       _hasLocalFile ? widget.reference!.path : null;
 
   @override
+  void initState() {
+    super.initState();
+    initDraftAutosave();
+    listenDraftControllers(_draftControllers.values.toList());
+  }
+
+  @override
   void dispose() {
+    disposeDraftAutosave();
     _titleController.dispose();
     _pathController.dispose();
     _noteController.dispose();
@@ -3344,6 +3402,7 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
       if (oldThumbnail != null && oldThumbnail != thumbnailPath) {
         await _repository.deleteLocalReference(oldThumbnail);
       }
+      await finishDraft();
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
       if (!mounted) return;
@@ -3478,298 +3537,331 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
           ],
         ),
       ),
-      body: LimitedWidthLayout.builder(
-        builder: (context) => ListView(
-          padding: LimitedWidthLayout.of(
-            context,
-          ).padding.add(defaultActionListPadding),
+      body: EditorPreviewLayout(
+        preview: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              controller: _titleController,
-              decoration: const InputDecoration(
-                labelText: 'Title *',
-                border: OutlineInputBorder(),
+            if (_kind == StudioReferenceKind.url &&
+                _pathController.text.trim().isNotEmpty)
+              Image.network(
+                _pathController.text.trim(),
+                height: 240,
+                fit: BoxFit.contain,
+                errorBuilder: (context, _, _) =>
+                    const Icon(Icons.broken_image, size: 64),
               ),
-              enabled: !_saving,
-            ),
             const SizedBox(height: 16),
             Text(
-              context.tr('Kind'),
-              style: TextStyle(fontWeight: FontWeight.bold),
+              _titleController.text.trim().isEmpty
+                  ? context.tr('Reference')
+                  : _titleController.text.trim(),
+              style: Theme.of(context).textTheme.headlineSmall,
             ),
-            const SizedBox(height: 8),
-            SegmentedButton<StudioReferenceKind>(
-              segments: [
-                for (final StudioReferenceKind kind
-                    in StudioReferenceKind.values)
-                  ButtonSegment(value: kind, label: Text(kind.label)),
-              ],
-              selected: {_kind},
-              onSelectionChanged: _saving
-                  ? null
-                  : (Set<StudioReferenceKind> value) => setState(() {
-                      _kind = value.single;
-                      if (_kind == StudioReferenceKind.file) {
-                        _pathController.clear();
-                      }
-                      if (_kind != StudioReferenceKind.file &&
-                          _kind != StudioReferenceKind.video) {
-                        _pendingFile = null;
-                      }
-                    }),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(_kindHelp(_kind)),
-            ),
-            const SizedBox(height: 16),
-            if (_kind == StudioReferenceKind.file || isVideo) ...[
-              // The attached file previews as an image in a grid
-              // — even a single image — with its name below and
-              // a delete button, never as a list row.
-              if (_pendingFile != null || _hasLocalFile) ...[
-                GridView.count(
-                  crossAxisCount: 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  // The tile is the image plus the file name
-                  // below it, so it is taller than wide.
-                  childAspectRatio: 0.85,
-                  children: [_attachedFileTile()],
-                ),
-                const SizedBox(height: 8),
-              ],
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.tonal(
-                  onPressed: _saving ? null : _pickFile,
-                  child: Text(isVideo ? 'Pick video' : 'Pick file'),
-                ),
-              ),
-              if (isVideo) ...[
+            const SizedBox(height: 4),
+            Text('${_kind.label} · ${_category.label}'),
+            if (_noteController.text.trim().isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(_noteController.text.trim()),
+            ],
+          ],
+        ),
+        form: LimitedWidthLayout.builder(
+          builder: (context) => ListView(
+            padding: LimitedWidthLayout.of(
+              context,
+            ).padding.add(defaultActionListPadding),
+            children: [
+              if (draftSavedAt != null) ...[
+                draftBanner(context, saving: _saving),
                 const SizedBox(height: 16),
-                TextField(
-                  controller: _pathController,
-                  decoration: const InputDecoration(
-                    labelText: 'Video URL (or leave empty)',
-                    hintText: 'https://…',
-                    border: OutlineInputBorder(),
-                  ),
-                  enabled: !_saving,
-                  onChanged: (_) => setState(() {}),
-                ),
-                if (isYouTubeUrl(_pathController.text.trim())) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Icon(Icons.play_circle_outline, size: 20),
-                      SizedBox(width: 8),
-                      Text(context.tr('YouTube link')),
-                    ],
-                  ),
-                ],
               ],
-            ] else
               TextField(
-                controller: _pathController,
-                decoration: InputDecoration(
-                  labelText: _kind == StudioReferenceKind.url
-                      ? 'Image URL *'
-                      : 'Link *',
-                  hintText: 'https://…',
-                  border: const OutlineInputBorder(),
+                controller: _titleController,
+                decoration: const InputDecoration(
+                  labelText: 'Title *',
+                  border: OutlineInputBorder(),
                 ),
                 enabled: !_saving,
               ),
-            if (_kind == StudioReferenceKind.file || isVideo) ...[
               const SizedBox(height: 16),
               Text(
-                context.tr('Thumbnail (audio/video)'),
+                context.tr('Kind'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
-              const SizedBox(height: 4),
-              Text(
-                _pendingThumbnail != null
-                    ? _pendingThumbnail!.name
-                    : !_thumbnailRemoved &&
-                          widget.reference?.thumbnailPath != null
-                    ? 'Custom thumbnail assigned'
-                    : isVideo
-                    ? 'No thumbnail: a frame of the video is used.'
-                    : 'No thumbnail: the app icon is used for audio.',
-              ),
               const SizedBox(height: 8),
-              Row(
-                children: [
-                  FilledButton.tonal(
-                    onPressed: _saving ? null : _pickThumbnail,
-                    child: Text(context.tr('Pick thumbnail')),
+              SegmentedButton<StudioReferenceKind>(
+                segments: [
+                  for (final StudioReferenceKind kind
+                      in StudioReferenceKind.values)
+                    ButtonSegment(value: kind, label: Text(kind.label)),
+                ],
+                selected: {_kind},
+                onSelectionChanged: _saving
+                    ? null
+                    : (Set<StudioReferenceKind> value) => setState(() {
+                        _kind = value.single;
+                        if (_kind == StudioReferenceKind.file) {
+                          _pathController.clear();
+                        }
+                        if (_kind != StudioReferenceKind.file &&
+                            _kind != StudioReferenceKind.video) {
+                          _pendingFile = null;
+                        }
+                      }),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_kindHelp(_kind)),
+              ),
+              const SizedBox(height: 16),
+              if (_kind == StudioReferenceKind.file || isVideo) ...[
+                // The attached file previews as an image in a grid
+                // — even a single image — with its name below and
+                // a delete button, never as a list row.
+                if (_pendingFile != null || _hasLocalFile) ...[
+                  GridView.count(
+                    crossAxisCount: 2,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    // The tile is the image plus the file name
+                    // below it, so it is taller than wide.
+                    childAspectRatio: 0.85,
+                    children: [_attachedFileTile()],
                   ),
-                  if (_pendingThumbnail != null ||
-                      (!_thumbnailRemoved &&
-                          widget.reference?.thumbnailPath != null)) ...[
-                    const SizedBox(width: 8),
-                    TextButton(
-                      onPressed: _saving
-                          ? null
-                          : () => setState(() {
-                              _pendingThumbnail = null;
-                              _thumbnailRemoved = true;
-                            }),
-                      child: Text(context.tr('Remove')),
+                  const SizedBox(height: 8),
+                ],
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.tonal(
+                    onPressed: _saving ? null : _pickFile,
+                    child: Text(isVideo ? 'Pick video' : 'Pick file'),
+                  ),
+                ),
+                if (isVideo) ...[
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: _pathController,
+                    decoration: const InputDecoration(
+                      labelText: 'Video URL (or leave empty)',
+                      hintText: 'https://…',
+                      border: OutlineInputBorder(),
+                    ),
+                    enabled: !_saving,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                  if (isYouTubeUrl(_pathController.text.trim())) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Icon(Icons.play_circle_outline, size: 20),
+                        SizedBox(width: 8),
+                        Text(context.tr('YouTube link')),
+                      ],
                     ),
                   ],
                 ],
-              ),
-            ],
-            const SizedBox(height: 16),
-            TextField(
-              controller: _noteController,
-              decoration: InputDecoration(
-                labelText: 'Note',
-                hintText: context.tr('What is this reference for?'),
-                border: OutlineInputBorder(),
-              ),
-              maxLines: 3,
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<StudioMedium?>(
-              initialValue: _medium,
-              // Expanded so the long hint ('Digital, tradicional o
-              // mixto…') never overflows the field's width.
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'Medio',
-                hintText: 'Digital, tradicional o mixto (opcional)',
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                const DropdownMenuItem<StudioMedium?>(
-                  child: Text('Sin definir'),
+              ] else
+                TextField(
+                  controller: _pathController,
+                  decoration: InputDecoration(
+                    labelText: _kind == StudioReferenceKind.url
+                        ? 'Image URL *'
+                        : 'Link *',
+                    hintText: 'https://…',
+                    border: const OutlineInputBorder(),
+                  ),
+                  enabled: !_saving,
                 ),
-                for (final StudioMedium medium in StudioMedium.values)
-                  DropdownMenuItem(value: medium, child: Text(medium.label)),
-              ],
-              onChanged: _saving
-                  ? null
-                  : (StudioMedium? value) => setState(() => _medium = value),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              context.tr('Category'),
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            SegmentedButton<StudioReferenceCategory>(
-              segments: [
-                for (final StudioReferenceCategory category
-                    in StudioReferenceCategory.values)
-                  ButtonSegment(value: category, label: Text(category.label)),
-              ],
-              selected: {_category},
-              onSelectionChanged: _saving
-                  ? null
-                  : (Set<StudioReferenceCategory> value) => setState(() {
-                      final StudioReferenceCategory next = value.single;
-                      if (next != widget.reference?.categoryType) {
-                        _categoryValueController.clear();
-                      }
-                      _category = next;
-                    }),
-            ),
-            const SizedBox(height: 16),
-            switch (_category) {
-              StudioReferenceCategory.work => FutureBuilder<List<StudioWork>>(
-                future: _worksFuture,
-                builder: (context, snapshot) {
-                  // The dropdown mounts only once the works are
-                  // loaded: while they load, no item matches a
-                  // pre-linked work id and the dropdown would
-                  // assert that exactly one item has the value.
-                  // The value is also clamped to a work that is
-                  // actually in the list (a deleted work falls
-                  // back to 'No work').
-                  if (!snapshot.hasData) {
-                    return const LinearProgressIndicator();
-                  }
-                  final List<StudioWork> works = snapshot.data!;
-                  return DropdownButtonFormField<int?>(
-                    initialValue: works.any((work) => work.id == _workId)
-                        ? _workId
-                        : null,
-                    // Expanded so a long work title never overflows
-                    // the field's width.
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Linked work',
-                      border: OutlineInputBorder(),
+              if (_kind == StudioReferenceKind.file || isVideo) ...[
+                const SizedBox(height: 16),
+                Text(
+                  context.tr('Thumbnail (audio/video)'),
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _pendingThumbnail != null
+                      ? _pendingThumbnail!.name
+                      : !_thumbnailRemoved &&
+                            widget.reference?.thumbnailPath != null
+                      ? 'Custom thumbnail assigned'
+                      : isVideo
+                      ? 'No thumbnail: a frame of the video is used.'
+                      : 'No thumbnail: the app icon is used for audio.',
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    FilledButton.tonal(
+                      onPressed: _saving ? null : _pickThumbnail,
+                      child: Text(context.tr('Pick thumbnail')),
                     ),
-                    items: [
-                      DropdownMenuItem<int?>(
-                        child: Text(context.tr('No work')),
+                    if (_pendingThumbnail != null ||
+                        (!_thumbnailRemoved &&
+                            widget.reference?.thumbnailPath != null)) ...[
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: _saving
+                            ? null
+                            : () => setState(() {
+                                _pendingThumbnail = null;
+                                _thumbnailRemoved = true;
+                              }),
+                        child: Text(context.tr('Remove')),
                       ),
-                      for (final StudioWork work in works)
-                        DropdownMenuItem<int?>(
-                          value: work.id,
-                          child: Text('${work.kind.label}: ${work.title}'),
-                        ),
                     ],
-                    onChanged: _saving
-                        ? null
-                        : (int? value) => setState(() => _workId = value),
-                  );
-                },
-              ),
-              StudioReferenceCategory.tag => TextField(
-                controller: _categoryValueController,
+                  ],
+                ),
+              ],
+              const SizedBox(height: 16),
+              TextField(
+                controller: _noteController,
                 decoration: InputDecoration(
-                  labelText: 'Tag *',
-                  hintText: context.tr('e.g. twilight_sparkle'),
+                  labelText: 'Note',
+                  hintText: context.tr('What is this reference for?'),
                   border: OutlineInputBorder(),
                 ),
+                maxLines: 3,
                 enabled: !_saving,
               ),
-              StudioReferenceCategory.custom => TextField(
-                controller: _categoryValueController,
-                decoration: InputDecoration(
-                  labelText: 'Custom category *',
-                  hintText: context.tr('e.g. Pose ideas'),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<StudioMedium?>(
+                initialValue: _medium,
+                // Expanded so the long hint ('Digital, tradicional o
+                // mixto…') never overflows the field's width.
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Medio',
+                  hintText: 'Digital, tradicional o mixto (opcional)',
                   border: OutlineInputBorder(),
                 ),
-                enabled: !_saving,
+                items: [
+                  const DropdownMenuItem<StudioMedium?>(
+                    child: Text('Sin definir'),
+                  ),
+                  for (final StudioMedium medium in StudioMedium.values)
+                    DropdownMenuItem(value: medium, child: Text(medium.label)),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (StudioMedium? value) => setState(() => _medium = value),
               ),
-              StudioReferenceCategory.creator => ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.brush_outlined),
-                title: Text(context.tr('Linked to this Creator element')),
-                subtitle: Text(
-                  context.tr(
-                    'It will appear in From the artist on that element.',
+              const SizedBox(height: 16),
+              Text(
+                context.tr('Category'),
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<StudioReferenceCategory>(
+                segments: [
+                  for (final StudioReferenceCategory category
+                      in StudioReferenceCategory.values)
+                    ButtonSegment(value: category, label: Text(category.label)),
+                ],
+                selected: {_category},
+                onSelectionChanged: _saving
+                    ? null
+                    : (Set<StudioReferenceCategory> value) => setState(() {
+                        final StudioReferenceCategory next = value.single;
+                        if (next != widget.reference?.categoryType) {
+                          _categoryValueController.clear();
+                        }
+                        _category = next;
+                      }),
+              ),
+              const SizedBox(height: 16),
+              switch (_category) {
+                StudioReferenceCategory.work => FutureBuilder<List<StudioWork>>(
+                  future: _worksFuture,
+                  builder: (context, snapshot) {
+                    // The dropdown mounts only once the works are
+                    // loaded: while they load, no item matches a
+                    // pre-linked work id and the dropdown would
+                    // assert that exactly one item has the value.
+                    // The value is also clamped to a work that is
+                    // actually in the list (a deleted work falls
+                    // back to 'No work').
+                    if (!snapshot.hasData) {
+                      return const LinearProgressIndicator();
+                    }
+                    final List<StudioWork> works = snapshot.data!;
+                    return DropdownButtonFormField<int?>(
+                      initialValue: works.any((work) => work.id == _workId)
+                          ? _workId
+                          : null,
+                      // Expanded so a long work title never overflows
+                      // the field's width.
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Linked work',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        DropdownMenuItem<int?>(
+                          child: Text(context.tr('No work')),
+                        ),
+                        for (final StudioWork work in works)
+                          DropdownMenuItem<int?>(
+                            value: work.id,
+                            child: Text('${work.kind.label}: ${work.title}'),
+                          ),
+                      ],
+                      onChanged: _saving
+                          ? null
+                          : (int? value) => setState(() => _workId = value),
+                    );
+                  },
+                ),
+                StudioReferenceCategory.tag => TextField(
+                  controller: _categoryValueController,
+                  decoration: InputDecoration(
+                    labelText: 'Tag *',
+                    hintText: context.tr('e.g. twilight_sparkle'),
+                    border: OutlineInputBorder(),
+                  ),
+                  enabled: !_saving,
+                ),
+                StudioReferenceCategory.custom => TextField(
+                  controller: _categoryValueController,
+                  decoration: InputDecoration(
+                    labelText: 'Custom category *',
+                    hintText: context.tr('e.g. Pose ideas'),
+                    border: OutlineInputBorder(),
+                  ),
+                  enabled: !_saving,
+                ),
+                StudioReferenceCategory.creator => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.brush_outlined),
+                  title: Text(context.tr('Linked to this Creator element')),
+                  subtitle: Text(
+                    context.tr(
+                      'It will appear in From the artist on that element.',
+                    ),
                   ),
                 ),
-              ),
-            },
-            if (_formError != null) ...[
-              const SizedBox(height: 16),
-              Card(
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text('• $_formError'),
+              },
+              if (_formError != null) ...[
+                const SizedBox(height: 16),
+                Card(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text('• $_formError'),
+                  ),
                 ),
+              ],
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _saving ? null : _save,
+                icon: const Icon(Icons.check),
+                label: Text(_saving ? 'Saving…' : 'Save reference'),
               ),
+              const SizedBox(height: 16),
             ],
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _saving ? null : _save,
-              icon: const Icon(Icons.check),
-              label: Text(_saving ? 'Saving…' : 'Save reference'),
-            ),
-            const SizedBox(height: 16),
-          ],
+          ),
         ),
       ),
     );

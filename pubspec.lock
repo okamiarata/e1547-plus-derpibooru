@@ -1884,6 +1884,78 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.4.0+1"
+  telosnex_inappwebview:
+    dependency: "direct main"
+    description:
+      name: telosnex_inappwebview
+      sha256: e1ff901b7bfd817a9e26758cce3ba15c835b6d757fb44e97cbc559f7441fb146
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.7"
+  telosnex_inappwebview_android:
+    dependency: transitive
+    description:
+      name: telosnex_inappwebview_android
+      sha256: "1248d33eec4dd5ca71e93b968a4119958a5c1f27c8028f6d0b7a0b34abed9aa7"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.4"
+  telosnex_inappwebview_internal_annotations:
+    dependency: transitive
+    description:
+      name: telosnex_inappwebview_internal_annotations
+      sha256: d2f8c9087fdfdd6ccc80a8de004493b26c1cd5261ad5b5fecb129c334b4e7d46
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.0"
+  telosnex_inappwebview_ios:
+    dependency: transitive
+    description:
+      name: telosnex_inappwebview_ios
+      sha256: f34f9edeb08f397b71320287e1f9a4f3d5daafc507c35b4a5542f4de294897f3
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.3"
+  telosnex_inappwebview_linux:
+    dependency: transitive
+    description:
+      name: telosnex_inappwebview_linux
+      sha256: "6428e65df409ba566eec92fcda3fb8f4f267d1039e7f18ab0d6e18f4b3a708f7"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.8"
+  telosnex_inappwebview_macos:
+    dependency: transitive
+    description:
+      name: telosnex_inappwebview_macos
+      sha256: "97b83ad610e4bd22607bf1a024ee872885b016c8cafcbcaf94f8964ba8ae82ea"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.3"
+  telosnex_inappwebview_platform_interface:
+    dependency: transitive
+    description:
+      name: telosnex_inappwebview_platform_interface
+      sha256: "36f69dcf5f195cf989d13d3f4788e1b3513d323eda355f467be20e52d7d38470"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.4"
+  telosnex_inappwebview_web:
+    dependency: transitive
+    description:
+      name: telosnex_inappwebview_web
+      sha256: "726c832980ed8170293e72e694396630c71027ddbd4ab9a7d898c6dc42048c14"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.2"
+  telosnex_inappwebview_windows:
+    dependency: transitive
+    description:
+      name: telosnex_inappwebview_windows
+      sha256: fd0e13ae6d683bfdb6ff3f0aaee5d3afd6e05805aa8ac25d43543f1ac8b32e09
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.2"
   term_glyph:
     dependency: transitive
     description:

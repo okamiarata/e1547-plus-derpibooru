@@ -733,6 +733,9 @@ class Settings extends NotifiedSettings {
 /// mode, its exact source/account (identity id, 0 = share
 /// primary at open time) and its starting section route.
 /// The live navigation stack is kept in memory per tab.
+/// §1080: route of the browser-style new tab page.
+const String newTabRoute = '/new-tab';
+
 @immutable
 class WorkspaceTabSpec {
   const WorkspaceTabSpec({
@@ -744,6 +747,10 @@ class WorkspaceTabSpec {
   final DrawerMode mode;
   final int identityId;
   final String route;
+
+  /// §1080: still on the browser-style new tab page;
+  /// its chip says «New tab» until it navigates away.
+  bool get isNewTab => route == newTabRoute;
 
   WorkspaceTabSpec copyWith({
     DrawerMode? mode,

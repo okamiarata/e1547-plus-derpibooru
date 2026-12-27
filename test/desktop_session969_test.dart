@@ -29,9 +29,9 @@ void main() {
     expect(saves, 1);
   });
 
-  test('§969 sin dependencia inline sin decisión §927', () {
+  test('§1074 dependencia inline elegida por Okami', () {
     final String pubspec = File('pubspec.yaml').readAsStringSync();
-    expect(pubspec, isNot(contains('flutter_inappwebview')));
+    expect(pubspec, contains('telosnex_inappwebview:'));
     final String source = File(
       'lib/identity/widget/desktop_session.dart',
     ).readAsStringSync();

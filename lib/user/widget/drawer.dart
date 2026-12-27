@@ -277,9 +277,11 @@ class DrawerModeSwitcher extends StatelessWidget {
                       // split view with that mode (the same mode
                       // opens the source picker). Click still
                       // switches mode as before.
+                      // §1081: tablet/PC only, like the
+                      // rest of the tabs/windows system.
                       final bool canDrag =
                           Theme.of(context).isDesktop ||
-                          MediaQuery.sizeOf(context).width >= 1024;
+                          tabsWindowsEnabledForContext(context);
                       return Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: canDrag

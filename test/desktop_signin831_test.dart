@@ -15,7 +15,7 @@ void main() {
     );
     expect(source, contains('streamingWebSessionCapturePage('));
     expect(source, contains('StreamingDesktopWebSessionPage'));
-    expect(source, contains('WebviewWindow.create'));
+    expect(source, contains('InlineDesktopWebView('));
     // Edit carries Gallery's Sign in / Guest selector.
     expect(source, contains('AuthModeSelector('));
     expect(source, contains('streamingSourceCanSignIn(current)'));

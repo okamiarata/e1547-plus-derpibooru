@@ -10,10 +10,18 @@ import 'package:e1547/traits/traits.dart';
 import 'package:flutter/material.dart';
 
 class PoolPage extends StatelessWidget {
-  const PoolPage({super.key, required this.pool, this.orderByOldest});
+  const PoolPage({
+    super.key,
+    required this.pool,
+    this.orderByOldest,
+    this.autoResumeReading = false,
+  });
 
   final Pool pool;
   final bool? orderByOldest;
+
+  /// §1085: viene de History/Continuar leyendo.
+  final bool autoResumeReading;
 
   @override
   Widget build(BuildContext context) {
@@ -40,51 +48,58 @@ class PoolPage extends StatelessWidget {
         ),
         child: ChangeNotifierProvider(
           create: (_) => PostDisplayController(PostDisplayType.comic, true),
-          child: PoolHistoryConnector(
-            pool: pool,
-            child: FollowSeenConnector(
-              child: PostPageQueryBuilder(
-                builder: (context, state, query) => SelectionLayout<Post>(
-                  items: state.data?.pages.expand((p) => p).toList(),
-                  keyOf: (post) => post.id,
-                  child: AdaptiveScaffold(
-                    appBar: PostSelectionAppBar(
-                      child: DefaultAppBar(
-                        title: Text(tagToName(pool.name)),
-                        actions: [
-                          const PoolReaderMenuButton(),
-                          // §682 language choice visible on
-                          // opening the pool, not buried in
-                          // the end drawer (Okami 2026-12-18).
-                          MangaDexPoolLanguageButton(pool: pool),
-                          IconButton(
-                            icon: const Icon(Icons.info_outline),
-                            tooltip: 'Info',
-                            onPressed: () =>
-                                showPoolPrompt(context: context, pool: pool),
+          child: ReadingProgressScope(
+            progressKey: '${client.identity.host}|pool:${pool.id}',
+            host: client.identity.host,
+            title: tagToName(pool.name),
+            poolId: pool.id,
+            autoResume: autoResumeReading,
+            child: PoolHistoryConnector(
+              pool: pool,
+              child: FollowSeenConnector(
+                child: PostPageQueryBuilder(
+                  builder: (context, state, query) => SelectionLayout<Post>(
+                    items: state.data?.pages.expand((p) => p).toList(),
+                    keyOf: (post) => post.id,
+                    child: AdaptiveScaffold(
+                      appBar: PostSelectionAppBar(
+                        child: DefaultAppBar(
+                          title: Text(tagToName(pool.name)),
+                          actions: [
+                            const PoolReaderMenuButton(),
+                            // §682 language choice visible on
+                            // opening the pool, not buried in
+                            // the end drawer (Okami 2026-12-18).
+                            MangaDexPoolLanguageButton(pool: pool),
+                            IconButton(
+                              icon: const Icon(Icons.info_outline),
+                              tooltip: 'Info',
+                              onPressed: () =>
+                                  showPoolPrompt(context: context, pool: pool),
+                            ),
+                            const ContextDrawerButton(),
+                          ],
+                        ),
+                      ),
+                      endDrawer: ContextDrawer(
+                        title: const Text('Pool'),
+                        children: [
+                          const PoolOrderSwitch(),
+                          MangaDexPoolLanguageSwitch(pool: pool),
+                          const DrawerDenySwitch(),
+                          DrawerTagCounter(
+                            posts: state.data?.pages.expand((p) => p).toList(),
+                            error: state.error,
                           ),
-                          const ContextDrawerButton(),
                         ],
                       ),
-                    ),
-                    endDrawer: ContextDrawer(
-                      title: const Text('Pool'),
-                      children: [
-                        const PoolOrderSwitch(),
-                        MangaDexPoolLanguageSwitch(pool: pool),
-                        const DrawerDenySwitch(),
-                        DrawerTagCounter(
-                          posts: state.data?.pages.expand((p) => p).toList(),
-                          error: state.error,
-                        ),
-                      ],
-                    ),
-                    body: LimitedWidthLayout(
-                      child: ListenableBuilder(
-                        listenable: context.watch<Settings>().tileSize,
-                        builder: (context, child) => TileLayout(
-                          tileSize: context.watch<Settings>().tileSize.value,
-                          child: const PostList(),
+                      body: LimitedWidthLayout(
+                        child: ListenableBuilder(
+                          listenable: context.watch<Settings>().tileSize,
+                          builder: (context, child) => TileLayout(
+                            tileSize: context.watch<Settings>().tileSize.value,
+                            child: const PostList(),
+                          ),
                         ),
                       ),
                     ),
@@ -105,7 +120,14 @@ class PoolPage extends StatelessWidget {
 /// e621 pools, with the pool's display name as the title instead of
 /// the raw search query.
 class PhilomenaPoolPage extends StatelessWidget {
-  const PhilomenaPoolPage({super.key, required this.tag, required this.title});
+  const PhilomenaPoolPage({
+    super.key,
+    required this.tag,
+    required this.title,
+    this.autoResumeReading = false,
+  });
+
+  final bool autoResumeReading;
 
   /// Full tag, e.g. `series:nnaly's_daily_luna`.
   final String tag;
@@ -126,49 +148,56 @@ class PhilomenaPoolPage extends StatelessWidget {
         ),
         child: ChangeNotifierProvider(
           create: (_) => PostDisplayController(PostDisplayType.comic, true),
-          child: PostPageQueryBuilder(
-            builder: (context, state, query) => SelectionLayout<Post>(
-              items: state.data?.pages.expand((p) => p).toList(),
-              keyOf: (post) => post.id,
-              child: AdaptiveScaffold(
-                appBar: PostSelectionAppBar(
-                  child: DefaultAppBar(
-                    title: Text(tagToName(title)),
-                    actions: [
-                      const PoolReaderMenuButton(),
-                      IconButton(
-                        icon: const Icon(Icons.info_outline),
-                        tooltip: context.tr('About'),
-                        onPressed: () => showSyntheticPoolAbout(
-                          context: context,
-                          title: tagToName(title),
-                          description: tag,
-                          followTag: tag,
-                          poolKey: tag,
-                          pages: state.data?.pages.expand((p) => p).toList(),
+          child: ReadingProgressScope(
+            progressKey: '${client.identity.host}|poolTag:$tag',
+            host: client.identity.host,
+            title: tagToName(title),
+            poolTag: tag,
+            autoResume: autoResumeReading,
+            child: PostPageQueryBuilder(
+              builder: (context, state, query) => SelectionLayout<Post>(
+                items: state.data?.pages.expand((p) => p).toList(),
+                keyOf: (post) => post.id,
+                child: AdaptiveScaffold(
+                  appBar: PostSelectionAppBar(
+                    child: DefaultAppBar(
+                      title: Text(tagToName(title)),
+                      actions: [
+                        const PoolReaderMenuButton(),
+                        IconButton(
+                          icon: const Icon(Icons.info_outline),
+                          tooltip: context.tr('About'),
+                          onPressed: () => showSyntheticPoolAbout(
+                            context: context,
+                            title: tagToName(title),
+                            description: tag,
+                            followTag: tag,
+                            poolKey: tag,
+                            pages: state.data?.pages.expand((p) => p).toList(),
+                          ),
                         ),
+                        const ContextDrawerButton(),
+                      ],
+                    ),
+                  ),
+                  endDrawer: ContextDrawer(
+                    title: const Text('Pool'),
+                    children: [
+                      const PhilomenaPoolOrderSwitch(),
+                      const DrawerDenySwitch(),
+                      DrawerTagCounter(
+                        posts: state.data?.pages.expand((p) => p).toList(),
+                        error: state.error,
                       ),
-                      const ContextDrawerButton(),
                     ],
                   ),
-                ),
-                endDrawer: ContextDrawer(
-                  title: const Text('Pool'),
-                  children: [
-                    const PhilomenaPoolOrderSwitch(),
-                    const DrawerDenySwitch(),
-                    DrawerTagCounter(
-                      posts: state.data?.pages.expand((p) => p).toList(),
-                      error: state.error,
-                    ),
-                  ],
-                ),
-                body: LimitedWidthLayout(
-                  child: ListenableBuilder(
-                    listenable: context.watch<Settings>().tileSize,
-                    builder: (context, child) => TileLayout(
-                      tileSize: context.watch<Settings>().tileSize.value,
-                      child: const PostList(),
+                  body: LimitedWidthLayout(
+                    child: ListenableBuilder(
+                      listenable: context.watch<Settings>().tileSize,
+                      builder: (context, child) => TileLayout(
+                        tileSize: context.watch<Settings>().tileSize.value,
+                        child: const PostList(),
+                      ),
                     ),
                   ),
                 ),

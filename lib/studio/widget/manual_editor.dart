@@ -213,7 +213,76 @@ class ManualWorkEditorPage extends StatefulWidget {
   State<ManualWorkEditorPage> createState() => _ManualWorkEditorPageState();
 }
 
-class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
+class _ManualWorkEditorPageState extends State<ManualWorkEditorPage>
+    with WidgetsBindingObserver, EditorDraftMixin<ManualWorkEditorPage> {
+  Map<String, TextEditingController> get _draftControllers => {
+    'title': _titleController,
+    'tags': _tagsController,
+    'description': _descriptionController,
+    'requester': _requesterController,
+  };
+
+  @override
+  String get draftKey => widget.existing?.id != null
+      ? 'editor_draft_1083_manual_edit_${widget.existing!.id}'
+      : 'editor_draft_1083_manual_new';
+
+  @override
+  bool get draftIsNew => widget.existing == null;
+
+  @override
+  Map<String, dynamic> draftStateJson() => {
+    'controllers': draftControllersJson(_draftControllers),
+    'kind': _kind.name,
+    'medium': _medium?.name,
+    'nsfw': _nsfw,
+    'contentType': _contentType,
+    'cover': _cover?.toJson(),
+    'uploadDate': _uploadDate.toIso8601String(),
+    'requesterContactId': _requesterContactId,
+    'links': [
+      for (final _ResolvedManualLink l in _links)
+        {'url': l.url, 'thumbnailUrl': l.thumbnailUrl},
+    ],
+    'imageRemoved': _imageRemoved,
+    'comicPickKey': _comicPickKey,
+    'folderPickId': _folderPickId,
+  };
+
+  @override
+  void applyDraftStateJson(Map<String, dynamic> json) {
+    applyDraftControllers(_draftControllers, json);
+    setState(() {
+      _kind = PublishedWorkKind.fromName(json['kind'] as String?) ?? _kind;
+      _medium = draftEnumOrNull(StudioMedium.values, json['medium']);
+      _nsfw = json['nsfw'] as bool? ?? false;
+      _contentType = json['contentType'] as String? ?? 'image';
+      final Object? cover = json['cover'];
+      _cover = cover is Map
+          ? NoteImage.fromJson(cover.map((k, v) => MapEntry('$k', v)))
+          : null;
+      _uploadDate =
+          DateTime.tryParse(json['uploadDate'] as String? ?? '') ?? _uploadDate;
+      _requesterContactId = json['requesterContactId'] as int?;
+      _links = [
+        for (final Object? l in (json['links'] as List? ?? const []))
+          if (l is Map)
+            _ResolvedManualLink(
+              url: l['url'] as String? ?? '',
+              thumbnailUrl: l['thumbnailUrl'] as String?,
+            ),
+      ];
+      _imageRemoved = json['imageRemoved'] as bool? ?? false;
+      _comicPickKey = json['comicPickKey'] as String?;
+      _folderPickId = json['folderPickId'] as String?;
+    });
+  }
+
+  @override
+  bool draftStateIsEmpty(Map<String, dynamic> json) =>
+      draftControllersEmpty(json) &&
+      ((json['links'] as List?) ?? const []).isEmpty;
+
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
 
   late final TextEditingController _titleController = TextEditingController(
@@ -313,6 +382,8 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
   @override
   void initState() {
     super.initState();
+    initDraftAutosave();
+    listenDraftControllers(_draftControllers.values.toList());
     final ManualPublishedWork? existing = widget.existing;
     if (existing?.id != null) {
       widget.repository.depictedCharactersForManual(existing!.id!).then((
@@ -364,6 +435,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
 
   @override
   void dispose() {
+    disposeDraftAutosave();
     _titleController.dispose();
     _tagsController.dispose();
     _descriptionController.dispose();
@@ -595,6 +667,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
           _comicOptions.where((o) => o.key == _comicPickKey).firstOrNull,
         );
       }
+      await finishDraft();
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
       if (!mounted) return;
@@ -699,394 +772,451 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
         ],
       ),
       drawer: routerDrawerFor(context),
-      body: LimitedWidthLayout.builder(
-        // A SingleChildScrollView, not a ListView: the form's
-        // fields must all be built, even below the fold — a
-        // lazy ListView never builds the off-screen fields, so
-        // their validators never run and their errors never
-        // show (and the bottom save button is not findable).
-        builder: (context) => Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            padding: LimitedWidthLayout.of(
-              context,
-            ).padding.add(defaultActionListPadding),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(child: preview),
-                SizedBox(height: 16),
-                CreatorCategoryDropdown(
-                  value: _kind,
-                  outlined: true,
-                  onChanged: (value) => setState(() {
-                    _kind = value;
-                    if (!_sectionFolders.any((f) => f.id == _folderPickId)) {
-                      _folderPickId = null;
-                    }
-                  }),
-                ),
-                SizedBox(height: 16),
-                // §143: every Creator section accepts image,
-                // video, music and writing, with a hover cover
-                // configurable or detected from the source.
-                SegmentedButton<String>(
-                  segments: [
-                    ButtonSegment(value: 'image', label: Text(context.tr('Image'))),
-                    ButtonSegment(value: 'video', label: Text('Video')),
-                    ButtonSegment(value: 'music', label: Text(context.tr('Music'))),
-                    ButtonSegment(value: 'writing', label: Text(context.tr('Writing'))),
+      body: EditorPreviewLayout(
+        preview: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            preview,
+            const SizedBox(height: 16),
+            Text(
+              _titleController.text.trim().isEmpty
+                  ? context.tr('Work')
+                  : _titleController.text.trim(),
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            if (_descriptionController.text.trim().isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(_descriptionController.text.trim()),
+            ],
+            if (_tagsController.text.trim().isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final String tag in _tagsController.text.split(','))
+                    if (tag.trim().isNotEmpty) Chip(label: Text(tag.trim())),
+                ],
+              ),
+            ],
+          ],
+        ),
+        form: LimitedWidthLayout.builder(
+          // A SingleChildScrollView, not a ListView: the form's
+          // fields must all be built, even below the fold — a
+          // lazy ListView never builds the off-screen fields, so
+          // their validators never run and their errors never
+          // show (and the bottom save button is not findable).
+          builder: (context) => Form(
+            key: _formKey,
+            child: SingleChildScrollView(
+              padding: LimitedWidthLayout.of(
+                context,
+              ).padding.add(defaultActionListPadding),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (draftSavedAt != null) ...[
+                    draftBanner(context, saving: _saving),
+                    const SizedBox(height: 16),
                   ],
-                  selected: {_contentType},
-                  onSelectionChanged: (selection) =>
-                      setState(() => _contentType = selection.single),
-                ),
-                const SizedBox(height: 16),
-                CoverImageField(
-                  cover: _cover,
-                  enabled: !_saving,
-                  onChanged: (cover) => setState(() => _cover = cover),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: _saving
-                      ? null
-                      : () {
-                          final String url =
-                              widget.existing?.url ?? widget.source?.url ?? '';
-                          if (parseCharacterPublicationLink(url) != null) {
-                            setState(() => _cover = NoteImage.post(url));
-                          } else if (youtubeThumbnailUrl(url) != null) {
-                            setState(
-                              () => _cover = NoteImage.url(
-                                youtubeThumbnailUrl(url)!,
-                              ),
-                            );
-                          } else if ((widget.existing?.thumbnailUrl ??
-                                  widget.source?.thumbnailUrl) !=
-                              null) {
-                            setState(
-                              () => _cover = NoteImage.url(
-                                widget.existing?.thumbnailUrl ??
-                                    widget.source!.thumbnailUrl!,
-                              ),
-                            );
-                          }
-                        },
-                  icon: const Icon(Icons.auto_awesome),
-                  label: Text(context.tr('Detect cover from source')),
-                ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<StudioMedium?>(
-                  initialValue: _medium,
-                  decoration: const InputDecoration(
-                    labelText: 'Medio',
-                    border: OutlineInputBorder(),
+                  Center(child: preview),
+                  SizedBox(height: 16),
+                  CreatorCategoryDropdown(
+                    value: _kind,
+                    outlined: true,
+                    onChanged: (value) => setState(() {
+                      _kind = value;
+                      if (!_sectionFolders.any((f) => f.id == _folderPickId)) {
+                        _folderPickId = null;
+                      }
+                    }),
                   ),
-                  items: [
-                    const DropdownMenuItem<StudioMedium?>(
-                      child: Text('Sin definir'),
-                    ),
-                    for (final StudioMedium medium in StudioMedium.values)
-                      DropdownMenuItem(
-                        value: medium,
-                        child: Text(medium.label),
+                  SizedBox(height: 16),
+                  // §143: every Creator section accepts image,
+                  // video, music and writing, with a hover cover
+                  // configurable or detected from the source.
+                  SegmentedButton<String>(
+                    segments: [
+                      ButtonSegment(
+                        value: 'image',
+                        label: Text(context.tr('Image')),
                       ),
-                  ],
-                  onChanged: (value) => setState(() => _medium = value),
-                ),
-                CheckboxListTile(
-                  title: const Text('NSFW'),
-                  subtitle: Text(context.tr('Hide this work when NSFW works are hidden'),
-                  ),
-                  value: _nsfw,
-                  onChanged: (value) => setState(() => _nsfw = value ?? false),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  contentPadding: EdgeInsets.zero,
-                ),
-                DropdownButtonFormField<String?>(
-                  key: ValueKey<String>(
-                    'folder-${publishedFolderSection(_kind)}-$_foldersLoaded',
-                  ),
-                  initialValue:
-                      _sectionFolders.any((f) => f.id == _folderPickId)
-                      ? _folderPickId
-                      : null,
-                  decoration: InputDecoration(
-                    labelText: 'Folder (${_kind.label})',
-                    border: const OutlineInputBorder(),
-                  ),
-                  items: [
-                    DropdownMenuItem<String?>(
-                      child: Text(context.tr('Not in a folder')),
-                    ),
-                    for (final SectionFolder folder in _sectionFolders)
-                      DropdownMenuItem<String?>(
-                        value: folder.id,
-                        child: Text(
-                          '${'  ' * _folderDepth(folder)}${folder.title}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      ButtonSegment(value: 'video', label: Text('Video')),
+                      ButtonSegment(
+                        value: 'music',
+                        label: Text(context.tr('Music')),
                       ),
-                  ],
-                  onChanged: (value) => setState(() => _folderPickId = value),
-                ),
-                const SizedBox(height: 16),
-                if (widget.comicLinkOptions != null) ...[
-                  DropdownButtonFormField<String?>(
-                    key: ValueKey<bool>(_comicOptionsLoaded),
-                    initialValue: _comicPickKey,
+                      ButtonSegment(
+                        value: 'writing',
+                        label: Text(context.tr('Writing')),
+                      ),
+                    ],
+                    selected: {_contentType},
+                    onSelectionChanged: (selection) =>
+                        setState(() => _contentType = selection.single),
+                  ),
+                  const SizedBox(height: 16),
+                  CoverImageField(
+                    cover: _cover,
+                    enabled: !_saving,
+                    onChanged: (cover) => setState(() => _cover = cover),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: _saving
+                        ? null
+                        : () {
+                            final String url =
+                                widget.existing?.url ??
+                                widget.source?.url ??
+                                '';
+                            if (parseCharacterPublicationLink(url) != null) {
+                              setState(() => _cover = NoteImage.post(url));
+                            } else if (youtubeThumbnailUrl(url) != null) {
+                              setState(
+                                () => _cover = NoteImage.url(
+                                  youtubeThumbnailUrl(url)!,
+                                ),
+                              );
+                            } else if ((widget.existing?.thumbnailUrl ??
+                                    widget.source?.thumbnailUrl) !=
+                                null) {
+                              setState(
+                                () => _cover = NoteImage.url(
+                                  widget.existing?.thumbnailUrl ??
+                                      widget.source!.thumbnailUrl!,
+                                ),
+                              );
+                            }
+                          },
+                    icon: const Icon(Icons.auto_awesome),
+                    label: Text(context.tr('Detect cover from source')),
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<StudioMedium?>(
+                    initialValue: _medium,
                     decoration: const InputDecoration(
-                      labelText: 'Add to comic',
+                      labelText: 'Medio',
                       border: OutlineInputBorder(),
                     ),
                     items: [
-                      DropdownMenuItem<String?>(
-                        child: Text(context.tr('Not in a comic')),
+                      const DropdownMenuItem<StudioMedium?>(
+                        child: Text('Sin definir'),
                       ),
-                      for (final ManualComicLinkOption option in _comicOptions)
+                      for (final StudioMedium medium in StudioMedium.values)
+                        DropdownMenuItem(
+                          value: medium,
+                          child: Text(medium.label),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() => _medium = value),
+                  ),
+                  CheckboxListTile(
+                    title: const Text('NSFW'),
+                    subtitle: Text(
+                      context.tr('Hide this work when NSFW works are hidden'),
+                    ),
+                    value: _nsfw,
+                    onChanged: (value) =>
+                        setState(() => _nsfw = value ?? false),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                  DropdownButtonFormField<String?>(
+                    key: ValueKey<String>(
+                      'folder-${publishedFolderSection(_kind)}-$_foldersLoaded',
+                    ),
+                    initialValue:
+                        _sectionFolders.any((f) => f.id == _folderPickId)
+                        ? _folderPickId
+                        : null,
+                    decoration: InputDecoration(
+                      labelText: 'Folder (${_kind.label})',
+                      border: const OutlineInputBorder(),
+                    ),
+                    items: [
+                      DropdownMenuItem<String?>(
+                        child: Text(context.tr('Not in a folder')),
+                      ),
+                      for (final SectionFolder folder in _sectionFolders)
                         DropdownMenuItem<String?>(
-                          value: option.key,
+                          value: folder.id,
                           child: Text(
-                            option.label,
+                            '${'  ' * _folderDepth(folder)}${folder.title}',
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                     ],
-                    onChanged: (value) => setState(() => _comicPickKey = value),
+                    onChanged: (value) => setState(() => _folderPickId = value),
                   ),
                   const SizedBox(height: 16),
-                ],
-                TextFormField(
-                  controller: _titleController,
-                  decoration: const InputDecoration(
-                    labelText: 'Title *',
-                    border: OutlineInputBorder(),
-                  ),
-                  validator: (value) => value == null || value.trim().isEmpty
-                      ? 'Title is required.'
-                      : null,
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: _tagsController,
-                  decoration: const InputDecoration(
-                    labelText: 'Tags *',
-                    hintText: 'tag1, tag2, tag3',
-                    border: OutlineInputBorder(),
-                  ),
-                  // Refresh the chip preview below as tags are typed.
-                  onChanged: (_) => setState(() {}),
-                  validator: (value) => parseManualTags(value ?? '').isEmpty
-                      ? 'Add at least one tag.'
-                      : null,
-                ),
-                const SizedBox(height: 8),
-                if (parseManualTags(_tagsController.text).isNotEmpty)
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final String tag in parseManualTags(
-                        _tagsController.text,
-                      ))
-                        Chip(
-                          label: Text(tag),
-                          onDeleted: () {
-                            final List<String> tags = parseManualTags(
-                              _tagsController.text,
-                            )..remove(tag);
-                            setState(
-                              () => _tagsController.text = tags.join(', '),
-                            );
-                          },
+                  if (widget.comicLinkOptions != null) ...[
+                    DropdownButtonFormField<String?>(
+                      key: ValueKey<bool>(_comicOptionsLoaded),
+                      initialValue: _comicPickKey,
+                      decoration: const InputDecoration(
+                        labelText: 'Add to comic',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        DropdownMenuItem<String?>(
+                          child: Text(context.tr('Not in a comic')),
                         ),
-                    ],
-                  ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: _descriptionController,
-                  decoration: const InputDecoration(
-                    labelText: 'Description *',
-                    border: OutlineInputBorder(),
-                  ),
-                  maxLines: 4,
-                  validator: (value) => value == null || value.trim().isEmpty
-                      ? 'Description is required.'
-                      : null,
-                ),
-                const SizedBox(height: 8),
-                ListTile(
-                  title: Text(context.tr('Upload date')),
-                  subtitle: Text(formatManualUploadDate(_uploadDate)),
-                  trailing: const Icon(Icons.calendar_today),
-                  contentPadding: EdgeInsets.zero,
-                  onTap: _pickUploadDate,
-                ),
-                if (showRequester) ...[
-                  const SizedBox(height: 8),
-                  Text(context.tr('Requested by'),
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _requesterController,
-                          decoration: InputDecoration(
-                            labelText: 'Requester name',
-                            hintText: context.tr('Type a name, or pick a contact'),
-                            border: OutlineInputBorder(),
+                        for (final ManualComicLinkOption option
+                            in _comicOptions)
+                          DropdownMenuItem<String?>(
+                            value: option.key,
+                            child: Text(
+                              option.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                          onChanged: (_) {
-                            if (_requesterContactId != null &&
-                                _requesterController.text.trim() !=
-                                    _requesterContactName) {
-                              setState(() {
-                                _requesterContactId = null;
-                                _requesterContactName = null;
-                              });
-                            }
-                          },
+                      ],
+                      onChanged: (value) =>
+                          setState(() => _comicPickKey = value),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  TextFormField(
+                    controller: _titleController,
+                    decoration: const InputDecoration(
+                      labelText: 'Title *',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) => value == null || value.trim().isEmpty
+                        ? 'Title is required.'
+                        : null,
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _tagsController,
+                    decoration: const InputDecoration(
+                      labelText: 'Tags *',
+                      hintText: 'tag1, tag2, tag3',
+                      border: OutlineInputBorder(),
+                    ),
+                    // Refresh the chip preview below as tags are typed.
+                    onChanged: (_) => setState(() {}),
+                    validator: (value) => parseManualTags(value ?? '').isEmpty
+                        ? 'Add at least one tag.'
+                        : null,
+                  ),
+                  const SizedBox(height: 8),
+                  if (parseManualTags(_tagsController.text).isNotEmpty)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final String tag in parseManualTags(
+                          _tagsController.text,
+                        ))
+                          Chip(
+                            label: Text(tag),
+                            onDeleted: () {
+                              final List<String> tags = parseManualTags(
+                                _tagsController.text,
+                              )..remove(tag);
+                              setState(
+                                () => _tagsController.text = tags.join(', '),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _descriptionController,
+                    decoration: const InputDecoration(
+                      labelText: 'Description *',
+                      border: OutlineInputBorder(),
+                    ),
+                    maxLines: 4,
+                    validator: (value) => value == null || value.trim().isEmpty
+                        ? 'Description is required.'
+                        : null,
+                  ),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    title: Text(context.tr('Upload date')),
+                    subtitle: Text(formatManualUploadDate(_uploadDate)),
+                    trailing: const Icon(Icons.calendar_today),
+                    contentPadding: EdgeInsets.zero,
+                    onTap: _pickUploadDate,
+                  ),
+                  if (showRequester) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      context.tr('Requested by'),
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _requesterController,
+                            decoration: InputDecoration(
+                              labelText: 'Requester name',
+                              hintText: context.tr(
+                                'Type a name, or pick a contact',
+                              ),
+                              border: OutlineInputBorder(),
+                            ),
+                            onChanged: (_) {
+                              if (_requesterContactId != null &&
+                                  _requesterController.text.trim() !=
+                                      _requesterContactName) {
+                                setState(() {
+                                  _requesterContactId = null;
+                                  _requesterContactName = null;
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: _pickRequesterContact,
+                          icon: const Icon(Icons.person),
+                          label: Text(context.tr('Pick a contact')),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (showDepicted) ...[
+                    const SizedBox(height: 24),
+                    Text(
+                      context.tr('Depicted characters'),
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    if (_depicted.isEmpty)
+                      Text(
+                        context.tr(
+                          'No characters yet — add one from your saved characters, or create a new one.',
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: _pickRequesterContact,
-                        icon: const Icon(Icons.person),
-                        label: Text(context.tr('Pick a contact')),
+                    for (final DepictedCharacter character in _depicted)
+                      ListTile(
+                        leading: DepictedCharacterAvatar(
+                          repository: widget.repository,
+                          character: character,
+                          radius: 20,
+                        ),
+                        title: Text(character.name),
+                        subtitle: Text(
+                          character.franchise.isEmpty
+                              ? character.kind.label
+                              : '${character.franchise} • ${character.kind.label}',
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.remove_circle_outline),
+                          tooltip: 'Remove ${character.name}',
+                          onPressed: () => setState(
+                            () => _depicted = _depicted
+                                .where((item) => item != character)
+                                .toList(),
+                          ),
+                        ),
+                        contentPadding: EdgeInsets.zero,
                       ),
-                    ],
-                  ),
-                ],
-                if (showDepicted) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _addFromSaved,
+                          icon: const Icon(Icons.search),
+                          label: Text(context.tr('Add from saved')),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: _createDepicted,
+                          icon: const Icon(Icons.add),
+                          label: Text(context.tr('Create new')),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 24),
-                  Text(context.tr('Depicted characters'),
+                  Text(
+                    context.tr('Publication links'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
-                  if (_depicted.isEmpty)
-                    Text(context.tr('No characters yet — add one from your saved characters, or create a new one.'),
-                    ),
-                  for (final DepictedCharacter character in _depicted)
+                  for (final _ResolvedManualLink link in _links)
                     ListTile(
-                      leading: DepictedCharacterAvatar(
-                        repository: widget.repository,
-                        character: character,
-                        radius: 20,
-                      ),
-                      title: Text(character.name),
-                      subtitle: Text(
-                        character.franchise.isEmpty
-                            ? character.kind.label
-                            : '${character.franchise} • ${character.kind.label}',
+                      leading: link.thumbnailUrl == null
+                          ? const Icon(Icons.link)
+                          : Image.network(
+                              link.thumbnailUrl!,
+                              headers: mediaHttpHeaders(link.thumbnailUrl!),
+                              width: 48,
+                              height: 48,
+                              fit: BoxFit.cover,
+                              errorBuilder: (context, _, _) =>
+                                  const Icon(Icons.link),
+                            ),
+                      title: Text(
+                        link.url,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                       trailing: IconButton(
                         icon: const Icon(Icons.remove_circle_outline),
-                        tooltip: 'Remove ${character.name}',
+                        tooltip: context.tr('Remove link'),
                         onPressed: () => setState(
-                          () => _depicted = _depicted
-                              .where((item) => item != character)
+                          () => _links = _links
+                              .where((item) => item != link)
                               .toList(),
                         ),
                       ),
                       contentPadding: EdgeInsets.zero,
                     ),
-                  const SizedBox(height: 8),
                   Row(
                     children: [
-                      OutlinedButton.icon(
-                        onPressed: _addFromSaved,
-                        icon: const Icon(Icons.search),
-                        label: Text(context.tr('Add from saved')),
+                      Expanded(
+                        child: TextField(
+                          controller: _linkController,
+                          decoration: InputDecoration(
+                            labelText: 'Post URL',
+                            hintText: 'https://derpibooru.org/images/…',
+                            errorText: _linkError,
+                            border: const OutlineInputBorder(),
+                          ),
+                          keyboardType: TextInputType.url,
+                        ),
                       ),
                       const SizedBox(width: 8),
                       OutlinedButton.icon(
-                        onPressed: _createDepicted,
-                        icon: const Icon(Icons.add),
-                        label: Text(context.tr('Create new')),
+                        onPressed: _saving ? null : _addLink,
+                        icon: const Icon(Icons.add_link),
+                        label: Text(context.tr('Add link')),
                       ),
                     ],
                   ),
-                ],
-                const SizedBox(height: 24),
-                Text(context.tr('Publication links'),
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                for (final _ResolvedManualLink link in _links)
-                  ListTile(
-                    leading: link.thumbnailUrl == null
-                        ? const Icon(Icons.link)
-                        : Image.network(
-                            link.thumbnailUrl!,
-                            headers: mediaHttpHeaders(link.thumbnailUrl!),
-                            width: 48,
-                            height: 48,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, _, _) =>
-                                const Icon(Icons.link),
-                          ),
-                    title: Text(
-                      link.url,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.remove_circle_outline),
-                      tooltip: context.tr('Remove link'),
-                      onPressed: () => setState(
-                        () => _links = _links
-                            .where((item) => item != link)
-                            .toList(),
+                  if (_saving) ...[
+                    const SizedBox(height: 16),
+                    const LinearProgressIndicator(),
+                  ],
+                  if (_formError != null) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      _formError!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
                       ),
-                    ),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _linkController,
-                        decoration: InputDecoration(
-                          labelText: 'Post URL',
-                          hintText: 'https://derpibooru.org/images/…',
-                          errorText: _linkError,
-                          border: const OutlineInputBorder(),
-                        ),
-                        keyboardType: TextInputType.url,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: _saving ? null : _addLink,
-                      icon: const Icon(Icons.add_link),
-                      label: Text(context.tr('Add link')),
                     ),
                   ],
-                ),
-                if (_saving) ...[
-                  const SizedBox(height: 16),
-                  const LinearProgressIndicator(),
-                ],
-                if (_formError != null) ...[
-                  const SizedBox(height: 16),
-                  Text(
-                    _formError!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
+                  const SizedBox(height: 24),
+                  FilledButton.icon(
+                    onPressed: _saving ? null : _save,
+                    icon: const Icon(Icons.check),
+                    label: Text(isNew ? 'Add work' : 'Save changes'),
                   ),
+                  const SizedBox(height: 16),
                 ],
-                const SizedBox(height: 24),
-                FilledButton.icon(
-                  onPressed: _saving ? null : _save,
-                  icon: const Icon(Icons.check),
-                  label: Text(isNew ? 'Add work' : 'Save changes'),
-                ),
-                const SizedBox(height: 16),
-              ],
+              ),
             ),
           ),
         ),
@@ -1270,7 +1400,10 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
                       .toList();
                   if (contacts.isEmpty) {
                     return Center(
-                      child: Text(context.tr('No contacts match — add one from the Contact List, or close this and type any name.'),
+                      child: Text(
+                        context.tr(
+                          'No contacts match — add one from the Contact List, or close this and type any name.',
+                        ),
                       ),
                     );
                   }
@@ -1376,7 +1509,10 @@ class _SavedDepictedPickerDialogState
                           .toList();
                   if (characters.isEmpty) {
                     return Center(
-                      child: Text(context.tr('No saved characters match — create a new one instead.'),
+                      child: Text(
+                        context.tr(
+                          'No saved characters match — create a new one instead.',
+                        ),
                       ),
                     );
                   }
@@ -1692,7 +1828,8 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
               ),
             ),
             const SizedBox(height: 16),
-            Text(context.tr('Image *'),
+            Text(
+              context.tr('Image *'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
@@ -1733,7 +1870,8 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
             ),
             if (widget.showOwnerPicker) ...[
               const SizedBox(height: 16),
-              Text(context.tr('Owner'),
+              Text(
+                context.tr('Owner'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),

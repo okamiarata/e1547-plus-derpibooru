@@ -59,6 +59,9 @@ dependencies:
   # Windows (WebView2) and Linux (WebKitGTK): webview_flutter has no
   # Windows/Linux implementation.
   desktop_webview_window: ^0.4.3
+  # §1074: inline desktop WebView for sign-in (Windows WebView2,
+  # Linux bundled WPE WebKit); native window remains hidden legs.
+  telosnex_inappwebview: ^1.1.4
 
   # data
   app_links: ^7.0.0

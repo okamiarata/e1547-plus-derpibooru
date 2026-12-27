@@ -28,6 +28,7 @@ export 'height_limit.dart';
 export 'hero.dart';
 export 'hexagonal_loading.dart';
 export 'image_load.dart';
+export 'inline_desktop_webview.dart';
 export 'link.dart';
 export 'load_more.dart';
 export 'media_kind_badge.dart';

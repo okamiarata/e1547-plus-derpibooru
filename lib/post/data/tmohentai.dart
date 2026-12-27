@@ -1517,11 +1517,94 @@ parseTmoHentaiStatusToggle(String html) {
   );
 }
 
+/// §1087 hidden-session heart script: the detail's
+/// own Favorito/Pendiente toggle driven inside the
+/// page, so the browser's live cookies carry it and
+/// the CSRF token never reaches Dart. Answers an
+/// envelope {outcome, status, active} through post():
+/// no-toggle (guest markup), already (desired state
+/// set, nothing posted) or posted.
+String tmoHentaiFavoriteHiddenScript({required bool favorite}) =>
+    '''
+    let outcome = 'no-toggle';
+    let status = 0;
+    let active = null;
+    let favoriteStatus = null;
+    try {
+      const group = document.querySelector('#status-btn-group');
+      const url = group?.dataset?.url || '';
+      let activeStatus = null;
+      if (group) {
+        for (const btn of group.querySelectorAll('.status-btn')) {
+          const value = btn.dataset?.status || '';
+          if (!value) continue;
+          if (btn.classList.contains('active')) activeStatus = value;
+          const label = (btn.textContent || '').toLowerCase();
+          if (label.includes('favorit') ||
+              value.toLowerCase().includes('fav') ||
+              btn.querySelector('.fa-heart, .glyphicon-heart')) {
+            favoriteStatus = value;
+          }
+        }
+      }
+      if (url && favoriteStatus) {
+        const isFavorite = activeStatus === favoriteStatus;
+        if (isFavorite === ${favorite ? 'true' : 'false'}) {
+          outcome = 'already';
+          status = 200;
+          active = activeStatus;
+        } else {
+          const csrf = document
+            .querySelector('meta[name="csrf-token"]')?.content || '';
+          const headers = {
+            'accept': 'application/json',
+            'content-type': 'application/x-www-form-urlencoded',
+            'x-requested-with': 'XMLHttpRequest',
+          };
+          if (csrf) headers['x-csrf-token'] = csrf;
+          const res = await fetch(new URL(url, location.href).href, {
+            method: 'POST',
+            credentials: 'include',
+            headers: headers,
+            body: new URLSearchParams({
+              '_token': csrf,
+              'status': favoriteStatus,
+            }).toString(),
+          });
+          status = res.status;
+          outcome = 'posted';
+          try {
+            const parsed = JSON.parse(await res.text());
+            active = parsed?.active ?? null;
+          } catch (e) { active = '__unparsed'; }
+        }
+      }
+    } catch (e) {
+      outcome = 'error';
+      status = 0;
+    }
+    post(JSON.stringify(
+      { outcome: outcome, status: status, active: active,
+        favoriteStatus: favoriteStatus }));
+    ''';
+
 /// §1062 heart = the account's Favorito status,
 /// toggled through the detail's own control and
 /// confirmed by its `{active}` answer. Setting an
 /// already-set state is success without a second
 /// toggle; removing never touches Pendiente.
+/// §1087 (Okami 2026-12-26 18:09 CST: «Y da error
+/// al dar like, al igual que tmohentai»): §1062 only
+/// had the Dio leg with the saved cookie — the same
+/// walled/rotated saved session that killed nhentai
+/// pools/favourites/heart (§1060/§1063/§1064) left
+/// the detail guest (no toggle) or the POST
+/// rejected, with raw Dio errors surfacing as a bare
+/// Failed. The hidden live-session leg now runs
+/// first (nhentai §1064 shape, wait-for-load §1073);
+/// the Dio leg stays as fallback and re-reads the
+/// toggle state before posting, so a hidden POST
+/// whose answer was lost cannot double-toggle.
 Future<void> tmoHentaiSetFavorite(
   Dio dio,
   String slug, {
@@ -1541,14 +1624,86 @@ Future<void> tmoHentaiSetFavorite(
       (known != null && _prohibited(known))) {
     throw const TmoHentaiException('Esa obra está bloqueada en la app.');
   }
+  final String detailUrl = '$tmoHentaiBaseUrl/$slug';
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  if (runner != null) {
+    try {
+      final String envelope = await runner(
+        pageUrl: detailUrl,
+        script: tmoHentaiFavoriteHiddenScript(favorite: favorite),
+        waitForLoad: true,
+      ).timeout(const Duration(seconds: 25));
+      Object? decoded;
+      try {
+        decoded = jsonDecode(envelope);
+      } on Object {
+        decoded = null;
+      }
+      if (decoded is Map) {
+        final String outcome = decoded['outcome']?.toString() ?? 'error';
+        final int status = int.tryParse('${decoded['status']}') ?? 0;
+        final String? active = decoded['active']?.toString();
+        final String? favoriteStatus = decoded['favoriteStatus']?.toString();
+        if (outcome == 'already') {
+          _logger.info('TmoHentaiLike leg=hidden outcome=already');
+          return;
+        }
+        if (outcome == 'posted') {
+          final bool confirmed =
+              status >= 200 &&
+              status < 300 &&
+              (favorite
+                  ? favoriteStatus != null && active == favoriteStatus
+                  : active != favoriteStatus);
+          _logger.info(
+            'TmoHentaiLike leg=hidden '
+            'outcome=${confirmed ? 'ok' : 'unconfirmed'} status=$status',
+          );
+          if (confirmed) return;
+          if (status != 401 && status != 403 && status != 419) {
+            // Answered but not confirmed: never toggle
+            // again on a guess.
+            throw const TmoHentaiException(
+              'TMOHentai no confirmó el favorito. '
+              'Reconecta la sesión web y reintenta.',
+            );
+          }
+          // Rejected (session/CSRF): state unchanged,
+          // the saved-cookie leg below may still hold.
+        } else {
+          _logger.info(
+            'TmoHentaiLike leg=hidden outcome=$outcome status=$status',
+          );
+        }
+      } else {
+        _logger.info('TmoHentaiLike leg=hidden outcome=error status=0');
+      }
+    } on TmoHentaiException {
+      rethrow;
+    } on Object {
+      _logger.info('TmoHentaiLike leg=hidden outcome=error status=0');
+    }
+  }
   final Map<String, String> headers = {
     if (cookie != null && cookie.trim().isNotEmpty) 'cookie': cookie,
   };
-  final String detailUrl = '$tmoHentaiBaseUrl/$slug';
-  final Response<dynamic> page = await dio.get<dynamic>(
-    detailUrl,
-    options: Options(responseType: ResponseType.plain, headers: headers),
-  );
+  final Response<dynamic> page;
+  try {
+    page = await dio.get<dynamic>(
+      detailUrl,
+      options: Options(responseType: ResponseType.plain, headers: headers),
+    );
+  } on DioException catch (e) {
+    _logger.info(
+      'TmoHentaiLike leg outcome=error status=${e.response?.statusCode}',
+    );
+    throw const TmoHentaiException(
+      'TMOHentai no dejó leer la obra con tu sesión. '
+      'Reconecta la sesión web (Editar cuenta, '
+      'palomita) y reintenta. Mientras, Bookmarks '
+      'guarda.',
+    );
+  }
   final toggle = parseTmoHentaiStatusToggle(page.data?.toString() ?? '');
   if (toggle == null) {
     _logger.info('TmoHentaiLike leg outcome=no-toggle');
@@ -1565,20 +1720,33 @@ Future<void> tmoHentaiSetFavorite(
     _logger.info('TmoHentaiLike leg outcome=already');
     return;
   }
-  final Response<dynamic> response = await dio.post<dynamic>(
-    toggle.url,
-    data: {'_token': toggle.csrf, 'status': toggle.favoriteStatus},
-    options: Options(
-      responseType: ResponseType.plain,
-      contentType: Headers.formUrlEncodedContentType,
-      headers: {
-        ...headers,
-        'x-requested-with': 'XMLHttpRequest',
-        'referer': detailUrl,
-        if (toggle.csrf.isNotEmpty) 'x-csrf-token': toggle.csrf,
-      },
-    ),
-  );
+  final Response<dynamic> response;
+  try {
+    response = await dio.post<dynamic>(
+      toggle.url,
+      data: {'_token': toggle.csrf, 'status': toggle.favoriteStatus},
+      options: Options(
+        responseType: ResponseType.plain,
+        contentType: Headers.formUrlEncodedContentType,
+        headers: {
+          ...headers,
+          'x-requested-with': 'XMLHttpRequest',
+          'referer': detailUrl,
+          if (toggle.csrf.isNotEmpty) 'x-csrf-token': toggle.csrf,
+        },
+      ),
+    );
+  } on DioException catch (e) {
+    _logger.info(
+      'TmoHentaiLike leg outcome=error status=${e.response?.statusCode}',
+    );
+    throw const TmoHentaiException(
+      'TMOHentai rechazó el favorito con tu sesión '
+      'guardada. Reconecta la sesión web (Editar '
+      'cuenta, palomita) y reintenta. Mientras, '
+      'Bookmarks guarda.',
+    );
+  }
   Object? decoded = response.data;
   if (decoded is String) {
     try {

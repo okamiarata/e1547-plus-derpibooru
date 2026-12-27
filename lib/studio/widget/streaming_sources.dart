@@ -156,7 +156,8 @@ class MultimediaSourcesButton extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 240),
               child: Text(
                 currentSource != null
-                    ? currentSource!.name
+                    // §1075: source · user, like Gallery.
+                    ? streamingSourceSwitcherLabel(currentSource!)
                     : personal
                     ? context.tr('Personal')
                     : identitySwitcherLabel(identity!),
@@ -2772,8 +2773,17 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
     extraOrigins: widget.extraOrigins,
   );
 
+  bool? _lastDetectReady;
+
   Future<void> _refresh() async {
-    if (_checking || !_pageFinished) return;
+    // §1084: Haven's home (ads, hero video) can keep
+    // loading subresources after sign-in, and SPA
+    // navigation may never fire onPageFinished; its
+    // proof (cms user-status + §897 DOM) vetoes
+    // guest/login itself, like §1039-§1041.
+    final bool haven =
+        (Uri.tryParse(widget.url)?.host ?? '') == 'hentaihaven.xxx';
+    if (_checking || (!_pageFinished && !haven)) return;
     _checking = true;
     try {
       final WebviewCookieManager manager = WebviewCookieManager();
@@ -2892,7 +2902,24 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
       if (!ready &&
           (Uri.tryParse(widget.url)?.host ?? '') == 'hentaihaven.xxx' &&
           cookies.isNotEmpty) {
-        ready = await hentaiHavenSessionAuthenticated(cookies);
+        // §1084: first ask cms from inside this very
+        // capture page (live signed-in cookies); the
+        // hidden-WebView leg is the fallback.
+        try {
+          final Object result = await _controller.runJavaScriptReturningResult(
+            hentaiHavenUserStatusProbeScript,
+          );
+          final String text = result.toString().trim();
+          ready =
+              text == 'signed' ||
+              text == '"signed"' ||
+              hentaiHavenUserStatusSignedIn(text);
+        } on Object {
+          // Fall through to the Dio/hidden legs.
+        }
+        if (!ready) {
+          ready = await hentaiHavenSessionAuthenticated(cookies);
+        }
       }
       // §728 Anikoto (Okami 2026-12-19 20:07 CST: the
       // check lit as guest): only its user-panel
@@ -2934,6 +2961,17 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
               probeLower.contains("isn't available") ||
               probeLower.contains('not available'));
       _processingPolls = processing ? _processingPolls + 1 : 0;
+      // §1084: named detection leg on mobile too
+      // (§969 desktop / §1037 Gallery twins), no
+      // values, so an opaque check names its host.
+      if (_lastDetectReady != ready) {
+        _lastDetectReady = ready;
+        Logger('SessionDetect').info(
+          'SessionDetect leg '
+          'host=${Uri.tryParse(widget.url)?.host ?? ''} '
+          'outcome=${ready ? 'ready' : 'waiting'}',
+        );
+      }
       if (mounted) {
         setState(() {
           _stuckProcessing = _processingPolls >= 3;
@@ -3152,17 +3190,16 @@ class StreamingDesktopWebSessionPage extends StatefulWidget {
 
 class _StreamingDesktopWebSessionPageState
     extends State<StreamingDesktopWebSessionPage> {
-  Webview? _webview;
+  final InlineDesktopWebViewController _webview =
+      InlineDesktopWebViewController();
   Timer? _poll;
-  bool _creating = true;
-  bool _browserClosed = false;
   bool _done = false;
   bool _checking = false;
   String? _error;
   String? _cookieHeader;
-  // §896: blank sign-in window guard (AniPM black
+  // §896: blank sign-in page guard (AniPM black
   // on PC too) — recover once, then banner honestly
-  // in the app page instead of a silent grey window.
+  // in the app page instead of a silent grey page.
   int _blankPolls = 0;
   bool _blankRecoveryTried = false;
   String? _blankError;
@@ -3174,124 +3211,59 @@ class _StreamingDesktopWebSessionPageState
   bool _sawExternalAuth = false;
   bool? _lastDetectReady;
 
-  // §853: Back/Confirm bar inside the sign-in window.
-  DesktopCaptureBar? _captureBar;
-
   String get _host => Uri.tryParse(widget.url)?.host ?? '';
 
   @override
   void initState() {
     super.initState();
-    unawaited(_open());
+    _poll = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => unawaited(_refresh()),
+    );
   }
 
-  Future<void> _open() async {
-    final ThemeData theme = Theme.of(context);
-    setState(() {
-      _creating = true;
-      _browserClosed = false;
-      _error = null;
-    });
-    try {
-      if (!await WebviewWindow.isWebviewAvailable()) {
-        if (!mounted) return;
-        setState(() {
-          _creating = false;
-          _error =
-              'The WebView2 runtime is not installed on this '
-              'computer, so the sign-in window cannot open. '
-              'Install "Microsoft Edge WebView2 Runtime" '
-              'from Microsoft and try again.';
-        });
-        return;
-      }
-      final Webview webview = await WebviewWindow.create(
-        configuration: CreateConfiguration(
-          title: 'FluffyHoofs — Sign in • ${widget.name}',
-          brightness: theme.brightness,
-          windows: WindowsWebviewOptions(
-            userDataFolder: await philomenaDesktopWebView2UserDataFolder(),
-          ),
-        ),
-      );
-      _webview = webview;
-      webview.onClose.then((_) {
-        if (_done || !mounted) return;
-        _poll?.cancel();
-        _webview = null;
-        setState(() => _browserClosed = true);
-      });
-      await webview.setOnUrlRequestCallback((String url) {
-        final Uri? uri = Uri.tryParse(url);
-        if (uri == null) return false;
-        if (captureExternalAuthHost(widget.url, uri)) {
-          _sawExternalAuth = true;
-        }
-        return captureHostNavigationAllowed(widget.url, uri);
-      });
-      _captureBar = DesktopCaptureBar(
-        onConfirm: () {
-          final String? secret = _cookieHeader;
-          if (secret == null) {
-            bringFluffyHoofsToFront();
-            return;
-          }
-          _done = true;
-          unawaited(() async {
-            await _close();
-            if (mounted) Navigator.of(context).pop(secret);
-          }());
-        },
-        confirmLabel: context.tr('Confirm session'),
-        backLabel: context.tr('Back to FluffyHoofs'),
-        waitingLabel: context.tr('Sign in here, then confirm'),
-        readyLabel: context.tr('Session detected'),
-        background: theme.colorScheme.surface,
-        foreground: theme.colorScheme.onSurface,
-        accent: theme.colorScheme.primary,
-      );
-      await _captureBar!.install(webview);
-      await webview.launch(widget.url);
-      _poll = Timer.periodic(
-        const Duration(seconds: 2),
-        (_) => unawaited(_refresh()),
-      );
-      unawaited(_refresh());
-      if (mounted) setState(() => _creating = false);
-    } on Object catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _creating = false;
-        _error =
-            'The sign-in window could not open ($e). On '
-            'Linux this usually means WebKitGTK is missing: '
-            'install libwebkit2gtk-4.1-0 and try again.';
-      });
+  bool _allowNavigation(Uri uri) {
+    if (captureExternalAuthHost(widget.url, uri)) {
+      _sawExternalAuth = true;
     }
+    return captureHostNavigationAllowed(widget.url, uri);
+  }
+
+  Future<void> _reloadSignIn() async {
+    _blankPolls = 0;
+    _blankRecoveryTried = false;
+    setState(() {
+      _error = null;
+      _blankError = null;
+    });
+    await _webview.launch(widget.url);
+    unawaited(_refresh());
   }
 
   Future<void> _refresh() async {
-    final Webview? webview = _webview;
-    if (webview == null || _done || _checking) return;
+    final InlineDesktopWebViewController webview = _webview;
+    if (!webview.isReady || _done || _checking) return;
     _checking = true;
     try {
       // §845: never probe the provider's own page
       // (Google «Redirigiendo»/chooser); mark the
       // round-trip and wait for the return.
-      String? currentUrl;
-      try {
-        currentUrl = webview.navigationState.value.url;
-      } on Object {
-        currentUrl = null;
-      }
+      final String? currentUrl = webview.url;
       final Uri? currentUri = Uri.tryParse(currentUrl ?? '');
       if (currentUri != null &&
           captureExternalAuthHost(widget.url, currentUri)) {
         _sawExternalAuth = true;
-        unawaited(_captureBar?.setReady(webview, false));
         return;
       }
-      final List<WebviewCookie> all = await webview.getAllCookies();
+      final List<WebviewCookie> all = await webview.cookiesFor([
+        widget.url,
+        ...widget.extraOrigins,
+        ...streamingCaptureOrigins(
+          url: widget.url,
+          extraOrigins: widget.extraOrigins,
+        ),
+        if (currentUrl != null) currentUrl,
+      ]);
       // §808: main host wins duplicate names; §892:
       // an identity-provider target (YouTube via
       // accounts.google.com) yields to the session
@@ -3326,13 +3298,8 @@ class _StreamingDesktopWebSessionPageState
       } on Object {
         // A failed probe proves nothing extra.
       }
-      String? pageUrl;
-      try {
-        pageUrl = webview.navigationState.value.url;
-      } on Object {
-        pageUrl = null;
-      }
-      // §896: blank-window guard, same polls as mobile.
+      final String? pageUrl = webview.url;
+      // §896: blank-page guard, same polls as mobile.
       // §900: visible blank, not probe text (AniPM's
       // SSR shell defeats the text measure).
       bool pageBlank = streamingCapturePageBlank(probe.pageHtml);
@@ -3370,8 +3337,8 @@ class _StreamingDesktopWebSessionPageState
             _blankError == null) {
           setState(
             () => _blankError =
-                'The sign-in page stayed blank in the '
-                'browser window. Tap Reload sign-in page '
+                'The sign-in page stayed blank. Tap '
+                'Reload sign-in page '
                 'to try again; nothing was saved.',
           );
         }
@@ -3395,7 +3362,23 @@ class _StreamingDesktopWebSessionPageState
         returnedFromExternalAuth: _sawExternalAuth,
       );
       if (!ready && _host == 'hentaihaven.xxx' && cookies.isNotEmpty) {
-        ready = await hentaiHavenSessionAuthenticated(cookies);
+        // §1084: cms from inside the capture page
+        // first, hidden leg as fallback (mobile twin).
+        try {
+          final Object? result = await webview.evaluateJavaScript(
+            hentaiHavenUserStatusProbeScript,
+          );
+          final String text = result is String
+              ? (decodeJavaScriptString(result) ?? '')
+              : '${result ?? ''}';
+          ready =
+              text.trim() == 'signed' || hentaiHavenUserStatusSignedIn(text);
+        } on Object {
+          // Fall through to the Dio/hidden legs.
+        }
+        if (!ready) {
+          ready = await hentaiHavenSessionAuthenticated(cookies);
+        }
       }
       if (!ready && isAnikotoHost(_host) && cookies.isNotEmpty) {
         ready = await anikotoSessionAuthenticated(cookies);
@@ -3424,9 +3407,8 @@ class _StreamingDesktopWebSessionPageState
           'SessionDetect leg host=$_host outcome=${ready ? 'ready' : 'waiting'}',
         );
       }
-      unawaited(_captureBar?.setReady(webview, ready));
     } on Object {
-      // Window closed between calls; onClose deals with it.
+      // Inline page disposed between calls; dispose deals with it.
     } finally {
       _checking = false;
     }
@@ -3434,15 +3416,7 @@ class _StreamingDesktopWebSessionPageState
 
   Future<void> _close() async {
     _poll?.cancel();
-    final Webview? webview = _webview;
-    _webview = null;
-    if (webview != null) {
-      try {
-        await webview.close();
-      } on Object {
-        // Already gone.
-      }
-    }
+    _webview.dispose();
   }
 
   @override
@@ -3479,76 +3453,60 @@ class _StreamingDesktopWebSessionPageState
       ),
       body: Padding(
         padding: const EdgeInsets.all(16),
-        child: _creating
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(_error!),
-                  const SizedBox(height: 16),
-                  OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: Text(context.tr('Close')),
-                  ),
-                ],
-              )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    context.tr(
-                      ready
-                          ? 'Website session detected. Tap the '
-                                'checkmark bubble below to confirm; '
-                                'nothing is saved yet.'
-                          : 'Sign in on the website in the browser '
-                                'window that just opened. The '
-                                'checkmark bubble below lights when '
-                                'your session is detected; nothing '
-                                'is saved until you tap it.',
-                    ),
-                  ),
-                  if (_blankError != null && !ready) ...[
-                    const SizedBox(height: 16),
-                    Text(context.tr(_blankError!)),
-                    const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: () async {
-                        _blankPolls = 0;
-                        _blankRecoveryTried = false;
-                        setState(() => _blankError = null);
-                        final Webview? webview = _webview;
-                        if (webview == null) return;
-                        try {
-                          await webview.evaluateJavaScript(
-                            streamingCaptureRecoveryScript,
-                          );
-                        } on Object {
-                          // Relaunch anyway.
-                        }
-                        await webview.launch(widget.url);
-                      },
-                      child: Text(context.tr('Reload sign-in page')),
-                    ),
-                  ],
-                  if (_browserClosed) ...[
-                    const SizedBox(height: 16),
-                    Text(
-                      context.tr(
-                        'The browser window was closed without '
-                        'saving. Reopen it, finish signing in, '
-                        'and tap the checkmark when it lights up.',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: () => unawaited(_open()),
-                      child: Text(context.tr('Reopen sign-in window')),
-                    ),
-                  ],
-                ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              context.tr(
+                ready
+                    ? 'Website session detected. Tap the '
+                          'checkmark bubble below to confirm; '
+                          'nothing is saved yet.'
+                    : 'Sign in on the website here. The '
+                          'checkmark bubble below lights when '
+                          'your session is detected; nothing '
+                          'is saved until you tap it.',
               ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            if (_blankError != null && !ready) ...[
+              const SizedBox(height: 8),
+              Text(context.tr(_blankError!)),
+            ],
+            const SizedBox(height: 12),
+            Expanded(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: InlineDesktopWebView(
+                  initialUrl: widget.url,
+                  controller: _webview,
+                  shouldAllowNavigation: _allowNavigation,
+                  onCreated: () => unawaited(_refresh()),
+                  onLoadError: (url, message) {
+                    if (!mounted || _done) return;
+                    setState(
+                      () => _error =
+                          'The sign-in page could not load '
+                          '($message). Reload it below; '
+                          'nothing was saved.',
+                    );
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: () => unawaited(_reloadSignIn()),
+              child: Text(context.tr('Reload sign-in page')),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -3737,10 +3695,18 @@ class StreamingSectionPage extends StatefulWidget {
     super.key,
     required this.mode,
     this.searchOpen = false,
+    this.initialSearchQuery = '',
+    this.sourceId,
   });
 
   final StreamingBrowseMode mode;
   final bool searchOpen;
+
+  /// §1080: query + source chosen on the browser-style
+  /// new tab; without [sourceId] the remembered Home
+  /// source opens, as before.
+  final String initialSearchQuery;
+  final int? sourceId;
 
   @override
   State<StreamingSectionPage> createState() => _StreamingSectionPageState();
@@ -3792,11 +3758,17 @@ class _StreamingSectionPageState extends State<StreamingSectionPage> {
             body: Center(child: HexagonalLoadingIndicator()),
           );
         }
-        final StreamingSource? source = streamingHomeSource(
-          snapshot.data!,
-          settings.activeStreamingSource.value,
-          hideNsfw: settings.hideNsfwPublished.value,
-        );
+        final StreamingSource? source =
+            (widget.sourceId == null
+                ? null
+                : snapshot.data!
+                      .where((s) => s.id == widget.sourceId)
+                      .firstOrNull) ??
+            streamingHomeSource(
+              snapshot.data!,
+              settings.activeStreamingSource.value,
+              hideNsfw: settings.hideNsfwPublished.value,
+            );
         if (source == null) {
           return Scaffold(
             appBar: AppBar(
@@ -3857,6 +3829,7 @@ class _StreamingSectionPageState extends State<StreamingSectionPage> {
           source: source,
           initialMode: widget.mode,
           initialSearchOpen: widget.searchOpen,
+          initialSearchQuery: widget.initialSearchQuery,
         );
       },
     );
@@ -3874,7 +3847,11 @@ class StreamingSourceBrowsePage extends StatefulWidget {
     this.title,
     this.initialMode = StreamingBrowseMode.newStreams,
     this.initialSearchOpen = false,
+    this.initialSearchQuery = '',
   });
+
+  /// §1080: query typed on the browser-style new tab.
+  final String initialSearchQuery;
 
   final StreamingSource source;
   final String? path;
@@ -3919,12 +3896,15 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   // source + panel); another tab/panel keeps its own.
   late bool _searchOpen =
       widget.initialSearchOpen ||
+      widget.initialSearchQuery.trim().isNotEmpty ||
       widget.initialMode == StreamingBrowseMode.genres;
   // §701: file-source search scope — current folder
   // by default, All folders when toggled.
   bool _searchAllFolders = false;
-  String _searchQuery = '';
-  final TextEditingController _searchController = TextEditingController();
+  late String _searchQuery = widget.initialSearchQuery.trim();
+  late final TextEditingController _searchController = TextEditingController(
+    text: widget.initialSearchQuery,
+  );
   // §671 Gallery parity: sort order for this page only.
   bool _sortByTitle = false;
   // §721: top variant buttons (AniPM Anime/Episodes,
@@ -5215,7 +5195,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
           _ => 'streaming',
         },
         if (entry.isLive) 'live',
+        // §1071: site tags the source page names
+        // (HentaiDB series), beside the kind tags.
+        ...entry.tags,
       ],
+      description: entry.description,
     );
     // §674: same Gallery viewer/detail/controls as
     // every Multimedia item — never a separate Streaming
@@ -5817,17 +5801,35 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
             leading: fullscreenMenuSafetyActive
                 ? const FullscreenMenuSafetyButton()
                 : null,
-            title: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(widget.title ?? widget.channel ?? _source.name),
-                Text(
-                  context.tr(streamingSessionLabel(_source)),
-                  style: Theme.of(context).textTheme.labelSmall,
-                ),
-              ],
-            ),
+            // §1075 (Okami 2026-12-26 11:18 CST): unify
+            // with Gallery — on the feed the source
+            // button sits in the middle with source ·
+            // user, like Gallery Home's centered
+            // IdentitySwitcherButton, not at the right
+            // edge with the bare source name. A folder
+            // or channel page keeps its own title on
+            // the left (the series/channel name must
+            // stay readable) and the button on the
+            // right, now with the same label.
+            title: widget.title == null && widget.channel == null
+                ? Center(
+                    child: MultimediaSourcesButton(
+                      category: _source.category,
+                      replaceCurrent: true,
+                      currentSource: _source,
+                    ),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(widget.title ?? widget.channel ?? _source.name),
+                      Text(
+                        context.tr(streamingSessionLabel(_source)),
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                    ],
+                  ),
             actions: [
               if (_mode == StreamingBrowseMode.playlists)
                 IconButton(
@@ -5892,12 +5894,15 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
               ),
               // §622: change source from inside the opened
               // source, filtered to its section, visible
-              // even when the load fails.
-              MultimediaSourcesButton(
-                category: _source.category,
-                replaceCurrent: true,
-                currentSource: _source,
-              ),
+              // even when the load fails. §1075: on the
+              // feed this button is the centered title;
+              // only folder/channel pages keep it here.
+              if (widget.title != null || widget.channel != null)
+                MultimediaSourcesButton(
+                  category: _source.category,
+                  replaceCurrent: true,
+                  currentSource: _source,
+                ),
             ],
           ),
         ),
@@ -7510,11 +7515,30 @@ class _MultimediaGallerySourcePageState
             leading: fullscreenMenuSafetyActive
                 ? const FullscreenMenuSafetyButton()
                 : null,
-            title: Text(
-              '${linkToDisplay(_identity.host)} • ${widget.category.label}',
+            // §1075: same centered source · user button
+            // as Gallery Home and the Streaming feed;
+            // the category stays in the rail/mode bar.
+            title: Center(
+              child: MultimediaSourcesButton(
+                category: widget.category,
+                identity: _identity,
+                replaceCurrent: true,
+              ),
             ),
             actions: [
               // §709: search bubble below, no top magnifier.
+              // §1075: login + refresh, same order as
+              // Streaming/Gallery; guest-only sources
+              // never offer a login that does not exist.
+              if (!sourceGuestOnly(_identity.host))
+                IconButton(
+                  icon: const Icon(Icons.login_outlined),
+                  tooltip: context.tr('Sign in'),
+                  onPressed: () async {
+                    await openIdentitySignIn(context, _identity);
+                    if (mounted) await _load(reset: true);
+                  },
+                ),
               // §671 Gallery parity: refresh, grid quilt and
               // the filter drawer (blacklist/clean/tags),
               // same controls as Gallery's post page.
@@ -7525,16 +7549,6 @@ class _MultimediaGallerySourcePageState
               ),
               const GalleryQuiltToggleButton(),
               const ContextDrawerButton(),
-              // §622: change source from inside the opened
-              // source (Okami: FurAffinity Music open, no way
-              // to switch), same Sources sheet as
-              // Feeds/Gallery — never chips — filtered to
-              // this section and visible on load failure too.
-              MultimediaSourcesButton(
-                category: widget.category,
-                identity: _identity,
-                replaceCurrent: true,
-              ),
             ],
           ),
         ),

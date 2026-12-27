@@ -66,7 +66,151 @@ class CharacterEditorPage extends StatefulWidget {
   State<CharacterEditorPage> createState() => _CharacterEditorPageState();
 }
 
-class _CharacterEditorPageState extends State<CharacterEditorPage> {
+class _CharacterEditorPageState extends State<CharacterEditorPage>
+    with WidgetsBindingObserver, EditorDraftMixin<CharacterEditorPage> {
+  Map<String, TextEditingController> get _draftControllers => {
+    '_nameController': _nameController,
+    '_speciesController': _speciesController,
+    '_pronounsController': _pronounsController,
+    '_descriptionController': _descriptionController,
+    '_storiesController': _storiesController,
+    '_loreController': _loreController,
+    '_wishesController': _wishesController,
+    '_valuesController': _valuesController,
+    '_skillsController': _skillsController,
+    '_genderIdentityController': _genderIdentityController,
+    '_sexualityController': _sexualityController,
+    '_tagsController': _tagsController,
+    '_linkController': _linkController,
+    '_roleplaySystemController': _roleplaySystemController,
+    '_franchiseController': _franchiseController,
+    '_sourceKindController': _sourceKindController,
+    '_nicknamesController': _nicknamesController,
+    '_creatorArtistController': _creatorArtistController,
+    '_creatorArtistUrlController': _creatorArtistUrlController,
+    '_speciesUrlController': _speciesUrlController,
+    '_adoptTermsController': _adoptTermsController,
+    '_roleplayCurrencyController': _roleplayCurrencyController,
+    '_roleplayEnemiesController': _roleplayEnemiesController,
+    '_roleplayAlliesController': _roleplayAlliesController,
+    '_roleplayMissionsController': _roleplayMissionsController,
+    '_appearanceController': _appearanceController,
+    '_historyTimelineController': _historyTimelineController,
+    '_personalityController': _personalityController,
+    '_likesDislikesController': _likesDislikesController,
+    '_inventoryController': _inventoryController,
+    '_voiceController': _voiceController,
+    '_creditsLinksController': _creditsLinksController,
+    '_nsfwGenitalsController': _nsfwGenitalsController,
+    '_nsfwLewdSkillsController': _nsfwLewdSkillsController,
+    '_nsfwAllowedController': _nsfwAllowedController,
+    '_nsfwNotAllowedController': _nsfwNotAllowedController,
+    for (final MapEntry<String, TextEditingController> e
+        in _kinkControllers.entries)
+      'kink:${e.key}': e.value,
+  };
+
+  @override
+  String get draftKey => widget.character?.id != null
+      ? 'editor_draft_1083_character_edit_${widget.character!.id}'
+      : 'editor_draft_1083_character_new';
+
+  @override
+  bool get draftIsNew => widget.character?.id == null;
+
+  @override
+  Map<String, dynamic> draftStateJson() => {
+    'controllers': {
+      for (final MapEntry<String, TextEditingController> e
+          in _draftControllers.entries)
+        e.key: e.value.text,
+    },
+    'type': _type.name,
+    'isAdopt': _isAdopt,
+    'isRoleplay': _isRoleplay,
+    'isNsfw': _isNsfw,
+    'referenceSheet': _referenceSheet?.toJson(),
+    'images': _images.map((i) => i.toJson()).toList(),
+    'removedLocalImages': _removedLocalImages,
+    'roleplaySkills': _roleplaySkills.map((s) => s.toJson()).toList(),
+    'roleplayBlocks': journalBlocksToJson(_roleplayBlocks),
+    'nsfwBlocks': journalBlocksToJson(_nsfwBlocks),
+    'infoBlocks': journalBlocksToJson(_infoBlocks),
+    'tagSource': _tagSource,
+    'profileSource': _profileSource,
+    'pendingRelationships': [
+      for (final (StudioCharacter c, String r) in _pendingRelationships)
+        {'id': c.id, 'relation': r},
+    ],
+  };
+
+  @override
+  void applyDraftStateJson(Map<String, dynamic> json) {
+    final Map<String, dynamic> texts = (json['controllers'] as Map? ?? const {})
+        .map((k, v) => MapEntry('$k', v));
+    for (final MapEntry<String, TextEditingController> e
+        in _draftControllers.entries) {
+      e.value.text = texts[e.key] as String? ?? '';
+    }
+    List<T> list<T>(Object? raw, T Function(Map<String, dynamic>) parse) => [
+      for (final Object? item in (raw as List? ?? const []))
+        if (item is Map) parse(item.map((k, v) => MapEntry('$k', v))),
+    ];
+    setState(() {
+      _type = CharacterType.values.firstWhere(
+        (t) => t.name == json['type'],
+        orElse: () => CharacterType.oc,
+      );
+      _isAdopt = json['isAdopt'] as bool? ?? false;
+      _isRoleplay = json['isRoleplay'] as bool? ?? false;
+      _isNsfw = json['isNsfw'] as bool? ?? false;
+      final Object? ref = json['referenceSheet'];
+      _referenceSheet = ref is Map
+          ? CharacterImage.fromJson(ref.map((k, v) => MapEntry('$k', v)))
+          : null;
+      _images
+        ..clear()
+        ..addAll(list(json['images'], CharacterImage.fromJson));
+      _removedLocalImages
+        ..clear()
+        ..addAll(
+          (json['removedLocalImages'] as List? ?? const []).map((e) => '$e'),
+        );
+      _roleplaySkills
+        ..clear()
+        ..addAll(list(json['roleplaySkills'], RoleplaySkill.fromJson));
+      _roleplayBlocks = journalBlocksFromJson(
+        json['roleplayBlocks'] as String?,
+      );
+      _nsfwBlocks = journalBlocksFromJson(json['nsfwBlocks'] as String?);
+      _infoBlocks = journalBlocksFromJson(json['infoBlocks'] as String?);
+      _tagSource = json['tagSource'] as String? ?? 'manual';
+      _profileSource = json['profileSource'] as String?;
+    });
+    // Pending relationships restore by id (new character).
+    _pendingRelationships.clear();
+    for (final Object? item
+        in (json['pendingRelationships'] as List? ?? const [])) {
+      if (item is! Map) continue;
+      final int? id = item['id'] as int?;
+      final String relation = item['relation'] as String? ?? '';
+      if (id == null) continue;
+      _repository.get(id).then((related) {
+        if (related != null && mounted) {
+          setState(() => _pendingRelationships.add((related, relation)));
+        }
+      });
+    }
+  }
+
+  @override
+  bool draftStateIsEmpty(Map<String, dynamic> json) {
+    final Map<String, dynamic> texts = (json['controllers'] as Map? ?? const {})
+        .map((k, v) => MapEntry('$k', v));
+    return texts.values.every((v) => '$v'.trim().isEmpty) &&
+        ((json['images'] as List?) ?? const []).isEmpty;
+  }
+
   late final CharacterRepository _repository = CharacterRepository(
     database: context.read<AppStorage>().sqlite,
   );
@@ -341,7 +485,15 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
   String? _formError;
 
   @override
+  void initState() {
+    super.initState();
+    initDraftAutosave();
+    listenDraftControllers(_draftControllers.values.toList());
+  }
+
+  @override
   void dispose() {
+    disposeDraftAutosave();
     _nameController.dispose();
     _speciesController.dispose();
     _pronounsController.dispose();
@@ -724,6 +876,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
       // The saved character (with its id) pops back, so a
       // caller that opened the editor to create one — the work
       // editor's inline create — can select it right away.
+      await finishDraft();
       if (mounted) Navigator.of(context).pop(character.copyWith(id: id));
     } on Object catch (e) {
       if (!mounted) return;
@@ -754,849 +907,1013 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
           ],
         ),
       ),
-      body: LimitedWidthLayout.builder(
-        builder: (context) => ListView(
-          padding: LimitedWidthLayout.of(
-            context,
-          ).padding.add(defaultActionListPadding),
-          children: [
-            TextField(
-              controller: _nameController,
-              decoration: const InputDecoration(
-                labelText: 'Name *',
-                border: OutlineInputBorder(),
-              ),
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _nicknamesController,
-              decoration: InputDecoration(
-                labelText: 'Nicknames (apodos)',
-                hintText: context.tr('Separate nicknames with commas'),
-                border: OutlineInputBorder(),
-              ),
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(context.tr('Adopt / Fandom Species')),
-              subtitle: Text(context.tr('Bought adopt, or fursona of a closed/open species'),
-              ),
-              value: _isAdopt,
-              onChanged: _saving
-                  ? null
-                  : (value) => setState(() => _isAdopt = value ?? false),
-            ),
-            if (_isAdopt) ...[
+      body: EditorPreviewLayout(
+        preview: _characterPreview(context),
+        form: LimitedWidthLayout.builder(
+          builder: (context) => ListView(
+            padding: LimitedWidthLayout.of(
+              context,
+            ).padding.add(defaultActionListPadding),
+            children: [
+              if (draftSavedAt != null) ...[
+                draftBanner(context, saving: _saving),
+                const SizedBox(height: 16),
+              ],
               TextField(
-                controller: _creatorArtistController,
+                controller: _nameController,
                 decoration: const InputDecoration(
-                  labelText: 'Creator artist name',
+                  labelText: 'Name *',
                   border: OutlineInputBorder(),
                 ),
                 enabled: !_saving,
               ),
               const SizedBox(height: 16),
               TextField(
-                controller: _creatorArtistUrlController,
-                decoration: const InputDecoration(
-                  labelText: 'Creator artist link',
-                  hintText: 'https://…',
+                controller: _nicknamesController,
+                decoration: InputDecoration(
+                  labelText: 'Nicknames (apodos)',
+                  hintText: context.tr('Separate nicknames with commas'),
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(context.tr('Adopt / Fandom Species')),
+                subtitle: Text(
+                  context.tr(
+                    'Bought adopt, or fursona of a closed/open species',
+                  ),
+                ),
+                value: _isAdopt,
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() => _isAdopt = value ?? false),
+              ),
+              if (_isAdopt) ...[
+                TextField(
+                  controller: _creatorArtistController,
+                  decoration: const InputDecoration(
+                    labelText: 'Creator artist name',
+                    border: OutlineInputBorder(),
+                  ),
+                  enabled: !_saving,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _creatorArtistUrlController,
+                  decoration: const InputDecoration(
+                    labelText: 'Creator artist link',
+                    hintText: 'https://…',
+                    border: OutlineInputBorder(),
+                  ),
+                  enabled: !_saving,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _speciesUrlController,
+                  decoration: const InputDecoration(
+                    labelText: 'Species link',
+                    hintText: 'https://…',
+                    border: OutlineInputBorder(),
+                  ),
+                  enabled: !_saving,
+                ),
+                const SizedBox(height: 16),
+                _multilineField(
+                  controller: _adoptTermsController,
+                  label: context.tr('Adopt / species terms of use'),
+                ),
+                const SizedBox(height: 16),
+              ],
+              Text(
+                context.tr('Type'),
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<CharacterType>(
+                segments: [
+                  for (final CharacterType type in CharacterType.values)
+                    ButtonSegment(
+                      value: type,
+                      icon: CharacterTypeIcon(type),
+                      label: Text(type.label),
+                    ),
+                ],
+                selected: {_type},
+                onSelectionChanged: _saving
+                    ? null
+                    : (Set<CharacterType> value) =>
+                          setState(() => _type = value.single),
+              ),
+              if (_type != CharacterType.mainstream) ...[
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  title: const Text('Roleplay'),
+                  subtitle: Text(
+                    context.tr(
+                      'Also appears in Roleplay Characters and enables the role fields.',
+                    ),
+                  ),
+                  value: _roleplayEnabled,
+                  onChanged: _saving || _type == CharacterType.roleplay
+                      ? null
+                      : (value) => setState(() => _isRoleplay = value ?? false),
+                ),
+              ],
+              if (_roleplayEnabled) ...[
+                const SizedBox(height: 16),
+                const Text(
+                  'Roleplay',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _roleplaySystemController,
+                  decoration: const InputDecoration(
+                    labelText: 'Roleplay system',
+                    hintText: 'D&D 5e, Pathfinder 2e…',
+                    border: OutlineInputBorder(),
+                  ),
+                  enabled: !_saving,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final String system in kRoleplaySystems)
+                      ActionChip(
+                        label: Text(system),
+                        onPressed: _saving
+                            ? null
+                            : () => setState(
+                                () => _roleplaySystemController.text = system,
+                              ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  context.tr('Skills'),
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                for (int i = 0; i < _roleplaySkills.length; i++) ...[
+                  const SizedBox(height: 8),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextFormField(
+                                  initialValue: _roleplaySkills[i].name,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Skill name',
+                                    border: OutlineInputBorder(),
+                                  ),
+                                  onChanged: (value) => _roleplaySkills[i] =
+                                      _roleplaySkills[i].copyWith(name: value),
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.delete),
+                                tooltip: context.tr('Remove skill'),
+                                onPressed: _saving
+                                    ? null
+                                    : () => setState(
+                                        () => _roleplaySkills.removeAt(i),
+                                      ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          TextFormField(
+                            initialValue: _roleplaySkills[i].description,
+                            decoration: const InputDecoration(
+                              labelText: 'Description',
+                              border: OutlineInputBorder(),
+                            ),
+                            maxLines: 2,
+                            onChanged: (value) => _roleplaySkills[i] =
+                                _roleplaySkills[i].copyWith(description: value),
+                          ),
+                          const SizedBox(height: 8),
+                          TextFormField(
+                            initialValue: _roleplaySkills[i].use,
+                            decoration: const InputDecoration(
+                              labelText: 'How it is used',
+                              border: OutlineInputBorder(),
+                            ),
+                            maxLines: 2,
+                            onChanged: (value) => _roleplaySkills[i] =
+                                _roleplaySkills[i].copyWith(use: value),
+                          ),
+                          const SizedBox(height: 8),
+                          TextFormField(
+                            initialValue: _roleplaySkills[i].dice,
+                            decoration: const InputDecoration(
+                              labelText: 'Dice type',
+                              hintText: 'd20, 2d6…',
+                              border: OutlineInputBorder(),
+                            ),
+                            onChanged: (value) => _roleplaySkills[i] =
+                                _roleplaySkills[i].copyWith(dice: value),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.tonalIcon(
+                    onPressed: _saving
+                        ? null
+                        : () => setState(
+                            () => _roleplaySkills.add(const RoleplaySkill()),
+                          ),
+                    icon: const Icon(Icons.add),
+                    label: Text(context.tr('Add skill')),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _roleplayCurrencyController,
+                  decoration: const InputDecoration(
+                    labelText: 'Currency / money',
+                    border: OutlineInputBorder(),
+                  ),
+                  enabled: !_saving,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _roleplayEnemiesController,
+                  decoration: const InputDecoration(
+                    labelText: 'Enemies',
+                    border: OutlineInputBorder(),
+                  ),
+                  maxLines: 3,
+                  enabled: !_saving,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _roleplayAlliesController,
+                  decoration: const InputDecoration(
+                    labelText: 'Allies',
+                    border: OutlineInputBorder(),
+                  ),
+                  maxLines: 3,
+                  enabled: !_saving,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _roleplayMissionsController,
+                  decoration: const InputDecoration(
+                    labelText: 'Missions',
+                    border: OutlineInputBorder(),
+                  ),
+                  maxLines: 3,
+                  enabled: !_saving,
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  context.tr('System-specific sections'),
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    context.tr(
+                      'Configurable Journal blocks for this system. Drag to reorder.',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                BlockEditor(
+                  key: ValueKey('rp$draftBlocksEpoch'),
+                  initialBlocks: _roleplayBlocks,
+                  onChanged: (blocks) {
+                    setState(() => _roleplayBlocks = blocks);
+                    scheduleDraftAutosave();
+                  },
+                  enabled: !_saving,
+                ),
+              ],
+              if (_type == CharacterType.mainstream) ...[
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _franchiseController,
+                  decoration: const InputDecoration(
+                    labelText: 'Franchise',
+                    hintText: 'Beastars, My Little Pony…',
+                    border: OutlineInputBorder(),
+                  ),
+                  enabled: !_saving,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _sourceKindController,
+                  decoration: InputDecoration(
+                    labelText: 'Source kind',
+                    hintText: context.tr(
+                      'franchise, comic, movie, series, anime…',
+                    ),
+                    border: OutlineInputBorder(),
+                  ),
+                  enabled: !_saving,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final String kind in kMainstreamSourceKinds)
+                      ActionChip(
+                        label: Text(kind),
+                        onPressed: _saving
+                            ? null
+                            : () => setState(
+                                () => _sourceKindController.text = kind,
+                              ),
+                      ),
+                  ],
+                ),
+                Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    context.tr(
+                      'Pick a kind above, or type any other — the field is free text.',
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              TextField(
+                controller: _speciesController,
+                decoration: InputDecoration(
+                  labelText: 'Species',
+                  hintText: context.tr('Wolf, coyote, dragon…'),
                   border: OutlineInputBorder(),
                 ),
                 enabled: !_saving,
               ),
               const SizedBox(height: 16),
               TextField(
-                controller: _speciesUrlController,
+                controller: _pronounsController,
                 decoration: const InputDecoration(
-                  labelText: 'Species link',
-                  hintText: 'https://…',
+                  labelText: 'Pronouns',
+                  hintText: 'they/them, she/her…',
                   border: OutlineInputBorder(),
                 ),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _descriptionController,
+                decoration: const InputDecoration(
+                  labelText: 'Description',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 3,
                 enabled: !_saving,
               ),
               const SizedBox(height: 16),
               _multilineField(
-                controller: _adoptTermsController,
-                label: context.tr('Adopt / species terms of use'),
+                controller: _storiesController,
+                label: context.tr('Stories'),
               ),
               const SizedBox(height: 16),
-            ],
-            Text(context.tr('Type'), style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            SegmentedButton<CharacterType>(
-              segments: [
-                for (final CharacterType type in CharacterType.values)
-                  ButtonSegment(
-                    value: type,
-                    icon: CharacterTypeIcon(type),
-                    label: Text(type.label),
-                  ),
-              ],
-              selected: {_type},
-              onSelectionChanged: _saving
-                  ? null
-                  : (Set<CharacterType> value) =>
-                        setState(() => _type = value.single),
-            ),
-            if (_type != CharacterType.mainstream) ...[
-              const SizedBox(height: 8),
-              CheckboxListTile(
-                title: const Text('Roleplay'),
-                subtitle: Text(context.tr('Also appears in Roleplay Characters and enables the role fields.'),
-                ),
-                value: _roleplayEnabled,
-                onChanged: _saving || _type == CharacterType.roleplay
-                    ? null
-                    : (value) => setState(() => _isRoleplay = value ?? false),
-              ),
-            ],
-            if (_roleplayEnabled) ...[
+              _multilineField(controller: _loreController, label: 'Lore'),
               const SizedBox(height: 16),
-              const Text(
-                'Roleplay',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _roleplaySystemController,
-                decoration: const InputDecoration(
-                  labelText: 'Roleplay system',
-                  hintText: 'D&D 5e, Pathfinder 2e…',
-                  border: OutlineInputBorder(),
-                ),
-                enabled: !_saving,
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final String system in kRoleplaySystems)
-                    ActionChip(
-                      label: Text(system),
-                      onPressed: _saving
-                          ? null
-                          : () => setState(
-                              () => _roleplaySystemController.text = system,
-                            ),
-                    ),
-                ],
+              _multilineField(
+                controller: _wishesController,
+                label: context.tr('Wishes'),
               ),
               const SizedBox(height: 16),
-              Text(context.tr('Skills'),
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              for (int i = 0; i < _roleplaySkills.length; i++) ...[
-                const SizedBox(height: 8),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextFormField(
-                                initialValue: _roleplaySkills[i].name,
-                                decoration: const InputDecoration(
-                                  labelText: 'Skill name',
-                                  border: OutlineInputBorder(),
-                                ),
-                                onChanged: (value) => _roleplaySkills[i] =
-                                    _roleplaySkills[i].copyWith(name: value),
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.delete),
-                              tooltip: context.tr('Remove skill'),
-                              onPressed: _saving
-                                  ? null
-                                  : () => setState(
-                                      () => _roleplaySkills.removeAt(i),
-                                    ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        TextFormField(
-                          initialValue: _roleplaySkills[i].description,
-                          decoration: const InputDecoration(
-                            labelText: 'Description',
-                            border: OutlineInputBorder(),
-                          ),
-                          maxLines: 2,
-                          onChanged: (value) => _roleplaySkills[i] =
-                              _roleplaySkills[i].copyWith(description: value),
-                        ),
-                        const SizedBox(height: 8),
-                        TextFormField(
-                          initialValue: _roleplaySkills[i].use,
-                          decoration: const InputDecoration(
-                            labelText: 'How it is used',
-                            border: OutlineInputBorder(),
-                          ),
-                          maxLines: 2,
-                          onChanged: (value) => _roleplaySkills[i] =
-                              _roleplaySkills[i].copyWith(use: value),
-                        ),
-                        const SizedBox(height: 8),
-                        TextFormField(
-                          initialValue: _roleplaySkills[i].dice,
-                          decoration: const InputDecoration(
-                            labelText: 'Dice type',
-                            hintText: 'd20, 2d6…',
-                            border: OutlineInputBorder(),
-                          ),
-                          onChanged: (value) => _roleplaySkills[i] =
-                              _roleplaySkills[i].copyWith(dice: value),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.tonalIcon(
-                  onPressed: _saving
-                      ? null
-                      : () => setState(
-                          () => _roleplaySkills.add(const RoleplaySkill()),
-                        ),
-                  icon: const Icon(Icons.add),
-                  label: Text(context.tr('Add skill')),
-                ),
+              _multilineField(
+                controller: _valuesController,
+                label: context.tr('Values'),
               ),
               const SizedBox(height: 16),
-              TextField(
-                controller: _roleplayCurrencyController,
-                decoration: const InputDecoration(
-                  labelText: 'Currency / money',
-                  border: OutlineInputBorder(),
-                ),
-                enabled: !_saving,
+              _multilineField(
+                controller: _skillsController,
+                label: context.tr('Skills'),
               ),
               const SizedBox(height: 16),
-              TextField(
-                controller: _roleplayEnemiesController,
-                decoration: const InputDecoration(
-                  labelText: 'Enemies',
-                  border: OutlineInputBorder(),
-                ),
-                maxLines: 3,
-                enabled: !_saving,
+              _multilineField(
+                controller: _genderIdentityController,
+                label: context.tr('Gender identity'),
               ),
               const SizedBox(height: 16),
-              TextField(
-                controller: _roleplayAlliesController,
-                decoration: const InputDecoration(
-                  labelText: 'Allies',
-                  border: OutlineInputBorder(),
-                ),
-                maxLines: 3,
-                enabled: !_saving,
+              _multilineField(
+                controller: _sexualityController,
+                label: context.tr('Sexuality'),
               ),
               const SizedBox(height: 16),
-              TextField(
-                controller: _roleplayMissionsController,
-                decoration: const InputDecoration(
-                  labelText: 'Missions',
-                  border: OutlineInputBorder(),
-                ),
-                maxLines: 3,
-                enabled: !_saving,
-              ),
-              const SizedBox(height: 16),
-              Text(context.tr('System-specific sections'),
+              const Divider(),
+              Text(
+                context.tr('Images'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               Padding(
                 padding: EdgeInsets.only(top: 4),
-                child: Text(context.tr('Configurable Journal blocks for this system. Drag to reorder.'),
+                child: Text(
+                  context.tr(
+                    'The first image is the main image. Tap the star on an image to make it the main one.',
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
-              BlockEditor(
-                initialBlocks: _roleplayBlocks,
-                onChanged: (blocks) => _roleplayBlocks = blocks,
-                enabled: !_saving,
-              ),
-            ],
-            if (_type == CharacterType.mainstream) ...[
-              const SizedBox(height: 16),
-              TextField(
-                controller: _franchiseController,
-                decoration: const InputDecoration(
-                  labelText: 'Franchise',
-                  hintText: 'Beastars, My Little Pony…',
-                  border: OutlineInputBorder(),
+              if (_images.isEmpty && _pendingImages.isEmpty)
+                Card(
+                  child: ListTile(
+                    leading: Icon(Icons.image_outlined),
+                    title: Text(context.tr('No images yet')),
+                  ),
+                )
+              else
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    // The tile is the image plus its file name
+                    // below it, so the cell is taller than square.
+                    childAspectRatio: 0.8,
+                  ),
+                  itemCount: _images.length + _pendingImages.length,
+                  itemBuilder: (context, index) {
+                    final bool pending = index >= _images.length;
+                    final int localIndex = pending
+                        ? index - _images.length
+                        : index;
+                    return _imageTile(localIndex, pending: pending);
+                  },
                 ),
-                enabled: !_saving,
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: _saving ? null : _pickImages,
+                    icon: const Icon(Icons.attach_file),
+                    label: Text(context.tr('Add from device')),
+                  ),
+                ],
               ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _imageUrlController,
+                      decoration: const InputDecoration(
+                        labelText: 'Add image from URL',
+                        hintText: 'https://…',
+                        border: OutlineInputBorder(),
+                      ),
+                      enabled: !_saving,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    icon: const Icon(Icons.add),
+                    tooltip: context.tr('Add image URL'),
+                    onPressed: _saving || _resolvingImageUrl
+                        ? null
+                        : _addImageUrl,
+                  ),
+                ],
+              ),
+              if (_resolvingImageUrl) ...[
+                const SizedBox(height: 4),
+                Text(context.tr('Resolving the link…')),
+              ],
               const SizedBox(height: 16),
-              TextField(
-                controller: _sourceKindController,
-                decoration: InputDecoration(
-                  labelText: 'Source kind',
-                  hintText: context.tr('franchise, comic, movie, series, anime…'),
-                  border: OutlineInputBorder(),
+              Text(
+                context.tr('Reference Sheet'),
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  context.tr(
+                    'Choose which character image is the reference sheet, or none.',
+                  ),
                 ),
-                enabled: !_saving,
               ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  for (final String kind in kMainstreamSourceKinds)
-                    ActionChip(
-                      label: Text(kind),
-                      onPressed: _saving
+                  ChoiceChip(
+                    label: Text(context.tr('None')),
+                    selected: _referenceSheet == null,
+                    onSelected: _saving
+                        ? null
+                        : (_) => setState(() => _referenceSheet = null),
+                  ),
+                  for (int i = 0; i < _images.length; i++)
+                    ChoiceChip(
+                      label: Text('Image ${i + 1}'),
+                      selected: _referenceSheet == _images[i],
+                      onSelected: _saving
                           ? null
-                          : () => setState(
-                              () => _sourceKindController.text = kind,
-                            ),
+                          : (_) => setState(() => _referenceSheet = _images[i]),
                     ),
                 ],
               ),
+              const SizedBox(height: 16),
+              const Divider(),
+              Text(
+                context.tr('Character columns'),
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
               Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text(context.tr('Pick a kind above, or type any other — the field is free text.'),
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            TextField(
-              controller: _speciesController,
-              decoration: InputDecoration(
-                labelText: 'Species',
-                hintText: context.tr('Wolf, coyote, dragon…'),
-                border: OutlineInputBorder(),
-              ),
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _pronounsController,
-              decoration: const InputDecoration(
-                labelText: 'Pronouns',
-                hintText: 'they/them, she/her…',
-                border: OutlineInputBorder(),
-              ),
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _descriptionController,
-              decoration: const InputDecoration(
-                labelText: 'Description',
-                border: OutlineInputBorder(),
-              ),
-              maxLines: 3,
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            _multilineField(controller: _storiesController, label: context.tr('Stories')),
-            const SizedBox(height: 16),
-            _multilineField(controller: _loreController, label: 'Lore'),
-            const SizedBox(height: 16),
-            _multilineField(controller: _wishesController, label: context.tr('Wishes')),
-            const SizedBox(height: 16),
-            _multilineField(controller: _valuesController, label: context.tr('Values')),
-            const SizedBox(height: 16),
-            _multilineField(controller: _skillsController, label: context.tr('Skills')),
-            const SizedBox(height: 16),
-            _multilineField(
-              controller: _genderIdentityController,
-              label: context.tr('Gender identity'),
-            ),
-            const SizedBox(height: 16),
-            _multilineField(
-              controller: _sexualityController,
-              label: context.tr('Sexuality'),
-            ),
-            const SizedBox(height: 16),
-            const Divider(),
-            Text(context.tr('Images'), style: TextStyle(fontWeight: FontWeight.bold)),
-            Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text(context.tr('The first image is the main image. Tap the star on an image to make it the main one.'),
-              ),
-            ),
-            const SizedBox(height: 8),
-            if (_images.isEmpty && _pendingImages.isEmpty)
-              Card(
-                child: ListTile(
-                  leading: Icon(Icons.image_outlined),
-                  title: Text(context.tr('No images yet')),
-                ),
-              )
-            else
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  // The tile is the image plus its file name
-                  // below it, so the cell is taller than square.
-                  childAspectRatio: 0.8,
-                ),
-                itemCount: _images.length + _pendingImages.length,
-                itemBuilder: (context, index) {
-                  final bool pending = index >= _images.length;
-                  final int localIndex = pending
-                      ? index - _images.length
-                      : index;
-                  return _imageTile(localIndex, pending: pending);
-                },
-              ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                FilledButton.tonalIcon(
-                  onPressed: _saving ? null : _pickImages,
-                  icon: const Icon(Icons.attach_file),
-                  label: Text(context.tr('Add from device')),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _imageUrlController,
-                    decoration: const InputDecoration(
-                      labelText: 'Add image from URL',
-                      hintText: 'https://…',
-                      border: OutlineInputBorder(),
-                    ),
-                    enabled: !_saving,
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  context.tr(
+                    'Relationships are managed below. Appearance, history and the configurable columns live here.',
                   ),
                 ),
-                const SizedBox(width: 8),
-                IconButton(
-                  icon: const Icon(Icons.add),
-                  tooltip: context.tr('Add image URL'),
-                  onPressed: _saving || _resolvingImageUrl
-                      ? null
-                      : _addImageUrl,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _appearanceController,
+                decoration: const InputDecoration(
+                  labelText: 'Appearance (palette, markings, alternate forms)',
+                  border: OutlineInputBorder(),
                 ),
-              ],
-            ),
-            if (_resolvingImageUrl) ...[
-              const SizedBox(height: 4),
-              Text(context.tr('Resolving the link…')),
-            ],
-            const SizedBox(height: 16),
-            Text(context.tr('Reference Sheet'),
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text(context.tr('Choose which character image is the reference sheet, or none.'),
+                maxLines: 3,
+                enabled: !_saving,
               ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                ChoiceChip(
-                  label: Text(context.tr('None')),
-                  selected: _referenceSheet == null,
-                  onSelected: _saving
-                      ? null
-                      : (_) => setState(() => _referenceSheet = null),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _historyTimelineController,
+                decoration: const InputDecoration(
+                  labelText: 'History / timeline',
+                  border: OutlineInputBorder(),
                 ),
-                for (int i = 0; i < _images.length; i++)
-                  ChoiceChip(
-                    label: Text('Image ${i + 1}'),
-                    selected: _referenceSheet == _images[i],
-                    onSelected: _saving
-                        ? null
-                        : (_) => setState(() => _referenceSheet = _images[i]),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            const Divider(),
-            Text(context.tr('Character columns'),
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text(context.tr('Relationships are managed below. Appearance, history and the configurable columns live here.'),
+                maxLines: 3,
+                enabled: !_saving,
               ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _appearanceController,
-              decoration: const InputDecoration(
-                labelText: 'Appearance (palette, markings, alternate forms)',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _personalityController,
+                decoration: const InputDecoration(
+                  labelText: 'Personality',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 3,
+                enabled: !_saving,
               ),
-              maxLines: 3,
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _historyTimelineController,
-              decoration: const InputDecoration(
-                labelText: 'History / timeline',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _likesDislikesController,
+                decoration: const InputDecoration(
+                  labelText: 'Likes / dislikes',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 3,
+                enabled: !_saving,
               ),
-              maxLines: 3,
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _personalityController,
-              decoration: const InputDecoration(
-                labelText: 'Personality',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _inventoryController,
+                decoration: const InputDecoration(
+                  labelText: 'Inventory',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 3,
+                enabled: !_saving,
               ),
-              maxLines: 3,
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _likesDislikesController,
-              decoration: const InputDecoration(
-                labelText: 'Likes / dislikes',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _voiceController,
+                decoration: const InputDecoration(
+                  labelText: 'Voice',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 3,
+                enabled: !_saving,
               ),
-              maxLines: 3,
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _inventoryController,
-              decoration: const InputDecoration(
-                labelText: 'Inventory',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _creditsLinksController,
+                decoration: const InputDecoration(
+                  labelText: 'Credits / gallery links',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 3,
+                enabled: !_saving,
               ),
-              maxLines: 3,
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _voiceController,
-              decoration: const InputDecoration(
-                labelText: 'Voice',
-                border: OutlineInputBorder(),
-              ),
-              maxLines: 3,
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _creditsLinksController,
-              decoration: const InputDecoration(
-                labelText: 'Credits / gallery links',
-                border: OutlineInputBorder(),
-              ),
-              maxLines: 3,
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            ValueListenableBuilder<bool>(
-              valueListenable: context.read<Settings>().hideNsfwPublished,
-              builder: (context, hideNsfw, _) {
-                if (hideNsfw) return const SizedBox.shrink();
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    CheckboxListTile(
-                      title: const Text('NSFW'),
-                      subtitle: Text(context.tr('Enables the NSFW column for this character.'),
-                      ),
-                      value: _isNsfw,
-                      onChanged: _saving
-                          ? null
-                          : (value) => setState(() => _isNsfw = value ?? false),
-                    ),
-                    if (_isNsfw) ...[
-                      const SizedBox(height: 16),
-                      Text(context.tr('Kinks (tags, separated by commas)'),
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      for (final String group in const [
-                        'Fave',
-                        'Yes',
-                        'Maybe',
-                        'No',
-                        'Fetishes',
-                      ]) ...[
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: _kinkControllers[group],
-                          decoration: InputDecoration(
-                            labelText: group == 'Fetishes'
-                                ? 'Fetishes (no level)'
-                                : 'Kinks — $group',
-                            hintText: context.tr('kink one, kink two'),
-                            border: const OutlineInputBorder(),
+              const SizedBox(height: 16),
+              ValueListenableBuilder<bool>(
+                valueListenable: context.read<Settings>().hideNsfwPublished,
+                builder: (context, hideNsfw, _) {
+                  if (hideNsfw) return const SizedBox.shrink();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      CheckboxListTile(
+                        title: const Text('NSFW'),
+                        subtitle: Text(
+                          context.tr(
+                            'Enables the NSFW column for this character.',
                           ),
-                          maxLines: 2,
+                        ),
+                        value: _isNsfw,
+                        onChanged: _saving
+                            ? null
+                            : (value) =>
+                                  setState(() => _isNsfw = value ?? false),
+                      ),
+                      if (_isNsfw) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          context.tr('Kinks (tags, separated by commas)'),
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        for (final String group in const [
+                          'Fave',
+                          'Yes',
+                          'Maybe',
+                          'No',
+                          'Fetishes',
+                        ]) ...[
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _kinkControllers[group],
+                            decoration: InputDecoration(
+                              labelText: group == 'Fetishes'
+                                  ? 'Fetishes (no level)'
+                                  : 'Kinks — $group',
+                              hintText: context.tr('kink one, kink two'),
+                              border: const OutlineInputBorder(),
+                            ),
+                            maxLines: 2,
+                            enabled: !_saving,
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _nsfwGenitalsController,
+                          decoration: const InputDecoration(
+                            labelText: 'Genitals',
+                            border: OutlineInputBorder(),
+                          ),
+                          maxLines: 3,
+                          enabled: !_saving,
+                        ),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _nsfwLewdSkillsController,
+                          decoration: const InputDecoration(
+                            labelText: 'Lewd skills',
+                            border: OutlineInputBorder(),
+                          ),
+                          maxLines: 3,
+                          enabled: !_saving,
+                        ),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _nsfwAllowedController,
+                          decoration: const InputDecoration(
+                            labelText: 'Allowed with this character',
+                            border: OutlineInputBorder(),
+                          ),
+                          maxLines: 3,
+                          enabled: !_saving,
+                        ),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _nsfwNotAllowedController,
+                          decoration: const InputDecoration(
+                            labelText: 'Not allowed with this character',
+                            border: OutlineInputBorder(),
+                          ),
+                          maxLines: 3,
+                          enabled: !_saving,
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          context.tr('NSFW sections'),
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 8),
+                        BlockEditor(
+                          key: ValueKey('nsfw$draftBlocksEpoch'),
+                          initialBlocks: _nsfwBlocks,
+                          onChanged: (blocks) {
+                            setState(() => _nsfwBlocks = blocks);
+                            scheduleDraftAutosave();
+                          },
                           enabled: !_saving,
                         ),
                       ],
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: _nsfwGenitalsController,
-                        decoration: const InputDecoration(
-                          labelText: 'Genitals',
-                          border: OutlineInputBorder(),
-                        ),
-                        maxLines: 3,
-                        enabled: !_saving,
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: _nsfwLewdSkillsController,
-                        decoration: const InputDecoration(
-                          labelText: 'Lewd skills',
-                          border: OutlineInputBorder(),
-                        ),
-                        maxLines: 3,
-                        enabled: !_saving,
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: _nsfwAllowedController,
-                        decoration: const InputDecoration(
-                          labelText: 'Allowed with this character',
-                          border: OutlineInputBorder(),
-                        ),
-                        maxLines: 3,
-                        enabled: !_saving,
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: _nsfwNotAllowedController,
-                        decoration: const InputDecoration(
-                          labelText: 'Not allowed with this character',
-                          border: OutlineInputBorder(),
-                        ),
-                        maxLines: 3,
-                        enabled: !_saving,
-                      ),
-                      const SizedBox(height: 16),
-                      Text(context.tr('NSFW sections'),
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 8),
-                      BlockEditor(
-                        initialBlocks: _nsfwBlocks,
-                        onChanged: (blocks) => _nsfwBlocks = blocks,
-                        enabled: !_saving,
-                      ),
                     ],
-                  ],
-                );
-              },
-            ),
-            const Divider(),
-            Text(context.tr('Extra information'),
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text(context.tr('The same addable blocks as Journals: text, headings, images, tables, files and more. Drag to reorder.'),
-              ),
-            ),
-            const SizedBox(height: 8),
-            BlockEditor(
-              initialBlocks: _infoBlocks,
-              onChanged: (blocks) => _infoBlocks = blocks,
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            const Divider(),
-            Text(context.tr('Relationships'),
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text(context.tr('Other characters this one is related to — at least whether they are friends. Tap a relationship to remove it.'),
-              ),
-            ),
-            const SizedBox(height: 8),
-            FutureBuilder<List<(StudioCharacter, String)>>(
-              future: _relationshipsFuture,
-              builder: (context, snapshot) {
-                final List<(StudioCharacter, String)> stored =
-                    snapshot.data ?? const [];
-                final List<(StudioCharacter, String)> all = [
-                  ...stored,
-                  ..._pendingRelationships,
-                ];
-                if (all.isEmpty) {
-                  return Card(
-                    child: ListTile(
-                      leading: Icon(Icons.group_outlined),
-                      title: Text(context.tr('No relationships yet')),
-                    ),
                   );
-                }
-                return Column(
-                  children: [
-                    for (final (StudioCharacter, String) entry in all)
-                      Card(
-                        child: ListTile(
-                          leading: const Icon(Icons.pets),
-                          title: Text(entry.$1.name),
-                          subtitle: Text(entry.$2),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.close),
-                            tooltip: context.tr('Remove relationship'),
-                            onPressed: _saving
-                                ? null
-                                : () => _removeRelationship(entry.$1, entry.$2),
+                },
+              ),
+              const Divider(),
+              Text(
+                context.tr('Extra information'),
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  context.tr(
+                    'The same addable blocks as Journals: text, headings, images, tables, files and more. Drag to reorder.',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              BlockEditor(
+                key: ValueKey('info$draftBlocksEpoch'),
+                initialBlocks: _infoBlocks,
+                onChanged: (blocks) {
+                  setState(() => _infoBlocks = blocks);
+                  scheduleDraftAutosave();
+                },
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              const Divider(),
+              Text(
+                context.tr('Relationships'),
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  context.tr(
+                    'Other characters this one is related to — at least whether they are friends. Tap a relationship to remove it.',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              FutureBuilder<List<(StudioCharacter, String)>>(
+                future: _relationshipsFuture,
+                builder: (context, snapshot) {
+                  final List<(StudioCharacter, String)> stored =
+                      snapshot.data ?? const [];
+                  final List<(StudioCharacter, String)> all = [
+                    ...stored,
+                    ..._pendingRelationships,
+                  ];
+                  if (all.isEmpty) {
+                    return Card(
+                      child: ListTile(
+                        leading: Icon(Icons.group_outlined),
+                        title: Text(context.tr('No relationships yet')),
+                      ),
+                    );
+                  }
+                  return Column(
+                    children: [
+                      for (final (StudioCharacter, String) entry in all)
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.pets),
+                            title: Text(entry.$1.name),
+                            subtitle: Text(entry.$2),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.close),
+                              tooltip: context.tr('Remove relationship'),
+                              onPressed: _saving
+                                  ? null
+                                  : () =>
+                                        _removeRelationship(entry.$1, entry.$2),
+                            ),
                           ),
                         ),
-                      ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                FilledButton.tonalIcon(
-                  onPressed: _saving ? null : _addRelationship,
-                  icon: const Icon(Icons.add),
-                  label: Text(context.tr('Add relationship')),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            const Divider(),
-            Text(context.tr('Tags'), style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-              initialValue: _tagSource,
-              decoration: const InputDecoration(
-                labelText: 'Tag source',
-                border: OutlineInputBorder(),
+                    ],
+                  );
+                },
               ),
-              items: [
-                const DropdownMenuItem(value: 'manual', child: Text('Manual')),
-                // Values are bare hosts (derpibooru.org, …): the tag
-                // sync reports its source the same way.
-                for (final SourcePreset preset in sourcePresets.where(
-                  (preset) =>
-                      !sourceHiddenWhenNsfwOff(preset.host) ||
-                      !context.read<Settings>().hideNsfwPublished.value,
-                ))
-                  DropdownMenuItem(
-                    value: Uri.parse(preset.host).host,
-                    child: Text(preset.name),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: _saving ? null : _addRelationship,
+                    icon: const Icon(Icons.add),
+                    label: Text(context.tr('Add relationship')),
                   ),
-              ],
-              onChanged: _saving
-                  ? null
-                  : (String? value) =>
-                        setState(() => _tagSource = value ?? 'manual'),
-            ),
-            const SizedBox(height: 16),
-            // No autofocus: TagInput autofocuses by default, which
-            // pops the keyboard (and opens the tag suggestions box)
-            // the moment the editor opens — the Name is the first
-            // field, not Tags. It also leaves the box open across
-            // the whole session, and its close animation calls
-            // setState when it finishes, which throws after dispose
-            // if the editor pops with the box still open
-            // (flutter_typeahead race — same as the work editor).
-            // The box still opens when the user taps the field.
-            TagInput(
-              controller: _tagsController,
-              labelText: 'Tags',
-              autofocus: false,
-            ),
-            Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text(context.tr('Separate tags with spaces; use _ inside a tag name (pinkie_pie). Tag suggestions follow your current source.'),
+                ],
               ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _linkController,
-              decoration: InputDecoration(
-                labelText: 'Publication link (optional)',
-                hintText:
-                    context.tr('https://derpibooru.org/images/… or furaffinity.net/view/…'),
-                border: OutlineInputBorder(),
-              ),
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                FilledButton.tonalIcon(
-                  onPressed: _syncing || _saving ? null : _syncTags,
-                  icon: const Icon(Icons.sync),
-                  label: Text(_syncing ? 'Syncing…' : 'Sync tags from link'),
-                ),
-              ],
-            ),
-            if (_syncMessage != null) ...[
-              const SizedBox(height: 8),
-              Text(_syncMessage!),
-            ],
-            const SizedBox(height: 16),
-            const Divider(),
-            Text(context.tr('Profile sync'),
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text(context.tr('Import safe profile fields (name, species, gender, description, avatar) from an F-List, D&D Beyond or Kiln link. You get a preview first — nothing is applied until you confirm it.'),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                FilledButton.tonalIcon(
-                  onPressed: _syncingProfile || _saving ? null : _syncProfile,
-                  icon: const Icon(Icons.sync),
-                  label: Text(_syncingProfile ? 'Syncing…' : 'Sync profile'),
-                ),
-              ],
-            ),
-            if (_profileSyncMessage != null) ...[
-              const SizedBox(height: 8),
-              Text(_profileSyncMessage!),
-            ],
-            if (_formError != null) ...[
               const SizedBox(height: 16),
-              Card(
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text('• $_formError'),
+              const Divider(),
+              Text(
+                context.tr('Tags'),
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: _tagSource,
+                decoration: const InputDecoration(
+                  labelText: 'Tag source',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  const DropdownMenuItem(
+                    value: 'manual',
+                    child: Text('Manual'),
+                  ),
+                  // Values are bare hosts (derpibooru.org, …): the tag
+                  // sync reports its source the same way.
+                  for (final SourcePreset preset in sourcePresets.where(
+                    (preset) =>
+                        !sourceHiddenWhenNsfwOff(preset.host) ||
+                        !context.read<Settings>().hideNsfwPublished.value,
+                  ))
+                    DropdownMenuItem(
+                      value: Uri.parse(preset.host).host,
+                      child: Text(preset.name),
+                    ),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (String? value) =>
+                          setState(() => _tagSource = value ?? 'manual'),
+              ),
+              const SizedBox(height: 16),
+              // No autofocus: TagInput autofocuses by default, which
+              // pops the keyboard (and opens the tag suggestions box)
+              // the moment the editor opens — the Name is the first
+              // field, not Tags. It also leaves the box open across
+              // the whole session, and its close animation calls
+              // setState when it finishes, which throws after dispose
+              // if the editor pops with the box still open
+              // (flutter_typeahead race — same as the work editor).
+              // The box still opens when the user taps the field.
+              TagInput(
+                controller: _tagsController,
+                labelText: 'Tags',
+                autofocus: false,
+              ),
+              Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  context.tr(
+                    'Separate tags with spaces; use _ inside a tag name (pinkie_pie). Tag suggestions follow your current source.',
+                  ),
                 ),
               ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _linkController,
+                decoration: InputDecoration(
+                  labelText: 'Publication link (optional)',
+                  hintText: context.tr(
+                    'https://derpibooru.org/images/… or furaffinity.net/view/…',
+                  ),
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: _syncing || _saving ? null : _syncTags,
+                    icon: const Icon(Icons.sync),
+                    label: Text(_syncing ? 'Syncing…' : 'Sync tags from link'),
+                  ),
+                ],
+              ),
+              if (_syncMessage != null) ...[
+                const SizedBox(height: 8),
+                Text(_syncMessage!),
+              ],
+              const SizedBox(height: 16),
+              const Divider(),
+              Text(
+                context.tr('Profile sync'),
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  context.tr(
+                    'Import safe profile fields (name, species, gender, description, avatar) from an F-List, D&D Beyond or Kiln link. You get a preview first — nothing is applied until you confirm it.',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: _syncingProfile || _saving ? null : _syncProfile,
+                    icon: const Icon(Icons.sync),
+                    label: Text(_syncingProfile ? 'Syncing…' : 'Sync profile'),
+                  ),
+                ],
+              ),
+              if (_profileSyncMessage != null) ...[
+                const SizedBox(height: 8),
+                Text(_profileSyncMessage!),
+              ],
+              if (_formError != null) ...[
+                const SizedBox(height: 16),
+                Card(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text('• $_formError'),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _saving ? null : _save,
+                icon: const Icon(Icons.check),
+                label: Text(_saving ? 'Saving…' : 'Save character'),
+              ),
+              const SizedBox(height: 16),
             ],
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _saving ? null : _save,
-              icon: const Icon(Icons.check),
-              label: Text(_saving ? 'Saving…' : 'Save character'),
-            ),
-            const SizedBox(height: 16),
-          ],
+          ),
         ),
       ),
+    );
+  }
+
+  /// §1083 preview: the profile as it will read saved —
+  /// name, species/pronouns/type, description, tags and the
+  /// extra-information blocks, live from the draft.
+  Widget _characterPreview(BuildContext context) {
+    Widget section(String label, String text) => text.trim().isEmpty
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  context.tr(label),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 4),
+                Text(text.trim()),
+              ],
+            ),
+          );
+    final String subtitle = [
+      _speciesController.text.trim(),
+      _pronounsController.text.trim(),
+      _type.label,
+      if (_franchiseController.text.trim().isNotEmpty)
+        _franchiseController.text.trim(),
+    ].where((v) => v.isNotEmpty).join(' · ');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          _nameController.text.trim().isEmpty
+              ? context.tr('Character')
+              : _nameController.text.trim(),
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        if (_nicknamesController.text.trim().isNotEmpty)
+          Text(_nicknamesController.text.trim()),
+        if (subtitle.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(subtitle, style: Theme.of(context).textTheme.bodyMedium),
+        ],
+        section('Description', _descriptionController.text),
+        section('Appearance', _appearanceController.text),
+        section('Personality', _personalityController.text),
+        section('History', _historyTimelineController.text),
+        section('Stories', _storiesController.text),
+        section('Lore', _loreController.text),
+        if (_parseTags(_tagsController.text).isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final String tag in _parseTags(_tagsController.text))
+                Chip(label: Text(tag)),
+            ],
+          ),
+        ],
+        if (_infoBlocks.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          BlockListView(
+            blocks: _infoBlocks,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+          ),
+        ],
+      ],
     );
   }
 
@@ -1827,13 +2144,18 @@ Future<({int relatedId, String relation})?> pickCharacterRelationship(
             ListTile(
               leading: const Icon(Icons.download),
               title: Text(context.tr('Import new character')),
-              subtitle: Text(context.tr('F-List, D&D Beyond or Kiln profile link')),
+              subtitle: Text(
+                context.tr('F-List, D&D Beyond or Kiln profile link'),
+              ),
               onTap: () => Navigator.of(context).pop('import'),
             ),
             ListTile(
               leading: const Icon(Icons.search),
               title: Text(context.tr('Search character')),
-              subtitle: Text(context.tr('Find one in Characters sources (F-List), then import it'),
+              subtitle: Text(
+                context.tr(
+                  'Find one in Characters sources (F-List), then import it',
+                ),
               ),
               onTap: () => Navigator.of(context).pop('search'),
             ),

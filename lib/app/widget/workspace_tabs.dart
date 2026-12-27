@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:e1547/app/data/drag_item.dart';
 import 'package:e1547/app/data/drawer_mode.dart';
+import 'package:e1547/app/widget/new_tab.dart';
 import 'package:e1547/app/widget/split_view.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
@@ -31,6 +32,10 @@ import 'package:flutter/services.dart';
 ///
 /// Below [SplitViewLayout.breakpoint] no tab bar shows
 /// and the primary app renders exactly as before.
+/// §1081: tablet/PC only — a phone never gets the tab
+/// bar (or the §1080 new tab page behind its +),
+/// however wide its landscape is; saved tab specs are
+/// kept untouched and come back on tablet/PC.
 /// §832: a tab drag ending well below the bar and not
 /// accepted by a target (reorder/split) detaches into a
 /// new window; an accepted drop never also detaches.
@@ -110,9 +115,15 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
     final List<WorkspaceTabSpec> specs = [...settings.workspaceTabSpecs];
     specs.add(
       spec ??
+          // §1080: + opens the browser-style new tab
+          // page (mode/general shortcut grids + search
+          // with that mode's source button), not a
+          // duplicate of the current section. Duplicate
+          // tab and post drops still copy their spec.
           WorkspaceTabSpec(
             mode: settings.drawerMode.value,
             identityId: settings.identity.value,
+            route: newTabRoute,
           ),
     );
     _save(settings, specs);
@@ -229,7 +240,7 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
               ...settings.workspaceTabSpecs,
             ];
             if (index < specs.length) {
-              specs[index] = specs[index].copyWith(mode: mode);
+              specs[index] = specs[index].copyWith(mode: mode, route: '/');
               _save(settings, specs);
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 _keyFor(
@@ -260,15 +271,23 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
                     // §684: a tab opening on its saved section
                     // keeps Home beneath it, so back returns
                     // instead of trapping on a single route.
-                    onGenerateInitialRoutes: (_, route) =>
-                        initialRoutesWithHome(
-                          route,
-                          controller.routes,
-                          unknownBuilder: (_) => Scaffold(
-                            appBar: AppBar(title: Text(spec.mode.label)),
-                            body: const Center(child: Text('Unknown section')),
+                    onGenerateInitialRoutes: (_, route) => route == newTabRoute
+                        ? [
+                            MaterialPageRoute<dynamic>(
+                              settings: const RouteSettings(name: newTabRoute),
+                              builder: (_) => _newTabPage(settings, index),
+                            ),
+                          ]
+                        : initialRoutesWithHome(
+                            route,
+                            controller.routes,
+                            unknownBuilder: (_) => Scaffold(
+                              appBar: AppBar(title: Text(spec.mode.label)),
+                              body: const Center(
+                                child: Text('Unknown section'),
+                              ),
+                            ),
                           ),
-                        ),
                     observers: [
                       _observerFor(id),
                       // §899: the tab's own menu marks the
@@ -278,6 +297,12 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
                       ModalMenuObserver(),
                     ],
                     onGenerateRoute: (routeSettings) {
+                      if (routeSettings.name == newTabRoute) {
+                        return MaterialPageRoute<dynamic>(
+                          settings: routeSettings,
+                          builder: (_) => _newTabPage(settings, index),
+                        );
+                      }
                       final WidgetBuilder? builder =
                           controller.routes[routeSettings.name];
                       if (builder == null) return null;
@@ -301,6 +326,22 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
           ),
         ),
       ),
+    );
+  }
+
+  /// §1080: the new tab page records where this tab
+  /// went (mode + route) without resetting its
+  /// Navigator, so the chip relabels and a restart
+  /// restores the section it opened.
+  Widget _newTabPage(Settings settings, int index) {
+    return NewTabPage(
+      onTabChanged: (mode, route) {
+        final List<WorkspaceTabSpec> specs = [...settings.workspaceTabSpecs];
+        if (index < specs.length) {
+          specs[index] = specs[index].copyWith(mode: mode, route: route);
+          _save(settings, specs);
+        }
+      },
     );
   }
 
@@ -625,7 +666,10 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
         _syncIds(specs.length);
         return LayoutBuilder(
           builder: (context, constraints) {
-            if (!SplitViewLayout.isWide(constraints.maxWidth)) {
+            if (!tabsWindowsEnabledForContext(
+              context,
+              width: constraints.maxWidth,
+            )) {
               return widget.child;
             }
             final int active = settings.activeWorkspaceTab.value.clamp(
@@ -708,8 +752,16 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
                                       context,
                                       settings,
                                       tabIndex: i + 1,
-                                      label: specs[i].mode.label,
-                                      icon: specs[i].mode.icon,
+                                      // §1080: a fresh tab says
+                                      // «New tab» until it
+                                      // navigates to a mode,
+                                      // section or search.
+                                      label: specs[i].isNewTab
+                                          ? context.tr('New tab')
+                                          : specs[i].mode.label,
+                                      icon: specs[i].isNewTab
+                                          ? Icons.tab_outlined
+                                          : specs[i].mode.icon,
                                       spec: specs[i],
                                     ),
                                   // §739: fixed normal size and tap

@@ -345,7 +345,13 @@ Dio createDefaultDio(
   } else {
     dio.httpClientAdapter = NativeAdapter();
   }
-  if (isDanbooruUploadHost(identity.host) || isPhilomenaHost(identity.host)) {
+  if (isDanbooruUploadHost(identity.host) ||
+      isPhilomenaHost(identity.host) ||
+      // §1086: nhentai guest retry must also leave the
+      // saved cookie home — it rides in base headers,
+      // so dropping the explicit header alone (§1060)
+      // still sent the walled session as «guest».
+      isNhentaiHost(identity.host)) {
     // §1016/§1017 guest retry of a public listing whose saved
     // auth/cookie hid every file: marker stays in the
     // app, Authorization and Cookie stay home.

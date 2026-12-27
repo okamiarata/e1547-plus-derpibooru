@@ -8298,7 +8298,11 @@ class PostClient {
     if (known != null && known.relationships.parentId != null) {
       return known;
     }
-    if (known != null && known.relationships.children.isNotEmpty) {
+    // §1086: a partial card with children is still a
+    // partial — detail info must load on open.
+    if (known != null &&
+        known.relationships.children.isNotEmpty &&
+        !isNhentaiPartialPost(known)) {
       return known;
     }
     final int galleryId = nhentaiGalleryIdForPage(id) ?? id;

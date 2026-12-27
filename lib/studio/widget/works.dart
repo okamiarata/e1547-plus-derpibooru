@@ -2015,7 +2015,87 @@ class WorkEditorPage extends StatefulWidget {
   State<WorkEditorPage> createState() => _WorkEditorPageState();
 }
 
-class _WorkEditorPageState extends State<WorkEditorPage> {
+class _WorkEditorPageState extends State<WorkEditorPage>
+    with WidgetsBindingObserver, EditorDraftMixin<WorkEditorPage> {
+  Map<String, TextEditingController> get _draftControllers => {
+    'title': _titleController,
+    'requester': _requesterController,
+    'description': _descriptionController,
+    'technique': _techniqueController,
+    'tags': _tagsController,
+    'price': _priceController,
+    'externalUrl': _externalUrlController,
+    'budget': _budgetController,
+    'softwareCustom': _softwareCustomController,
+    'customType': _customTypeController,
+  };
+
+  @override
+  String get draftKey => widget.work?.id != null
+      ? 'editor_draft_1083_work_edit_${widget.work!.id}'
+      : 'editor_draft_1083_work_new';
+
+  @override
+  bool get draftIsNew => widget.work == null;
+
+  @override
+  Map<String, dynamic> draftStateJson() => {
+    'controllers': draftControllersJson(_draftControllers),
+    'platformId': _platformId,
+    'kind': _kind.name,
+    'urgency': _urgency.name,
+    'medium': _medium?.name,
+    'status': _status.name,
+    'dueDate': _dueDate?.toIso8601String(),
+    'currency': _currency.name,
+    'software': _software?.name,
+    'typeChoice': _typeChoice,
+    'materials': _materials.map((m) => m.toJson()).toList(),
+    'templateId': _templateId,
+    'requesterContactId': _requesterContactId,
+    'characterId': _characterId,
+    'characterTag': _characterTag,
+    'characterSource': _characterSource?.key,
+    'nsfw': _nsfw,
+  };
+
+  @override
+  void applyDraftStateJson(Map<String, dynamic> json) {
+    applyDraftControllers(_draftControllers, json);
+    setState(() {
+      _platformId = json['platformId'] as String? ?? '';
+      _kind = draftEnum(StudioWorkKind.values, json['kind'], _kind);
+      _urgency = draftEnum(StudioWorkUrgency.values, json['urgency'], _urgency);
+      _medium = draftEnumOrNull(StudioMedium.values, json['medium']);
+      _status = draftEnum(StudioWorkStatus.values, json['status'], _status);
+      _dueDate = DateTime.tryParse(json['dueDate'] as String? ?? '');
+      _currency = draftEnum(StudioCurrency.values, json['currency'], _currency);
+      _software = draftEnumOrNull(StudioSoftware.values, json['software']);
+      _typeChoice = json['typeChoice'] as String?;
+      _materials = [
+        for (final Object? m in (json['materials'] as List? ?? const []))
+          if (m is Map)
+            WorkMaterial.fromJson(m.map((k, v) => MapEntry('$k', v))),
+      ];
+      _templateId = json['templateId'] as int?;
+      _requesterContactId = json['requesterContactId'] as int?;
+      _characterId = json['characterId'] as int?;
+      _characterTag = json['characterTag'] as String?;
+      _characterSource = SourceCharacterHost.fromKey(
+        json['characterSource'] as String?,
+      );
+      _nsfw = json['nsfw'] as bool? ?? false;
+      _selectedCharacterFuture = _characterId == null
+          ? null
+          : _charactersRepository.get(_characterId!);
+    });
+    _loadRequesterContact();
+  }
+
+  @override
+  bool draftStateIsEmpty(Map<String, dynamic> json) =>
+      draftControllersEmpty(json);
+
   late final StudioRepository _repository = StudioRepository(
     database: context.read<AppStorage>().sqlite,
   );
@@ -2148,6 +2228,8 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
   @override
   void initState() {
     super.initState();
+    initDraftAutosave();
+    listenDraftControllers(_draftControllers.values.toList());
     _loadLookups();
     _loadRequesterContact();
     if (_characterId != null) {
@@ -2506,6 +2588,7 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
 
   @override
   void dispose() {
+    disposeDraftAutosave();
     _titleController.dispose();
     _requesterController.dispose();
     _descriptionController.dispose();
@@ -2686,6 +2769,7 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
         if (work.id != null)
           await ContentMarks.instance.setElementNsfw('work:${work.id}', _nsfw);
       }
+      await finishDraft();
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
       if (!mounted) return;
@@ -2724,485 +2808,552 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
           ],
         ),
       ),
-      body: LimitedWidthLayout.builder(
-        builder: (context) => ListView(
-          padding: LimitedWidthLayout.of(
-            context,
-          ).padding.add(defaultActionListPadding),
-          children: [
-            TextField(
-              controller: _titleController,
-              decoration: const InputDecoration(
-                labelText: 'Title *',
-                border: OutlineInputBorder(),
+      body: EditorPreviewLayout(
+        preview: _workPreview(context),
+        form: LimitedWidthLayout.builder(
+          builder: (context) => ListView(
+            padding: LimitedWidthLayout.of(
+              context,
+            ).padding.add(defaultActionListPadding),
+            children: [
+              if (draftSavedAt != null) ...[
+                draftBanner(context, saving: _saving),
+                const SizedBox(height: 16),
+              ],
+              TextField(
+                controller: _titleController,
+                decoration: const InputDecoration(
+                  labelText: 'Title *',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
               ),
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            if (_templates.isNotEmpty) ...[
-              DropdownButtonFormField<StudioTemplate>(
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: 'Use a Custom Template',
-                  hintText: context.tr(
-                    'Pick a template to fill in this request',
+              const SizedBox(height: 16),
+              if (_templates.isNotEmpty) ...[
+                DropdownButtonFormField<StudioTemplate>(
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: 'Use a Custom Template',
+                    hintText: context.tr(
+                      'Pick a template to fill in this request',
+                    ),
+                    border: OutlineInputBorder(),
                   ),
+                  items: [
+                    for (final StudioTemplate template in _templates)
+                      DropdownMenuItem(
+                        value: template,
+                        child: Text(
+                          '${template.name} — ${template.displayType} '
+                          '(${formatCurrencyAmount(template.cost, template.currency.code)})',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (StudioTemplate? value) {
+                          if (value != null) _applyTemplate(value);
+                        },
+                ),
+                Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    context.tr(
+                      'Fills in the type, price, currency, medium, software and materials from the template.',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+              Text(
+                context.tr('Kind'),
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<StudioWorkKind>(
+                segments: [
+                  for (final StudioWorkKind kind in kinds)
+                    ButtonSegment(value: kind, label: Text(kind.label)),
+                ],
+                selected: {_kind},
+                onSelectionChanged: _saving
+                    ? null
+                    : (Set<StudioWorkKind> value) =>
+                          setState(() => _kind = value.single),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _requesterController,
+                      decoration: InputDecoration(
+                        labelText: 'Requested by',
+                        hintText: context.tr(
+                          'Who asked for it (requests and trades)',
+                        ),
+                        border: OutlineInputBorder(),
+                      ),
+                      enabled: !_saving,
+                      // Typing a different name unlinks the picked
+                      // contact: the id only ever sits next to the
+                      // contact's own name (setting the text from
+                      // the picker keeps the name, so it keeps the
+                      // link).
+                      onChanged: (value) {
+                        final Contact? contact = _requesterContact;
+                        if (contact != null && value.trim() != contact.name) {
+                          setState(() {
+                            _requesterContactId = null;
+                            _requesterContact = null;
+                            _linkedCharactersFuture = null;
+                          });
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    icon: const Icon(Icons.contacts),
+                    tooltip: context.tr('Pick a contact'),
+                    onPressed: _saving ? null : _pickRequesterContact,
+                  ),
+                ],
+              ),
+              if (_requesterContact != null) ...[
+                const SizedBox(height: 8),
+                InputChip(
+                  avatar: ContactAvatar(
+                    contact: _requesterContact!,
+                    repository: _contactsRepository,
+                    radius: 12,
+                  ),
+                  label: Text(
+                    'Contact: ${_requesterContact!.name} '
+                    '(${_requesterContact!.categoryLabel})',
+                  ),
+                  onDeleted: _saving
+                      ? null
+                      : () => setState(() {
+                          _requesterContactId = null;
+                          _requesterContact = null;
+                          _linkedCharactersFuture = null;
+                        }),
+                ),
+                Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    context.tr(
+                      'The name stays editable — changing it unlinks the contact.',
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              TextField(
+                controller: _descriptionController,
+                decoration: const InputDecoration(
+                  labelText: 'Description',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 4,
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                initialValue: _platformId,
+                decoration: InputDecoration(
+                  labelText: 'Commission platform (manual/link)',
+                  hintText: context.tr('Where this request lives, if anywhere'),
                   border: OutlineInputBorder(),
                 ),
                 items: [
-                  for (final StudioTemplate template in _templates)
+                  DropdownMenuItem(value: '', child: Text(context.tr('None'))),
+                  for (final CommissionPlatform platform in commissionPlatforms)
                     DropdownMenuItem(
-                      value: template,
-                      child: Text(
-                        '${template.name} — ${template.displayType} '
-                        '(${formatCurrencyAmount(template.cost, template.currency.code)})',
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      value: platform.id,
+                      child: Text(platform.name),
+                    ),
+                  if (_platformId.isNotEmpty &&
+                      commissionPlatformById(_platformId) == null)
+                    DropdownMenuItem(
+                      value: _platformId,
+                      child: Text(_platformId),
                     ),
                 ],
                 onChanged: _saving
                     ? null
-                    : (StudioTemplate? value) {
-                        if (value != null) _applyTemplate(value);
-                      },
+                    : (String? value) =>
+                          setState(() => _platformId = value ?? ''),
               ),
-              Padding(
-                padding: EdgeInsets.only(top: 4),
-                child: Text(
-                  context.tr(
-                    'Fills in the type, price, currency, medium, software and materials from the template.',
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
-            Text(
-              context.tr('Kind'),
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            SegmentedButton<StudioWorkKind>(
-              segments: [
-                for (final StudioWorkKind kind in kinds)
-                  ButtonSegment(value: kind, label: Text(kind.label)),
-              ],
-              selected: {_kind},
-              onSelectionChanged: _saving
-                  ? null
-                  : (Set<StudioWorkKind> value) =>
-                        setState(() => _kind = value.single),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _requesterController,
-                    decoration: InputDecoration(
-                      labelText: 'Requested by',
-                      hintText: context.tr(
-                        'Who asked for it (requests and trades)',
-                      ),
-                      border: OutlineInputBorder(),
-                    ),
-                    enabled: !_saving,
-                    // Typing a different name unlinks the picked
-                    // contact: the id only ever sits next to the
-                    // contact's own name (setting the text from
-                    // the picker keeps the name, so it keeps the
-                    // link).
-                    onChanged: (value) {
-                      final Contact? contact = _requesterContact;
-                      if (contact != null && value.trim() != contact.name) {
-                        setState(() {
-                          _requesterContactId = null;
-                          _requesterContact = null;
-                          _linkedCharactersFuture = null;
-                        });
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                IconButton(
-                  icon: const Icon(Icons.contacts),
-                  tooltip: context.tr('Pick a contact'),
-                  onPressed: _saving ? null : _pickRequesterContact,
-                ),
-              ],
-            ),
-            if (_requesterContact != null) ...[
-              const SizedBox(height: 8),
-              InputChip(
-                avatar: ContactAvatar(
-                  contact: _requesterContact!,
-                  repository: _contactsRepository,
-                  radius: 12,
-                ),
-                label: Text(
-                  'Contact: ${_requesterContact!.name} '
-                  '(${_requesterContact!.categoryLabel})',
-                ),
-                onDeleted: _saving
-                    ? null
-                    : () => setState(() {
-                        _requesterContactId = null;
-                        _requesterContact = null;
-                        _linkedCharactersFuture = null;
-                      }),
-              ),
-              Padding(
-                padding: EdgeInsets.only(top: 4),
-                child: Text(
-                  context.tr(
-                    'The name stays editable — changing it unlinks the contact.',
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            TextField(
-              controller: _descriptionController,
-              decoration: const InputDecoration(
-                labelText: 'Description',
-                border: OutlineInputBorder(),
-              ),
-              maxLines: 4,
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              isExpanded: true,
-              initialValue: _platformId,
-              decoration: InputDecoration(
-                labelText: 'Commission platform (manual/link)',
-                hintText: context.tr('Where this request lives, if anywhere'),
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                DropdownMenuItem(value: '', child: Text(context.tr('None'))),
-                for (final CommissionPlatform platform in commissionPlatforms)
-                  DropdownMenuItem(
-                    value: platform.id,
-                    child: Text(platform.name),
-                  ),
-                if (_platformId.isNotEmpty &&
-                    commissionPlatformById(_platformId) == null)
-                  DropdownMenuItem(
-                    value: _platformId,
-                    child: Text(_platformId),
-                  ),
-              ],
-              onChanged: _saving
-                  ? null
-                  : (String? value) =>
-                        setState(() => _platformId = value ?? ''),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _externalUrlController,
-              decoration: InputDecoration(
-                labelText: 'Platform link (manual)',
-                hintText: context.tr(
-                  'Paste the listing / order / profile link',
-                ),
-                border: OutlineInputBorder(),
-              ),
-              keyboardType: TextInputType.url,
-              enabled: !_saving,
-            ),
-            Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text(
-                context.tr(
-                  'Manual/link only: the app opens this link externally and sends nothing to the platform.',
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            // No autofocus: TagInput autofocuses by default, which
-            // pops the keyboard (and opens the tag suggestions box)
-            // the moment the editor opens — the Title is the first
-            // field, not Tags. It also leaves the box open across
-            // the whole session, and its close animation calls
-            // setState when it finishes, which throws after dispose
-            // if the editor pops with the box still open
-            // (flutter_typeahead race). The box still opens when
-            // the user taps the field.
-            TagInput(
-              controller: _tagsController,
-              labelText: 'Tags',
-              autofocus: false,
-            ),
-            Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text(
-                context.tr(
-                  'Separate tags with spaces; use _ inside a tag name.',
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              context.tr('Urgency'),
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            SegmentedButton<StudioWorkUrgency>(
-              segments: [
-                for (final StudioWorkUrgency urgency
-                    in StudioWorkUrgency.values)
-                  ButtonSegment(value: urgency, label: Text(urgency.label)),
-              ],
-              selected: {_urgency},
-              onSelectionChanged: _saving
-                  ? null
-                  : (Set<StudioWorkUrgency> value) =>
-                        setState(() => _urgency = value.single),
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<StudioMedium?>(
-              isExpanded: true,
-              initialValue: _medium,
-              decoration: const InputDecoration(
-                labelText: 'Medio',
-                hintText: 'Digital, tradicional o mixto (opcional)',
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                const DropdownMenuItem<StudioMedium?>(
-                  child: Text('Sin definir'),
-                ),
-                for (final StudioMedium medium in StudioMedium.values)
-                  DropdownMenuItem(value: medium, child: Text(medium.label)),
-              ],
-              onChanged: _saving
-                  ? null
-                  : (StudioMedium? value) => setState(() => _medium = value),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _techniqueController,
-              decoration: InputDecoration(
-                labelText: 'Technique',
-                hintText: context.tr('Digital illustration, watercolor, 3D…'),
-                border: OutlineInputBorder(),
-              ),
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              isExpanded: true,
-              key: ValueKey(_customTypes.length),
-              initialValue: _typeDropdownValue,
-              decoration: InputDecoration(
-                labelText: 'Type',
-                hintText: context.tr('What kind of commission is this?'),
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                for (final StudioTemplateType type in StudioTemplateType.values)
-                  DropdownMenuItem(value: type.label, child: Text(type.label)),
-                for (final String custom in _customTypes)
-                  if (!StudioTemplateType.values
-                      .map((type) => type.label)
-                      .contains(custom))
-                    DropdownMenuItem(value: custom, child: Text(custom)),
-              ],
-              onChanged: _saving
-                  ? null
-                  : (String? value) => setState(() => _typeChoice = value),
-            ),
-            if (_typeChoice == StudioTemplateType.other.label) ...[
               const SizedBox(height: 8),
               TextField(
-                controller: _customTypeController,
+                controller: _externalUrlController,
                 decoration: InputDecoration(
-                  labelText: 'Custom type *',
-                  hintText: context.tr('e.g. Animated YCH'),
+                  labelText: 'Platform link (manual)',
+                  hintText: context.tr(
+                    'Paste the listing / order / profile link',
+                  ),
                   border: OutlineInputBorder(),
                 ),
+                keyboardType: TextInputType.url,
                 enabled: !_saving,
               ),
               Padding(
                 padding: EdgeInsets.only(top: 4),
                 child: Text(
                   context.tr(
-                    'Saved as a new type — it will show up in this dropdown afterwards.',
+                    'Manual/link only: the app opens this link externally and sends nothing to the platform.',
                   ),
                 ),
               ),
-            ],
-            const SizedBox(height: 16),
-            _characterSection(),
-            if (_medium == StudioMedium.digital) ...[
               const SizedBox(height: 16),
-              DropdownButtonFormField<StudioSoftware>(
+              // No autofocus: TagInput autofocuses by default, which
+              // pops the keyboard (and opens the tag suggestions box)
+              // the moment the editor opens — the Title is the first
+              // field, not Tags. It also leaves the box open across
+              // the whole session, and its close animation calls
+              // setState when it finishes, which throws after dispose
+              // if the editor pops with the box still open
+              // (flutter_typeahead race). The box still opens when
+              // the user taps the field.
+              TagInput(
+                controller: _tagsController,
+                labelText: 'Tags',
+                autofocus: false,
+              ),
+              Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  context.tr(
+                    'Separate tags with spaces; use _ inside a tag name.',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                context.tr('Urgency'),
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<StudioWorkUrgency>(
+                segments: [
+                  for (final StudioWorkUrgency urgency
+                      in StudioWorkUrgency.values)
+                    ButtonSegment(value: urgency, label: Text(urgency.label)),
+                ],
+                selected: {_urgency},
+                onSelectionChanged: _saving
+                    ? null
+                    : (Set<StudioWorkUrgency> value) =>
+                          setState(() => _urgency = value.single),
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<StudioMedium?>(
                 isExpanded: true,
-                initialValue: _software,
-                decoration: InputDecoration(
-                  labelText: 'Software',
-                  hintText: context.tr('What you draw in (digital work)'),
+                initialValue: _medium,
+                decoration: const InputDecoration(
+                  labelText: 'Medio',
+                  hintText: 'Digital, tradicional o mixto (opcional)',
                   border: OutlineInputBorder(),
                 ),
                 items: [
-                  for (final StudioSoftware software in StudioSoftware.values)
-                    DropdownMenuItem(
-                      value: software,
-                      child: Text(software.label),
-                    ),
+                  const DropdownMenuItem<StudioMedium?>(
+                    child: Text('Sin definir'),
+                  ),
+                  for (final StudioMedium medium in StudioMedium.values)
+                    DropdownMenuItem(value: medium, child: Text(medium.label)),
                 ],
                 onChanged: _saving
                     ? null
-                    : (StudioSoftware? value) =>
-                          setState(() => _software = value),
+                    : (StudioMedium? value) => setState(() => _medium = value),
               ),
-              if (_software == StudioSoftware.other) ...[
+              const SizedBox(height: 16),
+              TextField(
+                controller: _techniqueController,
+                decoration: InputDecoration(
+                  labelText: 'Technique',
+                  hintText: context.tr('Digital illustration, watercolor, 3D…'),
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                key: ValueKey(_customTypes.length),
+                initialValue: _typeDropdownValue,
+                decoration: InputDecoration(
+                  labelText: 'Type',
+                  hintText: context.tr('What kind of commission is this?'),
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final StudioTemplateType type
+                      in StudioTemplateType.values)
+                    DropdownMenuItem(
+                      value: type.label,
+                      child: Text(type.label),
+                    ),
+                  for (final String custom in _customTypes)
+                    if (!StudioTemplateType.values
+                        .map((type) => type.label)
+                        .contains(custom))
+                      DropdownMenuItem(value: custom, child: Text(custom)),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (String? value) => setState(() => _typeChoice = value),
+              ),
+              if (_typeChoice == StudioTemplateType.other.label) ...[
                 const SizedBox(height: 8),
                 TextField(
-                  controller: _softwareCustomController,
-                  decoration: const InputDecoration(
-                    labelText: 'Custom software',
+                  controller: _customTypeController,
+                  decoration: InputDecoration(
+                    labelText: 'Custom type *',
+                    hintText: context.tr('e.g. Animated YCH'),
                     border: OutlineInputBorder(),
                   ),
                   enabled: !_saving,
                 ),
-              ],
-            ],
-            if (_medium == StudioMedium.traditional) ...[
-              const SizedBox(height: 16),
-              WorkMaterialsPicker(
-                materials: _libraryMaterials,
-                selected: _materials,
-                onChanged: (List<WorkMaterial> value) =>
-                    setState(() => _materials = value),
-              ),
-            ],
-            const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: _kind == StudioWorkKind.project
-                      ? TextField(
-                          controller: _budgetController,
-                          decoration: InputDecoration(
-                            labelText: 'Budget',
-                            hintText: context.tr('Planned budget (optional)'),
-                            border: OutlineInputBorder(),
-                          ),
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          enabled: !_saving,
-                        )
-                      : TextField(
-                          controller: _priceController,
-                          decoration: InputDecoration(
-                            labelText: 'Price',
-                            hintText: context.tr(
-                              'Price for this request (optional)',
-                            ),
-                            border: OutlineInputBorder(),
-                          ),
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          enabled: !_saving,
-                        ),
-                ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 140,
-                  child: DropdownButtonFormField<StudioCurrency>(
-                    isExpanded: true,
-                    initialValue: _currency,
-                    decoration: const InputDecoration(
-                      labelText: 'Currency',
-                      border: OutlineInputBorder(),
+                Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    context.tr(
+                      'Saved as a new type — it will show up in this dropdown afterwards.',
                     ),
-                    items: [
-                      for (final StudioCurrency currency
-                          in StudioCurrency.values)
-                        DropdownMenuItem(
-                          value: currency,
-                          child: Text(currency.displayLabel),
-                        ),
-                    ],
-                    onChanged: _saving
-                        ? null
-                        : (StudioCurrency? value) => setState(
-                            () => _currency = value ?? StudioCurrency.mxn,
-                          ),
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 16),
-            ListTile(
-              leading: const Icon(Icons.calendar_today),
-              title: Text(
-                _dueDate == null
-                    ? 'No due date'
-                    : 'Due ${DateFormatting.named(_dueDate!)}',
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_dueDate != null)
-                    IconButton(
-                      icon: const Icon(Icons.clear),
-                      tooltip: context.tr('Clear due date'),
-                      onPressed: _saving
-                          ? null
-                          : () => setState(() => _dueDate = null),
+              const SizedBox(height: 16),
+              _characterSection(),
+              if (_medium == StudioMedium.digital) ...[
+                const SizedBox(height: 16),
+                DropdownButtonFormField<StudioSoftware>(
+                  isExpanded: true,
+                  initialValue: _software,
+                  decoration: InputDecoration(
+                    labelText: 'Software',
+                    hintText: context.tr('What you draw in (digital work)'),
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final StudioSoftware software in StudioSoftware.values)
+                      DropdownMenuItem(
+                        value: software,
+                        child: Text(software.label),
+                      ),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (StudioSoftware? value) =>
+                            setState(() => _software = value),
+                ),
+                if (_software == StudioSoftware.other) ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _softwareCustomController,
+                    decoration: const InputDecoration(
+                      labelText: 'Custom software',
+                      border: OutlineInputBorder(),
                     ),
-                  FilledButton.tonal(
-                    onPressed: _saving ? null : _pickDueDate,
-                    child: Text(context.tr('Pick date')),
+                    enabled: !_saving,
+                  ),
+                ],
+              ],
+              if (_medium == StudioMedium.traditional) ...[
+                const SizedBox(height: 16),
+                WorkMaterialsPicker(
+                  materials: _libraryMaterials,
+                  selected: _materials,
+                  onChanged: (List<WorkMaterial> value) =>
+                      setState(() => _materials = value),
+                ),
+              ],
+              const SizedBox(height: 16),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _kind == StudioWorkKind.project
+                        ? TextField(
+                            controller: _budgetController,
+                            decoration: InputDecoration(
+                              labelText: 'Budget',
+                              hintText: context.tr('Planned budget (optional)'),
+                              border: OutlineInputBorder(),
+                            ),
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            enabled: !_saving,
+                          )
+                        : TextField(
+                            controller: _priceController,
+                            decoration: InputDecoration(
+                              labelText: 'Price',
+                              hintText: context.tr(
+                                'Price for this request (optional)',
+                              ),
+                              border: OutlineInputBorder(),
+                            ),
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            enabled: !_saving,
+                          ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 140,
+                    child: DropdownButtonFormField<StudioCurrency>(
+                      isExpanded: true,
+                      initialValue: _currency,
+                      decoration: const InputDecoration(
+                        labelText: 'Currency',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        for (final StudioCurrency currency
+                            in StudioCurrency.values)
+                          DropdownMenuItem(
+                            value: currency,
+                            child: Text(currency.displayLabel),
+                          ),
+                      ],
+                      onChanged: _saving
+                          ? null
+                          : (StudioCurrency? value) => setState(
+                              () => _currency = value ?? StudioCurrency.mxn,
+                            ),
+                    ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<StudioWorkStatus>(
-              isExpanded: true,
-              initialValue: _status,
-              decoration: const InputDecoration(
-                labelText: 'Status',
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                for (final StudioWorkStatus status in StudioWorkStatus.values)
-                  DropdownMenuItem(value: status, child: Text(status.label)),
-              ],
-              onChanged: _saving
-                  ? null
-                  : (StudioWorkStatus? value) => setState(
-                      () => _status = value ?? StudioWorkStatus.pending,
-                    ),
-            ),
-            if (_formError != null) ...[
               const SizedBox(height: 16),
-              Card(
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text('• $_formError'),
+              ListTile(
+                leading: const Icon(Icons.calendar_today),
+                title: Text(
+                  _dueDate == null
+                      ? 'No due date'
+                      : 'Due ${DateFormatting.named(_dueDate!)}',
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_dueDate != null)
+                      IconButton(
+                        icon: const Icon(Icons.clear),
+                        tooltip: context.tr('Clear due date'),
+                        onPressed: _saving
+                            ? null
+                            : () => setState(() => _dueDate = null),
+                      ),
+                    FilledButton.tonal(
+                      onPressed: _saving ? null : _pickDueDate,
+                      child: Text(context.tr('Pick date')),
+                    ),
+                  ],
                 ),
               ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<StudioWorkStatus>(
+                isExpanded: true,
+                initialValue: _status,
+                decoration: const InputDecoration(
+                  labelText: 'Status',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final StudioWorkStatus status in StudioWorkStatus.values)
+                    DropdownMenuItem(value: status, child: Text(status.label)),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (StudioWorkStatus? value) => setState(
+                        () => _status = value ?? StudioWorkStatus.pending,
+                      ),
+              ),
+              if (_formError != null) ...[
+                const SizedBox(height: 16),
+                Card(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text('• $_formError'),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _saving ? null : _save,
+                icon: const Icon(Icons.check),
+                label: Text(_saving ? 'Saving…' : 'Save work'),
+              ),
+              const SizedBox(height: 16),
             ],
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _saving ? null : _save,
-              icon: const Icon(Icons.check),
-              label: Text(_saving ? 'Saving…' : 'Save work'),
-            ),
-            const SizedBox(height: 16),
-          ],
+          ),
         ),
       ),
+    );
+  }
+
+  /// §1083 preview: the work as it will read saved.
+  Widget _workPreview(BuildContext context) {
+    Widget row(String label, String value) => value.trim().isEmpty
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  context.tr(label),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 4),
+                Text(value.trim()),
+              ],
+            ),
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          _titleController.text.trim().isEmpty
+              ? context.tr('Work')
+              : _titleController.text.trim(),
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          [
+            _kind.label,
+            _status.label,
+            if (_medium != null) _medium!.label,
+            if (_dueDate != null)
+              '${_dueDate!.year}-${_dueDate!.month.toString().padLeft(2, '0')}-${_dueDate!.day.toString().padLeft(2, '0')}',
+          ].join(' · '),
+        ),
+        row('Requester', _requesterController.text),
+        row('Description', _descriptionController.text),
+        row('Technique', _techniqueController.text),
+        row('Price', _priceController.text),
+        if (_parseTags(_tagsController.text).isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final String tag in _parseTags(_tagsController.text))
+                Chip(label: Text(tag)),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }

@@ -1183,7 +1183,46 @@ class LoreEntryEditorPage extends StatefulWidget {
   State<LoreEntryEditorPage> createState() => _LoreEntryEditorPageState();
 }
 
-class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
+class _LoreEntryEditorPageState extends State<LoreEntryEditorPage>
+    with WidgetsBindingObserver, EditorDraftMixin<LoreEntryEditorPage> {
+  @override
+  String get draftKey => widget.entry?.id != null
+      ? 'editor_draft_1083_lore_edit_${widget.entry!.id}'
+      : 'editor_draft_1083_lore_new';
+
+  @override
+  bool get draftIsNew => widget.entry == null;
+
+  @override
+  Map<String, dynamic> draftStateJson() => {
+    'title': _titleController.text,
+    'blocks': journalBlocksToJson(_blocks),
+    'entities': _entities.map((e) => e.toJson()).toList(),
+    'nsfw': _nsfw,
+  };
+
+  @override
+  void applyDraftStateJson(Map<String, dynamic> json) {
+    _titleController.text = json['title'] as String? ?? '';
+    setState(() {
+      _blocks = journalBlocksFromJson(json['blocks'] as String?);
+      _entities = [
+        for (final Object? e in (json['entities'] as List? ?? const []))
+          if (e is Map)
+            LoreLinkedEntity.fromJson(e.map((k, v) => MapEntry('$k', v))),
+      ];
+      _nsfw = json['nsfw'] as bool? ?? false;
+    });
+  }
+
+  @override
+  bool draftStateIsEmpty(Map<String, dynamic> json) =>
+      (json['title'] as String? ?? '').trim().isEmpty &&
+      journalBlocksFromJson(
+        json['blocks'] as String?,
+      ).every((b) => b.text.trim().isEmpty) &&
+      ((json['entities'] as List?) ?? const []).isEmpty;
+
   late final StudioRepository _repository = StudioRepository(
     database: context.read<AppStorage>().sqlite,
   );
@@ -1205,7 +1244,15 @@ class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
   String? _formError;
 
   @override
+  void initState() {
+    super.initState();
+    initDraftAutosave();
+    listenDraftControllers([_titleController]);
+  }
+
+  @override
   void dispose() {
+    disposeDraftAutosave();
     _titleController.dispose();
     super.dispose();
   }
@@ -1239,6 +1286,7 @@ class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
         if (entry.id != null)
           await ContentMarks.instance.setElementNsfw('lore:${entry.id}', _nsfw);
       }
+      await finishDraft();
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
       if (!mounted) return;
@@ -1266,6 +1314,7 @@ class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
         _entities = [..._entities, LoreLinkedEntity(type: 'character', id: id)];
       }
     });
+    scheduleDraftAutosave();
   }
 
   @override
@@ -1281,7 +1330,10 @@ class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
               children: [
                 Checkbox(
                   value: _nsfw,
-                  onChanged: (v) => setState(() => _nsfw = v ?? false),
+                  onChanged: (v) {
+                    setState(() => _nsfw = v ?? false);
+                    scheduleDraftAutosave();
+                  },
                 ),
                 const Text('NSFW'),
               ],
@@ -1324,96 +1376,126 @@ class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
         ),
       ),
       drawer: routerDrawerFor(context),
-      body: LimitedWidthLayout.builder(
-        builder: (context) => ListView(
-          padding: LimitedWidthLayout.of(
-            context,
-          ).padding.add(defaultActionListPadding),
+      body: EditorPreviewLayout(
+        preview: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              controller: _titleController,
-              decoration: const InputDecoration(
-                labelText: 'Title *',
-                border: OutlineInputBorder(),
-              ),
-              enabled: !_saving,
-            ),
-            if (widget.entry?.source != null &&
-                widget.entry!.source != LoreSource.local) ...[
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Chip(label: Text(widget.entry!.source.label)),
-                  if (widget.entry!.sourceUrl != null) ...[
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        widget.entry!.sourceUrl!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ],
-            const SizedBox(height: 16),
             Text(
-              context.tr('About (characters)'),
-              style: Theme.of(context).textTheme.titleMedium,
+              _titleController.text.trim().isEmpty
+                  ? context.tr('Lore entry')
+                  : _titleController.text.trim(),
+              style: Theme.of(context).textTheme.headlineSmall,
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final LoreLinkedEntity entity in _entities)
-                  if (entity.type == 'character' && entity.id != null)
-                    _EditableCharacterChip(
-                      characterId: entity.id!,
-                      onDelete: () => setState(() {
-                        _entities = _entities
-                            .where((other) => other != entity)
-                            .toList();
-                      }),
-                    ),
-                ActionChip(
-                  avatar: const Icon(Icons.add, size: 18),
-                  label: Text(context.tr('Add character')),
-                  onPressed: _saving ? null : _addCharacter,
+            const SizedBox(height: 16),
+            BlockListView(
+              blocks: _blocks,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+            ),
+          ],
+        ),
+        form: LimitedWidthLayout.builder(
+          builder: (context) => ListView(
+            padding: LimitedWidthLayout.of(
+              context,
+            ).padding.add(defaultActionListPadding),
+            children: [
+              if (draftSavedAt != null) ...[
+                draftBanner(context, saving: _saving),
+                const SizedBox(height: 16),
+              ],
+              TextField(
+                controller: _titleController,
+                decoration: const InputDecoration(
+                  labelText: 'Title *',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+              if (widget.entry?.source != null &&
+                  widget.entry!.source != LoreSource.local) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Chip(label: Text(widget.entry!.source.label)),
+                    if (widget.entry!.sourceUrl != null) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          widget.entry!.sourceUrl!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ],
-            ),
-            const SizedBox(height: 16),
-            Text(
-              context.tr('Content'),
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            BlockEditor(
-              initialBlocks: _blocks,
-              onChanged: (blocks) => setState(() => _blocks = blocks),
-              enabled: !_saving,
-            ),
-            if (_formError != null) ...[
               const SizedBox(height: 16),
-              Card(
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text('• $_formError'),
-                ),
+              Text(
+                context.tr('About (characters)'),
+                style: Theme.of(context).textTheme.titleMedium,
               ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final LoreLinkedEntity entity in _entities)
+                    if (entity.type == 'character' && entity.id != null)
+                      _EditableCharacterChip(
+                        characterId: entity.id!,
+                        onDelete: () {
+                          setState(() {
+                            _entities = _entities
+                                .where((other) => other != entity)
+                                .toList();
+                          });
+                          scheduleDraftAutosave();
+                        },
+                      ),
+                  ActionChip(
+                    avatar: const Icon(Icons.add, size: 18),
+                    label: Text(context.tr('Add character')),
+                    onPressed: _saving ? null : _addCharacter,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                context.tr('Content'),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              BlockEditor(
+                key: ValueKey(draftBlocksEpoch),
+                initialBlocks: _blocks,
+                onChanged: (blocks) {
+                  setState(() => _blocks = blocks);
+                  scheduleDraftAutosave();
+                },
+                enabled: !_saving,
+              ),
+              if (_formError != null) ...[
+                const SizedBox(height: 16),
+                Card(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text('• $_formError'),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _saving ? null : _save,
+                icon: const Icon(Icons.check),
+                label: Text(_saving ? 'Saving…' : 'Save entry'),
+              ),
+              const SizedBox(height: 16),
             ],
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _saving ? null : _save,
-              icon: const Icon(Icons.check),
-              label: Text(_saving ? 'Saving…' : 'Save entry'),
-            ),
-            const SizedBox(height: 16),
-          ],
+          ),
         ),
       ),
     );

@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
@@ -94,6 +96,15 @@ class PostFullscreenFrame extends StatelessWidget {
                   });
                 }
                 return PlaybackExpandedMarker(
+                  // §1079: video/audio fullscreen carries
+                  // the Figma title bar in its app bar
+                  // (title/author top, close X beside
+                  // options), so the bar below paints
+                  // no duplicate chevron/X in its
+                  // controls row.
+                  carriesTitleBar:
+                      post.type == PostType.video ||
+                      post.type == PostType.audio,
                   // §912: mouse move / wheel reveal the
                   // frame (app-bar back + playback bar
                   // minimize) and Esc exits this page's
@@ -181,11 +192,56 @@ class PostFullscreenFrame extends StatelessWidget {
                           children: [
                             Positioned.fill(
                               child: DismissFade(
-                                child: ColoredBox(
-                                  color: Theme.of(
-                                    context,
-                                  ).scaffoldBackgroundColor,
-                                ),
+                                // §1079: one general blur
+                                // (§951) behind title, frame
+                                // and the transparent bar —
+                                // the scaffold color here was
+                                // the separate dark band under
+                                // the video in Okami's capture
+                                // whenever the stage blur did
+                                // not run behind the bar.
+                                // Playback fullscreen blurs
+                                // the post preview; images
+                                // keep the scaffold ground.
+                                child:
+                                    (post.type == PostType.video ||
+                                            post.type == PostType.audio) &&
+                                        (post.preview ?? post.sample) != null
+                                    ? Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          ClipRect(
+                                            child: Transform.scale(
+                                              scale: 1.25,
+                                              child: ImageFiltered(
+                                                imageFilter: ImageFilter.blur(
+                                                  sigmaX: 28,
+                                                  sigmaY: 28,
+                                                ),
+                                                child: Image.network(
+                                                  (post.preview ??
+                                                      post.sample)!,
+                                                  fit: BoxFit.cover,
+                                                  errorBuilder: (_, _, _) =>
+                                                      ColoredBox(
+                                                        color: Theme.of(
+                                                          context,
+                                                        ).scaffoldBackgroundColor,
+                                                      ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          const ColoredBox(
+                                            color: Color(0x59000000),
+                                          ),
+                                        ],
+                                      )
+                                    : ColoredBox(
+                                        color: Theme.of(
+                                          context,
+                                        ).scaffoldBackgroundColor,
+                                      ),
                               ),
                             ),
                             if (player != null && post.type != PostType.audio)

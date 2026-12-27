@@ -28,7 +28,10 @@ bool studioMatchesQuery(String query, List<String> fields) {
 /// materials have no detail page of their own — their list page
 /// is where they are edited).
 class CreatorSearchPage extends StatefulWidget {
-  const CreatorSearchPage({super.key});
+  const CreatorSearchPage({super.key, this.initialQuery = ''});
+
+  /// §1080: query typed on the browser-style new tab.
+  final String initialQuery;
 
   @override
   State<CreatorSearchPage> createState() => _CreatorSearchPageState();
@@ -55,9 +58,11 @@ class _CreatorSearchPageState extends State<CreatorSearchPage> {
 
   late Future<_CreatorSearchData> _dataFuture = _load();
 
-  final TextEditingController _searchController = TextEditingController();
+  late final TextEditingController _searchController = TextEditingController(
+    text: widget.initialQuery,
+  );
 
-  String _query = '';
+  late String _query = widget.initialQuery;
 
   Future<_CreatorSearchData> _load() async {
     final (
@@ -118,7 +123,9 @@ class _CreatorSearchPageState extends State<CreatorSearchPage> {
                 controller: _searchController,
                 decoration: InputDecoration(
                   prefixIcon: Icon(Icons.search),
-                  hintText: context.tr('Search works, references, notes and materials'),
+                  hintText: context.tr(
+                    'Search works, references, notes and materials',
+                  ),
                   border: OutlineInputBorder(),
                 ),
                 onChanged: (value) => setState(() => _query = value),
@@ -156,12 +163,16 @@ class _CreatorSearchPageState extends State<CreatorSearchPage> {
                             children: [
                               Icon(Icons.search, size: 48),
                               SizedBox(height: 16),
-                              Text(context.tr('Search your studio'),
+                              Text(
+                                context.tr('Search your studio'),
                                 style: TextStyle(fontSize: 20),
                                 textAlign: TextAlign.center,
                               ),
                               SizedBox(height: 8),
-                              Text(context.tr('Requests, projects, references, notes and materials — local only, nothing is sent to any source.'),
+                              Text(
+                                context.tr(
+                                  'Requests, projects, references, notes and materials — local only, nothing is sent to any source.',
+                                ),
                                 textAlign: TextAlign.center,
                               ),
                             ],
@@ -211,12 +222,16 @@ class _CreatorSearchPageState extends State<CreatorSearchPage> {
                             children: [
                               const Icon(Icons.search_off, size: 48),
                               const SizedBox(height: 16),
-                              Text(context.tr('No matches'),
+                              Text(
+                                context.tr('No matches'),
                                 style: TextStyle(fontSize: 20),
                                 textAlign: TextAlign.center,
                               ),
                               const SizedBox(height: 8),
-                              Text(context.tr('Nothing in the studio matches "${_query.trim()}".'),
+                              Text(
+                                context.tr(
+                                  'Nothing in the studio matches "${_query.trim()}".',
+                                ),
                                 textAlign: TextAlign.center,
                               ),
                             ],

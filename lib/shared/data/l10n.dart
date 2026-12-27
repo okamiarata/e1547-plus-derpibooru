@@ -126,6 +126,15 @@ const Map<String, String> spanishUiStrings = <String, String>{
       'No se pudo leer ningún archivo de fondo.',
   'No wallpapers in this folder yet.': 'Todavía no hay fondos en esta carpeta.',
   'Preview': 'Vista previa',
+  'Unsaved journal draft': 'Borrador de journal sin guardar',
+  'Unsaved note draft': 'Borrador de nota sin guardar',
+  'Tap to keep writing where you left off.':
+      'Toca para seguir escribiendo donde ibas.',
+  'Draft restored — autosaved': 'Borrador restaurado — autoguardado',
+  'Draft autosaved': 'Borrador autoguardado',
+  'It stays a draft until you save.':
+      'Sigue siendo borrador hasta que guardes.',
+  'Discard draft': 'Descartar borrador',
   'Publish active-folder still images to Muzei. Muzei controls its own order and advance; GIF/video use FluffyHoofs live wallpaper.':
       'Publica en Muzei las imágenes fijas de la carpeta activa. Muzei controla su orden y avance; GIF/video usan el fondo animado de FluffyHoofs.',
   'Rotation and appearance': 'Rotación y apariencia',
@@ -1130,6 +1139,12 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Mixed currencies — totals are grouped by ':
       'Monedas mixtas — los totales se agrupan por ',
   'Modes': 'Modos',
+  'New tab': 'Nueva pestaña',
+  'New tab is only available on tablet and PC, where tabs and windows are enabled.':
+      'La nueva pestaña solo está disponible en tablet y PC, donde están habilitadas las pestañas y ventanas.',
+  'Recent feeds': 'Feeds recientes',
+  'General': 'General',
+  'Local': 'Local',
   'More': 'Más',
   'More options': 'Más opciones',
   'More sources': 'Más fuentes',

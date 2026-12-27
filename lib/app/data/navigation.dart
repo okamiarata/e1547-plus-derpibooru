@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:e1547/app/data/drawer_mode.dart';
+import 'package:e1547/app/widget/new_tab.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/history/history.dart';
@@ -186,6 +187,23 @@ bool _visibleInViewerCreatorOrCharacters(BuildContext context) {
 }
 
 final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
+  // §1080: browser-style new tab page. Hidden from
+  // every menu (the + button opens it in a workspace
+  // tab); the route exists so the primary Navigator
+  // and a detached window can reach it too. §1081:
+  // the page itself refuses on a phone / wherever
+  // the tabs/windows system is off. Its group
+  // is its own, never the general/settings group it
+  // grids, so it never lists itself.
+  NamedRouterDrawerDestination(
+    path: '/new-tab',
+    name: 'New tab',
+    icon: const Icon(Icons.tab_outlined),
+    builder: (context) => const NewTabPage(),
+    unique: true,
+    group: 'new-tab',
+    visible: (context) => false,
+  ),
   NamedRouterDrawerDestination(
     path: '/',
     name: 'Home',

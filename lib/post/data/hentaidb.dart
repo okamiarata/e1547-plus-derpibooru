@@ -311,6 +311,8 @@ Post _bookPost({
   List<String> tags = const [],
   String? artist,
   List<int> children = const [],
+  String? description,
+  Map<String, List<String>>? tagMap,
 }) {
   final int id = hentaiDbId('book:$path');
   final Post post = Post(
@@ -323,10 +325,12 @@ Post _bookPost({
     ext: 'jpg',
     size: 0,
     variants: null,
-    tags: {
-      'general': [for (final String t in tags) _tag(t)],
-      if (artist != null && artist.isNotEmpty) 'artist': [_tag(artist)],
-    },
+    tags:
+        tagMap ??
+        {
+          'general': [for (final String t in tags) _tag(t)],
+          if (artist != null && artist.isNotEmpty) 'artist': [_tag(artist)],
+        },
     uploaderId: 0,
     uploaderName: artist,
     createdAt: DateTime.fromMillisecondsSinceEpoch(0),
@@ -338,7 +342,7 @@ Post _bookPost({
     favCount: 0,
     isFavorited: false,
     commentCount: 0,
-    description: title,
+    description: description ?? title,
     sources: ['$hentaiDbBaseUrl$path'],
     pools: [id],
     relationships: Relationships(
@@ -355,6 +359,30 @@ Post _bookPost({
 bool _prohibited(Post post) =>
     postIsProhibited(host: hentaiDbBaseUrl, post: post);
 
+/// §1072 (Okami 2026-12-26 10:59 CST PC, detalle
+/// «no artist» sin tags, pool «Page, not, found»:
+/// «Hentaidb en manga tampoco tienen bien su
+/// información»): a listing book card carries only
+/// title/cover (artist when the card/API names it),
+/// never tags/description/pages — it is a partial,
+/// opening it must fetch the detail, never paint the
+/// seeded card as the full post (nhentai §1065).
+/// Detail books carry page children; page posts
+/// carry their parent.
+bool isHentaiDbPartialPost(Post post) =>
+    post.relationships.parentId == null && post.relationships.children.isEmpty;
+
+/// §1072: a «Page not found» document (hidden-leg
+/// 404 shape) is never a book: its h1 became the
+/// pool name «Page, not, found» and its related
+/// covers became the pages.
+bool hentaiDbTitleIsNotFound(String title) {
+  final String lower = title.trim().toLowerCase();
+  return lower == 'page not found' ||
+      lower == 'not found' ||
+      lower.startsWith('404');
+}
+
 /// One parsed card of either face.
 typedef HentaiDbCard = ({
   String path,
@@ -362,6 +390,13 @@ typedef HentaiDbCard = ({
   String? cover,
   HentaiDbFace face,
   String section,
+
+  /// §1071 series-page metadata (studio = artist,
+  /// synopsis, site tags); empty on listing cards,
+  /// filled for episodes from their series page.
+  String studio,
+  String description,
+  List<String> tags,
 });
 
 /// §1009 streaming/manga section of a real route:
@@ -413,6 +448,17 @@ List<HentaiDbCard> parseHentaiDbCards(String html) {
     )) {
       continue;
     }
+    // §1072 HAR listing card: <span class="cm">Artist
+    // · N pages</span> names the artist the detail
+    // dl repeats; the card used to drop it.
+    String studio = '';
+    if (face == HentaiDbFace.manga) {
+      final String meta = a.querySelector('.cm')?.text.trim() ?? '';
+      final RegExpMatch? m = RegExp(
+        r'^(.+?)\s*·\s*\d+\s*pages?$',
+      ).firstMatch(meta);
+      if (m != null) studio = m.group(1)!.trim();
+    }
     byPath.putIfAbsent(
       path,
       () => (
@@ -421,6 +467,9 @@ List<HentaiDbCard> parseHentaiDbCards(String html) {
         cover: cover,
         face: face,
         section: hentaiDbSectionForPath(path),
+        studio: studio,
+        description: '',
+        tags: const [],
       ),
     );
   }
@@ -431,7 +480,12 @@ List<HentaiDbCard> parseHentaiDbCards(String html) {
 List<Post> parseHentaiDbMangaList(String html) => [
   for (final HentaiDbCard card in parseHentaiDbCards(html))
     if (card.face == HentaiDbFace.manga)
-      _bookPost(path: card.path, title: card.title, cover: card.cover),
+      _bookPost(
+        path: card.path,
+        title: card.title,
+        cover: card.cover,
+        artist: card.studio.isEmpty ? null : card.studio,
+      ),
 ].where((Post p) => !_prohibited(p)).toList();
 
 /// Video face only: episode cards for Streaming.
@@ -440,58 +494,189 @@ List<HentaiDbCard> parseHentaiDbVideoList(String html) => [
     if (card.face == HentaiDbFace.video) card,
 ];
 
-/// Manga detail: title, tags, artist and reader pages.
-({Post post, List<Post> pages}) parseHentaiDbDetail(String html, String path) {
+/// §1072 book metadata from the detail page itself
+/// (HAR §1009: dl Artist/From/Parody/Pages/Language/
+/// Added, ?tag= chips folded complete, og:description).
+typedef HentaiDbBookMeta = ({
+  String title,
+  String artist,
+  String group,
+  String parody,
+  String language,
+  String pages,
+  String description,
+  Map<String, List<String>> tagMap,
+});
+
+HentaiDbBookMeta parseHentaiDbBookMeta(String html, String path) {
   final Document doc = parse(html);
-  final String title =
+  String title =
       doc.querySelector('h1')?.text.trim() ??
       doc
           .querySelector('meta[property="og:title"]')
           ?.attributes['content']
           ?.trim() ??
       path.split('/').last.replaceAll('-', ' ');
-  final List<String> tags = [];
-  String? artist;
-  for (final Element a in doc.querySelectorAll('a[href]')) {
-    final String href = a.attributes['href'] ?? '';
-    final List<String> seg =
-        Uri.tryParse(
-          Uri.parse(hentaiDbBaseUrl).resolve(href).toString(),
-        )?.pathSegments.where((s) => s.isNotEmpty).toList() ??
-        const [];
-    if (seg.length >= 2 &&
-        const {'tag', 'tags', 'genre', 'genres'}.contains(seg.first)) {
-      final String label = a.text.trim().isEmpty ? seg[1] : a.text.trim();
-      if (!tags.contains(label)) tags.add(label);
-    }
-    // §1009 HAR detail tags are ?tag=/?parody= links
-    // on the listing route, not /tag/<name> paths.
-    final Uri? link = Uri.tryParse(
-      Uri.parse(hentaiDbBaseUrl).resolve(href).toString(),
-    );
-    final String? tagParam =
-        link?.queryParameters['tag'] ?? link?.queryParameters['parody'];
-    if (tagParam != null && tagParam.isNotEmpty && !tags.contains(tagParam)) {
-      tags.add(tagParam);
-    }
-    if (seg.length >= 2 && const {'artist', 'artists'}.contains(seg.first)) {
-      artist ??= a.text.trim().isEmpty ? seg[1] : a.text.trim();
+  // <title> shape «<title> - Hentai doujinshi, N pages
+  // | HentaiDB» never becomes the book title.
+  title = title
+      .replaceFirst(RegExp(r'\s*\|\s*HentaiDB\s*$'), '')
+      .replaceFirst(RegExp(r'\s*-\s*Hentai doujinshi.*$'), '')
+      .trim();
+  String artist = '';
+  String group = '';
+  String parody = '';
+  String language = '';
+  String pages = '';
+  String added = '';
+  for (final Element dt in doc.querySelectorAll('dt')) {
+    final String label = dt.text.trim().toLowerCase();
+    final String value = dt.parent?.querySelector('dd')?.text.trim() ?? '';
+    if (value.isEmpty) continue;
+    switch (label) {
+      case 'artist' || 'artista':
+        artist = value;
+      case 'from' || 'group' || 'grupo' || 'circle':
+        group = value;
+      case 'parody' || 'parodia':
+        parody = value;
+      case 'language' || 'idioma':
+        language = value;
+      case 'pages' || 'páginas' || 'paginas':
+        pages = value;
+      case 'added':
+        added = value;
     }
   }
-  List<String> images = parseHentaiDbPageImages(html);
-  // §1009: reader pages share the cover /cm/<key>/
-  // folder; related covers (/i/320/cm/…) are not pages.
+  final List<String> tags = [];
+  for (final Element a in doc.querySelectorAll('a[href]')) {
+    final Uri? link = Uri.tryParse(
+      Uri.parse(hentaiDbBaseUrl).resolve(a.attributes['href'] ?? '').toString(),
+    );
+    if (link == null) continue;
+    final Map<String, String> q = link.queryParameters;
+    // §1009/§1072 HAR detail links are ?artist=/?group=/
+    // ?parody=/?tag= on the listing route, never
+    // /artist/<name> paths — that is why artist was
+    // always «no artist».
+    if (artist.isEmpty && (q['artist'] ?? '').trim().isNotEmpty) {
+      artist = q['artist']!.trim();
+    }
+    if (group.isEmpty && (q['group'] ?? '').trim().isNotEmpty) {
+      group = q['group']!.trim();
+    }
+    if (parody.isEmpty && (q['parody'] ?? '').trim().isNotEmpty) {
+      parody = q['parody']!.trim();
+    }
+    final String? tag = q['tag'];
+    if (tag != null && tag.trim().isNotEmpty && !tags.contains(tag.trim())) {
+      tags.add(tag.trim());
+    }
+    final List<String> seg = link.pathSegments
+        .where((String e) => e.isNotEmpty)
+        .toList();
+    if (seg.length >= 2 && const {'artist', 'artists'}.contains(seg.first)) {
+      if (artist.isEmpty) {
+        artist = a.text.trim().isEmpty ? seg[1] : a.text.trim();
+      }
+    }
+  }
+  String synopsis =
+      doc
+          .querySelector('meta[property="og:description"]')
+          ?.attributes['content']
+          ?.trim() ??
+      doc
+          .querySelector('meta[name="description"]')
+          ?.attributes['content']
+          ?.trim() ??
+      '';
+  // og:description shape «<title>: N pages, in English.
+  // Tags: A, B.» — the info line below carries pages/
+  // language and the chips carry the tags, so the
+  // repeated prefix is not a synopsis.
+  if (synopsis.startsWith('$title:') && synopsis.contains('Tags:')) {
+    synopsis = '';
+  }
+  final String info = [
+    if (artist.isNotEmpty) artist,
+    if (group.isNotEmpty) group,
+    if (parody.isNotEmpty) parody,
+    if (language.isNotEmpty) language,
+    if (pages.isNotEmpty) '$pages páginas',
+    if (added.isNotEmpty) added,
+  ].join(' — ');
+  final Map<String, List<String>> tagMap = {
+    'general': [for (final String t in tags) _tag(t)],
+    if (artist.isNotEmpty) 'artist': [_tag(artist)],
+    if (parody.isNotEmpty) 'copyright': [_tag(parody)],
+    if (group.isNotEmpty) 'contributor': [_tag(group)],
+    if (language.isNotEmpty) 'meta': [_tag(language)],
+  };
+  return (
+    title: title,
+    artist: artist,
+    group: group,
+    parody: parody,
+    language: language,
+    pages: pages,
+    description: [
+      title,
+      if (info.isNotEmpty) info,
+      if (synopsis.isNotEmpty) synopsis,
+    ].join('\n\n'),
+    tagMap: tagMap,
+  );
+}
+
+/// §1072 (Okami 2026-12-26 11:01 CST: «no esta poniendo
+/// bien las paginas, esta poniendo portadas de los
+/// animes de streaming en vez de poner las paginas
+/// correspondientes de ese comic, manga o r34»): pages
+/// are only this book's own /cm/<key>/NNN images. The
+/// detail also carries related shelves and Streaming
+/// series covers (/i/320/cm/<other>/…); when the cover
+/// itself was the /i/320 thumb form, the own-pages
+/// filter came back empty and every related cover was
+/// kept as a page, skipping the reader. Now: own key
+/// from the cover (thumb or full), full-size own pages
+/// only, sorted; no full page means the cover alone,
+/// which sends the detail to the reader route.
+List<String> hentaiDbOwnPageImages(String html) {
+  final List<String> images = parseHentaiDbPageImages(html);
   final RegExp cmKey = RegExp(r'/cm/([^/]+)/');
   final String? key = images
       .map((String u) => cmKey.firstMatch(u)?.group(1))
       .whereType<String>()
       .firstOrNull;
-  if (key != null) {
-    final List<String> own = images
-        .where((String u) => u.contains('/cm/$key/') && !u.contains('/i/'))
-        .toList();
-    if (own.isNotEmpty) images = own;
-  }
+  if (key == null) return const [];
+  final List<String> own = images
+      .where((String u) => u.contains('/cm/$key/') && !u.contains('/i/'))
+      .toList();
+  int pageNo(String u) =>
+      int.tryParse(
+        RegExp(
+              r'/(\d+)\.[a-z]+',
+              caseSensitive: false,
+            ).firstMatch(u)?.group(1) ??
+            '',
+      ) ??
+      0;
+  own.sort((String a, String b) => pageNo(a).compareTo(pageNo(b)));
+  if (own.isNotEmpty) return own;
+  // Cover only in thumb form: one page (the cover),
+  // never the related/Streaming covers beside it.
+  final String? cover = images
+      .where((String u) => u.contains('/cm/$key/'))
+      .firstOrNull;
+  return cover == null ? const [] : [cover];
+}
+
+List<Post> _hentaiDbPagePosts(
+  String path,
+  HentaiDbBookMeta meta,
+  List<String> images,
+) {
   final int bookId = hentaiDbId('book:$path');
   final List<Post> pages = [
     for (int i = 0; i < images.length; i++)
@@ -505,12 +690,9 @@ List<HentaiDbCard> parseHentaiDbVideoList(String html) => [
         ext: 'jpg',
         size: 0,
         variants: null,
-        tags: {
-          'general': [for (final String t in tags) _tag(t)],
-          if (artist != null) 'artist': [_tag(artist)],
-        },
+        tags: meta.tagMap,
         uploaderId: 0,
-        uploaderName: artist,
+        uploaderName: meta.artist.isEmpty ? null : meta.artist,
         createdAt: DateTime.fromMillisecondsSinceEpoch(0),
         updatedAt: null,
         score: 0,
@@ -520,7 +702,7 @@ List<HentaiDbCard> parseHentaiDbVideoList(String html) => [
         favCount: 0,
         isFavorited: false,
         commentCount: 0,
-        description: '$title — página ${i + 1}',
+        description: '${meta.title} — página ${i + 1}',
         sources: ['$hentaiDbBaseUrl$path'],
         pools: [bookId],
         relationships: Relationships(
@@ -534,13 +716,23 @@ List<HentaiDbCard> parseHentaiDbVideoList(String html) => [
   for (final Post page in pages) {
     registerHentaiDbPost(page, path);
   }
+  return pages;
+}
+
+/// Manga detail: title, artist, tags, description and
+/// this book's own reader pages (§1072).
+({Post post, List<Post> pages}) parseHentaiDbDetail(String html, String path) {
+  final HentaiDbBookMeta meta = parseHentaiDbBookMeta(html, path);
+  final List<String> images = hentaiDbOwnPageImages(html);
+  final List<Post> pages = _hentaiDbPagePosts(path, meta, images);
   final Post post = _bookPost(
     path: path,
-    title: title,
+    title: meta.title,
     cover: images.firstOrNull,
-    tags: tags,
-    artist: artist,
+    artist: meta.artist.isEmpty ? null : meta.artist,
     children: [for (final Post p in pages) p.id],
+    description: meta.description,
+    tagMap: meta.tagMap,
   );
   return (post: post, pages: pages);
 }
@@ -731,6 +923,9 @@ List<HentaiDbCard> parseHentaiDbApiCards(
           : Uri.parse(hentaiDbBaseUrl).resolve(coverRaw).toString(),
       face: section == 'Comics' ? HentaiDbFace.manga : HentaiDbFace.video,
       section: section,
+      studio: field(row, ['a', 'artist', 'studio']),
+      description: '',
+      tags: const [],
     ));
   }
   return cards;
@@ -801,6 +996,85 @@ Future<String> _fetchApi(
   throw const HentaiDbException(_wallMessage);
 }
 
+final Map<String, HentaiDbBookMeta> _bookMetaByPath = {};
+final Set<String> _bookBlockedPaths = {};
+
+/// §1072: listing rows carry no tags, so a loli/shota
+/// book painted until opened (series §1071, TMOHentai
+/// §1052 pattern). Enrich each book from its detail
+/// page (cached, 8 workers) before it paints:
+/// prohibited books drop, artist/tags/description
+/// fill the card. A page that cannot be read keeps
+/// the card (unknown, logged) and opening it still
+/// blocks — never a guessed tag list. Guest only.
+Future<List<Post>> hentaiDbEnrichBookPosts(
+  Dio dio,
+  List<Post> books, {
+  CancelToken? cancelToken,
+}) async {
+  final List<Post?> out = List.filled(books.length, null);
+  int next = 0;
+  int blocked = 0;
+  int unknown = 0;
+  Future<void> worker() async {
+    while (next < books.length) {
+      final int i = next++;
+      final Post book = books[i];
+      final String? path = hentaiDbPathForId(book.id);
+      if (path == null) {
+        out[i] = book;
+        continue;
+      }
+      if (_bookBlockedPaths.contains(path)) {
+        blocked++;
+        continue;
+      }
+      HentaiDbBookMeta? meta = _bookMetaByPath[path];
+      if (meta == null) {
+        try {
+          final String html = await _fetchHtml(
+            dio,
+            '$hentaiDbBaseUrl$path',
+            cancelToken: cancelToken,
+          );
+          meta = parseHentaiDbBookMeta(html, path);
+          if (hentaiDbTitleIsNotFound(meta.title)) {
+            unknown++;
+            out[i] = book;
+            continue;
+          }
+          _bookMetaByPath[path] = meta;
+        } on Object {
+          unknown++;
+          out[i] = book;
+          continue;
+        }
+      }
+      final Post filled = _bookPost(
+        path: path,
+        title: meta.title,
+        cover: book.preview,
+        artist: meta.artist.isEmpty ? book.uploaderName : meta.artist,
+        description: meta.description,
+        tagMap: meta.tagMap,
+      );
+      if (_prohibited(filled)) {
+        _bookBlockedPaths.add(path);
+        blocked++;
+        continue;
+      }
+      out[i] = filled;
+    }
+  }
+
+  await Future.wait([for (int i = 0; i < 8; i++) worker()]);
+  _logger.info(
+    'HentaiDb leg face=manga outcome=book-enrich '
+    'books=${books.length} blocked=$blocked unknown=$unknown',
+  );
+  return out.whereType<Post>().toList();
+}
+
 /// §1009 manga face from the HAR routes: Home is
 /// /comics?sort=new, Hot is the default popular
 /// /comics, search /comics?q=, tags /comics?tag= and
@@ -854,7 +1128,12 @@ Future<List<Post>> hentaiDbMangaSearch(
         body,
         section: 'Comics',
       ))
-        _bookPost(path: card.path, title: card.title, cover: card.cover),
+        _bookPost(
+          path: card.path,
+          title: card.title,
+          cover: card.cover,
+          artist: card.studio.isEmpty ? null : card.studio,
+        ),
     ].where((Post p) => !_prohibited(p)).toList();
   } on Object catch (e) {
     _logger.info(
@@ -895,11 +1174,15 @@ Future<List<Post>> hentaiDbMangaSearch(
       );
     }
   }
+  final bool hadPosts = posts.isNotEmpty;
+  if (hadPosts) {
+    posts = await hentaiDbEnrichBookPosts(dio, posts, cancelToken: cancelToken);
+  }
   _logger.info(
     'HentaiDb leg face=manga outcome=${posts.isEmpty ? 'empty' : 'ok'} '
     'page=$page posts=${posts.length}',
   );
-  if (posts.isEmpty && words.isEmpty && !query.containsKey('tag')) {
+  if (!hadPosts && words.isEmpty && !query.containsKey('tag')) {
     throw const HentaiDbException(_wallMessage);
   }
   return posts;
@@ -917,10 +1200,18 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
 }) async {
   final bool popular = section == 'popular';
   final String q = query.trim();
+  // §1071: searching the blocked tags themselves
+  // (loli, shota, tag:loli, tag:"shota"…) answers
+  // empty without navigating the filter, no unlock.
+  final String qNorm = q
+      .toLowerCase()
+      .replaceAll(RegExp(r'^(tag|genre|category):'), '')
+      .replaceAll(RegExp(r'["_]'), ' ')
+      .trim();
   if (q.isNotEmpty &&
       prohibitedSignals(
         host: hentaiDbBaseUrl,
-        tags: [q],
+        tags: [q, qNorm],
         description: '',
         rating: Rating.e,
       )) {
@@ -999,17 +1290,230 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
       'wall=${e is HentaiDbException}',
     );
   }
+  final List<HentaiDbCard> enriched = cards.isEmpty
+      ? cards
+      : await hentaiDbEnrichSeriesCards(dio, cards, cancelToken: cancelToken);
   _logger.info(
-    'HentaiDb leg face=video outcome=${cards.isEmpty ? 'empty' : 'ok'} '
-    'section=$section cards=${cards.length}',
+    'HentaiDb leg face=video outcome=${enriched.isEmpty ? 'empty' : 'ok'} '
+    'section=$section cards=${enriched.length}',
   );
-  if (cards.isEmpty) {
+  if (enriched.isEmpty) {
     throw const HentaiDbException(_wallMessage);
   }
-  return cards;
+  return enriched;
 }
 
-/// §1009 series page (/s/<id>): its episode cards.
+/// §1071 (Okami 2026-12-26 10:32 CST, series Queen Bee
+/// 2024 OVA 5 episodios: «no tiene los datos correctos,
+/// en artist no dice queen bee y no viene la demas info
+/// y descripción»): the series page itself names the
+/// studio (HAR §1009: dl Studio/Listed, ?tag= chips,
+/// meta/JSON-LD description and genres). Artist is the
+/// studio, never the site name; the rest of the info
+/// (year, episode count, synopsis, tags) travels with
+/// every episode. Guest only, hard block intact.
+typedef HentaiDbSeriesMeta = ({
+  String title,
+  String studio,
+  String year,
+  String description,
+  List<String> tags,
+  int episodes,
+});
+
+HentaiDbSeriesMeta parseHentaiDbSeriesMeta(String html) {
+  final Document doc = parse(html);
+  String title =
+      doc.querySelector('h1')?.text.trim() ??
+      doc
+          .querySelector('meta[property="og:title"]')
+          ?.attributes['content']
+          ?.trim() ??
+      '';
+  String studio = '';
+  String year = '';
+  for (final Element dt in doc.querySelectorAll('dt')) {
+    final String label = dt.text.trim().toLowerCase();
+    final String value = dt.parent?.querySelector('dd')?.text.trim() ?? '';
+    if (value.isEmpty) continue;
+    if (label == 'studio' || label == 'estudio') studio = value;
+    if (label == 'listed' || label == 'year' || label == 'año') {
+      year = RegExp(r'\d{4}').firstMatch(value)?.group(0) ?? value;
+    }
+  }
+  // ?studio= link is the same fact when the dl shape moves.
+  if (studio.isEmpty) {
+    for (final Element a in doc.querySelectorAll('a[href]')) {
+      final Uri? uri = Uri.tryParse(
+        Uri.parse(
+          hentaiDbBaseUrl,
+        ).resolve(a.attributes['href'] ?? '').toString(),
+      );
+      final String? value = uri?.queryParameters['studio'];
+      if (value != null && value.trim().isNotEmpty) {
+        studio = value.trim();
+        break;
+      }
+    }
+  }
+  // HAR 2026-12-26 (Okami: «los tags no se muestran
+  // completos hasta apretar el boton de all tags»):
+  // every chip is already in the folded DOM (33 tags),
+  // JSON-LD genre carries only the first 12 — chips
+  // are the complete list, no button press needed.
+  final List<String> tags = [];
+  for (final Element a in doc.querySelectorAll('a[href]')) {
+    final Uri? uri = Uri.tryParse(
+      Uri.parse(hentaiDbBaseUrl).resolve(a.attributes['href'] ?? '').toString(),
+    );
+    final String? value = uri?.queryParameters['tag'];
+    if (value != null && value.trim().isNotEmpty) {
+      final String tag = _tag(value);
+      if (tag.isNotEmpty && !tags.contains(tag)) tags.add(tag);
+    }
+  }
+  String description =
+      doc
+          .querySelector('meta[property="og:description"]')
+          ?.attributes['content']
+          ?.trim() ??
+      doc
+          .querySelector('meta[name="description"]')
+          ?.attributes['content']
+          ?.trim() ??
+      '';
+  int episodes = 0;
+  // JSON-LD TVSeries carries the clean synopsis/genres.
+  for (final Element script in doc.querySelectorAll(
+    'script[type="application/ld+json"]',
+  )) {
+    try {
+      final Object? decoded = jsonDecode(script.text);
+      if (decoded is! Map) continue;
+      if (title.isEmpty) title = '${decoded['name'] ?? ''}'.trim();
+      final String synopsis = '${decoded['description'] ?? ''}'.trim();
+      if (synopsis.isNotEmpty) description = synopsis;
+      episodes = (decoded['numberOfEpisodes'] as num?)?.toInt() ?? episodes;
+      final Object? genre = decoded['genre'];
+      if (genre is List) {
+        for (final Object? g in genre) {
+          final String tag = _tag('$g');
+          if (tag.isNotEmpty && !tags.contains(tag)) tags.add(tag);
+        }
+      }
+    } on FormatException {
+      continue;
+    }
+  }
+  // Meta description prefixes «Watch <title> hentai
+  // online, N episodes.» before the synopsis.
+  description = description
+      .replaceFirst(RegExp(r'^Watch .*? online, \d+ episodes?\.\s*'), '')
+      .trim();
+  final String info = [
+    if (title.isNotEmpty) year.isEmpty ? title : '$title ($year)',
+    if (studio.isNotEmpty) studio,
+    if (episodes > 0) '$episodes episodios',
+  ].join(' — ');
+  return (
+    title: title,
+    studio: studio,
+    year: year,
+    description: [
+      if (info.isNotEmpty) info,
+      if (description.isNotEmpty) description,
+    ].join('\n\n'),
+    tags: tags,
+    episodes: episodes,
+  );
+}
+
+/// §1071 hard block, no unlock: a series whose complete
+/// tag list carries loli/shota (or any minor signal)
+/// never opens, lists or plays, in either face.
+bool hentaiDbMetaProhibited(HentaiDbSeriesMeta meta) => prohibitedSignals(
+  host: hentaiDbBaseUrl,
+  tags: [meta.title, meta.studio, ...meta.tags],
+  description: meta.description,
+  rating: Rating.e,
+);
+
+final Map<String, HentaiDbSeriesMeta> _seriesMetaByPath = {};
+final Set<String> _seriesBlockedPaths = {};
+
+/// §1071: listing series cards carry no tags, so a
+/// loli/shota series painted until opened. Enrich each
+/// series card from its page (cached, 8 workers like
+/// TMOHentai §1052) before it paints: prohibited
+/// series drop, studio/description/tags fill the card.
+/// A page that cannot be read keeps the card (unknown,
+/// logged) and opening it still blocks — never a
+/// guessed tag list.
+Future<List<HentaiDbCard>> hentaiDbEnrichSeriesCards(
+  Dio dio,
+  List<HentaiDbCard> cards, {
+  CancelToken? cancelToken,
+}) async {
+  final List<HentaiDbCard?> out = List.filled(cards.length, null);
+  int next = 0;
+  int blocked = 0;
+  int unknown = 0;
+  Future<void> worker() async {
+    while (next < cards.length) {
+      final int i = next++;
+      final HentaiDbCard card = cards[i];
+      if (!card.path.startsWith('/s/')) {
+        out[i] = card;
+        continue;
+      }
+      if (_seriesBlockedPaths.contains(card.path)) {
+        blocked++;
+        continue;
+      }
+      HentaiDbSeriesMeta? meta = _seriesMetaByPath[card.path];
+      if (meta == null) {
+        try {
+          final String html = await _fetchHtml(
+            dio,
+            '$hentaiDbBaseUrl${card.path}',
+            cancelToken: cancelToken,
+          );
+          meta = parseHentaiDbSeriesMeta(html);
+          _seriesMetaByPath[card.path] = meta;
+        } on Object {
+          unknown++;
+          out[i] = card;
+          continue;
+        }
+      }
+      if (hentaiDbMetaProhibited(meta)) {
+        _seriesBlockedPaths.add(card.path);
+        blocked++;
+        continue;
+      }
+      out[i] = (
+        path: card.path,
+        title: card.title,
+        cover: card.cover,
+        face: card.face,
+        section: card.section,
+        studio: meta.studio,
+        description: meta.description,
+        tags: meta.tags,
+      );
+    }
+  }
+
+  await Future.wait([for (int i = 0; i < 8; i++) worker()]);
+  _logger.info(
+    'HentaiDb leg face=video outcome=series-enrich '
+    'cards=${cards.length} blocked=$blocked unknown=$unknown',
+  );
+  return out.whereType<HentaiDbCard>().toList();
+}
+
+/// §1009 series page (/s/<id>): its episode cards,
+/// carrying the §1071 series metadata.
 Future<List<HentaiDbCard>> hentaiDbSeriesEpisodes(
   Dio dio,
   String path, {
@@ -1020,11 +1524,30 @@ Future<List<HentaiDbCard>> hentaiDbSeriesEpisodes(
     '$hentaiDbBaseUrl$path',
     cancelToken: cancelToken,
   );
-  final List<HentaiDbCard> episodes = parseHentaiDbVideoList(
-    html,
-  ).where((HentaiDbCard c) => c.path.startsWith('/watch/')).toList();
+  final HentaiDbSeriesMeta meta = parseHentaiDbSeriesMeta(html);
+  if (hentaiDbMetaProhibited(meta)) {
+    _logger.info('HentaiDb leg face=video outcome=series-blocked');
+    throw UnsupportedError(prohibitedContentMessage);
+  }
+  final List<HentaiDbCard> episodes = [
+    for (final HentaiDbCard c in parseHentaiDbVideoList(html))
+      if (c.path.startsWith('/watch/'))
+        (
+          path: c.path,
+          title: c.title,
+          cover: c.cover,
+          face: c.face,
+          section: c.section,
+          studio: meta.studio,
+          description: meta.description,
+          tags: meta.tags,
+        ),
+  ];
   _logger.info(
-    'HentaiDb leg face=video outcome=series episodes=${episodes.length}',
+    'HentaiDb leg face=video outcome=series '
+    'episodes=${episodes.length} '
+    'studio=${meta.studio.isEmpty ? 'none' : 'present'} '
+    'tags=${meta.tags.length}',
   );
   return episodes;
 }
@@ -1050,6 +1573,14 @@ Future<({Post post, List<Post> pages})> hentaiDbDetail(
     cancelToken: cancelToken,
   );
   ({Post post, List<Post> pages}) detail = parseHentaiDbDetail(html, path);
+  if (hentaiDbTitleIsNotFound(detail.post.description.split('\n').first)) {
+    _logger.info('HentaiDb leg outcome=detail-not-found');
+    throw const HentaiDbException(
+      'HentaiDB respondió que esa obra no existe o no '
+      'cargó guest. Reintenta en un momento; si sigue, '
+      'exporta el log (línea HentaiDb leg).',
+    );
+  }
   String reader = 'none';
   // §1032: detail alone often carries only the cover;
   // the HAR reader route carries every /cm/ page. Try
@@ -1070,16 +1601,27 @@ Future<({Post post, List<Post> pages})> hentaiDbDetail(
           path,
         );
         if (read.pages.length > detail.pages.length) {
+          // §1072: reader pages inherit the detail meta
+          // (artist/tags/description); the reader page
+          // itself carries none, so its pages painted
+          // «no artist» without tags.
+          final HentaiDbBookMeta meta = parseHentaiDbBookMeta(html, path);
+          final List<Post> pages = _hentaiDbPagePosts(
+            path,
+            meta,
+            hentaiDbOwnPageImages(readerHtml),
+          );
           detail = (
             post: _bookPost(
               path: path,
-              title: detail.post.description,
-              cover: detail.post.preview ?? read.pages.first.preview,
-              tags: detail.post.allTags.toList(),
-              artist: detail.post.uploaderName,
-              children: [for (final Post p in read.pages) p.id],
+              title: meta.title,
+              cover: detail.post.preview ?? pages.first.preview,
+              artist: meta.artist.isEmpty ? null : meta.artist,
+              children: [for (final Post p in pages) p.id],
+              description: meta.description,
+              tagMap: meta.tagMap,
             ),
-            pages: read.pages,
+            pages: pages,
           );
         }
       } on Object {
@@ -1094,6 +1636,8 @@ Future<({Post post, List<Post> pages})> hentaiDbDetail(
   }
   _logger.info(
     'HentaiDb leg outcome=detail pages=${detail.pages.length} '
+    'tags=${detail.post.allTags.length} '
+    'artist=${detail.post.uploaderName == null ? 'none' : 'present'} '
     'reader=$reader',
   );
   if (detail.pages.isEmpty) {

@@ -74,6 +74,7 @@ class PlaylistItem {
     this.watchLater = false,
     this.lastPlayedAt,
     this.createdAt,
+    this.description = '',
   });
 
   factory PlaylistItem.fromRow(Map<String, Object?> row) => PlaylistItem(
@@ -154,6 +155,12 @@ class PlaylistItem {
   /// §369: last playback, for Multimedia History.
   final DateTime? lastPlayedAt;
   final DateTime? createdAt;
+
+  /// §1071: source synopsis/info for the detail
+  /// (HentaiDB series). Transient: saved rows keep
+  /// title/artist/tags, reopening from the source
+  /// refetches it.
+  final String description;
 
   bool get isVideo => mediaKind == PlaylistMediaKind.video;
   bool get isRadio => sourceKind == PlaylistSourceKind.radio;
@@ -250,6 +257,7 @@ class PlaylistItem {
     String? coverPath,
     bool? watchLater,
     DateTime? lastPlayedAt,
+    String? description,
   }) => PlaylistItem(
     id: id,
     folderId: clearFolder ? null : folderId ?? this.folderId,
@@ -269,6 +277,7 @@ class PlaylistItem {
     watchLater: watchLater ?? this.watchLater,
     lastPlayedAt: lastPlayedAt ?? this.lastPlayedAt,
     createdAt: createdAt,
+    description: description ?? this.description,
   );
 }
 

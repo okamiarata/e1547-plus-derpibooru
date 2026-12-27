@@ -3,6 +3,7 @@ export 'bubbles.dart';
 export 'display.dart';
 export 'link.dart';
 export 'loading.dart';
+export 'new_tab.dart';
 export 'lock.dart';
 export 'logging.dart';
 export 'notifications.dart';

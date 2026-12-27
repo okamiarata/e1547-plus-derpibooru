@@ -1366,18 +1366,70 @@ class _DesktopIntegratedPlayer {
   StreamSubscription<String>? errorSub;
   final ValueNotifier<int> version = ValueNotifier<int>(0);
 
-  void bump() => version.value++;
+  void bump() {
+    version.value++;
+    // §1078: the playback bar re-resolves its player.
+    _bumpIntegratedPlayers();
+  }
 }
 
 final Map<String, _DesktopIntegratedPlayer> _desktopIntegratedPlayers = {};
+
+/// §1078: bumped whenever an integrated player is
+/// acquired, resolved, failed or released, so the
+/// playback bar re-resolves the sounding player
+/// instead of staying bound to the instance a
+/// fullscreen surface released on exit (bar frozen
+/// at 00:23 while the detail played on at 00:27,
+/// Okami 2026-12-26 11:37 CST).
+final ValueNotifier<int> integratedPlayersVersion = ValueNotifier<int>(0);
+
+void _bumpIntegratedPlayers() => integratedPlayersVersion.value++;
+
+/// §1078 (Okami 2026-12-26 11:36 CST, Anikoto PC:
+/// «La barra de reproducción sigue sin estar
+/// sincronizada correctamente con el contenido» —
+/// detail bar 00:27, playback bar 00:23): §1067 made
+/// every bar read its player's real position, yet the
+/// bars still disagreed, so they were not reading the
+/// same player. The registry was keyed by the exact
+/// URL string: the detail surface and the session/
+/// expanded surface carry the same episode under URL
+/// variants (language/server/token query, trailing
+/// slash), each variant created its own integrated
+/// player, and each bar faithfully showed its own
+/// player's clock. One work, one player: the registry
+/// key is the work identity — host + path, keeping
+/// only query params that name a different work
+/// (YouTube `v`, Bilibili part `p`, explicit ids) and
+/// dropping volatile ones (lang, server, token…).
+String integratedPlayerKey(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return url.trim();
+  String path = uri.path.toLowerCase();
+  if (path.length > 1 && path.endsWith('/')) {
+    path = path.substring(0, path.length - 1);
+  }
+  const Set<String> significant = {'v', 'p', 'id', 'video', 'episode', 'ep'};
+  final List<String> kept = [
+    for (final MapEntry<String, String> e in uri.queryParameters.entries)
+      if (significant.contains(e.key.toLowerCase()))
+        '${e.key.toLowerCase()}=${e.value}',
+  ]..sort();
+  final String base = '${uri.host.toLowerCase()}$path';
+  return kept.isEmpty ? base : '$base?${kept.join('&')}';
+}
 
 /// §963: the native integrated player sounding for
 /// [url], so the playback bar can show its real
 /// time/timeline instead of the embed host row
 /// (anipm.pk with no title/time/line under an
 /// Anikoto detail, Okami 2026-12-24 12:03 CST).
+/// §1078: looked up by work identity, so a URL
+/// variant of the sounding episode finds the very
+/// player the detail bar reads.
 VideoPlayer? integratedPlayerForUrl(String url) =>
-    _desktopIntegratedPlayers[url]?.player;
+    _desktopIntegratedPlayers[integratedPlayerKey(url)]?.player;
 
 /// §971: drive the integrated player's mute flags
 /// directly (bar embed mute / global mute), so the
@@ -1386,7 +1438,8 @@ VideoPlayer? integratedPlayerForUrl(String url) =>
 /// controller exists and its JS never reaches the
 /// native player that is actually sounding.
 void setIntegratedPlayerMuted(String url, {bool? embed, bool? global}) {
-  final _DesktopIntegratedPlayer? entry = _desktopIntegratedPlayers[url];
+  final _DesktopIntegratedPlayer? entry =
+      _desktopIntegratedPlayers[integratedPlayerKey(url)];
   if (entry == null) return;
   if (embed != null) entry.mutedByEmbed = embed;
   if (global != null) entry.mutedByGlobal = global;
@@ -1399,7 +1452,7 @@ void setIntegratedPlayerMuted(String url, {bool? embed, bool? global}) {
 @visibleForTesting
 void debugRegisterIntegratedPlayer(String url, VideoPlayer player) {
   final _DesktopIntegratedPlayer entry = _desktopIntegratedPlayers.putIfAbsent(
-    url,
+    integratedPlayerKey(url),
     _DesktopIntegratedPlayer.new,
   );
   entry.player = player;
@@ -2321,19 +2374,23 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     WebsitePageScriptRunner runner, {
     required String pageUrl,
     required String script,
+    bool waitForLoad = false,
+    Duration timeout = const Duration(seconds: 45),
   }) async {
     final Stopwatch watch = Stopwatch()..start();
     try {
       return await runner(
         pageUrl: pageUrl,
         script: script,
-      ).timeout(const Duration(seconds: 45));
+        waitForLoad: waitForLoad,
+      ).timeout(timeout);
     } on Object {
       if (watch.elapsed > const Duration(seconds: 10)) rethrow;
       return runner(
         pageUrl: pageUrl,
         script: script,
-      ).timeout(const Duration(seconds: 45));
+        waitForLoad: waitForLoad,
+      ).timeout(timeout);
     }
   }
 
@@ -2618,15 +2675,39 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         if (runner == null) return null;
         String outcome = 'no-stream';
         try {
-          final String answer = await _runProbeWithFastRetry(
-            runner,
-            pageUrl: url,
-            script: hanimeStreamProbeJs,
-          );
-          stream = hanimeStreamFromProbe(answer);
-          outcome = stream != null
-              ? 'stream'
-              : answer.trim().replaceFirst('error:', '');
+          // §1070 (Okami 2026-12-26 10:27 CST PC:
+          // «Recuerdas que hanime ya se reproduce bien
+          // y hasta integrado en android? En pc aun se
+          // abre por fuera y sigue trabado en el
+          // thumbnail, asi que intenta replicar lo
+          // que hiciste con hanime en android pero en
+          // pc»): replicate the Android leg exactly —
+          // probe only after the page finished loading
+          // (mobile onPageFinished gate; desktop
+          // started at readyState interactive, tapping
+          // a poster whose player/handshake had not
+          // mounted), and when the first probe still
+          // names nothing, run it once more on the
+          // now-warm page (preroll already skipped/
+          // closed, handshake already minted — the
+          // state Android reaches after the ad, §1043)
+          // instead of falling straight to the §852
+          // window stuck on the thumbnail. Bounded:
+          // never a third probe, references untouched.
+          for (int attempt = 0; attempt < 2; attempt++) {
+            final String answer = await _runProbeWithFastRetry(
+              runner,
+              pageUrl: url,
+              script: hanimeStreamProbeJs,
+              waitForLoad: philomenaDesktopWebView,
+              timeout: const Duration(seconds: 90),
+            );
+            stream = hanimeStreamFromProbe(answer);
+            outcome = stream != null
+                ? (attempt == 0 ? 'stream' : 'stream-retry')
+                : answer.trim().replaceFirst('error:', '');
+            if (stream != null) break;
+          }
         } on Object catch (error) {
           stream = null;
           outcome = hiddenSessionFailureOutcome(error);
@@ -2919,12 +3000,17 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       _integratedFallback();
       return;
     }
+    // §1078: join by work identity — a URL variant of
+    // the same episode shares the sounding player
+    // instead of starting a second clock.
+    final String key = integratedPlayerKey(_url);
     final _DesktopIntegratedPlayer entry = _desktopIntegratedPlayers
-        .putIfAbsent(_url, _DesktopIntegratedPlayer.new);
+        .putIfAbsent(key, _DesktopIntegratedPlayer.new);
     _desktopIntegrated = entry;
-    _desktopIntegratedKey = _url;
+    _desktopIntegratedKey = key;
     entry.refs++;
     entry.version.addListener(_onDesktopWindowChanged);
+    _bumpIntegratedPlayers();
     if (entry.failed) {
       _integratedFallback();
     } else if (entry.player == null && !entry.resolving) {
@@ -2946,6 +3032,10 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       entry.player = null;
       if (player != null) unawaited(player.unload());
     }
+    // §1078: a released player must not stay bound
+    // in the playback bar (frozen clock after
+    // leaving fullscreen).
+    _bumpIntegratedPlayers();
   }
 
   /// §920: open-video timing (kind/host/milliseconds,
@@ -3816,44 +3906,66 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                   // the blur above the bar and §987's
                   // copy inside it never matched.
                   Positioned.fill(
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        bottom: widget.fill ? widget.fillBottomInset : 0,
+                    // §1079 (Okami 2026-12-26 11:43 CST
+                    // PC): «al detectar inactividad y
+                    // esconder los controles el video
+                    // debe agrandarse y ocupar el
+                    // espacio de la barra de tareas» —
+                    // the frame reserve follows the
+                    // interface: controls shown, frame
+                    // above the bar (§904 subtitles);
+                    // hidden by inactivity, reserve
+                    // lifts and the video grows into
+                    // the bar's space. Mouse move/tap
+                    // reveals and the reserve returns.
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: fullscreenMenuHiddenCount,
+                      builder: (context, hidden, child) => AnimatedPadding(
+                        duration: const Duration(milliseconds: 200),
+                        padding: EdgeInsets.only(
+                          bottom: widget.fill && hidden == 0
+                              ? widget.fillBottomInset
+                              : 0,
+                        ),
+                        child: child,
                       ),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          LeasedVideo(
-                            key: widget.fill
-                                ? const ValueKey('playback-fullscreen-video')
-                                : null,
-                            player: player,
-                            controls: widget.fill ? NoVideoControls : null,
-                            fit: BoxFit.contain,
-                          ),
-                          StreamBuilder<bool>(
-                            stream: player.stream.playing,
-                            builder: (context, snapshot) {
-                              final bool playing =
-                                  snapshot.data ?? player.state.playing;
-                              return GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => unawaited(
-                                  playing ? player.pause() : player.play(),
-                                ),
-                                child: playing
-                                    ? const SizedBox.expand()
-                                    : const Center(
-                                        child: Icon(
-                                          Icons.play_circle_outline,
-                                          color: Colors.white70,
-                                          size: 56,
+                      child: Padding(
+                        padding: EdgeInsets.zero,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            LeasedVideo(
+                              key: widget.fill
+                                  ? const ValueKey('playback-fullscreen-video')
+                                  : null,
+                              player: player,
+                              controls: widget.fill ? NoVideoControls : null,
+                              fit: BoxFit.contain,
+                            ),
+                            StreamBuilder<bool>(
+                              stream: player.stream.playing,
+                              builder: (context, snapshot) {
+                                final bool playing =
+                                    snapshot.data ?? player.state.playing;
+                                return GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => unawaited(
+                                    playing ? player.pause() : player.play(),
+                                  ),
+                                  child: playing
+                                      ? const SizedBox.expand()
+                                      : const Center(
+                                          child: Icon(
+                                            Icons.play_circle_outline,
+                                            color: Colors.white70,
+                                            size: 56,
+                                          ),
                                         ),
-                                      ),
-                              );
-                            },
-                          ),
-                        ],
+                                );
+                              },
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -4242,31 +4354,40 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                   if (posterBackground != null)
                     Positioned.fill(child: posterBackground),
                   Positioned.fill(
-                    child: Padding(
-                      // §1057: integrated stage pads only
-                      // its frame (blur runs behind the
-                      // bar); WebView fallback keeps the
-                      // whole stage above the bar reserve,
-                      // its poster blur already full-fill.
-                      padding: EdgeInsets.only(
-                        bottom: showIntegrated ? 0 : widget.fillBottomInset,
+                    // §1079: same inactivity rule for
+                    // the WebView fallback stage —
+                    // hidden interface, no reserve,
+                    // video occupies the bar's space.
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: fullscreenMenuHiddenCount,
+                      builder: (context, hidden, child) => AnimatedPadding(
+                        duration: const Duration(milliseconds: 200),
+                        padding: EdgeInsets.only(
+                          bottom: showIntegrated || hidden > 0
+                              ? 0
+                              : widget.fillBottomInset,
+                        ),
+                        child: child,
                       ),
-                      child: showIntegrated
-                          ? boxed
-                          : LayoutBuilder(
-                              builder: (context, stageConstraints) {
-                                final Size box = embeddedFullscreenBoxSize(
-                                  stageConstraints.biggest,
-                                );
-                                return Center(
-                                  child: SizedBox(
-                                    width: box.width,
-                                    height: box.height,
-                                    child: boxed,
-                                  ),
-                                );
-                              },
-                            ),
+                      child: Padding(
+                        padding: EdgeInsets.zero,
+                        child: showIntegrated
+                            ? boxed
+                            : LayoutBuilder(
+                                builder: (context, stageConstraints) {
+                                  final Size box = embeddedFullscreenBoxSize(
+                                    stageConstraints.biggest,
+                                  );
+                                  return Center(
+                                    child: SizedBox(
+                                      width: box.width,
+                                      height: box.height,
+                                      child: boxed,
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
                     ),
                   ),
                   if (choices != null)

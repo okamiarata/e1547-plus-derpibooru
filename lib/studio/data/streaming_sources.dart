@@ -1073,6 +1073,23 @@ enum StreamingSessionAction { signIn, reconnect, disconnect }
 bool streamingSourceGuestOnly(StreamingSource source) =>
     source.kind == StreamingSourceKind.hentaiDb;
 
+/// §1075 (Okami 2026-12-26 11:18 CST): unify the
+/// Streaming and Gallery headers — the source button
+/// carries source name and user like Gallery's
+/// `identitySwitcherLabel` (`nhentai · okamiarata`),
+/// never the bare source name. A signed-in source
+/// without a stored username says so instead of
+/// posing as Anonymous; guest-only says Anonymous.
+String streamingSourceSwitcherLabel(StreamingSource source) {
+  final String username = source.username.trim();
+  final String user = username.isNotEmpty && source.isSignedIn
+      ? username
+      : source.isSignedIn
+      ? 'Signed in'
+      : 'Anonymous';
+  return '${source.name} · $user';
+}
+
 bool streamingSourceCanSignIn(StreamingSource source) =>
     !streamingSourceGuestOnly(source) &&
     (source.isOwnServer ||
@@ -1131,6 +1148,8 @@ class StreamingEntry {
     this.creatorId = '',
     this.originId = '',
     this.isGroupFolder = false,
+    this.description = '',
+    this.tags = const [],
   });
 
   final String title;
@@ -1176,6 +1195,12 @@ class StreamingEntry {
   /// only, its URL is an in-app group path, never saved,
   /// shared or exported as if it were a source page.
   final bool isGroupFolder;
+
+  /// §1071: source synopsis/info and site tags where
+  /// the source page names them (HentaiDB series);
+  /// they travel to the detail, never invented.
+  final String description;
+  final List<String> tags;
 
   /// §495: the body for Share/Export. The entry itself
   /// carries no description or tags, so the document states
@@ -1338,6 +1363,20 @@ String? streamingSeriesUrlForEpisode(StreamingSourceKind kind, String url) {
     StreamingSourceKind.hentaiHaven =>
       seg.length >= 2 && seg[0] == 'watch'
           ? 'https://hentaihaven.xxx/watch/${seg[1]}/'
+          : null,
+    // §1071 (Okami 2026-12-26 10:29 CST PC: «Hentaidb
+    // sigue dando error en la reproducción», detail
+    // «Stream could not play» with a LIVE badge on
+    // /s/<id>): a HentaiDB /s/ card IS the series page,
+    // its episodes live under /watch/<id> (§1009). It
+    // was grouped as a playable episode, so the player
+    // tried to play the series page itself. The folder
+    // carries the series page and resolves episodes
+    // there, like Haven §835; /watch, /r34 and /3d stay
+    // playable episodes (§1015/§1068).
+    StreamingSourceKind.hentaiDb =>
+      seg.length >= 2 && seg[0] == 's'
+          ? 'https://hentaidb.xyz/s/${seg[1]}'
           : null,
     _ => null,
   };
@@ -1636,6 +1675,8 @@ List<StreamingEntry> streamingSeasonFolders(
             .map((entry) => entry.thumbnailUrl)
             .firstWhere((t) => t.isNotEmpty, orElse: () => ''),
         nsfw: bySeason[label]!.any((entry) => entry.nsfw),
+        description: bySeason[label]!.first.description,
+        tags: bySeason[label]!.first.tags,
       ),
   ];
 }
@@ -2390,20 +2431,31 @@ Future<List<StreamingEntry>> _browseHentaiDb(
       );
     }
     return [
-      for (final HentaiDbCard card in cards)
-        StreamingEntry(
-          title: card.title,
-          url: '$hentaiDbBaseUrl${card.path}',
-          author: 'HentaiDB',
-          category: card.section,
-          thumbnailUrl: card.cover ?? '',
-          nsfw: true,
-        ),
+      for (final HentaiDbCard card in cards) hentaiDbStreamingEntry(card),
     ];
   } on HentaiDbException catch (e) {
     throw StateError(e.message);
   }
 }
+
+/// §1071: one HentaiDB video-face card as a Streaming
+/// entry. A series card (/s/<id>) is a folder opening
+/// its /watch episodes, never a playable/live entry;
+/// episode, R34 and 3D cards stay playable. Guest only,
+/// Bookmarks, no local like.
+StreamingEntry hentaiDbStreamingEntry(HentaiDbCard card) => StreamingEntry(
+  title: card.title,
+  url: '$hentaiDbBaseUrl${card.path}',
+  isFolder: card.path.startsWith('/s/'),
+  // §1071: artist is the studio the series page names
+  // (Queen Bee), never the site name when known.
+  author: card.studio.isNotEmpty ? card.studio : 'HentaiDB',
+  category: card.section,
+  thumbnailUrl: card.cover ?? '',
+  nsfw: true,
+  description: card.description,
+  tags: card.tags,
+);
 
 /// §677: real episode/video cards from an adult site's
 /// public listing page (HentaiLa /ver/<slug>, Hanime
@@ -2635,6 +2687,71 @@ Future<bool> aniPmSessionAuthenticated(
   }
 }
 
+/// §1084 (Okami 2026-12-26 14:23 CST, Android:
+/// «Hentai haven ya no detecta sesion» — signed-in
+/// home, avatar visible, checkmark opaque): the
+/// cms user-status answer, tolerant of nesting.
+/// Only an explicit authenticated flag (or a named
+/// user beside it) proves the session; guest
+/// answers false/null and stays opaque (§728).
+bool hentaiHavenUserStatusSignedIn(Object? data) {
+  Object? node = data is String ? _jsonBody(data) : data;
+  for (int depth = 0; depth < 3 && node is Map; depth++) {
+    if (node['isAuthenticated'] == true ||
+        node['authenticated'] == true ||
+        node['is_authenticated'] == true) {
+      return true;
+    }
+    if (node['isAuthenticated'] == false ||
+        node['authenticated'] == false ||
+        node['is_authenticated'] == false) {
+      return false;
+    }
+    node = node['data'] ?? node['user'] ?? node['result'];
+  }
+  return false;
+}
+
+/// §1084: ask cms user-status from *inside* the
+/// capture page itself — same live cookies the
+/// user just signed in with. The §808 hidden
+/// WebView leg stands on its own page and can
+/// answer guest/contended while the capture page
+/// is signed in; the §897 DOM proof needs the
+/// sidebar open (Sign out is hidden text on
+/// mobile, innerText never carries it). The
+/// fetch is async, so the script caches the
+/// answer on window and each readiness poll
+/// reads it; a guest/error answer retries after
+/// 8 s so signing in without a reload still
+/// lights the check. Nothing is saved by this:
+/// the manual tap still owns the save.
+const String hentaiHavenUserStatusProbeScript = r'''
+(() => {
+  const now = Date.now();
+  const cached = window.__hhUserStatus;
+  if (!cached || (cached.text !== 'signed' && now - cached.at > 8000)) {
+    window.__hhUserStatus = {text: cached ? cached.text : '', at: now};
+    fetch('https://cms.hentaihaven.xxx/api/v1/user-status', {
+      credentials: 'include',
+      headers: {'accept': 'application/json, text/plain, */*'}
+    }).then((r) => r.text()).then((t) => {
+      let signed = false;
+      try {
+        const d = JSON.parse(t);
+        const inner = (d && d.data) || d || {};
+        signed = inner.isAuthenticated === true ||
+          inner.authenticated === true;
+      } catch (e) {}
+      window.__hhUserStatus = {text: signed ? 'signed' : t, at: Date.now()};
+    }).catch(() => {
+      window.__hhUserStatus = {text: 'error', at: Date.now()};
+    });
+  }
+  return window.__hhUserStatus.text || '';
+})()
+''';
+
 /// §710 Hentai Haven session proof (Okami 2026-12-18
 /// 23:58 CST: palomita opaca): the SPA page carries no
 /// logout/account marker the generic capture proof
@@ -2657,12 +2774,12 @@ Future<bool> hentaiHavenSessionAuthenticated(
               .map((e) => '${e.key}=${e.value}')
               .join('; '),
           'Referer': 'https://hentaihaven.xxx/',
+          'Origin': 'https://hentaihaven.xxx',
+          'Accept': 'application/json, text/plain, */*',
         },
       ),
     );
-    final Object? data = status.data;
-    final Object? inner = data is Map ? data['data'] : null;
-    if (inner is Map && inner['isAuthenticated'] == true) return true;
+    if (hentaiHavenUserStatusSignedIn(status.data)) return true;
   } on Object {
     // WebView proof below.
   }
@@ -2676,9 +2793,7 @@ Future<bool> hentaiHavenSessionAuthenticated(
       pageUrl: 'https://hentaihaven.xxx/',
       url: 'https://cms.hentaihaven.xxx/api/v1/user-status',
     ).timeout(const Duration(seconds: 25));
-    final Object? data = _jsonBody(text);
-    final Object? inner = data is Map ? data['data'] : null;
-    return inner is Map && inner['isAuthenticated'] == true;
+    return hentaiHavenUserStatusSignedIn(text);
   } on Object {
     return false;
   }

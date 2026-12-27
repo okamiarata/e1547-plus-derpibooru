@@ -40,9 +40,14 @@ class _TwitterTrendsPageState extends State<TwitterTrendsPage> {
   Widget build(BuildContext context) {
     return RouterDrawerEntry<TwitterTrendsPage>(
       child: AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Center(child: IdentitySwitcherButton()),
-          actions: [ContextDrawerButton()],
+        appBar: DefaultAppBar(
+          title: const Center(child: IdentitySwitcherButton()),
+          actions: [
+            // §1075: login + refresh, like Streaming;
+            // trends reload is this page's refresh.
+            GalleryLoginRefreshButtons(onRefresh: () async => _reload()),
+            const ContextDrawerButton(),
+          ],
           ignoreTitlePointer: false,
           showIdentitySwitcher: false,
         ),

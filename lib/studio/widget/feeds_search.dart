@@ -47,7 +47,11 @@ class FeedsSearchPage extends StatefulWidget {
     this.wikiClient,
     this.fanficClient,
     this.initialTab = FeedsSearchTab.items,
+    this.initialQuery = '',
   });
+
+  /// §1080: query typed on the browser-style new tab.
+  final String initialQuery;
 
   /// Test seams: clients answering with fixtures instead of the
   /// network. Production passes nothing.
@@ -65,9 +69,11 @@ class FeedsSearchPage extends StatefulWidget {
 
 class _FeedsSearchPageState extends State<FeedsSearchPage>
     with SingleTickerProviderStateMixin {
-  final TextEditingController _searchController = TextEditingController();
+  late final TextEditingController _searchController = TextEditingController(
+    text: widget.initialQuery,
+  );
 
-  String _query = '';
+  late String _query = widget.initialQuery;
 
   late final TabController _tabs = TabController(
     length: 3,

@@ -1,5 +1,6 @@
 import 'package:e1547/client/client.dart';
 import 'package:e1547/follow/follow.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
@@ -30,6 +31,8 @@ class PostPageAppBar extends StatelessWidget implements PreferredSizeWidget {
           const PoolReaderMenuButton(),
         if (showInfo) const _PostPageInfoButton(),
         ...?actions,
+        // §1075: login + refresh, like Streaming.
+        const GalleryLoginRefreshButtons(),
         // §701: folder tree beside the tiles button for
         // file sources (IWIFTP here; WebDAV/Nextcloud in
         // Multimedia), never chips inside the grid.
@@ -118,6 +121,60 @@ class _PostPageTitle extends StatelessWidget {
       keys: [tags, client],
       create: () => client.follows.getByTags(tags: tags),
       builder: (context, snapshot) => Text(snapshot.data?.name ?? fallback),
+    );
+  }
+}
+
+/// §1075 (Okami 2026-12-26 11:18 CST): unify the
+/// Gallery and Streaming headers — Gallery feeds get
+/// the login and refresh buttons Streaming already
+/// had, in the same order (login, refresh, quilt,
+/// context). Login opens the source's real sign-in
+/// (§364 direct flow, inline WebView on desktop
+/// §1074) and reloads the feed on return; guest-only
+/// sources (HentaiDB, VerComicsPorno…) never offer a
+/// login that does not exist. Refresh invalidates
+/// the very page query the list is showing (same
+/// cache key as PostPageQueryBuilder), never a
+/// second invented query; surfaces without post
+/// params (Twitter trends) pass their own reload.
+class GalleryLoginRefreshButtons extends StatelessWidget {
+  const GalleryLoginRefreshButtons({super.key, this.onRefresh});
+
+  final Future<void> Function()? onRefresh;
+
+  Future<void> _refresh(BuildContext context) async {
+    if (onRefresh != null) return onRefresh!();
+    final PostParamsController? params = context.read<PostParamsController?>();
+    if (params == null) return;
+    await context
+        .read<Client>()
+        .posts
+        .usePage(query: params.value.toQuery())
+        .invalidate();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Identity identity = context.watch<Client>().identity;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (!sourceGuestOnly(identity.host))
+          IconButton(
+            icon: const Icon(Icons.login_outlined),
+            tooltip: context.tr('Sign in'),
+            onPressed: () async {
+              await openIdentitySignIn(context, identity);
+              if (context.mounted) await _refresh(context);
+            },
+          ),
+        IconButton(
+          icon: const Icon(Icons.refresh),
+          tooltip: context.tr('Refresh'),
+          onPressed: () => _refresh(context),
+        ),
+      ],
     );
   }
 }

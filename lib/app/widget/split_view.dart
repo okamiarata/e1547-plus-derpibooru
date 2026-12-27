@@ -67,8 +67,10 @@ class SplitViewLayout extends StatefulWidget {
   final GlobalKey<NavigatorState>? primaryNavigatorKey;
 
   /// Minimum width for two panels: desktop windows and
-  /// large tablets in landscape.
-  static const double breakpoint = 1024;
+  /// large tablets in landscape. §1081: the shared
+  /// tabs/windows breakpoint; width alone is not the
+  /// gate (a wide phone in landscape stays out).
+  static const double breakpoint = tabsWindowsBreakpoint;
   static const double dividerWidth = 14;
   static const double minRatio = 0.3;
   static const double maxRatio = 0.7;
@@ -170,7 +172,10 @@ class _SplitViewLayoutState extends State<SplitViewLayout> {
           builder: (context, constraints) {
             final double width = constraints.maxWidth;
             final double height = constraints.maxHeight;
-            if (!SplitViewLayout.isWide(width) ||
+            // §1081: split is part of the tabs/windows
+            // system — tablet/PC only, never a phone
+            // however wide its landscape is.
+            if (!tabsWindowsEnabledForContext(context, width: width) ||
                 !width.isFinite ||
                 !height.isFinite) {
               return primary;

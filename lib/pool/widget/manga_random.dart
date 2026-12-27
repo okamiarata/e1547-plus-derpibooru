@@ -1,6 +1,7 @@
 import 'package:e1547/client/client.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
@@ -158,6 +159,206 @@ class _MangaRandomPageState extends State<MangaRandomPage> {
   }
 }
 
+/// §1085 propuesta B: Continuar leyendo para todas las
+/// fuentes Manga y pools/cómics. Marca local en este
+/// dispositivo; tocar abre en la página exacta.
+class ContinueReadingSection extends StatefulWidget {
+  const ContinueReadingSection({super.key});
+  @override
+  State<ContinueReadingSection> createState() => _ContinueReadingSectionState();
+}
+
+class _ContinueReadingSectionState extends State<ContinueReadingSection> {
+  List<ReadingProgressEntry> _entries = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final List<ReadingProgressEntry> entries =
+        await ReadingProgressStore.load();
+    if (mounted) setState(() => _entries = entries);
+  }
+
+  Future<void> _open(
+    ReadingProgressEntry entry, {
+    bool fromStart = false,
+  }) async {
+    final Client client = context.read<Client>();
+    if (entry.host.isNotEmpty && entry.host != client.identity.host) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Esta marca es de ${entry.host}; cambia a esa fuente para seguir.',
+          ),
+        ),
+      );
+      return;
+    }
+    try {
+      if (entry.poolId != null) {
+        final Pool pool = await client.pools.get(id: entry.poolId!);
+        if (!mounted) return;
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PoolPage(pool: pool, autoResumeReading: !fromStart),
+          ),
+        );
+      } else if (entry.poolTag != null) {
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PhilomenaPoolPage(
+              tag: entry.poolTag!,
+              title: entry.title,
+              autoResumeReading: !fromStart,
+            ),
+          ),
+        );
+      } else {
+        final Post post = await client.posts.get(id: entry.pageId);
+        if (!mounted) return;
+        defaultPushPostDetail(context, post);
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+    _load();
+  }
+
+  String _ago(DateTime time) {
+    final Duration diff = DateTime.now().difference(time);
+    if (diff.inMinutes < 60) return 'hace ${diff.inMinutes} min';
+    if (diff.inHours < 24) return 'hace ${diff.inHours} h';
+    return 'hace ${diff.inDays} d';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool hideNsfw = context.watch<Settings>().hideNsfwPublished.value;
+    final List<ReadingProgressEntry> visible = [
+      for (final ReadingProgressEntry e in _entries)
+        if (!hideNsfw || !e.nsfw) e,
+    ];
+    if (visible.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          title: Text(context.tr('Continue reading')),
+          subtitle: const Text('Solo en este dispositivo'),
+          trailing: IconButton(
+            icon: const Icon(Icons.delete_sweep_outlined),
+            tooltip: 'Limpiar historial de lectura',
+            onPressed: () async {
+              await ReadingProgressStore.clear();
+              _load();
+            },
+          ),
+        ),
+        SizedBox(
+          height: 190,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            itemCount: visible.length,
+            itemBuilder: (context, i) {
+              final ReadingProgressEntry entry = visible[i];
+              return SizedBox(
+                width: 130,
+                child: Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => _open(entry),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: MediaThumbImage(
+                            url: entry.cover ?? '',
+                            errorIcon: Icons.menu_book_outlined,
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                entry.title.isEmpty ? entry.host : entry.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                entry.finished
+                                    ? 'Terminado ✓ · ${_ago(entry.updatedAt)}'
+                                    : '${entry.label} · ${_ago(entry.updatedAt)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                              LinearProgressIndicator(
+                                value: entry.percent,
+                                minHeight: 3,
+                              ),
+                            ],
+                          ),
+                        ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: PopupMenuButton<String>(
+                            icon: const Icon(Icons.more_vert, size: 18),
+                            onSelected: (value) async {
+                              switch (value) {
+                                case 'start':
+                                  _open(entry, fromStart: true);
+                                case 'finished':
+                                  await ReadingProgressStore.markFinished(
+                                    entry.key,
+                                  );
+                                  _load();
+                                case 'remove':
+                                  await ReadingProgressStore.remove(entry.key);
+                                  _load();
+                              }
+                            },
+                            itemBuilder: (context) => const [
+                              PopupMenuItem(
+                                value: 'start',
+                                child: Text('Desde el inicio'),
+                              ),
+                              PopupMenuItem(
+                                value: 'finished',
+                                child: Text('Marcar terminado'),
+                              ),
+                              PopupMenuItem(
+                                value: 'remove',
+                                child: Text('Quitar del historial'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const Divider(height: 1),
+      ],
+    );
+  }
+}
+
 /// §722/§858: History where the source has its own
 /// (MangaDex local chapter history resolved through
 /// the API, ToonKotsu /history).
@@ -190,100 +391,113 @@ class _MangaHistoryPageState extends State<MangaHistoryPage> {
       child: AdaptiveScaffold(
         appBar: DefaultAppBar(title: Text(context.tr('History'))),
         drawer: routerDrawerFor(context),
-        body: FutureBuilder<List<Post>>(
-          future: _posts,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (snapshot.hasError || !snapshot.hasData) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '${snapshot.error ?? context.tr('Nothing here yet.')}',
-                        textAlign: TextAlign.center,
+        body: Column(
+          children: [
+            const ContinueReadingSection(),
+            Expanded(
+              child: FutureBuilder<List<Post>>(
+                future: _posts,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.hasError || !snapshot.hasData) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${snapshot.error ?? context.tr('Nothing here yet.')}',
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 12),
+                            FilledButton(
+                              onPressed: _retry,
+                              child: Text(context.tr('Try again')),
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: _retry,
-                        child: Text(context.tr('Try again')),
+                    );
+                  }
+                  final List<Post> posts = snapshot.data!;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (mangaDex)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                          child: Text(
+                            context.tr(
+                              'Chapters you read in FluffyHoofs, '
+                              'newest first. MangaDex keeps '
+                              'website history in that browser, '
+                              'so it does not sync from the '
+                              'account.',
+                            ),
+                          ),
+                        ),
+                      Expanded(
+                        child: TileLayout(
+                          child: Builder(
+                            builder: (context) => GridView.builder(
+                              padding: const EdgeInsets.all(8),
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: TileLayout.of(
+                                      context,
+                                    ).crossAxisCount,
+                                    crossAxisSpacing: 8,
+                                    mainAxisSpacing: 8,
+                                    childAspectRatio: 0.72,
+                                  ),
+                              itemCount: posts.length,
+                              itemBuilder: (context, index) {
+                                final Post post = posts[index];
+                                // §858: chapter label + manga title,
+                                // so two chapters of one manga are
+                                // tellable apart in History.
+                                final List<String> lines = post.description
+                                    .split('\n')
+                                    .map((line) => line.trim())
+                                    .where((line) => line.isNotEmpty)
+                                    .take(2)
+                                    .toList();
+                                return InkWell(
+                                  onTap: () =>
+                                      defaultPushPostDetail(context, post),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Expanded(
+                                        child: MediaThumbImage(
+                                          url:
+                                              post.preview ?? post.sample ?? '',
+                                          errorIcon: Icons.menu_book_outlined,
+                                        ),
+                                      ),
+                                      Text(
+                                        lines.join(' · '),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
                       ),
                     ],
-                  ),
-                ),
-              );
-            }
-            final List<Post> posts = snapshot.data!;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (mangaDex)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                    child: Text(
-                      context.tr(
-                        'Chapters you read in FluffyHoofs, '
-                        'newest first. MangaDex keeps '
-                        'website history in that browser, '
-                        'so it does not sync from the '
-                        'account.',
-                      ),
-                    ),
-                  ),
-                Expanded(
-                  child: TileLayout(
-                    child: Builder(
-                      builder: (context) => GridView.builder(
-                        padding: const EdgeInsets.all(8),
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: TileLayout.of(context).crossAxisCount,
-                          crossAxisSpacing: 8,
-                          mainAxisSpacing: 8,
-                          childAspectRatio: 0.72,
-                        ),
-                        itemCount: posts.length,
-                        itemBuilder: (context, index) {
-                          final Post post = posts[index];
-                          // §858: chapter label + manga title,
-                          // so two chapters of one manga are
-                          // tellable apart in History.
-                          final List<String> lines = post.description
-                              .split('\n')
-                              .map((line) => line.trim())
-                              .where((line) => line.isNotEmpty)
-                              .take(2)
-                              .toList();
-                          return InkWell(
-                            onTap: () => defaultPushPostDetail(context, post),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Expanded(
-                                  child: MediaThumbImage(
-                                    url: post.preview ?? post.sample ?? '',
-                                    errorIcon: Icons.menu_book_outlined,
-                                  ),
-                                ),
-                                Text(
-                                  lines.join(' · '),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
+                  );
+                },
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -57,6 +57,10 @@ bool postNeedsDetailFetch(Client? client, Post post) {
       // but not this gate, so the grid tap painted the
       // list card (no tags/artist) straight as detail.
       (isNhentaiHost(host) && isNhentaiPartialPost(post)) ||
+      // §1072: same for HentaiDB manga — the listing
+      // book card (no tags/description/pages) painted
+      // as detail, «no artist», pool «Page, not, found».
+      (isHentaiDbHost(host) && isHentaiDbPartialPost(post)) ||
       // DeviantArt list items carry no tags: the detail fetch
       // (oEmbed/metadata) fills them, so never render the seeded
       // list post.

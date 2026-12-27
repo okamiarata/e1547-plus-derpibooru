@@ -1859,156 +1859,279 @@ Future<CharacterStory?> showStoryEditDialog(
   BuildContext context, {
   CharacterStory? story,
   CharacterStoryKind? initialKind,
-}) async {
-  final TextEditingController titleController = TextEditingController(
-    text: story?.title ?? '',
+}) => showDialog<CharacterStory>(
+  context: context,
+  builder: (context) =>
+      _StoryEditDialog(story: story, initialKind: initialKind),
+);
+
+/// §1083: the story dialog as a real editor state, so it
+/// carries the shared draft/autosave + preview system like
+/// journal/lore/chapters/characters.
+class _StoryEditDialog extends StatefulWidget {
+  const _StoryEditDialog({this.story, this.initialKind});
+
+  final CharacterStory? story;
+  final CharacterStoryKind? initialKind;
+
+  @override
+  State<_StoryEditDialog> createState() => _StoryEditDialogState();
+}
+
+class _StoryEditDialogState extends State<_StoryEditDialog>
+    with WidgetsBindingObserver, EditorDraftMixin<_StoryEditDialog> {
+  late final TextEditingController _titleController = TextEditingController(
+    text: widget.story?.title ?? '',
   );
-  final TextEditingController synopsisController = TextEditingController(
-    text: story?.synopsis ?? '',
+  late final TextEditingController _synopsisController = TextEditingController(
+    text: widget.story?.synopsis ?? '',
   );
-  final TextEditingController tagsController = TextEditingController(
-    text: (story?.tags ?? const []).join(' '),
+  late final TextEditingController _tagsController = TextEditingController(
+    text: (widget.story?.tags ?? const []).join(' '),
   );
-  bool finished = story?.finished ?? false;
-  bool nsfw = story?.nsfw ?? false;
-  CharacterStoryKind kind =
-      story?.kind ?? initialKind ?? CharacterStoryKind.story;
-  NoteImage? cover = story?.cover;
-  FeedCategory category = story?.category ?? FeedCategory.general;
-  final CharacterStory? saved = await showDialog<CharacterStory>(
-    context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, setDialogState) => AlertDialog(
-        title: Text(story == null ? 'Add a story' : 'Edit story'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: titleController,
-                decoration: const InputDecoration(
-                  labelText: 'Title *',
-                  border: OutlineInputBorder(),
-                ),
-                autofocus: story == null,
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: synopsisController,
-                decoration: const InputDecoration(
-                  labelText: 'Synopsis',
-                  border: OutlineInputBorder(),
-                ),
-                maxLines: 3,
-              ),
-              const SizedBox(height: 16),
-              CoverImageField(
-                cover: cover,
-                onChanged: (value) => setDialogState(() => cover = value),
-              ),
-              const SizedBox(height: 16),
-              TagInput(controller: tagsController, labelText: 'Tags'),
-              const SizedBox(height: 16),
-              FeedCategoryDropdown(
-                value: category,
-                labelText: 'Feed category',
-                outlined: true,
-                onChanged: (value) => setDialogState(() => category = value),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                context.tr('Kind'),
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
-              SegmentedButton<CharacterStoryKind>(
-                segments: [
-                  for (final CharacterStoryKind value
-                      in CharacterStoryKind.values)
-                    ButtonSegment(value: value, label: Text(value.label)),
-                ],
-                selected: {kind},
-                onSelectionChanged: (Set<CharacterStoryKind> value) =>
-                    setDialogState(() => kind = value.single),
-              ),
-              if (kind == CharacterStoryKind.fanfic)
-                Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text(
-                    context.tr('A fan fic can cast mainstream characters too.'),
-                  ),
-                ),
-              SwitchListTile(
-                title: Text(context.tr('Finished')),
-                value: finished,
-                onChanged: (value) => setDialogState(() => finished = value),
-              ),
-              SwitchListTile(
-                title: const Text('NSFW'),
-                value: nsfw,
-                onChanged: (value) => setDialogState(() => nsfw = value),
-              ),
-            ],
+  late bool _finished = widget.story?.finished ?? false;
+  late bool _nsfw = widget.story?.nsfw ?? false;
+  late CharacterStoryKind _kind =
+      widget.story?.kind ?? widget.initialKind ?? CharacterStoryKind.story;
+  late NoteImage? _cover = widget.story?.cover;
+  late FeedCategory _category = widget.story?.category ?? FeedCategory.general;
+
+  @override
+  String get draftKey => widget.story?.id != null
+      ? 'editor_draft_1083_story_edit_${widget.story!.id}'
+      : 'editor_draft_1083_story_new';
+
+  @override
+  bool get draftIsNew => widget.story == null;
+
+  @override
+  Map<String, dynamic> draftStateJson() => {
+    'title': _titleController.text,
+    'synopsis': _synopsisController.text,
+    'tags': _tagsController.text,
+    'finished': _finished,
+    'nsfw': _nsfw,
+    'kind': _kind.name,
+    'cover': _cover?.toJson(),
+    'category': _category.name,
+  };
+
+  @override
+  void applyDraftStateJson(Map<String, dynamic> json) {
+    _titleController.text = json['title'] as String? ?? '';
+    _synopsisController.text = json['synopsis'] as String? ?? '';
+    _tagsController.text = json['tags'] as String? ?? '';
+    setState(() {
+      _finished = json['finished'] as bool? ?? false;
+      _nsfw = json['nsfw'] as bool? ?? false;
+      _kind = CharacterStoryKind.fromName(json['kind'] as String?);
+      final Object? cover = json['cover'];
+      _cover = cover is Map
+          ? NoteImage.fromJson(cover.map((k, v) => MapEntry('$k', v)))
+          : null;
+      _category = FeedCategory.fromName(json['category'] as String?);
+    });
+  }
+
+  @override
+  bool draftStateIsEmpty(Map<String, dynamic> json) =>
+      (json['title'] as String? ?? '').trim().isEmpty &&
+      (json['synopsis'] as String? ?? '').trim().isEmpty &&
+      (json['tags'] as String? ?? '').trim().isEmpty &&
+      json['cover'] == null;
+
+  @override
+  void initState() {
+    super.initState();
+    initDraftAutosave();
+    listenDraftControllers([
+      _titleController,
+      _synopsisController,
+      _tagsController,
+    ]);
+  }
+
+  @override
+  void dispose() {
+    disposeDraftAutosave();
+    _titleController.dispose();
+    _synopsisController.dispose();
+    _tagsController.dispose();
+    super.dispose();
+  }
+
+  CharacterStory _currentStory() {
+    final List<String> tags = [];
+    final Set<String> seen = {};
+    for (final String tag in _tagsController.text.split(RegExp(r'\s+'))) {
+      final String trimmed = tag.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) tags.add(trimmed);
+    }
+    final CharacterStory? story = widget.story;
+    return CharacterStory(
+      id: story?.id,
+      title: _titleController.text.trim().isEmpty
+          ? context.tr('Story')
+          : _titleController.text.trim(),
+      synopsis: _synopsisController.text.trim(),
+      finished: _finished,
+      nsfw: _nsfw,
+      kind: _kind,
+      cover: _cover,
+      tags: tags,
+      category: _category,
+      // Imported-fanfic metadata survives an edit (see save).
+      author: story?.author,
+      authorUrl: story?.authorUrl,
+      source: story?.source,
+      sourceUrl: story?.sourceUrl,
+      externalId: story?.externalId,
+      rating: story?.rating,
+      wordCount: story?.wordCount,
+      createdAt: story?.createdAt,
+      updatedAt: story?.updatedAt,
+    );
+  }
+
+  Future<void> _save() async {
+    if (_titleController.text.trim().isEmpty) return;
+    final CharacterStory saved = _currentStory();
+    await finishDraft();
+    if (mounted) Navigator.of(context).pop(saved);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool wide =
+        MediaQuery.sizeOf(context).width >= 900 &&
+        MediaQuery.sizeOf(context).shortestSide >= 600;
+    final Widget form = SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (draftSavedAt != null) ...[
+            draftBanner(context),
+            const SizedBox(height: 16),
+          ],
+          TextField(
+            controller: _titleController,
+            decoration: const InputDecoration(
+              labelText: 'Title *',
+              border: OutlineInputBorder(),
+            ),
+            autofocus: widget.story == null,
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(context.tr('Cancel')),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _synopsisController,
+            decoration: const InputDecoration(
+              labelText: 'Synopsis',
+              border: OutlineInputBorder(),
+            ),
+            maxLines: 3,
           ),
-          FilledButton(
-            onPressed: () {
-              final String title = titleController.text.trim();
-              if (title.isEmpty) return;
-              final List<String> tags = [];
-              final Set<String> seen = {};
-              for (final String tag in tagsController.text.split(
-                RegExp(r'\s+'),
-              )) {
-                final String trimmed = tag.trim();
-                if (trimmed.isNotEmpty && seen.add(trimmed)) {
-                  tags.add(trimmed);
-                }
-              }
-              Navigator.of(context).pop(
-                CharacterStory(
-                  id: story?.id,
-                  title: title,
-                  synopsis: synopsisController.text.trim(),
-                  finished: finished,
-                  nsfw: nsfw,
-                  kind: kind,
-                  cover: cover,
-                  tags: tags,
-                  category: category,
-                  // Imported-fanfic metadata survives an edit:
-                  // dropping it would orphan the story from its
-                  // source and break Update fanfic.
-                  author: story?.author,
-                  authorUrl: story?.authorUrl,
-                  source: story?.source,
-                  sourceUrl: story?.sourceUrl,
-                  externalId: story?.externalId,
-                  rating: story?.rating,
-                  wordCount: story?.wordCount,
-                  // Keep the original dates: building a fresh
-                  // story without them wrote created_at as the
-                  // epoch (1970) on every edit — the story
-                  // then sorted as the oldest item in the feed.
-                  // updateStory still bumps updated_at to now.
-                  createdAt: story?.createdAt,
-                  updatedAt: story?.updatedAt,
-                ),
-              );
+          const SizedBox(height: 16),
+          CoverImageField(
+            cover: _cover,
+            onChanged: (value) {
+              setState(() => _cover = value);
+              scheduleDraftAutosave();
             },
-            child: Text(context.tr('Save')),
+          ),
+          const SizedBox(height: 16),
+          TagInput(controller: _tagsController, labelText: 'Tags'),
+          const SizedBox(height: 16),
+          FeedCategoryDropdown(
+            value: _category,
+            labelText: 'Feed category',
+            outlined: true,
+            onChanged: (value) {
+              setState(() => _category = value);
+              scheduleDraftAutosave();
+            },
+          ),
+          const SizedBox(height: 16),
+          Text(
+            context.tr('Kind'),
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          SegmentedButton<CharacterStoryKind>(
+            segments: [
+              for (final CharacterStoryKind value in CharacterStoryKind.values)
+                ButtonSegment(value: value, label: Text(value.label)),
+            ],
+            selected: {_kind},
+            onSelectionChanged: (Set<CharacterStoryKind> value) {
+              setState(() => _kind = value.single);
+              scheduleDraftAutosave();
+            },
+          ),
+          if (_kind == CharacterStoryKind.fanfic)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                context.tr('A fan fic can cast mainstream characters too.'),
+              ),
+            ),
+          SwitchListTile(
+            title: Text(context.tr('Finished')),
+            value: _finished,
+            onChanged: (value) {
+              setState(() => _finished = value);
+              scheduleDraftAutosave();
+            },
+          ),
+          SwitchListTile(
+            title: const Text('NSFW'),
+            value: _nsfw,
+            onChanged: (value) {
+              setState(() => _nsfw = value);
+              scheduleDraftAutosave();
+            },
           ),
         ],
       ),
-    ),
-  );
-  return saved;
+    );
+    return AlertDialog(
+      title: Text(widget.story == null ? 'Add a story' : 'Edit story'),
+      content: wide
+          ? SizedBox(
+              width: 900,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: form),
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            context.tr('Preview'),
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          StoryCard(story: _currentStory(), onTap: () {}),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          : form,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(context.tr('Cancel')),
+        ),
+        FilledButton(onPressed: _save, child: Text(context.tr('Save'))),
+      ],
+    );
+  }
 }
 
 /// The chapter editor: a title plus the shared text/block
@@ -2029,7 +2152,43 @@ class ChapterEditorPage extends StatefulWidget {
   State<ChapterEditorPage> createState() => _ChapterEditorPageState();
 }
 
-class _ChapterEditorPageState extends State<ChapterEditorPage> {
+class _ChapterEditorPageState extends State<ChapterEditorPage>
+    with WidgetsBindingObserver, EditorDraftMixin<ChapterEditorPage> {
+  @override
+  String get draftKey => widget.chapter?.id != null
+      ? 'editor_draft_1083_chapter_edit_${widget.chapter!.id}'
+      : 'editor_draft_1083_chapter_new_${widget.storyId}';
+
+  @override
+  bool get draftIsNew => widget.chapter == null;
+
+  @override
+  Map<String, dynamic> draftStateJson() => {
+    'title': _titleController.text,
+    'blocks': journalBlocksToJson(_blocks),
+    'cover': _cover?.toJson(),
+  };
+
+  @override
+  void applyDraftStateJson(Map<String, dynamic> json) {
+    _titleController.text = json['title'] as String? ?? '';
+    setState(() {
+      _blocks = journalBlocksFromJson(json['blocks'] as String?);
+      final Object? cover = json['cover'];
+      _cover = cover is Map
+          ? NoteImage.fromJson(cover.map((k, v) => MapEntry('$k', v)))
+          : null;
+    });
+  }
+
+  @override
+  bool draftStateIsEmpty(Map<String, dynamic> json) =>
+      (json['title'] as String? ?? '').trim().isEmpty &&
+      journalBlocksFromJson(
+        json['blocks'] as String?,
+      ).every((b) => b.text.trim().isEmpty) &&
+      json['cover'] == null;
+
   late final CharacterRepository _repository = CharacterRepository(
     database: context.read<AppStorage>().sqlite,
   );
@@ -2055,7 +2214,15 @@ class _ChapterEditorPageState extends State<ChapterEditorPage> {
   String? _formError;
 
   @override
+  void initState() {
+    super.initState();
+    initDraftAutosave();
+    listenDraftControllers([_titleController]);
+  }
+
+  @override
   void dispose() {
+    disposeDraftAutosave();
     _titleController.dispose();
     super.dispose();
   }
@@ -2100,6 +2267,7 @@ class _ChapterEditorPageState extends State<ChapterEditorPage> {
       } else {
         await _repository.updateChapter(chapter);
       }
+      await finishDraft();
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
       if (!mounted) return;
@@ -2130,43 +2298,77 @@ class _ChapterEditorPageState extends State<ChapterEditorPage> {
           ],
         ),
       ),
-      body: LimitedWidthLayout.builder(
-        builder: (context) => ListView(
-          padding: LimitedWidthLayout.of(
-            context,
-          ).padding.add(defaultActionListPadding),
+      body: EditorPreviewLayout(
+        preview: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              controller: _titleController,
-              decoration: const InputDecoration(
-                labelText: 'Title *',
-                border: OutlineInputBorder(),
-              ),
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            CoverImageField(
-              cover: _cover,
-              onChanged: (value) => setState(() => _cover = value),
-              enabled: !_saving,
-            ),
-            const SizedBox(height: 16),
-            BlockEditor(
-              initialBlocks: _blocks,
-              onChanged: (blocks) => _blocks = blocks,
-              enabled: !_saving,
-            ),
-            if (_formError != null) ...[
+            if (_cover != null) ...[
+              SizedBox(height: 220, child: CoverImage(image: _cover!)),
               const SizedBox(height: 16),
-              Card(
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text('• $_formError'),
-                ),
-              ),
             ],
+            Text(
+              _titleController.text.trim().isEmpty
+                  ? context.tr('Chapter')
+                  : _titleController.text.trim(),
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 16),
+            BlockListView(
+              blocks: _blocks,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+            ),
           ],
+        ),
+        form: LimitedWidthLayout.builder(
+          builder: (context) => ListView(
+            padding: LimitedWidthLayout.of(
+              context,
+            ).padding.add(defaultActionListPadding),
+            children: [
+              if (draftSavedAt != null) ...[
+                draftBanner(context, saving: _saving),
+                const SizedBox(height: 16),
+              ],
+              TextField(
+                controller: _titleController,
+                decoration: const InputDecoration(
+                  labelText: 'Title *',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              CoverImageField(
+                cover: _cover,
+                onChanged: (value) {
+                  setState(() => _cover = value);
+                  scheduleDraftAutosave();
+                },
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              BlockEditor(
+                key: ValueKey(draftBlocksEpoch),
+                initialBlocks: _blocks,
+                onChanged: (blocks) {
+                  setState(() => _blocks = blocks);
+                  scheduleDraftAutosave();
+                },
+                enabled: !_saving,
+              ),
+              if (_formError != null) ...[
+                const SizedBox(height: 16),
+                Card(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text('• $_formError'),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );

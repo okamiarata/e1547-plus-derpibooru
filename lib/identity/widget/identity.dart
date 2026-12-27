@@ -35,8 +35,7 @@ class IdentityPage extends StatelessWidget {
   /// signing in; the session can be connected later from Edit
   /// account. The page replaces the Add page, so closing it
   /// lands back where the Add page came from. On desktop the
-  /// sign-in opens in a native browser window instead of the
-  /// embedded WebView (see [philomenaDesktopWebView]).
+  /// sign-in opens in the inline WebView (§1074).
   void _onSubmitted(BuildContext context, Identity? created) {
     context.read<Settings>().noSourceSelected.value = false;
     if (identity == null) {

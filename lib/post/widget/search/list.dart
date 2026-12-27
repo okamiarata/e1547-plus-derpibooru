@@ -723,15 +723,22 @@ class PostComicSliver extends StatelessWidget {
               state.error is PixivChallengeException ||
               state.error is FurAffinityChallengeException,
           onEnd: Text(context.tr('No more posts')),
-          itemBuilder: (context, item, index) => Padding(
-            padding:
-                LimitedWidthLayout.maybeOf(context)?.padding ?? EdgeInsets.zero,
-            child: ImageCacheSizeProvider(
-              size: 1200,
-              child: PostComicTile(
-                post: item,
-                size: postComicReadDownSize(item),
-                keepAlive: true,
+          itemBuilder: (context, item, index) => _ReadingPageReporter(
+            index: index,
+            post: item,
+            total: state.pages?.expand((page) => page).length ?? index + 1,
+            hasNextPage: state.hasNextPage,
+            child: Padding(
+              padding:
+                  LimitedWidthLayout.maybeOf(context)?.padding ??
+                  EdgeInsets.zero,
+              child: ImageCacheSizeProvider(
+                size: 1200,
+                child: PostComicTile(
+                  post: item,
+                  size: postComicReadDownSize(item),
+                  keepAlive: true,
+                ),
               ),
             ),
           ),
@@ -810,6 +817,59 @@ class _PostLateralReader extends StatefulWidget {
 class _PostLateralReaderState extends State<_PostLateralReader> {
   final PageController _controller = PageController();
   int _index = 0;
+  ReadingProgressEntry? _entry;
+  bool _banner = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final ReadingProgressScope? scope = ReadingProgressScope.maybeOf(context);
+      if (scope == null) return;
+      final ReadingProgressEntry? entry = await ReadingProgressStore.get(
+        scope.progressKey,
+      );
+      if (!mounted || entry == null) return;
+      setState(() {
+        _entry = entry;
+        _banner = entry.pageIndex > 0 || entry.finished;
+      });
+      if (scope.autoResume) _jump(entry);
+    });
+  }
+
+  void _jump(ReadingProgressEntry entry) {
+    final int index = entry.finished
+        ? 0
+        : readingResumeIndex(entry, [for (final p in widget.posts) p.id]);
+    setState(() {
+      _index = index;
+      _banner = false;
+    });
+    if (_controller.hasClients) _controller.jumpToPage(index);
+  }
+
+  void _record(int i) {
+    final ReadingProgressScope? scope = ReadingProgressScope.maybeOf(context);
+    if (scope == null || widget.posts.isEmpty) return;
+    final Post post = widget.posts[i];
+    ReadingProgressStore.record(
+      key: scope.progressKey,
+      host: scope.host,
+      title: scope.title,
+      cover: widget.posts.first.preview ?? widget.posts.first.sample,
+      poolId: scope.poolId,
+      poolTag: scope.poolTag,
+      pageId: post.id,
+      pageIndex: i,
+      // Con más páginas por cargar el total aún no es el
+      // final: no marcar terminado sobre un total parcial.
+      total: widget.hasNextPage ? widget.posts.length + 1 : widget.posts.length,
+      fraction: widget.posts.length <= 1 ? 1 : i / (widget.posts.length - 1),
+      nsfw: widget.posts.any((p) => p.rating != Rating.s),
+      prohibited: postIsProhibited(host: scope.host, post: post),
+    );
+  }
 
   @override
   void dispose() {
@@ -830,6 +890,7 @@ class _PostLateralReaderState extends State<_PostLateralReader> {
             itemCount: widget.posts.length,
             onPageChanged: (i) {
               setState(() => _index = i);
+              _record(i);
               if (widget.hasNextPage && i >= widget.posts.length - 3) {
                 widget.fetchNextPage();
               }
@@ -844,6 +905,38 @@ class _PostLateralReaderState extends State<_PostLateralReader> {
           ),
         ),
         Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: ReadingProgressOverlay(
+            index: index,
+            total: widget.posts.length,
+            finished: _entry?.finished ?? false,
+          ),
+        ),
+        if (_banner && _entry != null)
+          Positioned(
+            left: 12,
+            right: 12,
+            top: 12,
+            child: Material(
+              elevation: 4,
+              borderRadius: BorderRadius.circular(12),
+              child: ListTile(
+                dense: true,
+                title: Text(
+                  _entry!.finished
+                      ? 'Ya lo terminaste'
+                      : 'Te quedaste en la pág. ${_entry!.pageIndex + 1}',
+                ),
+                trailing: TextButton(
+                  onPressed: () => _jump(_entry!),
+                  child: Text(_entry!.finished ? 'Releer' : 'Continuar'),
+                ),
+              ),
+            ),
+          ),
+        Positioned(
           right: 12,
           bottom: 12,
           child: LayoutBuilder(
@@ -854,6 +947,91 @@ class _PostLateralReaderState extends State<_PostLateralReader> {
         ),
       ],
     );
+  }
+}
+
+/// §1085: reporta la página vertical visible al lector
+/// compartido. Sin scope (búsqueda general) no registra:
+/// la marca es de la obra/pool, no de cualquier lista.
+class _ReadingPageReporter extends StatefulWidget {
+  const _ReadingPageReporter({
+    required this.index,
+    required this.post,
+    required this.total,
+    required this.hasNextPage,
+    required this.child,
+  });
+  final int index;
+  final Post post;
+  final int total;
+  final bool hasNextPage;
+  final Widget child;
+  @override
+  State<_ReadingPageReporter> createState() => _ReadingPageReporterState();
+}
+
+class _ReadingPageReporterState extends State<_ReadingPageReporter> {
+  ScrollPosition? _position;
+  bool _scheduled = false;
+  int _reported = -1;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ScrollPosition? position = Scrollable.maybeOf(context)?.position;
+    if (!identical(position, _position)) {
+      _position?.removeListener(_schedule);
+      _position = position;
+      _position?.addListener(_schedule);
+    }
+    _schedule();
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_schedule);
+    super.dispose();
+  }
+
+  void _schedule() {
+    if (_scheduled) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      _check();
+    });
+  }
+
+  void _check() {
+    if (!mounted || _reported == widget.index) return;
+    final ReadingProgressScope? scope = ReadingProgressScope.maybeOf(context);
+    if (scope == null) return;
+    final RenderObject? render = context.findRenderObject();
+    if (render is! RenderBox || !render.attached || !render.hasSize) return;
+    final double top = render.localToGlobal(Offset.zero).dy;
+    final double viewport = MediaQuery.sizeOf(context).height;
+    if (top < -render.size.height * 0.5 || top > viewport * 0.6) return;
+    _reported = widget.index;
+    ReadingProgressStore.record(
+      key: scope.progressKey,
+      host: scope.host,
+      title: scope.title,
+      cover: widget.post.preview ?? widget.post.sample,
+      poolId: scope.poolId,
+      poolTag: scope.poolTag,
+      pageId: widget.post.id,
+      pageIndex: widget.index,
+      total: widget.hasNextPage ? widget.total + 1 : widget.total,
+      fraction: widget.total <= 1 ? 1 : widget.index / (widget.total - 1),
+      nsfw: widget.post.rating != Rating.s,
+      prohibited: postIsProhibited(host: scope.host, post: widget.post),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _schedule();
+    return widget.child;
   }
 }
 

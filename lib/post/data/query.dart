@@ -141,6 +141,14 @@ extension PostQuerying on PostClient {
               isNhentaiPartialPost(incoming) && !isNhentaiPartialPost(existing)
               ? existing
               : incoming
+        // §1072: an HentaiDB listing book card must
+        // never overwrite the detail already cached.
+        : isHentaiDbHost(identity.host)
+        ? (existing, incoming) =>
+              isHentaiDbPartialPost(incoming) &&
+                  !isHentaiDbPartialPost(existing)
+              ? existing
+              : incoming
         // §672: EH/EX pool thumbs must never overwrite the
         // full page detail already cached.
         : isEhentaiFamilyHost(identity.host)
@@ -208,6 +216,9 @@ extension PostQuerying on PostClient {
       // artist; detail fetches on open, never the
       // seeded card (Okami: «No aparecen los tags»).
       isNhentaiHost(identity.host) ||
+      // §1072: HentaiDB manga list cards carry no
+      // tags/description/pages; detail fetches on open.
+      isHentaiDbHost(identity.host) ||
       isYerfHost(identity.host) ||
       isRedditHost(identity.host);
 

@@ -162,7 +162,7 @@ class PhilomenaWebSessionSection extends StatelessWidget {
               philomenaDesktopWebView
                   ? 'Likes and votes on $host need a website session, not '
                         'just an API key. Tap the button below to sign in '
-                        'on the website in a browser window; the app saves '
+                        'on the website inside FluffyHoofs; the app saves '
                         'the session, so the heart and vote buttons work '
                         'like on e621.'
                   : 'Likes and votes on $host need a website session, not just '
@@ -793,8 +793,7 @@ class RedditAvailabilityWarning extends StatelessWidget {
 /// (the generic page was what Resolve opened before, so signing in
 /// and tapping ✓ saved nothing usable and the host stayed
 /// unavailable). Other hosts keep the generic Cloudflare-only page.
-/// On desktop the capture runs in a separate native browser window
-/// instead of a WebView, which has no desktop implementation.
+/// On desktop the capture runs in the inline WebView (§1074).
 Widget hostSessionCapturePage(BuildContext context, Identity identity) {
   if (philomenaDesktopWebView) {
     if (isFurAffinityHost(identity.host)) {
@@ -946,7 +945,7 @@ class FurAffinityWebSessionSection extends StatelessWidget {
                   ? 'FurAffinity has no API: the home feed, search and '
                         'favorites all need a website session. Tap the '
                         'button below to sign in on the website in a '
-                        'browser window; the app saves the session, so '
+                        'inside FluffyHoofs; the app saves the session, so '
                         'it can browse like the website.'
                   : 'FurAffinity has no API: the home feed, search and '
                         'favorites all need a website session. Sign in '

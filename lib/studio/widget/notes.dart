@@ -41,6 +41,24 @@ class _JournalPageState extends State<JournalPage> {
 
   late Future<List<StudioWork>> _worksFuture = _repository.allWorks();
 
+  /// §1083: unsaved new-entry drafts, offered above the list
+  /// so a forgotten draft is findable, not only restorable by
+  /// reopening the same editor.
+  late Future<List<(StudioNoteType, NoteDraft)>> _draftsFuture = _loadDrafts();
+
+  Future<List<(StudioNoteType, NoteDraft)>> _loadDrafts() async {
+    final List<(StudioNoteType, NoteDraft)> drafts = [];
+    for (final StudioNoteType type in StudioNoteType.values) {
+      final NoteDraft? draft = await NoteDraftStore.load(
+        noteDraftKey(type: type),
+      );
+      if (draft != null && !draft.state.isEmptyContent) {
+        drafts.add((type, draft));
+      }
+    }
+    return drafts;
+  }
+
   final TextEditingController _searchController = TextEditingController();
 
   int? _workFilter;
@@ -81,6 +99,7 @@ class _JournalPageState extends State<JournalPage> {
     setState(() {
       _notesFuture = _load();
       _worksFuture = _repository.allWorks();
+      _draftsFuture = _loadDrafts();
     });
   }
 
@@ -207,6 +226,43 @@ class _JournalPageState extends State<JournalPage> {
               builder: (context) {
                 return Column(
                   children: [
+                    FutureBuilder<List<(StudioNoteType, NoteDraft)>>(
+                      future: _draftsFuture,
+                      builder: (context, snapshot) {
+                        final List<(StudioNoteType, NoteDraft)> drafts =
+                            snapshot.data ?? const [];
+                        if (drafts.isEmpty) {
+                          return const SizedBox.shrink();
+                        }
+                        return Column(
+                          children: [
+                            for (final (StudioNoteType type, NoteDraft draft)
+                                in drafts)
+                              Card(
+                                child: ListTile(
+                                  leading: const Icon(Icons.drafts),
+                                  title: Text(
+                                    context.tr(
+                                      type == StudioNoteType.journal
+                                          ? 'Unsaved journal draft'
+                                          : 'Unsaved note draft',
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    draft.state.title.trim().isEmpty
+                                        ? context.tr(
+                                            'It stays a draft until you save.',
+                                          )
+                                        : draft.state.title,
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () => _openEditor(null, type),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
                     Padding(
                       padding: LimitedWidthLayout.of(
                         context,
@@ -2539,7 +2595,8 @@ class NoteEditorPage extends StatefulWidget {
   State<NoteEditorPage> createState() => _NoteEditorPageState();
 }
 
-class _NoteEditorPageState extends State<NoteEditorPage> {
+class _NoteEditorPageState extends State<NoteEditorPage>
+    with WidgetsBindingObserver, EditorDraftMixin<NoteEditorPage> {
   late final StudioRepository _repository = StudioRepository(
     database: context.read<AppStorage>().sqlite,
   );
@@ -2589,6 +2646,18 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   late FeedCategory _category = widget.note?.category ?? FeedCategory.general;
 
   bool _saving = false;
+
+  /// §1083: autosaved draft via the shared EditorDraftMixin
+  /// (journal, lore, stories, characters — same system).
+  @override
+  String get draftKey => noteDraftKey(
+    noteId: widget.note?.id,
+    type: _type,
+    workId: widget.note?.workId ?? widget.workId,
+  );
+
+  @override
+  bool get draftIsNew => widget.note == null;
   late bool _nsfw =
       widget.note?.id != null &&
       ContentMarks.instance.isElementNsfw('journal:${widget.note!.id}');
@@ -2598,7 +2667,61 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   bool get _isJournal => _type == StudioNoteType.journal;
 
   @override
+  void initState() {
+    super.initState();
+    initDraftAutosave();
+    // §1082 preview live + §1083 autosave on every field.
+    listenDraftControllers([
+      _titleController,
+      _bodyController,
+      _subtitleController,
+      _tagsController,
+    ]);
+  }
+
+  @override
+  Map<String, dynamic> draftStateJson() => NoteDraftState(
+    title: _titleController.text,
+    body: _bodyController.text,
+    subtitle: _subtitleController.text,
+    tagsText: _tagsController.text,
+    workId: _workId,
+    type: _type,
+    category: _category,
+    heroImage: _heroImage,
+    heroMode: _heroMode,
+    blocks: _blocks,
+    links: _links,
+    images: _images,
+    nsfw: _nsfw,
+  ).toJson();
+
+  @override
+  void applyDraftStateJson(Map<String, dynamic> json) {
+    final NoteDraftState state = NoteDraftState.fromJson(json);
+    _titleController.text = state.title;
+    _bodyController.text = state.body;
+    _subtitleController.text = state.subtitle;
+    _tagsController.text = state.tagsText;
+    setState(() {
+      _workId = state.workId;
+      _category = state.category;
+      _heroImage = state.heroImage;
+      _heroMode = state.heroMode;
+      _blocks = state.blocks;
+      _links = state.links;
+      _images = state.images;
+      _nsfw = state.nsfw;
+    });
+  }
+
+  @override
+  bool draftStateIsEmpty(Map<String, dynamic> json) =>
+      NoteDraftState.fromJson(json).isEmptyContent;
+
+  @override
   void dispose() {
+    disposeDraftAutosave();
     _titleController.dispose();
     _bodyController.dispose();
     _subtitleController.dispose();
@@ -2677,6 +2800,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
         await _repository.updateNote(note);
         await ContentMarks.instance.setElementNsfw('journal:$savedId', _nsfw);
       }
+      await finishDraft();
       if (mounted) Navigator.of(context).pop(savedId);
     } on Object catch (e) {
       if (!mounted) return;
@@ -2708,6 +2832,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       ),
     );
     if (confirmed ?? false) {
+      await finishDraft();
       await _repository.deleteNote(note.id!);
       if (mounted) Navigator.of(context).pop(true);
     }
@@ -2722,6 +2847,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     setState(() {
       if (!_links.contains(link)) _links = [..._links, link];
     });
+    scheduleDraftAutosave();
   }
 
   Future<void> _addImage() async {
@@ -2733,6 +2859,314 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     setState(() {
       if (!_images.contains(image)) _images = [..._images, image];
     });
+    scheduleDraftAutosave();
+  }
+
+  /// §1082/§1083: PC/tablet preview right (shared layout);
+  /// phone/narrow single column. Short notes keep no preview.
+  Widget _editorWithPreview(BuildContext context) {
+    if (!_isJournal) return _editorForm(context);
+    return EditorPreviewLayout(
+      form: _editorForm(context),
+      preview: _previewContent(context),
+    );
+  }
+
+  Widget _previewContent(BuildContext context) {
+    final StudioNote draft = _currentNote();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        JournalEntryCard(
+          note: draft,
+          onTap: () {},
+          interactiveCover: true,
+          linkResolver: _linkResolver,
+        ),
+        const SizedBox(height: 16),
+        BlockListView(
+          blocks: displayBlocksForNote(draft),
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          linkResolver: _linkResolver,
+        ),
+        if (draft.links.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text(
+            context.tr('Linked content'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          _LinkedContentList(links: draft.links, linkResolver: _linkResolver),
+        ],
+      ],
+    );
+  }
+
+  Widget _editorForm(BuildContext context) {
+    return LimitedWidthLayout.builder(
+      builder: (context) => ListView(
+        padding: LimitedWidthLayout.of(
+          context,
+        ).padding.add(defaultActionListPadding),
+        children: [
+          if (draftSavedAt != null) ...[
+            draftBanner(context, saving: _saving),
+            const SizedBox(height: 16),
+          ],
+          TextField(
+            controller: _titleController,
+            decoration: const InputDecoration(
+              labelText: 'Title *',
+              border: OutlineInputBorder(),
+            ),
+            enabled: !_saving,
+          ),
+          if (_isJournal) ...[
+            const SizedBox(height: 16),
+            TextField(
+              controller: _subtitleController,
+              decoration: const InputDecoration(
+                labelText: 'Subtitle',
+                border: OutlineInputBorder(),
+              ),
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            TagInput(controller: _tagsController, labelText: 'Tags'),
+            const SizedBox(height: 16),
+            FeedCategoryDropdown(
+              value: _category,
+              labelText: 'Feed category',
+              outlined: true,
+              enabled: !_saving,
+              onChanged: (value) {
+                setState(() => _category = value);
+                scheduleDraftAutosave();
+              },
+            ),
+            const SizedBox(height: 16),
+            Text(
+              context.tr('Hero image'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            SizedBox(height: 8),
+            SegmentedButton<NoteHeroMode>(
+              segments: [
+                ButtonSegment(
+                  value: NoteHeroMode.single,
+                  label: Text(context.tr('Single image')),
+                ),
+                ButtonSegment(
+                  value: NoteHeroMode.grid,
+                  label: Text(context.tr('Grid')),
+                ),
+              ],
+              selected: {_heroMode ?? NoteHeroMode.single},
+              onSelectionChanged: _saving
+                  ? null
+                  : (selection) {
+                      setState(() => _heroMode = selection.single);
+                      scheduleDraftAutosave();
+                    },
+            ),
+            const SizedBox(height: 8),
+            _HeroPicker(
+              images: _images,
+              blocks: _blocks,
+              selected: _heroImage,
+              onSelected: (value) {
+                setState(() => _heroImage = value);
+                scheduleDraftAutosave();
+              },
+            ),
+          ] else ...[
+            const SizedBox(height: 16),
+            TextField(
+              controller: _bodyController,
+              decoration: InputDecoration(
+                labelText: 'Note',
+                border: const OutlineInputBorder(),
+                counterText:
+                    '${_bodyController.text.length} / $noteContentLimit',
+              ),
+              maxLines: null,
+              minLines: 8,
+              maxLength: noteContentLimit,
+              enabled: !_saving,
+              onChanged: (_) => setState(() {}),
+            ),
+          ],
+          const SizedBox(height: 16),
+          if (_isJournal) ...[
+            Text(
+              context.tr('Content'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            BlockEditor(
+              key: ValueKey(draftBlocksEpoch),
+              initialBlocks: _blocks,
+              onChanged: (blocks) {
+                setState(() => _blocks = blocks);
+                scheduleDraftAutosave();
+              },
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+          ],
+          Text(
+            context.tr('Linked content'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          if (_links.isNotEmpty) ...[
+            _LinkedContentList(links: _links, linkResolver: _linkResolver),
+            const SizedBox(height: 8),
+          ],
+          OutlinedButton.icon(
+            onPressed: _saving ? null : _addLink,
+            icon: const Icon(Icons.add_link),
+            label: Text(context.tr('Link content')),
+          ),
+          const SizedBox(height: 16),
+          FutureBuilder<List<StudioWork>>(
+            future: _worksFuture,
+            builder: (context, snapshot) {
+              // The dropdown mounts only once the works are
+              // loaded: while they load, no item matches a
+              // pre-linked work id and the dropdown would
+              // assert that exactly one item has the value.
+              // The value is also clamped to a work that is
+              // actually in the list (a deleted work falls
+              // back to 'No work').
+              if (!snapshot.hasData) {
+                return const LinearProgressIndicator();
+              }
+              final List<StudioWork> works = snapshot.data!;
+              return DropdownButtonFormField<int?>(
+                initialValue: works.any((work) => work.id == _workId)
+                    ? _workId
+                    : null,
+                decoration: const InputDecoration(
+                  labelText: 'Linked work',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  DropdownMenuItem<int?>(child: Text(context.tr('No work'))),
+                  for (final StudioWork work in works)
+                    DropdownMenuItem<int?>(
+                      value: work.id,
+                      child: Text('${work.kind.label}: ${work.title}'),
+                    ),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (int? value) {
+                        setState(() => _workId = value);
+                        scheduleDraftAutosave();
+                      },
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+          Text(
+            context.tr('Attached images'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          if (_images.isNotEmpty) ...[
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                mainAxisSpacing: 4,
+                crossAxisSpacing: 4,
+                // The tile is the image plus its file name
+                // below it, so the cell is taller than square.
+                childAspectRatio: 0.8,
+              ),
+              itemCount: _images.length,
+              itemBuilder: (context, index) {
+                final NoteImage image = _images[index];
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Card(
+                            clipBehavior: Clip.antiAlias,
+                            margin: EdgeInsets.zero,
+                            child: _JournalCardImage(
+                              image: image,
+                              linkResolver: _linkResolver,
+                            ),
+                          ),
+                          Positioned(
+                            top: 0,
+                            right: 0,
+                            child: IconButton(
+                              icon: const Icon(Icons.remove_circle),
+                              tooltip: context.tr('Remove image'),
+                              onPressed: _saving
+                                  ? null
+                                  : () {
+                                      setState(
+                                        () => _images = _images
+                                            .where((other) => other != image)
+                                            .toList(),
+                                      );
+                                      scheduleDraftAutosave();
+                                    },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _attachedFileName(image),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+          OutlinedButton.icon(
+            onPressed: _saving ? null : _addImage,
+            icon: const Icon(Icons.add_photo_alternate),
+            label: Text(context.tr('Attach image')),
+          ),
+          if (_formError != null) ...[
+            const SizedBox(height: 16),
+            Card(
+              color: Theme.of(context).colorScheme.errorContainer,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text('• $_formError'),
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _saving ? null : _save,
+            icon: const Icon(Icons.check),
+            label: Text(
+              _saving ? 'Saving…' : 'Save ${_isJournal ? 'journal' : 'note'}',
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
   }
 
   @override
@@ -2752,7 +3186,10 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               children: [
                 Checkbox(
                   value: _nsfw,
-                  onChanged: (v) => setState(() => _nsfw = v ?? false),
+                  onChanged: (v) {
+                    setState(() => _nsfw = v ?? false);
+                    scheduleDraftAutosave();
+                  },
                 ),
                 const Text('NSFW'),
               ],
@@ -2776,247 +3213,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
         ),
       ),
       drawer: routerDrawerFor(context),
-      body: LimitedWidthLayout.builder(
-        builder: (context) => ListView(
-          padding: LimitedWidthLayout.of(
-            context,
-          ).padding.add(defaultActionListPadding),
-          children: [
-            TextField(
-              controller: _titleController,
-              decoration: const InputDecoration(
-                labelText: 'Title *',
-                border: OutlineInputBorder(),
-              ),
-              enabled: !_saving,
-            ),
-            if (_isJournal) ...[
-              const SizedBox(height: 16),
-              TextField(
-                controller: _subtitleController,
-                decoration: const InputDecoration(
-                  labelText: 'Subtitle',
-                  border: OutlineInputBorder(),
-                ),
-                enabled: !_saving,
-              ),
-              const SizedBox(height: 16),
-              TagInput(controller: _tagsController, labelText: 'Tags'),
-              const SizedBox(height: 16),
-              FeedCategoryDropdown(
-                value: _category,
-                labelText: 'Feed category',
-                outlined: true,
-                enabled: !_saving,
-                onChanged: (value) => setState(() => _category = value),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                context.tr('Hero image'),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              SizedBox(height: 8),
-              SegmentedButton<NoteHeroMode>(
-                segments: [
-                  ButtonSegment(
-                    value: NoteHeroMode.single,
-                    label: Text(context.tr('Single image')),
-                  ),
-                  ButtonSegment(
-                    value: NoteHeroMode.grid,
-                    label: Text(context.tr('Grid')),
-                  ),
-                ],
-                selected: {_heroMode ?? NoteHeroMode.single},
-                onSelectionChanged: _saving
-                    ? null
-                    : (selection) =>
-                          setState(() => _heroMode = selection.single),
-              ),
-              const SizedBox(height: 8),
-              _HeroPicker(
-                images: _images,
-                blocks: _blocks,
-                selected: _heroImage,
-                onSelected: (value) => setState(() => _heroImage = value),
-              ),
-            ] else ...[
-              const SizedBox(height: 16),
-              TextField(
-                controller: _bodyController,
-                decoration: InputDecoration(
-                  labelText: 'Note',
-                  border: const OutlineInputBorder(),
-                  counterText:
-                      '${_bodyController.text.length} / $noteContentLimit',
-                ),
-                maxLines: null,
-                minLines: 8,
-                maxLength: noteContentLimit,
-                enabled: !_saving,
-                onChanged: (_) => setState(() {}),
-              ),
-            ],
-            const SizedBox(height: 16),
-            if (_isJournal) ...[
-              Text(
-                context.tr('Content'),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              BlockEditor(
-                initialBlocks: _blocks,
-                onChanged: (blocks) => setState(() => _blocks = blocks),
-                enabled: !_saving,
-              ),
-              const SizedBox(height: 16),
-            ],
-            Text(
-              context.tr('Linked content'),
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            if (_links.isNotEmpty) ...[
-              _LinkedContentList(links: _links, linkResolver: _linkResolver),
-              const SizedBox(height: 8),
-            ],
-            OutlinedButton.icon(
-              onPressed: _saving ? null : _addLink,
-              icon: const Icon(Icons.add_link),
-              label: Text(context.tr('Link content')),
-            ),
-            const SizedBox(height: 16),
-            FutureBuilder<List<StudioWork>>(
-              future: _worksFuture,
-              builder: (context, snapshot) {
-                // The dropdown mounts only once the works are
-                // loaded: while they load, no item matches a
-                // pre-linked work id and the dropdown would
-                // assert that exactly one item has the value.
-                // The value is also clamped to a work that is
-                // actually in the list (a deleted work falls
-                // back to 'No work').
-                if (!snapshot.hasData) {
-                  return const LinearProgressIndicator();
-                }
-                final List<StudioWork> works = snapshot.data!;
-                return DropdownButtonFormField<int?>(
-                  initialValue: works.any((work) => work.id == _workId)
-                      ? _workId
-                      : null,
-                  decoration: const InputDecoration(
-                    labelText: 'Linked work',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    DropdownMenuItem<int?>(child: Text(context.tr('No work'))),
-                    for (final StudioWork work in works)
-                      DropdownMenuItem<int?>(
-                        value: work.id,
-                        child: Text('${work.kind.label}: ${work.title}'),
-                      ),
-                  ],
-                  onChanged: _saving
-                      ? null
-                      : (int? value) => setState(() => _workId = value),
-                );
-              },
-            ),
-            const SizedBox(height: 16),
-            Text(
-              context.tr('Attached images'),
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            if (_images.isNotEmpty) ...[
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  mainAxisSpacing: 4,
-                  crossAxisSpacing: 4,
-                  // The tile is the image plus its file name
-                  // below it, so the cell is taller than square.
-                  childAspectRatio: 0.8,
-                ),
-                itemCount: _images.length,
-                itemBuilder: (context, index) {
-                  final NoteImage image = _images[index];
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Card(
-                              clipBehavior: Clip.antiAlias,
-                              margin: EdgeInsets.zero,
-                              child: _JournalCardImage(
-                                image: image,
-                                linkResolver: _linkResolver,
-                              ),
-                            ),
-                            Positioned(
-                              top: 0,
-                              right: 0,
-                              child: IconButton(
-                                icon: const Icon(Icons.remove_circle),
-                                tooltip: context.tr('Remove image'),
-                                onPressed: _saving
-                                    ? null
-                                    : () => setState(
-                                        () => _images = _images
-                                            .where((other) => other != image)
-                                            .toList(),
-                                      ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _attachedFileName(image),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: 8),
-            ],
-            OutlinedButton.icon(
-              onPressed: _saving ? null : _addImage,
-              icon: const Icon(Icons.add_photo_alternate),
-              label: Text(context.tr('Attach image')),
-            ),
-            if (_formError != null) ...[
-              const SizedBox(height: 16),
-              Card(
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text('• $_formError'),
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _saving ? null : _save,
-              icon: const Icon(Icons.check),
-              label: Text(
-                _saving ? 'Saving…' : 'Save ${_isJournal ? 'journal' : 'note'}',
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-        ),
-      ),
+      body: _editorWithPreview(context),
     );
   }
 }

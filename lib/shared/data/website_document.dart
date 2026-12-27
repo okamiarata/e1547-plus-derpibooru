@@ -48,7 +48,15 @@ WebsiteJsonFetcher? websiteJsonFetcher;
 /// §902 silence still applies: the hidden page never
 /// sounds. Throws on failure.
 typedef WebsitePageScriptRunner =
-    Future<String> Function({required String pageUrl, required String script});
+    Future<String> Function({
+      required String pageUrl,
+      required String script,
+      // §1070: desktop only — wait for the page load
+      // to finish before running, like the mobile
+      // executor's onPageFinished gate. Default keeps
+      // the §920 start-while-loading probes untouched.
+      bool waitForLoad,
+    });
 
 WebsitePageScriptRunner? websitePageScriptRunner;
 

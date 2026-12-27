@@ -79,6 +79,9 @@ class HomePage extends StatelessWidget {
                           title: Center(child: IdentitySwitcherButton()),
                           actions: [
                             // §709: search bubble below.
+                            // §1075: login + refresh, like
+                            // Streaming.
+                            GalleryLoginRefreshButtons(),
                             IwiftpFolderButton(),
                             GalleryQuiltToggleButton(),
                             ContextDrawerButton(),

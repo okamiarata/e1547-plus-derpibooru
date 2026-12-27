@@ -335,6 +335,7 @@ abstract final class FurAffinityWebExecutor {
   static Future<String> runPageScript({
     required String pageUrl,
     required String script,
+    bool waitForLoad = false,
   }) async {
     final Uri? page = Uri.tryParse(pageUrl);
     if (page == null || page.scheme != 'https') {
@@ -396,7 +397,13 @@ abstract final class FurAffinityWebExecutor {
         // §920: stream probes poll for the playlist
         // themselves; start them as soon as the DOM is
         // parsed instead of after the full page load.
-        waitForLoad: false,
+        // §1070: Hanime opts into the finished load —
+        // the Android leg that plays integrated waits
+        // onPageFinished before probing, and on PC the
+        // early probe tapped a poster whose player had
+        // not mounted yet, then fell to the §852
+        // window stuck on that same thumbnail.
+        waitForLoad: waitForLoad,
       );
     } else {
       result = await PhilomenaWebExecutor.navigateAndRun(

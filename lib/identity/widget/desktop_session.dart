@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:io';
-
-import 'package:desktop_webview_window/desktop_webview_window.dart';
+import 'dart:io' show HttpHeaders;
+import 'package:desktop_webview_window/desktop_webview_window.dart'
+    show WebviewCookie;
 import 'package:e1547/account/account.dart';
 import 'package:e1547/account/widget/cookie.dart';
 import 'package:e1547/identity/identity.dart';
@@ -9,7 +9,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
-/// Saves cookies captured from a desktop browser window into an
+/// Saves cookies captured from a desktop sign-in page into an
 /// identity's headers.
 typedef DesktopSessionSaver =
     Future<bool> Function({
@@ -25,22 +25,17 @@ typedef DesktopSessionSaver =
 /// twin of the mobile `CookieCapturePage` flows (see
 /// `philomenaWebSessionCapturePage` / `furAffinityWebSessionCapturePage`).
 ///
-/// `webview_flutter` has no Windows or Linux implementation, so the
-/// mobile capture page cannot exist on desktop. This page opens the
-/// sign-in form in a separate native browser window
-/// (`desktop_webview_window`: WebView2 on Windows, WebKitGTK on
-/// Linux) instead: the user signs in there for real — the only way
-/// past the site's bot checks and the captcha on the login form —
-/// and the app reads the window's cookies and saves them into
-/// that identity's headers — active or not, exactly like the
-/// mobile capture does.
+/// §1074: the sign-in form is an inline WebView in this page
+/// (WebView2 on Windows, bundled WPE WebKit on Linux), never a
+/// separate native window. The user signs in there for real and
+/// the app reads its cookies exactly like mobile capture.
 ///
 /// Saving is always manual, exactly like mobile: the Confirm button
 /// stays disabled until the capture is complete (session values,
 /// clearance where the site issues one, and a page proving the
 /// login), and only tapping it saves, after re-verifying. The
-/// page never saves or closes itself, and closing the browser
-/// window saves nothing — it can be reopened from this page.
+/// page never saves or closes itself; leaving without Confirm
+/// saves nothing.
 class DesktopSessionCapturePage extends StatefulWidget {
   const DesktopSessionCapturePage({
     super.key,
@@ -73,7 +68,7 @@ class DesktopSessionCapturePage extends StatefulWidget {
   /// session cookies, or FurAffinity's `a` + `b`).
   final Set<String> sessionCookieNames;
 
-  /// Instructions shown while the browser window is open.
+  /// Instructions shown while the sign-in page is open.
   final String instructions;
 
   /// Message shown when Save is tapped before signing in.
@@ -105,7 +100,7 @@ class PhilomenaDesktopSessionCapturePage extends DesktopSessionCapturePage {
         sessionCookieNames: philomenaSessionCookieNames,
         instructions:
             'Sign in with your email and password in the '
-            'browser window that just opened (solve the bot '
+            'sign-in page below (solve the bot '
             'check if it appears) and tick "Remember me" so '
             'the session lasts. When the Confirm button lights up, '
             'tap it to save the session.',
@@ -128,7 +123,7 @@ class FurAffinityDesktopSessionCapturePage extends DesktopSessionCapturePage {
          sessionCookieNames: furAffinitySessionCookieNames,
          instructions:
              'Sign in with your username and password in the '
-             'browser window that just opened (solve the bot '
+             'sign-in page below (solve the bot '
              'check if it appears) and tick "Remember me" so '
              'the session lasts. When the Confirm button lights up, '
              'tap it to save the session.',
@@ -159,14 +154,14 @@ class PixivDesktopSessionCapturePage extends DesktopSessionCapturePage {
          pixivFamilyService: service,
          instructions: switch (service) {
            'fanbox' =>
-             'Sign in on FANBOX itself in the browser window '
+             'Sign in on FANBOX itself in the sign-in page '
                  'that just opened, with your Pixiv account '
                  '(same account, distinct session — signing '
                  'in on Pixiv alone does not sign you in on '
                  'FANBOX). When the Confirm button lights up, '
                  'tap it to save the FANBOX session.',
            'booth' =>
-             'Sign in on BOOTH itself in the browser window '
+             'Sign in on BOOTH itself in the sign-in page '
                  'that just opened, with your Pixiv account '
                  '(same account, distinct session — signing '
                  'in on Pixiv alone does not sign you in on '
@@ -219,7 +214,7 @@ class WildDreamDesktopSessionCapturePage extends DesktopSessionCapturePage {
         sessionCookieNames: const {},
         instructions:
             'Tap Log in or Register on WildDream itself in the '
-            'browser window that just opened and sign in there. '
+            'sign-in page below and sign in there. '
             'When the Confirm button lights '
             'up, tap it to save the session. Nothing is saved '
             'automatically.',
@@ -255,7 +250,7 @@ class CustomHostDesktopSessionCapturePage extends DesktopSessionCapturePage {
                   'FurTrack and choose Log In. When the Confirm '
                   'button lights up, tap it to save the session. '
                   'Nothing is saved automatically.'
-            : 'Sign in on the website in the browser window '
+            : 'Sign in on the website in the sign-in page '
                   'that just opened (solve the bot check if it '
                   'appears). When the Confirm button lights up, '
                   'tap it to save the session. Nothing is saved '
@@ -276,7 +271,7 @@ class TailspaceDesktopSessionCapturePage extends DesktopSessionCapturePage {
         signInUrl: 'https://tailspace.com/browse-feed',
         sessionCookieNames: const {},
         instructions:
-            'Sign in on Tailspace itself in the browser window '
+            'Sign in on Tailspace itself in the sign-in page '
             'that just opened. When the Confirm button lights '
             'up, tap it to save the session. Nothing is saved '
             'automatically.',
@@ -289,7 +284,7 @@ class TailspaceDesktopSessionCapturePage extends DesktopSessionCapturePage {
 }
 
 /// Desktop Rule34 capture (§686/§687): Kurosearch Account
-/// opens in the window; never rule34.xxx or the demo.
+/// opens below; never rule34.xxx or the demo.
 /// Confirm lights on the complete API pair.
 class Rule34DesktopSessionCapturePage extends DesktopSessionCapturePage {
   const Rule34DesktopSessionCapturePage({super.key, required super.identity})
@@ -297,7 +292,7 @@ class Rule34DesktopSessionCapturePage extends DesktopSessionCapturePage {
         signInUrl: rule34LoginUrl,
         sessionCookieNames: const {},
         instructions:
-            'Open Kurosearch Account in the browser window '
+            'Open Kurosearch Account in the sign-in page '
             'that just opened and save your user_id + '
             'api_key there, or enter the pair manually '
             'below. Favourites stay local in the app, like '
@@ -310,13 +305,10 @@ class Rule34DesktopSessionCapturePage extends DesktopSessionCapturePage {
       );
 }
 
-/// §969: the session confirmador lives in the app. The login
-/// surface is still the native window §853 (no inline desktop
-/// WebView dependency without Okami's §927 decision), but
-/// readiness, the opaque check and the manual save tap are
+/// §969/§1074: login and confirmador both live in the app.
+/// Readiness, the opaque check and the manual save tap are
 /// this in-app bar: opaque until a session is detected, and
-/// nothing saves until Okami taps Confirm here (or the same
-/// pill in the window).
+/// nothing saves until Okami taps Confirm here.
 class DesktopSessionConfirmBar extends StatelessWidget {
   const DesktopSessionConfirmBar({
     super.key,
@@ -358,7 +350,7 @@ class DesktopSessionConfirmBar extends StatelessWidget {
             if (onShowSignIn != null)
               TextButton(
                 onPressed: onShowSignIn,
-                child: Text(context.tr('Reopen sign-in window')),
+                child: Text(context.tr('Reload sign-in page')),
               ),
             TextButton(onPressed: onCancel, child: Text(context.tr('Cancel'))),
             const SizedBox(width: 8),
@@ -378,16 +370,12 @@ class DesktopSessionConfirmBar extends StatelessWidget {
 }
 
 class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
-  Webview? _webview;
+  final InlineDesktopWebViewController _webview =
+      InlineDesktopWebViewController();
   Timer? _poll;
-  bool _creating = true;
   bool _saving = false;
   bool _done = false;
-  bool _browserClosed = false;
-
-  // §853: Back/Confirm bar inside the sign-in window
-  // itself; Confirm there is the same manual tap.
-  DesktopCaptureBar? _captureBar;
+  final int _webViewGeneration = 0;
 
   // §845: the capture left for an external identity
   // provider (Google/Apple/…) at least once; landing
@@ -402,7 +390,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   bool _refreshing = false;
 
   // §681: manual Rule34 pair typed in the app when
-  // Kurosearch Account does not show it in the window.
+  // Kurosearch Account does not show it below.
   ({String userId, String apiKey})? _rule34ManualCredentials;
   bool _rule34ManualOpen = false;
 
@@ -518,104 +506,35 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   @override
   void initState() {
     super.initState();
-    unawaited(_openBrowser());
-  }
-
-  Future<void> _openBrowser() async {
-    final ThemeData theme = Theme.of(context);
-    setState(() {
-      _creating = true;
-      _browserClosed = false;
-      _error = null;
-    });
-    try {
-      // On Windows this checks the WebView2 runtime is installed;
-      // on Linux it always returns true.
-      if (!await WebviewWindow.isWebviewAvailable()) {
-        if (!mounted) return;
-        setState(() {
-          _creating = false;
-          _error =
-              'The WebView2 runtime is not installed on this computer, '
-              'so the sign-in window cannot open. Install "Microsoft '
-              'Edge WebView2 Runtime" from Microsoft and try again.';
-        });
-        return;
-      }
-      final Webview webview = await WebviewWindow.create(
-        configuration: CreateConfiguration(
-          title: 'FluffyHoofs — Sign in on $_host',
-          brightness: theme.brightness,
-          windows: WindowsWebviewOptions(
-            userDataFolder: await philomenaDesktopWebView2UserDataFolder(),
-          ),
-        ),
-      );
-      _webview = webview;
-      webview.onClose.then((_) {
-        unawaited(_onBrowserClosed());
-      });
-      // §703: popup ads never replace the sign-in window
-      // (same host guard as the mobile capture).
-      await webview.setOnUrlRequestCallback((String url) {
-        final Uri? uri = Uri.tryParse(url);
-        if (uri == null) return false;
-        if (captureExternalAuthHost(widget.identity.host, uri)) {
-          _sawExternalAuth = true;
-        }
-        return captureHostNavigationAllowed(widget.identity.host, uri);
-      });
-      _captureBar = DesktopCaptureBar(
-        onConfirm: () {
-          if (_confirmReady && !_saving) {
-            unawaited(_save());
-          } else {
-            bringFluffyHoofsToFront();
-          }
-        },
-        confirmLabel: context.tr('Confirm session'),
-        backLabel: context.tr('Back to FluffyHoofs'),
-        waitingLabel: context.tr('Sign in here, then confirm'),
-        readyLabel: context.tr('Session detected'),
-        background: theme.colorScheme.surface,
-        foreground: theme.colorScheme.onSurface,
-        accent: theme.colorScheme.primary,
-      );
-      await _captureBar!.install(webview);
-      await webview.launch(_signInUrl);
-      _poll = Timer.periodic(const Duration(seconds: 2), (_) {
-        unawaited(_refreshCookies());
-      });
+    _poll = Timer.periodic(const Duration(seconds: 2), (_) {
       unawaited(_refreshCookies());
-      if (!mounted) return;
-      setState(() => _creating = false);
-    } on Object catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _creating = false;
-        _error =
-            'The sign-in window could not open ($e). On Linux this '
-            'usually means WebKitGTK is missing: install '
-            'libwebkit2gtk-4.1-0 for your distribution and try again.';
-      });
-    }
+    });
   }
 
-  /// Reads the browser window's cookies (and the user agent, once)
-  /// into the latest snapshot. The window shares its cookie store
-  /// with the hidden website helper, so a session signed in here is
-  /// the session the helper will use.
+  void _onWebViewCreated() => unawaited(_refreshCookies());
+
+  bool _allowNavigation(Uri uri) {
+    if (captureExternalAuthHost(widget.identity.host, uri)) {
+      _sawExternalAuth = true;
+    }
+    return captureHostNavigationAllowed(widget.identity.host, uri);
+  }
+
+  Future<void> _reloadSignIn() async {
+    setState(() => _error = null);
+    await _webview.launch(_signInUrl);
+    unawaited(_refreshCookies());
+  }
+
+  /// Reads the sign-in page's cookies (and the user agent, once)
+  /// into the latest snapshot. Confirm saves those values into
+  /// the identity headers; nothing is saved before that tap.
   Future<void> _refreshCookies() async {
-    final Webview? webview = _webview;
-    if (webview == null || _done || _refreshing) return;
+    final InlineDesktopWebViewController webview = _webview;
+    if (!webview.isReady || _done || _refreshing) return;
     _refreshing = true;
     try {
-      String? pageUrl = _pageUrl;
-      try {
-        pageUrl = webview.navigationState.value.url ?? pageUrl;
-      } on Object catch (_) {
-        // Keep the last known URL.
-      }
+      String? pageUrl = webview.url ?? _pageUrl;
       // §845: on the provider's own page (Google
       // «Redirigiendo», account chooser…) there is
       // nothing to prove and probing it only overwrites
@@ -627,11 +546,14 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         _sawExternalAuth = true;
         _pageUrl = pageUrl;
         // §853: on the provider page Confirm stays
-        // opaque in the window bar too.
-        unawaited(_captureBar?.setReady(webview, false));
+        // opaque below bar too.
         return;
       }
-      final List<WebviewCookie> all = await webview.getAllCookies();
+      final List<WebviewCookie> all = await webview.cookiesFor([
+        _signInUrl,
+        normalizeHostUrl(widget.identity.host),
+        if (pageUrl != null) pageUrl,
+      ]);
       final Map<String, String> cookies = selectDesktopSessionCookies(
         all,
         identityHost: widget.identity.host,
@@ -669,9 +591,6 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
           _userAgent = agent;
         });
       }
-      // §853: keep the window bar's Confirm in step;
-      // first ready also raises the app window once.
-      unawaited(_captureBar?.setReady(webview, _confirmReady));
     } on Object catch (_) {
       // The window closed between calls; its onClose handler deals
       // with that. Anything else is a transient read failure: the
@@ -715,7 +634,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       isBatCaveHost(widget.identity.host);
 
   Future<({String pageHtml, Map<String, String> webStorage})?>
-  _readCaptureProbe(Webview webview) async {
+  _readCaptureProbe(InlineDesktopWebViewController webview) async {
     try {
       final Object? result = await webview.evaluateJavaScript(
         customHostCaptureProbeScript,
@@ -730,7 +649,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     }
   }
 
-  Future<String?> _readUserAgent(Webview webview) async {
+  Future<String?> _readUserAgent(InlineDesktopWebViewController webview) async {
     try {
       final Object? result = await webview.evaluateJavaScript(
         'navigator.userAgent',
@@ -742,7 +661,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     }
   }
 
-  Future<String?> _readPageHtml(Webview webview) async {
+  Future<String?> _readPageHtml(InlineDesktopWebViewController webview) async {
     try {
       // Pixiv family: same small marker probe as mobile —
       // outerHTML serializes the FANBOX isLoggedIn meta
@@ -862,32 +781,10 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     Navigator.of(context).pop(false);
   }
 
-  /// The user closed the browser window directly. Nothing is
-  /// saved and this page stays open: saving is manual only, so
-  /// the window can be reopened and Save tapped when it lights
-  /// up. (This used to save the last snapshot and close itself —
-  /// the desktop twin of the mobile auto-save.)
-  Future<void> _onBrowserClosed() async {
-    if (_done) return;
-    _poll?.cancel();
-    _poll = null;
-    _webview = null;
-    if (!mounted) return;
-    setState(() => _browserClosed = true);
-  }
-
   Future<void> _closeBrowser() async {
     _poll?.cancel();
     _poll = null;
-    final Webview? webview = _webview;
-    _webview = null;
-    if (webview != null) {
-      try {
-        await webview.close();
-      } on Object catch (_) {
-        // The window is already gone; nothing to close.
-      }
-    }
+    _webview.dispose();
   }
 
   @override
@@ -907,141 +804,130 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       body: PlaybackBodyPadding(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: _creating
-              ? const Center(child: CircularProgressIndicator())
-              : _error != null
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      _error!,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 16),
-                    OutlinedButton(
-                      onPressed: () => Navigator.of(context).pop(false),
-                      child: Text(context.tr('Close')),
-                    ),
-                  ],
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      widget.instructions,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      context.tr(
-                        'Confirm here in FluffyHoofs when the check lights up. Nothing is saved until you tap Confirm.',
-                      ),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Icon(
-                          _signedIn ? Icons.check_circle : Icons.warning_amber,
-                          size: 18,
-                          color: _signedIn
-                              ? Theme.of(context).colorScheme.primary
-                              : Theme.of(context).colorScheme.error,
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            _signedIn
-                                ? 'Signed in — tap Confirm to keep the session'
-                                // §527: a blank Kurosearch page
-                                // says so instead of sitting
-                                // at "Not signed in".
-                                : isRule34Host(widget.identity.host) &&
-                                      rule34CaptureNeedsFallback(
-                                        pageHtml: _pageHtml,
-                                        pageUrl: _pageUrl,
-                                      )
-                                ? 'Kurosearch Account did not '
-                                      'load — reload it in the '
-                                      'browser window, or enter '
-                                      'user_id + api_key manually '
-                                      'below. Nothing was saved.'
-                                : 'Not signed in yet',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (isRule34Host(widget.identity.host)) ...[
-                      const SizedBox(height: 12),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: () => setState(
-                            () => _rule34ManualOpen = !_rule34ManualOpen,
-                          ),
-                          icon: Icon(
-                            _rule34ManualOpen
-                                ? Icons.expand_less
-                                : Icons.keyboard_outlined,
-                          ),
-                          label: Text(
-                            context.tr('Enter user_id + api_key manually'),
-                          ),
-                        ),
-                      ),
-                      if (_rule34ManualOpen ||
-                          rule34CaptureNeedsFallback(
-                            pageHtml: _pageHtml,
-                            pageUrl: _pageUrl,
-                          ))
-                        Rule34ManualCredentialsForm(
-                          onChanged: (pair) {
-                            if (pair != _rule34ManualCredentials && mounted) {
-                              setState(() => _rule34ManualCredentials = pair);
-                            }
-                          },
-                        ),
-                    ],
-                    const SizedBox(height: 24),
-                    if (_browserClosed) ...[
-                      Text(
-                        context.tr(
-                          'The browser window was closed without saving. Reopen it, finish signing in, and tap Confirm when it lights up.',
-                        ),
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                      const SizedBox(height: 12),
-                      OutlinedButton(
-                        onPressed: _saving
-                            ? null
-                            : () => unawaited(_openBrowser()),
-                        child: Text(context.tr('Reopen sign-in window')),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                    const Spacer(),
-                    // §969: confirmador inside the app, opaque
-                    // until detected, save only on the tap.
-                    DesktopSessionConfirmBar(
-                      ready: _confirmReady,
-                      saving: _saving,
-                      onConfirm: _save,
-                      onCancel: _saving ? null : _cancel,
-                      onShowSignIn: _browserClosed
-                          ? () => unawaited(_openBrowser())
-                          : null,
-                    ),
-                  ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_error != null) ...[
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
+                const SizedBox(height: 8),
+              ],
+              Text(
+                widget.instructions,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                context.tr(
+                  'Confirm here in FluffyHoofs when the check lights up. Nothing is saved until you tap Confirm.',
+                ),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Icon(
+                    _signedIn ? Icons.check_circle : Icons.warning_amber,
+                    size: 18,
+                    color: _signedIn
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context).colorScheme.error,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      _signedIn
+                          ? 'Signed in — tap Confirm to keep the session'
+                          // §527: a blank Kurosearch page
+                          // says so instead of sitting
+                          // at "Not signed in".
+                          : isRule34Host(widget.identity.host) &&
+                                rule34CaptureNeedsFallback(
+                                  pageHtml: _pageHtml,
+                                  pageUrl: _pageUrl,
+                                )
+                          ? 'Kurosearch Account did not '
+                                'load — reload it in the '
+                                'sign-in page, or enter '
+                                'user_id + api_key manually '
+                                'below. Nothing was saved.'
+                          : 'Not signed in yet',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ),
+                ],
+              ),
+              if (isRule34Host(widget.identity.host)) ...[
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () =>
+                        setState(() => _rule34ManualOpen = !_rule34ManualOpen),
+                    icon: Icon(
+                      _rule34ManualOpen
+                          ? Icons.expand_less
+                          : Icons.keyboard_outlined,
+                    ),
+                    label: Text(context.tr('Enter user_id + api_key manually')),
+                  ),
+                ),
+                if (_rule34ManualOpen ||
+                    rule34CaptureNeedsFallback(
+                      pageHtml: _pageHtml,
+                      pageUrl: _pageUrl,
+                    ))
+                  Rule34ManualCredentialsForm(
+                    onChanged: (pair) {
+                      if (pair != _rule34ManualCredentials && mounted) {
+                        setState(() => _rule34ManualCredentials = pair);
+                      }
+                    },
+                  ),
+              ],
+              const SizedBox(height: 12),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: InlineDesktopWebView(
+                    key: ValueKey(_webViewGeneration),
+                    initialUrl: _signInUrl,
+                    controller: _webview,
+                    shouldAllowNavigation: _allowNavigation,
+                    onCreated: _onWebViewCreated,
+                    onLoadError: (url, message) {
+                      if (!mounted || _done) return;
+                      setState(
+                        () => _error =
+                            'The sign-in page could not load '
+                            '($message). Reload it below; '
+                            'nothing was saved.',
+                      );
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              // §969: confirmador inside the app, opaque
+              // until detected, save only on the tap.
+              DesktopSessionConfirmBar(
+                ready: _confirmReady,
+                saving: _saving,
+                onConfirm: _save,
+                onCancel: _saving ? null : _cancel,
+                onShowSignIn: _saving ? null : () => unawaited(_reloadSignIn()),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Picks one value per cookie name from a desktop browser
-/// window's whole jar for [identityHost].
+/// Picks one value per cookie name from a inline desktop WebView's whole jar for [identityHost].
 ///
 /// The jar holds duplicates across domains/paths (Pixiv:
 /// accounts.pixiv.net mints its own guest `PHPSESSID` and
@@ -1118,7 +1004,7 @@ String _exactHostName(String host) {
   return host.trim().toLowerCase().split('/').first;
 }
 
-/// Saves cookies captured from a desktop browser window into the
+/// Saves cookies captured from a desktop sign-in page into the
 /// identity's headers, next to the API key — mirroring
 /// `CookieCapturePage.setCookies` (mobile): the captured cookies
 /// merge into the stored `Cookie` header (stale Cloudflare cookies
@@ -1196,7 +1082,7 @@ Future<bool> saveDesktopWebSession({
 }
 
 /// Saves a Philomena website session captured from a desktop
-/// browser window (see [saveDesktopWebSession]).
+/// sign-in page (see [saveDesktopWebSession]).
 Future<bool> savePhilomenaDesktopWebSession({
   required IdentityClient client,
   required Identity identity,
@@ -1214,7 +1100,7 @@ Future<bool> savePhilomenaDesktopWebSession({
 );
 
 /// Saves a FurAffinity website session captured from a desktop
-/// browser window (see [saveDesktopWebSession]): the `a` + `b`
+/// sign-in page (see [saveDesktopWebSession]): the `a` + `b`
 /// cookies are the whole login.
 Future<bool> saveFurAffinityDesktopWebSession({
   required IdentityClient client,
@@ -1233,7 +1119,7 @@ Future<bool> saveFurAffinityDesktopWebSession({
 );
 
 /// Saves a Pixiv website session captured from a desktop
-/// browser window (see [saveDesktopWebSession]).
+/// sign-in page (see [saveDesktopWebSession]).
 Future<bool> savePixivDesktopWebSession({
   required IdentityClient client,
   required Identity identity,
@@ -1251,7 +1137,7 @@ Future<bool> savePixivDesktopWebSession({
 );
 
 /// Saves a Reddit website session captured from a desktop
-/// browser window (see [saveDesktopWebSession]).
+/// sign-in page (see [saveDesktopWebSession]).
 Future<bool> saveRedditDesktopWebSession({
   required IdentityClient client,
   required Identity identity,
@@ -1269,7 +1155,7 @@ Future<bool> saveRedditDesktopWebSession({
 );
 
 /// Saves a Custom Host website session captured from a
-/// desktop browser window. Cookie names are not known in
+/// desktop sign-in page. Cookie names are not known in
 /// advance, so the whole own-host jar merges in.
 Future<bool> saveCustomHostDesktopWebSession({
   required IdentityClient client,

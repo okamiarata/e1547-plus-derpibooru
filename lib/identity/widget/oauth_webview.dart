@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -17,15 +16,13 @@ bool oauthWebViewMayLoad(Uri uri) =>
     uri.scheme == 'data' ||
     uri.scheme == 'blob';
 
-/// What the desktop OAuth window should do with a navigation.
+/// What the desktop OAuth WebView should do with a navigation.
 enum OAuthDesktopNavigation { load, captureCallback, refuse }
 
 /// Desktop navigation decision, made synchronously in the
-/// native window's URL-request callback. Polling the committed
-/// navigation state alone misses the `fluffyhoof://` callback:
-/// an unknown scheme never commits as a page, so the window
-/// stayed on the provider site (SoFurry Explore, logged in)
-/// and the app never saw the return (desktop 2026-12-08).
+/// inline WebView's navigation callback so the
+/// `fluffyhoof://` callback is captured before it can leave
+/// the app (desktop 2026-12-08).
 OAuthDesktopNavigation oauthDesktopNavigationDecision(
   Uri uri, {
   required bool Function(Uri uri) isCallback,
@@ -55,9 +52,8 @@ bool notifyDesktopOAuthCallback(Uri uri) {
 /// page first.
 ///
 /// Android/iOS/macOS use the embedded `webview_flutter`
-/// WebView. Windows/Linux have no embedded implementation, so
-/// they use the app's native desktop WebView window (WebView2 /
-/// WebKitGTK) and watch its navigation state for the callback.
+/// WebView. Windows/Linux use the §1074 inline desktop WebView
+/// (WebView2 / bundled WPE WebKit) in this same page.
 /// Either way the authorize page never opens in an external
 /// browser, and the callback (`fluffyhoof://oauth/...`) is
 /// intercepted here instead of being handed to the OS.
@@ -101,12 +97,10 @@ class OAuthWebViewPage extends StatefulWidget {
 
 class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
   WebViewController? _controller;
-  Webview? _desktopWebview;
-  Timer? _desktopPoll;
-  StreamSubscription<WebviewLoadError>? _desktopLoadErrors;
+  final InlineDesktopWebViewController _desktopWebview =
+      InlineDesktopWebViewController();
   bool _finished = false;
   bool _loading = true;
-  bool _desktopClosed = false;
   String? _error;
 
   /// Callback captured on desktop, waiting for the user's
@@ -116,16 +110,12 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
   /// exchanged or saved before Confirm.
   Uri? _pendingCallback;
 
-  // §853: Back/Confirm bar inside the desktop window.
-  DesktopCaptureBar? _captureBar;
-
   @override
   void initState() {
     super.initState();
     if (philomenaDesktopWebView) {
       oauthDesktopCallback.value = null;
       oauthDesktopCallback.addListener(_onDesktopCallback);
-      unawaited(_openDesktopWebview());
     }
   }
 
@@ -147,21 +137,12 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
     } else {
       _pendingCallback = uri;
     }
-    // §853: light the window bar's Confirm and raise
-    // the app once; saving still waits for the tap.
-    unawaited(_captureBar?.setReady(_desktopWebview, true));
   }
 
   @override
   void dispose() {
     oauthDesktopCallback.removeListener(_onDesktopCallback);
-    _desktopPoll?.cancel();
-    unawaited(_desktopLoadErrors?.cancel());
-    final Webview? webview = _desktopWebview;
-    _desktopWebview = null;
-    if (webview != null) {
-      unawaited(webview.close().catchError((Object _) {}));
-    }
+    _desktopWebview.dispose();
     super.dispose();
   }
 
@@ -233,137 +214,35 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
     return controller;
   }
 
-  Future<void> _openDesktopWebview() async {
-    final ThemeData theme = Theme.of(context);
-    try {
-      if (!await WebviewWindow.isWebviewAvailable()) {
+  bool _allowDesktopNavigation(Uri uri) {
+    return switch (oauthDesktopNavigationDecision(
+      uri,
+      isCallback: widget.isCallback,
+    )) {
+      OAuthDesktopNavigation.load => true,
+      OAuthDesktopNavigation.captureCallback => () {
+        _captureCallback(uri);
+        return false;
+      }(),
+      OAuthDesktopNavigation.refuse => () {
         _showError(
-          'The WebView2 runtime is not installed on this '
-          'computer, so the sign-in window cannot open. Install '
-          '"Microsoft Edge WebView2 Runtime" from Microsoft and '
+          'That link cannot open inside the sign-in page. '
+          'Finish signing in here, or close this page and '
           'try again.',
         );
-        return;
-      }
-      final Webview webview = await WebviewWindow.create(
-        configuration: CreateConfiguration(
-          title: 'FluffyHoofs — ${widget.title}',
-          brightness: theme.brightness,
-          windows: WindowsWebviewOptions(
-            userDataFolder: await philomenaDesktopWebView2UserDataFolder(),
-          ),
-        ),
-      );
-      if (!mounted || _finished) {
-        await webview.close();
-        return;
-      }
-      _desktopWebview = webview;
-      _desktopClosed = false;
-      // Intercept the callback synchronously, before the
-      // WebView tries to load an unknown scheme (which never
-      // commits, so navigation-state polling missed it).
-      await webview.setOnUrlRequestCallback((String url) {
-        final Uri? uri = Uri.tryParse(url);
-        if (uri == null) return false;
-        return switch (oauthDesktopNavigationDecision(
-          uri,
-          isCallback: widget.isCallback,
-        )) {
-          OAuthDesktopNavigation.load => true,
-          OAuthDesktopNavigation.captureCallback => () {
-            _captureCallback(uri);
-            return false;
-          }(),
-          OAuthDesktopNavigation.refuse => () {
-            _showError(
-              'That link cannot open inside the sign-in window. '
-              'Finish signing in there, or close this page and '
-              'try again.',
-            );
-            return false;
-          }(),
-        };
-      });
-      _desktopLoadErrors = webview.onLoadError.listen((error) {
-        final Uri? uri = Uri.tryParse(error.url);
-        if (uri != null && widget.isCallback(uri)) {
-          _captureCallback(uri);
-        }
-      });
-      webview.onClose.then((_) {
-        // Closing the native window does not cancel by itself:
-        // a callback may already be captured (Confirm still
-        // pending) or arrive through the OS scheme handler.
-        // This page's X is the cancel. The window can reopen.
-        if (_finished || !mounted) return;
-        _desktopPoll?.cancel();
-        _desktopPoll = null;
-        if (identical(_desktopWebview, webview)) _desktopWebview = null;
-        setState(() => _desktopClosed = true);
-      });
-      _captureBar = DesktopCaptureBar(
-        onConfirm: () {
-          final Uri? pending = _pendingCallback;
-          if (pending == null) {
-            bringFluffyHoofsToFront();
-          } else {
-            _finish(pending);
-          }
-        },
-        confirmLabel: context.tr('Confirm session'),
-        backLabel: context.tr('Back to FluffyHoofs'),
-        waitingLabel: context.tr('Sign in here, then confirm'),
-        readyLabel: context.tr('Session detected'),
-        background: theme.colorScheme.surface,
-        foreground: theme.colorScheme.onSurface,
-        accent: theme.colorScheme.primary,
-      );
-      await _captureBar!.install(webview);
-      await webview.launch(widget.authorizeUri.toString());
-      _desktopPoll?.cancel();
-      _desktopPoll = Timer.periodic(
-        const Duration(milliseconds: 500),
-        (_) => _pollDesktopWebview(),
-      );
-      _pollDesktopWebview();
-      if (mounted && !_finished) {
-        setState(() => _loading = false);
-      }
-    } on Object catch (e) {
-      _showError(
-        'The sign-in window could not open ($e). On Linux this '
-        'usually means WebKitGTK is missing: install '
-        'libwebkit2gtk-4.1-0 for your distribution and try again.',
-      );
-    }
+        return false;
+      }(),
+    };
   }
 
-  void _pollDesktopWebview() {
-    final Webview? webview = _desktopWebview;
-    if (webview == null || _finished) return;
-    final String? url = webview.navigationState.value.url;
-    if (url == null) return;
-    final Uri? uri = Uri.tryParse(url);
-    if (uri != null && widget.isCallback(uri)) {
-      _captureCallback(uri);
-    }
-  }
-
-  /// Reopens the authorize page: in the same window when it is
-  /// still open (the provider login landed on its home/Explore
-  /// page instead of returning — now signed in there, a second
-  /// authorize pass reaches consent/callback), or in a fresh
-  /// window when the user closed it.
+  /// Reloads the authorize page in the same inline WebView
+  /// (the provider login landed on its home/Explore page
+  /// instead of returning — now signed in there, a second
+  /// authorize pass reaches consent/callback).
   Future<void> _retryDesktopAuthorize() async {
     if (_finished || _pendingCallback != null) return;
-    final Webview? webview = _desktopWebview;
-    if (webview == null || _desktopClosed) {
-      await _openDesktopWebview();
-      return;
-    }
     try {
-      await webview.launch(widget.authorizeUri.toString());
+      await _desktopWebview.launch(widget.authorizeUri.toString());
     } on Object catch (e) {
       _showError('The sign-in page could not reopen ($e). Try again.');
     }
@@ -380,12 +259,7 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
   void _finish(Uri? callback) {
     if (_finished) return;
     _finished = true;
-    _desktopPoll?.cancel();
-    final Webview? webview = _desktopWebview;
-    _desktopWebview = null;
-    if (webview != null) {
-      unawaited(webview.close().catchError((Object _) {}));
-    }
+    _desktopWebview.dispose();
     if (mounted) {
       Navigator.of(context).pop(callback);
     }
@@ -415,71 +289,61 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
               ),
             Expanded(
               child: desktop
-                  ? Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            context.tr(
-                              'Finish signing in in the window that just opened. When FluffyHoofs detects the provider sending you back, the Confirm button lights up — tap it to complete the sign-in. Nothing is saved before you confirm. If the provider lands on its home page instead, use "Retry sign-in page" now that you are signed in there.',
-                            ),
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 16),
-                          Row(
-                            children: [
-                              Icon(
-                                _pendingCallback != null
-                                    ? Icons.check_circle
-                                    : Icons.warning_amber,
-                                size: 18,
-                                color: _pendingCallback != null
-                                    ? Theme.of(context).colorScheme.primary
-                                    : Theme.of(context).colorScheme.error,
-                              ),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Text(
-                                  _pendingCallback != null
-                                      ? 'Sign-in detected — tap Confirm '
-                                            'to complete it'
-                                      : 'Waiting for the provider to '
-                                            'send you back…',
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 24),
-                          Opacity(
-                            opacity: _pendingCallback != null ? 1 : 0.35,
-                            child: FilledButton.icon(
-                              onPressed: _pendingCallback == null
-                                  ? null
-                                  : () => _finish(_pendingCallback),
-                              icon: const Icon(Icons.check),
-                              label: Text(context.tr('Confirm session')),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          OutlinedButton(
-                            onPressed: _pendingCallback == null
-                                ? () => unawaited(_retryDesktopAuthorize())
-                                : null,
-                            child: Text(
-                              _desktopClosed
-                                  ? 'Reopen sign-in window'
-                                  : 'Retry sign-in page',
-                            ),
-                          ),
-                        ],
-                      ),
+                  ? InlineDesktopWebView(
+                      initialUrl: widget.authorizeUri.toString(),
+                      controller: _desktopWebview,
+                      shouldAllowNavigation: _allowDesktopNavigation,
+                      onCreated: () {
+                        if (mounted && !_finished) {
+                          setState(() => _loading = false);
+                        }
+                      },
+                      onLoadError: (url, message) {
+                        final Uri? uri = Uri.tryParse(url);
+                        if (uri != null && widget.isCallback(uri)) {
+                          _captureCallback(uri);
+                          return;
+                        }
+                        _showError(
+                          'The sign-in page could not load '
+                          '($message). Check the connection and '
+                          'try again, or close this page.',
+                        );
+                      },
                     )
                   : WebViewWidget(
                       controller: _controller ??= _createController(),
                     ),
             ),
+            if (desktop && widget.manualConfirm)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _pendingCallback == null
+                            ? () => unawaited(_retryDesktopAuthorize())
+                            : null,
+                        child: Text(context.tr('Retry sign-in page')),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Opacity(
+                        opacity: _pendingCallback != null ? 1 : 0.35,
+                        child: FilledButton.icon(
+                          onPressed: _pendingCallback == null
+                              ? null
+                              : () => _finish(_pendingCallback),
+                          icon: const Icon(Icons.check),
+                          label: Text(context.tr('Confirm session')),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (!desktop && widget.manualConfirm)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),

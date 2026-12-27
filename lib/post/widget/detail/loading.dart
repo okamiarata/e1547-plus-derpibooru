@@ -52,7 +52,11 @@ class PostLoadingPage extends StatelessWidget {
                 // §1050: nhentai list card has no tags;
                 // skeleton until the detail replaces it.
                 (isNhentaiHost(client.identity.host) &&
-                    isNhentaiPartialPost(data)));
+                    isNhentaiPartialPost(data)) ||
+                // §1072: HentaiDB listing book card is a
+                // partial; skeleton until detail replaces it.
+                (isHentaiDbHost(client.identity.host) &&
+                    isHentaiDbPartialPost(data)));
         final Object? error = state.error;
         // Hard prohibited category (Okami, 2026-12-12): a
         // direct link is denied soberly, with no image and
@@ -169,7 +173,11 @@ class PostFullscreenLoadingPage extends StatelessWidget {
                 // §1050: nhentai list card has no tags;
                 // skeleton until the detail replaces it.
                 (isNhentaiHost(client.identity.host) &&
-                    isNhentaiPartialPost(data)));
+                    isNhentaiPartialPost(data)) ||
+                // §1072: HentaiDB listing book card is a
+                // partial; skeleton until detail replaces it.
+                (isHentaiDbHost(client.identity.host) &&
+                    isHentaiDbPartialPost(data)));
         if (data != null &&
             postIsProhibited(host: client.identity.host, post: data)) {
           return const Scaffold(

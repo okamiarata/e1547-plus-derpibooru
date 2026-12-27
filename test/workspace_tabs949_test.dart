@@ -123,8 +123,10 @@ void main() {
 
     // §851 right-click menu: no Navigator ancestor in
     // the real shell — it must open, not throw.
+    // §1080: the new tab page also shows a Streaming
+    // mode tile; the chip is the first match.
     await tester.tap(
-      find.text(DrawerMode.streaming.label),
+      find.text(DrawerMode.streaming.label).first,
       buttons: kSecondaryButton,
     );
     await tester.pumpAndSettle();

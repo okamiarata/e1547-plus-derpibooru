@@ -1863,7 +1863,13 @@ class FeedsPage extends StatefulWidget {
     this.initialCategory,
     this.fanboxOnly = false,
     this.readerContentBuilder,
+    this.embedded = false,
   });
+
+  /// §1080: inside the browser-style new tab's right
+  /// pane — recent feeds without its own app bar or
+  /// drawer (the new tab carries both).
+  final bool embedded;
 
   final bool manage;
 
@@ -2637,29 +2643,31 @@ class _FeedsPageState extends State<FeedsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: TransparentAppBar(
-        child: DefaultAppBar(
-          title: Text(widget.fanboxOnly ? 'FANBOX' : 'Feeds'),
-          actions: [
-            if (widget.fanboxOnly)
-              IconButton(
-                icon: const Icon(Icons.add),
-                tooltip: context.tr('Add a FANBOX creator'),
-                onPressed: _showAddFanboxCreator,
+      appBar: widget.embedded
+          ? null
+          : TransparentAppBar(
+              child: DefaultAppBar(
+                title: Text(widget.fanboxOnly ? 'FANBOX' : 'Feeds'),
+                actions: [
+                  if (widget.fanboxOnly)
+                    IconButton(
+                      icon: const Icon(Icons.add),
+                      tooltip: context.tr('Add a FANBOX creator'),
+                      onPressed: _showAddFanboxCreator,
+                    ),
+                  _sourceButton(),
+                  IconButton(
+                    icon: const Icon(Icons.refresh),
+                    tooltip: context.tr('Refresh feeds'),
+                    onPressed: _refresh,
+                  ),
+                ],
               ),
-            _sourceButton(),
-            IconButton(
-              icon: const Icon(Icons.refresh),
-              tooltip: context.tr('Refresh feeds'),
-              onPressed: _refresh,
             ),
-          ],
-        ),
-      ),
       // The drawer is what opens the menu (and the mode switcher
       // lives in it): without it the hamburger button never shows
       // on this first route and the menu is unreachable.
-      drawer: routerDrawerFor(context),
+      drawer: widget.embedded ? null : routerDrawerFor(context),
       body: widget.fanboxOnly
           ? FanboxHomeBody(
               key: _fanboxHomeKey,
