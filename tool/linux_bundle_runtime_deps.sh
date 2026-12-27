@@ -52,7 +52,7 @@ excluded() {
     libatk-bridge-2.0.so.0|libatspi.so.0|libgdk_pixbuf-2.0.so.0|\
     libharfbuzz.so.0|libfontconfig.so.1|libfreetype.so.6|\
     libmpv.so.2|libwebkit2gtk-4.1.so.0|libjavascriptcoregtk-4.1.so.0|\
-    libsoup-3.0.so.0)
+    libsoup-3.0.so.0|libjvm.so)
       return 0 ;;
     *) return 1 ;;
   esac
