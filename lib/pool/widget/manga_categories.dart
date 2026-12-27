@@ -153,6 +153,21 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
           ),
       ];
     }
+    if (isHanimuHost(client.identity.host)) {
+      // §1097: the site's own manga tags (HAR
+      // /api/manga/tags); prohibited tags never
+      // listed, all explicit, hidden with NSFW off.
+      final categories = await client.posts.hanimuCategoryList();
+      return [
+        for (final category in categories)
+          _Category(
+            name: category.name,
+            groupLabel: 'Tags',
+            query: category.query,
+            hiddenWithNsfw: true,
+          ),
+      ];
+    }
     if (isTmoHentaiHost(client.identity.host)) {
       // §1035: site types + live `/tags` index;
       // prohibited tags never listed. All explicit,
@@ -297,6 +312,7 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
     final bool batCave = isBatCaveHost(client.identity.host);
     final bool myGallery = isMyGalleryHost(client.identity.host);
     final bool tmoHentai = isTmoHentaiHost(client.identity.host);
+    final bool hanimu = isHanimuHost(client.identity.host);
     // §718: same buttons on both sources; MangaDex
     // adds the extra Content column.
     final List<String> groups = nhentai
@@ -309,6 +325,8 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
         ? const ['Categories']
         : tmoHentai
         ? const ['Types', 'Tags']
+        : hanimu
+        ? const ['Tags']
         : ['Genres', 'Themes', 'Formats', if (mangaDex) 'Content'];
     if (!groups.contains(_group)) _group = groups.first;
     return RouterDrawerEntry<MangaCategoriesPage>(

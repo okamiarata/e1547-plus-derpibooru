@@ -61,6 +61,9 @@ bool postNeedsDetailFetch(Client? client, Post post) {
       // book card (no tags/description/pages) painted
       // as detail, «no artist», pool «Page, not, found».
       (isHentaiDbHost(host) && isHentaiDbPartialPost(post)) ||
+      // §1097: same for Hanimu manga — list rows
+      // carry no tags; detail must load on open.
+      (isHanimuHost(host) && isHanimuPartialPost(post)) ||
       // DeviantArt list items carry no tags: the detail fetch
       // (oEmbed/metadata) fills them, so never render the seeded
       // list post.

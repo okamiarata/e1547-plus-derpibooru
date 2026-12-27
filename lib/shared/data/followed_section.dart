@@ -221,6 +221,9 @@ bool sourceHasProfileSection(String host, {Map<String, String>? headers}) {
       !isFurPicHost(host) &&
       !isRule34Host(host) &&
       !isNhentaiHost(host) &&
+      // §1097: Hanimu manga has no profile/favourite
+      // surface in the app; Bookmarks replaces them.
+      !isHanimuHost(host) &&
       !isVerComicsPornoHost(host) &&
       !isVerMangaPornoHost(host) &&
       !isRedditHost(host);
@@ -244,6 +247,9 @@ bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
   if (isVerComicsPornoHost(host) || isVerMangaPornoHost(host)) {
     return false;
   }
+  // §1097: Hanimu manga has no account favourite;
+  // no Favourites section, Bookmarks lists.
+  if (isHanimuHost(host)) return false;
   // §1008: account favourites list not wired;
   // heart writes, Bookmarks lists.
   if (isMyGalleryHost(host)) return false;

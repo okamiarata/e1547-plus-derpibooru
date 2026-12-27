@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show ValueNotifier;
+
 /// §297: embedding origin for in-app iframe players.
 /// YouTube requires a real HTTP Referer identifying the
 /// embedding client: no referrer answers Error 153, and a
@@ -108,6 +112,49 @@ String? twitchOfficialEmbedUrl(String url) {
   return null;
 }
 
+/// §1097: official Hanimu embed URL for a /hentai/<slug>
+/// page or an /embed/<slug> entry, null otherwise. The
+/// site's rule is streams only through its official
+/// player, so this is the ONLY playable form: no stream
+/// extraction, no DesktopIntegratedKind, no download.
+/// controls=0 hides the site's own controls (the app
+/// draws its bar below the stage, never over the image,
+/// and drives the player through the official
+/// postMessage protocol); a start offset (t/start) and
+/// muted ride along when the entry carries them.
+String? hanimuOfficialEmbedUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'hanimu.tv' && !host.endsWith('.hanimu.tv')) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length < 2 ||
+      !const {'hentai', 'embed'}.contains(segments.first)) {
+    return null;
+  }
+  final String slug = segments[1];
+  if (slug.isEmpty) return null;
+  final Map<String, String> query = {'controls': '0'};
+  final String? start =
+      uri.queryParameters['t'] ?? uri.queryParameters['start'];
+  if (start != null && start.isNotEmpty) query['t'] = start;
+  final String? muted = uri.queryParameters['muted'];
+  if (muted != null && muted.isNotEmpty) query['muted'] = muted;
+  return Uri(
+    scheme: 'https',
+    host: 'hanimu.tv',
+    pathSegments: ['embed', slug],
+    queryParameters: query,
+  ).toString();
+}
+
+/// §1097: true for any Hanimu playable entry (page or
+/// embed form). Never an episode page: no isolation, no
+/// extraction legs ever run on this host.
+bool isHanimuPlayerUrl(String url) => hanimuOfficialEmbedUrl(url) != null;
+
 /// §902 (Okami 2026-12-21 23:58 CST, desktop video +
 /// Linux media controls «TikTok - Make Your Day»):
 /// TikTok was the one Streaming video source never
@@ -176,6 +223,11 @@ bool embeddedPlayerNeedsIframeWrapper(String url) {
   }.contains(host)) {
     return true;
   }
+  // §1097: the Hanimu official embed lives in the
+  // wrapper iframe too — the wrapper page is the
+  // postMessage bridge (origin-checked) and the app
+  // controls sit outside the video rectangle.
+  if (hanimuOfficialEmbedUrl(url) != null) return true;
   // §902: TikTok player/v1 is an official iframe
   // embed like the player.* endpoints above.
   if ((host == 'tiktok.com' || host.endsWith('.tiktok.com')) &&
@@ -212,6 +264,251 @@ String embeddedIframePlayerHtml(String embedUrl) {
       '<iframe src="$src" '
       'allow="autoplay; encrypted-media; picture-in-picture"></iframe>'
       '</body></html>';
+}
+
+/// §1097: wrapper page for the Hanimu official embed,
+/// with the postMessage bridge the site's developer
+/// protocol defines. Inbound: only messages from
+/// https://hanimu.tv carrying protocol 'hanimu-embed'
+/// are accepted; they are forwarded to the mobile
+/// JavaScriptChannel 'FluffyHanimuPlayer' when present
+/// and queued for the desktop inline stage, which has
+/// no channel and drains the queue by evaluateJavaScript
+/// (window.__fluffyHanimuDrain). Outbound:
+/// window.__fluffyHanimuPost(json) posts a command
+/// object to the iframe at the exact hanimu.tv origin.
+/// The iframe grants no fullscreen permission (one app
+/// fullscreen, §834) and controls=0 in the embed URL
+/// means nothing of the site's is drawn over the image.
+/// A hello command goes out when the iframe loads so
+/// the player answers with its state.
+String hanimuEmbeddedIframePlayerHtml(String embedUrl) {
+  final String src = embedUrl
+      .replaceAll('&', '&amp;')
+      .replaceAll('"', '&quot;')
+      .replaceAll('<', '&lt;');
+  return '<!doctype html><html><head><meta name="viewport" '
+      'content="width=device-width, initial-scale=1">'
+      '<style>html,body{margin:0;padding:0;background:#000;'
+      'height:100%}iframe{border:0;width:100%;height:100%}'
+      '</style></head><body>'
+      '<iframe id="fluffy-hanimu-frame" src="$src" '
+      'allow="autoplay; encrypted-media; picture-in-picture"></iframe>'
+      '<script>'
+      '(function(){'
+      'var frame=document.getElementById("fluffy-hanimu-frame");'
+      'var queue=[];'
+      'window.__fluffyHanimuQueue=queue;'
+      'window.__fluffyHanimuDrain=function(){'
+      'var out=JSON.stringify(queue);queue.length=0;return out;};'
+      'window.__fluffyHanimuPost=function(json){'
+      'try{var obj=typeof json==="string"?JSON.parse(json):json;'
+      'if(frame&&frame.contentWindow){'
+      'frame.contentWindow.postMessage(obj,"https://hanimu.tv");}'
+      '}catch(e){}};'
+      'window.addEventListener("message",function(e){'
+      'if(e.origin!=="https://hanimu.tv")return;'
+      'var data=e.data;'
+      'if(!data||data.protocol!=="hanimu-embed")return;'
+      'queue.push(data);if(queue.length>64)queue.shift();'
+      'try{if(window.FluffyHanimuPlayer){'
+      'window.FluffyHanimuPlayer.postMessage(JSON.stringify(data));}'
+      '}catch(err){}'
+      '});'
+      'frame.addEventListener("load",function(){'
+      'window.__fluffyHanimuPost(JSON.stringify({'
+      'protocol:"hanimu-embed",version:1,type:"command",'
+      'id:"fluffy-hello",method:"hello",args:[]}));'
+      '});'
+      '})();'
+      '</script>'
+      '</body></html>';
+}
+
+/// §1097: one official-protocol command as JSON, ready
+/// for window.__fluffyHanimuPost. Args are positional
+/// (seek seconds, setVolume 0..1, setQuality height or
+/// 'auto'); no URL or token ever rides in a command.
+String hanimuEmbedCommandJson(
+  String method, {
+  List<Object?> args = const [],
+  String? id,
+}) => jsonEncode({
+  'protocol': 'hanimu-embed',
+  'version': 1,
+  'type': 'command',
+  'id': id ?? 'fluffy-$method',
+  'method': method,
+  'args': args,
+});
+
+/// §1097: playback state an embed player reports (the
+/// Hanimu protocol state, trimmed to what the app bar
+/// and the below-stage controls consume). Published
+/// through [EmbedPlayerControls.stateFor] so a bar can
+/// read position/duration without the embed ever
+/// becoming native media.
+class EmbedPlayerState {
+  const EmbedPlayerState({
+    this.ready = false,
+    this.playing = false,
+    this.paused = true,
+    this.waiting = false,
+    this.ended = false,
+    this.muted = false,
+    this.volume = 1,
+    this.currentTime = 0,
+    this.duration = 0,
+    this.quality,
+    this.autoQuality = true,
+    this.qualityHeights = const [],
+    this.errorCode,
+  });
+
+  final bool ready;
+  final bool playing;
+  final bool paused;
+  final bool waiting;
+  final bool ended;
+  final bool muted;
+
+  /// 0..1, as the protocol reports it.
+  final double volume;
+  final double currentTime;
+  final double duration;
+
+  /// Selected quality height, null while auto/unknown.
+  final int? quality;
+  final bool autoQuality;
+
+  /// Heights the player offers (setQuality takes one
+  /// of these or 'auto'); empty when unreported.
+  final List<int> qualityHeights;
+
+  /// Protocol error code ('not_found' / 'media').
+  final String? errorCode;
+
+  EmbedPlayerState copyWith({bool? ready, String? errorCode}) =>
+      EmbedPlayerState(
+        ready: ready ?? this.ready,
+        playing: playing,
+        paused: paused,
+        waiting: waiting,
+        ended: ended,
+        muted: muted,
+        volume: volume,
+        currentTime: currentTime,
+        duration: duration,
+        quality: quality,
+        autoQuality: autoQuality,
+        qualityHeights: qualityHeights,
+        errorCode: errorCode ?? this.errorCode,
+      );
+}
+
+/// §1097: one parsed Hanimu protocol message (event or
+/// reply). [state] rides on events that carry it;
+/// [errorCode] is the protocol code for error events
+/// and failed replies, never a URL or token.
+class HanimuEmbedMessage {
+  const HanimuEmbedMessage({
+    required this.type,
+    this.event,
+    this.state,
+    this.errorCode,
+    this.ok,
+  });
+
+  final String type;
+  final String? event;
+  final EmbedPlayerState? state;
+  final String? errorCode;
+  final bool? ok;
+}
+
+EmbedPlayerState? _hanimuStateFrom(Object? raw) {
+  if (raw is! Map) return null;
+  double number(Object? value, double fallback) =>
+      value is num ? value.toDouble() : fallback;
+  bool flag(Object? value, bool fallback) => value is bool ? value : fallback;
+  final List<int> heights = [];
+  final Object? qualities = raw['qualities'];
+  if (qualities is List) {
+    for (final Object? entry in qualities) {
+      final Object? height = entry is Map
+          ? (entry['height'] ?? entry['quality'] ?? entry['value'])
+          : entry;
+      final int? parsed = height is num
+          ? height.toInt()
+          : int.tryParse('$height');
+      if (parsed != null && parsed > 0 && !heights.contains(parsed)) {
+        heights.add(parsed);
+      }
+    }
+    heights.sort((a, b) => b.compareTo(a));
+  }
+  final Object? quality = raw['quality'];
+  return EmbedPlayerState(
+    ready: flag(raw['loaded'], false),
+    playing: flag(raw['playing'], false),
+    paused: flag(raw['paused'], true),
+    waiting: flag(raw['waiting'], false),
+    ended: flag(raw['ended'], false),
+    muted: flag(raw['muted'], false),
+    volume: number(raw['volume'], 1).clamp(0, 1),
+    currentTime: number(raw['currentTime'], 0),
+    duration: number(raw['duration'], 0),
+    quality: quality is num ? quality.toInt() : int.tryParse('$quality'),
+    autoQuality: flag(raw['autoQuality'], true),
+    qualityHeights: heights,
+  );
+}
+
+/// §1097: parse one bridge message (JSON string from
+/// the JavaScriptChannel / desktop drain, or an already
+/// decoded map). Anything not carrying the hanimu-embed
+/// protocol is refused — the wrapper already checks
+/// origin, this is the Dart-side second lock.
+HanimuEmbedMessage? parseHanimuEmbedMessage(Object? raw) {
+  Object? decoded = raw;
+  if (raw is String) {
+    try {
+      decoded = jsonDecode(raw);
+    } on Object {
+      return null;
+    }
+  }
+  if (decoded is! Map) return null;
+  if (decoded['protocol'] != 'hanimu-embed') return null;
+  final String type = '${decoded['type'] ?? ''}';
+  if (type != 'event' && type != 'reply') return null;
+  String? errorCode;
+  final Object? detail = decoded['detail'];
+  if (detail is Map && detail['code'] != null) {
+    errorCode = '${detail['code']}';
+  }
+  final Object? error = decoded['error'];
+  if (errorCode == null && error is Map && error['code'] != null) {
+    errorCode = '${error['code']}';
+  } else if (errorCode == null && error is String && error.isNotEmpty) {
+    errorCode = error;
+  }
+  EmbedPlayerState? state = _hanimuStateFrom(decoded['state']);
+  final String? event = decoded['event'] == null ? null : '${decoded['event']}';
+  if (state != null &&
+      (event == 'ready' || event == 'canplay' || event == 'playing')) {
+    state = state.copyWith(ready: true);
+  }
+  if (state != null && errorCode != null) {
+    state = state.copyWith(errorCode: errorCode);
+  }
+  return HanimuEmbedMessage(
+    type: type,
+    event: event,
+    state: state,
+    errorCode: errorCode,
+    ok: decoded['ok'] is bool ? decoded['ok'] as bool : null,
+  );
 }
 
 /// §834: same one-fullscreen rule inside a top-level
@@ -304,6 +601,13 @@ String canonicalExternalVideoUrl(String url) {
       .where((segment) => segment.isNotEmpty)
       .toList();
 
+  // §1097: opening externally goes to the Hanimu
+  // title page, never the bare controls=0 embed.
+  if ((host == 'hanimu.tv' || host.endsWith('.hanimu.tv')) &&
+      segments.length >= 2 &&
+      segments.first == 'embed') {
+    return 'https://hanimu.tv/hentai/${segments[1]}';
+  }
   const Set<String> youTubeHosts = {
     'youtube.com',
     'www.youtube.com',
@@ -583,6 +887,10 @@ bool embeddedNavigationAllowed({
     'vidcache.net',
     'bilibili.com',
     'tiktok.com',
+    // §1097: the Hanimu official embed host; the
+    // wrapper main frame may reach it and nothing
+    // else of the site beyond its own family.
+    'hanimu.tv',
   };
   return playerHosts.any((known) => sameFamily(host, known));
 }
@@ -1879,7 +2187,11 @@ bool desktopEmbedNavigationAllowed({
         requestHost.contains('kick.com') ||
         requestHost.contains('bilibili.com') ||
         requestHost.contains('dailymotion.com') ||
-        requestHost.contains('tiktok.com');
+        requestHost.contains('tiktok.com') ||
+        // §1097: Hanimu wrapper (inline stage /
+        // §852 window) frames hanimu.tv only.
+        requestHost == 'hanimu.tv' ||
+        requestHost.endsWith('.hanimu.tv');
   }
   final List<String> segments = launch.pathSegments
       .where((segment) => segment.isNotEmpty)
@@ -1909,6 +2221,12 @@ bool desktopEmbedNavigationAllowed({
       ((launchHost == 'picarto.tv' || launchHost == 'www.picarto.tv') &&
           segments.isNotEmpty &&
           const {'streampopout', 'videopopout'}.contains(segments.first)) ||
+      // §1097: a top-level Hanimu embed stays on its
+      // /embed path; its click surface must not take
+      // the window to the /hentai page.
+      ((launchHost == 'hanimu.tv' || launchHost.endsWith('.hanimu.tv')) &&
+          segments.isNotEmpty &&
+          segments.first == 'embed') ||
       // §902: TikTok player/v1 click-through must not
       // navigate the window to the watch page either.
       ((launchHost == 'tiktok.com' || launchHost.endsWith('.tiktok.com')) &&
@@ -1976,6 +2294,10 @@ String embeddedPlayerUrlFor(String url) {
   // clip/VOD is not a live embed.
   final String? twitchEmbed = twitchOfficialEmbedUrl(trimmed);
   if (twitchEmbed != null) return twitchEmbed;
+  // §1097: Hanimu page/embed -> official embed with
+  // controls=0 (the only playable form, §1097 rule).
+  final String? hanimuEmbed = hanimuOfficialEmbedUrl(trimmed);
+  if (hanimuEmbed != null) return hanimuEmbed;
   // §902: TikTok watch page -> official player/v1.
   final String? tiktokEmbed = tiktokOfficialEmbedUrl(trimmed);
   if (tiktokEmbed != null) return tiktokEmbed;
@@ -2127,6 +2449,11 @@ bool isEmbedPlayerUrl(String url) {
   }.contains(host)) {
     return true;
   }
+  // §1097: Hanimu page/embed is official-player HTML,
+  // never native media (no extraction, ever).
+  if (host == 'hanimu.tv' || host.endsWith('.hanimu.tv')) {
+    return hanimuOfficialEmbedUrl(url) != null;
+  }
   // §902: TikTok video/player/live pages are embed
   // HTML; without this the watch page was handed to
   // mpv as a web stream and sounded with nothing open
@@ -2153,7 +2480,16 @@ bool isEmbedPlayerUrl(String url) {
 /// native player: an embed is HTML (§683/§685), so mpv
 /// must never receive it, but Okami still expects the
 /// bar below the stream (Twitch detail, 2026-12-18).
-typedef EmbedPlayerControl = Future<void> Function({bool? play, bool? muted});
+/// §1097: seek/volume ride along as optional named
+/// parameters — only players with a real protocol
+/// (Hanimu postMessage) answer them; every existing
+/// caller passing play/muted is unchanged.
+typedef EmbedPlayerControl = Future<void> Function({
+  bool? play,
+  bool? muted,
+  double? seekToSeconds,
+  double? volume,
+});
 
 /// §698: registry of mounted embedded players, keyed by
 /// playback-session scope + embed URL so split panels
@@ -2168,6 +2504,11 @@ class EmbedPlayerControls {
 
   static final Map<String, List<EmbedPlayerControl>> _byKey = {};
   static final List<void Function()> _listeners = [];
+
+  /// §1097: last reported state per mounted embed
+  /// (Hanimu protocol events), readable by the bar /
+  /// below-stage controls without rewriting either.
+  static final Map<String, ValueNotifier<EmbedPlayerState?>> _stateByKey = {};
 
   static String _key(Object? scope, String url) =>
       '${identityHashCode(scope)}|$url';
@@ -2239,8 +2580,40 @@ class EmbedPlayerControls {
   static bool hasControl({Object? scope, required String url}) =>
       controlFor(scope: scope, url: url) != null;
 
+  /// §1097: state notifier for one embed URL (same
+  /// scope fallback as [controlFor]); created empty so
+  /// a bar can listen before the player reports.
+  static ValueNotifier<EmbedPlayerState?> stateFor({
+    Object? scope,
+    required String url,
+  }) {
+    final String key = _key(scope, url);
+    final ValueNotifier<EmbedPlayerState?>? exact = _stateByKey[key];
+    if (exact != null) return exact;
+    for (final MapEntry<String, ValueNotifier<EmbedPlayerState?>> entry
+        in _stateByKey.entries) {
+      if (entry.key.endsWith('|$url')) return entry.value;
+    }
+    return _stateByKey.putIfAbsent(
+      key,
+      () => ValueNotifier<EmbedPlayerState?>(null),
+    );
+  }
+
+  /// §1097: the mounted surface publishes each
+  /// protocol state here; listeners (bar, controls
+  /// below the stage) repaint from the one truth.
+  static void publishState({
+    Object? scope,
+    required String url,
+    required EmbedPlayerState state,
+  }) {
+    stateFor(scope: scope, url: url).value = state;
+  }
+
   static void clearForTest() {
     _byKey.clear();
+    _stateByKey.clear();
     _notify();
   }
 }

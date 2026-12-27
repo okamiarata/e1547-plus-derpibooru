@@ -333,6 +333,10 @@ class PostClient {
   /// §996 HentaiDB manga face (guest only).
   bool get _isHentaiDb => isHentaiDbHost(identity.host);
 
+  /// §1097 Hanimu manga face (guest + optional
+  /// website session, no manga favourite).
+  bool get _isHanimu => isHanimuHost(identity.host);
+
   static final Map<String, String> _pawchiveCreatorNames = {};
 
   /// §944 profile enrichment gate: low concurrency,
@@ -893,6 +897,17 @@ class PostClient {
         '$action is not supported on '
         '${myGalleryConfig(identity.host).name}: reads '
         'plus the account favourite heart only.',
+      );
+    }
+  }
+
+  void _throwIfHanimu(String action) {
+    if (_isHanimu) {
+      throw UnsupportedError(
+        '$action is not supported on Hanimu manga: '
+        'the site has no manga favourite/like or '
+        'account history. Use local Bookmarks instead; '
+        'no local like is invented.',
       );
     }
   }
@@ -2071,6 +2086,13 @@ class PostClient {
       }
       return post;
     }
+    if (_isHanimu) {
+      final Post post = await _getHanimu(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
     if (_isComix) {
       final Post post = await _getComix(id, cancelToken: cancelToken);
       if (postIsProhibited(host: identity.host, post: post)) {
@@ -2597,6 +2619,7 @@ class PostClient {
         _isBatCave ||
         _isMyGallery ||
         _isHentaiDb ||
+        _isHanimu ||
         _isHanime ||
         _isPicarto ||
         _isYerfVcl ||
@@ -2700,6 +2723,9 @@ class PostClient {
     }
     if (_isBatCave) {
       return _searchBatCave(page: page, query: query, cancelToken: cancelToken);
+    }
+    if (_isHanimu) {
+      return _searchHanimu(page: page, query: query, cancelToken: cancelToken);
     }
     if (_isComix) {
       return _searchComix(page: page, query: query, cancelToken: cancelToken);
@@ -3488,6 +3514,28 @@ class PostClient {
       resolved.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
       return resolved.isEmpty ? found : resolved;
     }
+    if (_isHanimu) {
+      final List<Post> found = [];
+      for (final int id in ids) {
+        final Post? known = hanimuKnownPost(id);
+        if (known != null && known.relationships.children.isNotEmpty) {
+          found.add(known);
+          continue;
+        }
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      final List<Post> resolved = [
+        for (final int id in ids)
+          if (hanimuKnownPost(id) case final Post post) post,
+      ];
+      resolved.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
+      return resolved.isEmpty ? found : resolved;
+    }
     if (_isComix) {
       final List<Post> found = [];
       for (final int id in ids) {
@@ -4161,6 +4209,9 @@ class PostClient {
     // so there are no server-side favorites.
     _throwIfTwitter('Server-side favorites');
     _throwIfHanime('Server-side favorites');
+    // §1097: Hanimu manga has no account favourites;
+    // never the generic /favorites.json route.
+    _throwIfHanimu('Server-side favorites');
     if (_isNewgrounds) {
       // §816: Favorites fell through to /favorites.json
       // («Failed to load posts»). Route to the signed-in
@@ -4678,6 +4729,7 @@ class PostClient {
     _throwIfHentaiDb('Adding server-side favorites');
     if (_isMyGallery) return _myGallerySetFavorite(postId, favorite: true);
     _throwIfBatCave('Adding server-side favorites');
+    _throwIfHanimu('Adding server-side favorites');
     _throwIfComix('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
@@ -4784,6 +4836,7 @@ class PostClient {
       return _myGallerySetFavorite(postId, favorite: false);
     }
     _throwIfBatCave('Removing server-side favorites');
+    _throwIfHanimu('Removing server-side favorites');
     _throwIfComix('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
@@ -8799,6 +8852,115 @@ class PostClient {
       );
       return detail.post;
     } on BatCaveException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §1097: the saved session cookie travels only
+  /// with a real signed-in identity; guest reads
+  /// carry no cookie (adapter strips the base one).
+  String? get _hanimuCookie {
+    final String? cookie = hanimuSessionCookie(identity.headers);
+    final String username = identity.username?.trim().toLowerCase() ?? '';
+    if (cookie == null || username.isEmpty || username == 'anonymous') {
+      return null;
+    }
+    return cookie;
+  }
+
+  Future<List<({String name, String query})>> hanimuCategoryList() async {
+    try {
+      return await hanimuCategories(dio, cookie: _hanimuCookie);
+    } on HanimuException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §1097 Hanimu search: Home new, Hot popular,
+  /// `tag:`/text over the JSON API, cards enriched
+  /// before painting; pool:<id> lists parent+pages.
+  /// No `fav:me`: manga has no account favourite.
+  Future<List<Post>> _searchHanimu({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    if (tags.trim() == 'fav:me' || tags.trim() == 'favorites') {
+      _throwIfHanimu('Server-side favorites');
+    }
+    final RegExpMatch? pool = RegExp(r'pool:(\d+)').firstMatch(tags);
+    if (pool != null) {
+      if ((page ?? 1) > 1) return const [];
+      final Post work = await _getHanimu(
+        int.parse(pool.group(1)!),
+        cancelToken: cancelToken,
+      );
+      return [
+        work,
+        for (final int child in work.relationships.children)
+          if (hanimuKnownPost(child) case final Post p) p,
+      ];
+    }
+    try {
+      return await hanimuSearch(
+        dio,
+        tags: tags,
+        page: page ?? 1,
+        cancelToken: cancelToken,
+        cookie: _hanimuCookie,
+      );
+    } on HanimuException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<Post> _getHanimu(int id, {CancelToken? cancelToken}) async {
+    final Post? known = hanimuKnownPost(id);
+    if (known != null && postIsProhibited(host: identity.host, post: known)) {
+      throw UnsupportedError(prohibitedContentMessage);
+    }
+    final String? hash = hanimuHashForId(id);
+    if (hash != null && hanimuHashProhibited(hash)) {
+      throw UnsupportedError(prohibitedContentMessage);
+    }
+    if (known != null && known.relationships.parentId != null) {
+      return known;
+    }
+    if (known != null &&
+        known.relationships.children.isNotEmpty &&
+        !isHanimuPartialPost(known)) {
+      return known;
+    }
+    if (hash == null) {
+      if (known != null) return known;
+      throw UnsupportedError(
+        'That Hanimu manga is not loaded yet. '
+        'Open it from Manga search or Home first.',
+      );
+    }
+    try {
+      final detail = await hanimuDetail(
+        dio,
+        hash,
+        cancelToken: cancelToken,
+        cookie: _hanimuCookie,
+      );
+      return id == detail.post.id
+          ? detail.post
+          : (hanimuKnownPost(id) ?? detail.post);
+    } on HanimuException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §1097 Hanimu Random: random offset over the
+  /// catalogue total, prohibited draws redrawn in
+  /// the adapter.
+  Future<Post> hanimuRandomClient() async {
+    try {
+      return await hanimuRandom(dio, cookie: _hanimuCookie);
+    } on HanimuException catch (e) {
       throw UnsupportedError(e.message);
     }
   }

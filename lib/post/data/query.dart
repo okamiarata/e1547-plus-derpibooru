@@ -149,6 +149,13 @@ extension PostQuerying on PostClient {
                   !isHentaiDbPartialPost(existing)
               ? existing
               : incoming
+        // §1097: a Hanimu list card must never
+        // overwrite the detail already cached.
+        : isHanimuHost(identity.host)
+        ? (existing, incoming) =>
+              isHanimuPartialPost(incoming) && !isHanimuPartialPost(existing)
+              ? existing
+              : incoming
         // §672: EH/EX pool thumbs must never overwrite the
         // full page detail already cached.
         : isEhentaiFamilyHost(identity.host)
@@ -219,6 +226,9 @@ extension PostQuerying on PostClient {
       // §1072: HentaiDB manga list cards carry no
       // tags/description/pages; detail fetches on open.
       isHentaiDbHost(identity.host) ||
+      // §1097: Hanimu list cards carry no tags;
+      // detail fetches on open, never the card.
+      isHanimuHost(identity.host) ||
       isYerfHost(identity.host) ||
       isRedditHost(identity.host);
 

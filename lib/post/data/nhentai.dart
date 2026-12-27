@@ -315,8 +315,24 @@ String nhentaiTagSearchTag(String category, String tag) {
 /// Page child id: gallery id scaled past any page
 /// count, so detail/pool resolution stays exact.
 int nhentaiPageId(int galleryId, int page) => galleryId * 10000 + page;
-int? nhentaiGalleryIdForPage(int id) =>
-    id > 10000 && id % 10000 != 0 ? id ~/ 10000 : null;
+
+/// §1096 (Okami 2026-12-27 00:24 CST PC: «Y nhentai
+/// sigue dando error al dar like», Post #709426):
+/// gallery ids themselves passed 10000 long ago, so
+/// dividing any id over 10000 turned gallery 709426
+/// into gallery 70 — the heart POSTed
+/// /galleries/70/favorite and the detail leg read
+/// the wrong gallery. A page id is only a page id
+/// when the registry knows it as a child (parentId
+/// set); a known gallery resolves to itself. An
+/// unknown id only decodes when it is past any real
+/// gallery id range (page ids scale by 10000).
+int? nhentaiGalleryIdForPage(int id) {
+  final Post? known = _knownPosts[id];
+  if (known != null) return known.relationships.parentId;
+  if (id > 9999999 && id % 10000 != 0) return id ~/ 10000;
+  return null;
+}
 
 String _tag(String value) => value
     .trim()

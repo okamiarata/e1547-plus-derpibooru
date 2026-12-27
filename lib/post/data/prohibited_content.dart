@@ -313,6 +313,11 @@ bool prohibitedSignals({
   final bool adultStreaming =
       bare.contains('hentaila') ||
       bare.contains('hanime') ||
+      // §1097: Hanimu (hanimu.tv) is not Hanime; the
+      // substring above never matched it. Its manga
+      // face is already an adult manga archive host,
+      // and this keeps the streaming face blocked too.
+      isHanimuHost(host) ||
       bare.contains('hentaihaven') ||
       bare.contains('hentaidb');
   if (!pixiv &&

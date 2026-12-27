@@ -2132,6 +2132,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.2.1"
+  wayland_native_view:
+    dependency: "direct overridden"
+    description:
+      path: "third_party/wayland_native_view"
+      relative: true
+    source: path
+    version: "0.0.6"
   web:
     dependency: transitive
     description:
@@ -2156,6 +2163,20 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.3"
+  webkit_webview:
+    dependency: "direct overridden"
+    description:
+      path: "third_party/webkit_webview"
+      relative: true
+    source: path
+    version: "0.1.2"
+  webkit_webview_wayland_view:
+    dependency: "direct main"
+    description:
+      path: "third_party/webkit_webview_wayland_view"
+      relative: true
+    source: path
+    version: "0.1.0"
   webview_cookie_manager_plus:
     dependency: "direct main"
     description:

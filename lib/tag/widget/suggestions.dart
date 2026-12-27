@@ -2,6 +2,8 @@ import 'package:e1547/client/client.dart';
 // ignore: feature_layering
 import 'package:e1547/pool/pool.dart';
 // ignore: feature_layering
+// ignore: feature_layering
+import 'package:e1547/post/data/hanimu.dart';
 import 'package:e1547/post/data/mygallery.dart';
 // ignore: feature_layering
 import 'package:e1547/post/data/nhentai.dart';
@@ -80,6 +82,28 @@ Future<List<TagSuggestion>> suggestTerm(
     return [
       for (final String match in nhentaiSearchFunctionMatches(value))
         named(match, complete: false),
+    ];
+  }
+  // §1097 Hanimu: typing a word that matches a
+  // site tag suggests it in the `tag:<name>` form
+  // that really tag-searches, from the site's own
+  // /api/manga/tags index. Prohibited never suggest.
+  if (isHanimuHost(client.identity.host)) {
+    final String lower = value.toLowerCase();
+    final String typed = lower.startsWith('tag:')
+        ? value.substring(4).replaceAll('"', '').trim()
+        : value.trim();
+    if (typed.length < 2) {
+      return [
+        if ('tag:'.startsWith(lower) && lower.isNotEmpty)
+          named('tag:', complete: false),
+      ];
+    }
+    if (typed.contains(':')) return const [];
+    final List<String> rows = await hanimuTagSuggestions(client.dio, typed);
+    return [
+      for (final String row in rows)
+        TagSuggestion(name: '$prefix$row', category: TagCategory.meta.id),
     ];
   }
   // §1048 MyGallery (Okami 2026-12-25 21:41 CST):

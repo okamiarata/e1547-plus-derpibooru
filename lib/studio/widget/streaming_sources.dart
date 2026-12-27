@@ -7,6 +7,8 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart' show Logger;
+import 'package:e1547/post/data/hanimu.dart'
+    show hanimuSessionAuthenticated;
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -2944,6 +2946,14 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
           cookies.isNotEmpty) {
         ready = await aniPmSessionAuthenticated(cookies);
       }
+      // §1097: Hanimu proof is its /api/me library
+      // naming the user, never guest cookies.
+      if (!ready &&
+          ((Uri.tryParse(widget.url)?.host ?? '') == 'hanimu.tv' ||
+              (Uri.tryParse(widget.url)?.host ?? '').endsWith('.hanimu.tv')) &&
+          cookies.isNotEmpty) {
+        ready = await hanimuSessionAuthenticated(cookies);
+      }
       // §745: a callback page stuck on
       // «Procesando...»/Processing after external auth
       // must never hang silently — surface Reload /
@@ -3388,6 +3398,13 @@ class _StreamingDesktopWebSessionPageState
       }
       if (!ready && _host.endsWith('anipm.pk') && cookies.isNotEmpty) {
         ready = await aniPmSessionAuthenticated(cookies);
+      }
+      // §1097: Hanimu proof is its /api/me library
+      // naming the user (mobile twin).
+      if (!ready &&
+          (_host == 'hanimu.tv' || _host.endsWith('.hanimu.tv')) &&
+          cookies.isNotEmpty) {
+        ready = await hanimuSessionAuthenticated(cookies);
       }
       if (mounted) {
         setState(
@@ -4175,6 +4192,23 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         nsfwAllowed: !nsfwHiddenSwitch.value,
       );
     }
+    // §1097: Hanimu Favourites is the account liked
+    // list (guest gets the sign-in + Bookmarks
+    // notice, never local likes in disguise) and
+    // Profile is /api/me with its counts; both read
+    // the defined section instead of the local/
+    // generic-card fallbacks below.
+    if (_source.kind == StreamingSourceKind.hanimu &&
+        (_mode == StreamingBrowseMode.favourites ||
+            _mode == StreamingBrowseMode.profile) &&
+        widget.path == null &&
+        _searchQuery.trim().isEmpty) {
+      return browseStreamingDefinedSection(
+        _source,
+        _mode,
+        nsfwAllowed: !nsfwHiddenSwitch.value,
+      );
+    }
     // §721 defined sections (Okami 2026-12-19).
     // §856: TikTok Favourites tabs have HAR routes
     // now (repost/collect/favorite item_list).
@@ -4433,6 +4467,22 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     // videos, never grouped into a «Season 1» folder.
     if (_source.kind == StreamingSourceKind.hanime &&
         streamingIsCategoryFolderUrl(widget.path ?? '')) {
+      return raw;
+    }
+    // §1097: Hanimu Random/Favourites/History and an
+    // opened account/public playlist are specific
+    // episodes, listed flat — grouping them into
+    // series folders would hide which episode was
+    // liked/watched/saved. Listings already arrive
+    // as series folders and pass through grouping.
+    if (_source.kind == StreamingSourceKind.hanimu &&
+        (_mode == StreamingBrowseMode.random ||
+            _mode == StreamingBrowseMode.favourites ||
+            _mode == StreamingBrowseMode.history ||
+            (widget.path ?? '').startsWith('fluffy-hanimu://playlist/') ||
+            (widget.path ?? '').startsWith(
+              'fluffy-hanimu://public-playlist',
+            ))) {
       return raw;
     }
     final bool searching = _searchQuery.trim().isNotEmpty;
@@ -5170,6 +5220,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     if (_source.kind == StreamingSourceKind.tiktok) {
       playUrl = tiktokOfficialEmbedUrl(entry.url) ?? playUrl;
     }
+    // §1097: a Hanimu entry already carries the
+    // official embed URL (/embed/<slug>?controls=0);
+    // it is never rewritten to an episode page here.
     if (!mounted) return;
     final PlaylistItem item = PlaylistItem(
       title: entry.title,
@@ -5467,7 +5520,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   /// §748: create a local playlist folder (guest
   /// included); AniPM folders sync on sign-in where
   /// defined, never faked meanwhile.
-  Future<String?> _createLocalPlaylist() async {
+  Future<String?> _createLocalPlaylist({bool preferAccount = true}) async {
     final TextEditingController controller = TextEditingController();
     final String? name = await showDialog<String>(
       context: context,
@@ -5491,6 +5544,33 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       ),
     );
     if (name == null || name.isEmpty || !mounted) return null;
+    // §1097: creating from Playlist on a signed-in
+    // Hanimu account creates it on the account (POST
+    // /api/playlists, confirmed 201); a refusal is
+    // shown, never a local list dressed as account.
+    // From Add-to-playlist it stays local, because
+    // filing the entry into the account list is not
+    // wired there yet.
+    if (preferAccount &&
+        _source.kind == StreamingSourceKind.hanimu &&
+        _source.isSignedIn) {
+      try {
+        await hanimuCreatePlaylist(cookie: _source.secret, name: name);
+      } on Object catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$e')));
+        }
+        return null;
+      }
+      if (!mounted) return null;
+      setState(() => _future = _load());
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('Playlist created on Hanimu'))),
+      );
+      return name.replaceAll('|', ' ');
+    }
     final Settings settings = context.read<Settings>();
     final String host = Uri.tryParse(_source.baseUrl)?.host ?? '';
     final String row = '$host|${name.replaceAll('|', ' ')}';
@@ -5529,7 +5609,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       _source,
     );
     if (folders.isEmpty) {
-      await _createLocalPlaylist();
+      await _createLocalPlaylist(preferAccount: false);
       if (!mounted) return;
       return _addToLocalPlaylist(entry);
     }
@@ -5554,7 +5634,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     );
     if (chosen == null || !mounted) return;
     if (chosen == '\u0000new') {
-      chosen = await _createLocalPlaylist();
+      chosen = await _createLocalPlaylist(preferAccount: false);
       if (chosen == null || !mounted) return;
     }
     // §781: a series folder files by its group path,
@@ -5623,6 +5703,15 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       // the site's own signed page control.
       await hanimeSetReaction(_source, entry, liked: liked);
     }
+    if (_source.kind == StreamingSourceKind.hanimu && _source.isSignedIn) {
+      // §1097: heart = account vote, confirmed by
+      // the site's 204 before the local heart state
+      // below paints; guest has no heart (Bookmarks).
+      final String slug = entry.originId.trim().isNotEmpty
+          ? entry.originId.trim()
+          : Uri.tryParse(entry.url)?.pathSegments.lastOrNull ?? '';
+      await hanimuSetLike(cookie: _source.secret, slug: slug, liked: liked);
+    }
     final List<String> next = List.of(settings.likedStreamingEntries.value);
     if (liked) {
       if (!next.contains(key)) next.add(key);
@@ -5664,6 +5753,8 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                 ? (nowLiked ? 'Liked on TikTok' : 'Removed TikTok like')
                 : _source.kind == StreamingSourceKind.hanime
                 ? (nowLiked ? 'Liked on Hanime' : 'Removed Hanime like')
+                : _source.kind == StreamingSourceKind.hanimu
+                ? (nowLiked ? 'Liked on Hanimu' : 'Removed Hanimu like')
                 : 'Liked on Hentai Haven',
           ),
         ),
@@ -5672,6 +5763,44 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   }
 
   Future<void> _followOrSubscribe(StreamingEntry entry) async {
+    // §1097: a signed-in Hanimu series/tag/studio
+    // folder follows on the account (PUT
+    // /api/library/follows/<target>); anything else
+    // keeps the local Subscribe below.
+    if (_source.kind == StreamingSourceKind.hanimu && _source.isSignedIn) {
+      final Uri? uri = Uri.tryParse(entry.url);
+      final List<String> seg =
+          uri?.pathSegments.where((segment) => segment.isNotEmpty).toList() ??
+          const [];
+      final String? target = switch (uri?.host) {
+        'series' when seg.isNotEmpty => seg.join('/'),
+        'tag' when seg.isNotEmpty => 'tag:${seg.join('/')}',
+        'studio' when seg.isNotEmpty => 'studio:${seg.join('/')}',
+        _ => null,
+      };
+      if (target != null) {
+        try {
+          await hanimuSetFollow(
+            cookie: _source.secret,
+            target: target,
+            follow: true,
+          );
+        } on Object catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text('$e')));
+          }
+          return;
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr('Followed on Hanimu'))),
+          );
+        }
+        return;
+      }
+    }
     if ((_source.kind == StreamingSourceKind.twitch ||
             _source.kind == StreamingSourceKind.kick ||
             _source.kind == StreamingSourceKind.hentaiHaven ||

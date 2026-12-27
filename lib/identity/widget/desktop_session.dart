@@ -383,6 +383,12 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   // return proof (see customHostCaptureSessionReady).
   bool _sawExternalAuth = false;
 
+  // §1097: Hanimu's proof is async (/api/me naming
+  // user.username); the poll refreshes it and
+  // _signedIn reads it. Guest answers null and
+  // Confirm stays opaque; saving is manual only.
+  bool _hanimuSignedIn = false;
+
   // §845: one refresh at a time, like mobile
   // (_refreshingReadiness) and Streaming desktop
   // (_checking) — overlapping polls could overwrite a
@@ -459,6 +465,9 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         pageHtml: html,
         pageUrl: _pageUrl,
       );
+    }
+    if (isHanimuHost(widget.identity.host)) {
+      return _hanimuSignedIn;
     }
     if (isCustomHostWebsiteSessionHost(widget.identity.host) ||
         isFListHost(widget.identity.host) ||
@@ -585,6 +594,17 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
           agent != _userAgent || !_mapsEqual(cookies, _cookies);
       _pageHtml = pageHtml;
       _pageUrl = pageUrl;
+      if (isHanimuHost(widget.identity.host)) {
+        // §1097: ask /api/me with the captured
+        // cookies; only a named username lights
+        // Confirm, guest cookies never do.
+        final bool signed =
+            cookies.isNotEmpty && await hanimuSessionAuthenticated(cookies);
+        if (!mounted) return;
+        if (signed != _hanimuSignedIn) {
+          setState(() => _hanimuSignedIn = signed);
+        }
+      }
       if (changed || _signedIn != wasSignedIn) {
         setState(() {
           _cookies = cookies;
@@ -631,7 +651,9 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       isNhentaiHost(widget.identity.host) ||
       isTmoHentaiHost(widget.identity.host) ||
       isComixHost(widget.identity.host) ||
-      isBatCaveHost(widget.identity.host);
+      isBatCaveHost(widget.identity.host) ||
+      // §1097: Hanimu SPA capture probe (mobile twin).
+      isHanimuHost(widget.identity.host);
 
   Future<({String pageHtml, Map<String, String> webStorage})?>
   _readCaptureProbe(InlineDesktopWebViewController webview) async {

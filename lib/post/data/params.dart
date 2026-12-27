@@ -384,6 +384,24 @@ abstract class PostParams with _$PostParams {
         const TextFilterTag(tag: 'jtitle', name: 'Japanese title'),
       ]);
     }
+    if (isHanimuHost(host)) {
+      // §1097: only controls the Hanimu translator
+      // really sends (sort new/popular, tag=, q=
+      // artist text); no booru rating/pool controls.
+      return _nested([
+        const ChoiceFilterTag(
+          tag: 'order',
+          name: 'Sort by',
+          options: [
+            ChoiceFilterTagValue(value: null, name: 'New'),
+            ChoiceFilterTagValue(value: 'score', name: 'Popular'),
+          ],
+          icon: Icon(Icons.sort),
+        ),
+        const TextFilterTag(tag: 'tag', name: 'Tag'),
+        const TextFilterTag(tag: 'artist', name: 'Artist'),
+      ]);
+    }
     if (isPhilomenaHost(host)) {
       return _nested([
         _scoreFilter,

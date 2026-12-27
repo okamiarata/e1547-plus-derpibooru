@@ -246,7 +246,66 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
   @override
   void initState() {
     super.initState();
-    if (Platform.isLinux) unawaited(_openFallbackWindow());
+    if (Platform.isLinux) unawaited(_openLinux());
+  }
+
+  /// §1095: Linux sign-in opens embedded in the app window
+  /// first (§1094). The external WebKitGTK window is only the
+  /// fallback when embedding is unavailable or its host process
+  /// fails — §1094 shipped the controller plumbing but initState
+  /// still opened the fallback window unconditionally, so Okami
+  /// got an external window with the Confirm bar hidden behind
+  /// it in the app.
+  Future<void> _openLinux() async {
+    if (!wk.WebkitWindow.isEmbeddingAvailable) {
+      await _openFallbackWindow();
+      return;
+    }
+    try {
+      final wk.WebkitWaylandController embedded =
+          await wk.WebkitWaylandController.create(
+            configuration: const wk.WebkitConfiguration(
+              title: 'FluffyHoofs sign-in',
+              windowWidth: 1100,
+              windowHeight: 800,
+            ),
+          );
+      if (!mounted) {
+        await embedded.dispose();
+        return;
+      }
+      _embedded = embedded;
+      widget.controller._attachEmbedded(embedded, widget.initialUrl);
+      String lastAllowed = widget.initialUrl;
+      embedded.setOnUrlRequestCallback((String url) {
+        final Uri? uri = Uri.tryParse(url);
+        if (uri == null) return false;
+        if (!widget.shouldAllowNavigation(uri)) {
+          // The plugin callback only reports navigation, it
+          // cannot veto it: stop and return to the last
+          // allowed page (OAuth callback capture stays
+          // synchronous in the caller, as on other surfaces).
+          unawaited(embedded.stop());
+          embedded.launch(lastAllowed);
+          return false;
+        }
+        lastAllowed = url;
+        widget.controller._setUrl(url);
+        return true;
+      });
+      embedded.setOnWebProcessTerminatedCallback((reason) {
+        if (!mounted || _embedded != embedded) return;
+        _embedded = null;
+        widget.controller._embedded = null;
+        unawaited(embedded.dispose());
+        unawaited(_openFallbackWindow());
+      });
+      embedded.launch(widget.initialUrl);
+      widget.onCreated?.call();
+      if (mounted) setState(() {});
+    } on Object {
+      if (mounted) await _openFallbackWindow();
+    }
   }
 
   /// §1092 Linux fallback: the sign-in page opens in the
@@ -257,8 +316,8 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
       final Webview window = await WebviewWindow.create(
         configuration: const CreateConfiguration(
           title: 'FluffyHoofs sign-in',
-          windowWidth: 1100,
-          windowHeight: 800,
+          windowWidth: 900,
+          windowHeight: 650,
         ),
       );
       if (!mounted) {
@@ -322,8 +381,10 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
               Text(
                 _failure ??
                     'The sign-in page opened in its own window. '
-                        'Sign in there, then come back here and '
-                        'tap Confirm.',
+                        'Sign in there, then come back here: the '
+                        'Confirm session button is below, in '
+                        'FluffyHoofs, and lights up when the '
+                        'session is detected.',
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),

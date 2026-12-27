@@ -482,7 +482,10 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       isNhentaiHost(_targetHost) ||
       isTmoHentaiHost(_targetHost) ||
       isComixHost(_targetHost) ||
-      isBatCaveHost(_targetHost);
+      isBatCaveHost(_targetHost) ||
+      // §1097: Hanimu SPA capture; visible-text
+      // probe, proof is /api/me below.
+      isHanimuHost(_targetHost);
 
   /// Visible-text + Web Storage probe for SPA website
   /// sessions (see [customHostCaptureProbeScript]). Only runs
@@ -855,7 +858,8 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             isNhentaiHost(host) ||
             isTmoHentaiHost(host) ||
             isComixHost(host) ||
-            isBatCaveHost(host)) {
+            isBatCaveHost(host) ||
+            isHanimuHost(host)) {
           if (!_ehentaiExRedirected &&
               ehentaiCaptureNeedsExhentaiDetour(
                 cookies: byName,
@@ -884,6 +888,16 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             host: host,
             returnedFromExternalAuth: _sawExternalAuth,
           );
+          // §1097: Hanimu's proof is /api/me naming
+          // user.username (guest answers null), never
+          // the generic marker scan, which excludes
+          // hanimu.tv. The check stays opaque until
+          // the real session answers; saving is still
+          // only the manual checkmark tap.
+          if (!ready && isHanimuHost(host) && byName.isNotEmpty) {
+            ready = await hanimuSessionAuthenticated(byName);
+            if (!mounted) return;
+          }
           // Grey/blank SPA after the provider round-trip:
           // reload the returned page once so it can render
           // (and prove the login visibly). Navigation only.
@@ -956,7 +970,11 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
               // the signed-in nav proves the session
               // (§1041 proof above, which vetoes
               // guest/login pages).
-              (isTmoHentaiHost(host) && html != null));
+              (isTmoHentaiHost(host) && html != null) ||
+              // §1097: Hanimu's SPA can keep loading
+              // after /api/me already proved the
+              // session; the proof is complete evidence.
+              (isHanimuHost(host) && html != null));
       if (mounted && ready != _sessionReady) {
         // §1037: named detection leg, no values (the
         // §969 streaming twin), so a check that stays

@@ -231,7 +231,11 @@ Dio createDefaultDio(
                   // app agent (Streaming Could not browse
                   // on the phone); HAR shape is a browser
                   // agent, guest only, no session to mint.
-                  isHentaiDbHost(identity.host)
+                  isHentaiDbHost(identity.host) ||
+                  // §1097: Hanimu session minted under
+                  // the captured browser agent, like
+                  // nhentai; no honest app agent here.
+                  isHanimuHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   browserUserAgentForPlatform
             : AppInfo.instance.userAgent,
@@ -340,7 +344,12 @@ Dio createDefaultDio(
       // neither list, so Cronet regenerated the
       // Cookie and the saved session never reached
       // its JSON API as saved. dart:io verbatim.
-      isNhentaiHost(identity.host)) {
+      isNhentaiHost(identity.host) ||
+      // §1097: Hanimu website session rides as the
+      // manual Cookie header to its JSON API; Cronet
+      // would regenerate it from its own store.
+      // dart:io sends it verbatim.
+      isHanimuHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();
@@ -351,7 +360,11 @@ Dio createDefaultDio(
       // saved cookie home — it rides in base headers,
       // so dropping the explicit header alone (§1060)
       // still sent the walled session as «guest».
-      isNhentaiHost(identity.host)) {
+      isNhentaiHost(identity.host) ||
+      // §1097: Hanimu guest reads carry no cookie;
+      // the saved one rides in base headers, so the
+      // adapter's guest marker strips it per leg.
+      isHanimuHost(identity.host)) {
     // §1016/§1017 guest retry of a public listing whose saved
     // auth/cookie hid every file: marker stays in the
     // app, Authorization and Cookie stay home.
@@ -628,6 +641,23 @@ Dio createDefaultDio(
           options.headers.remove(HttpHeaders.authorizationHeader);
           options.headers.remove(customHostWebStorageSessionHeader);
           if (!nhentaiSessionCookieAllowed(options.uri.host)) {
+            options.headers.remove(HttpHeaders.cookieHeader);
+            options.headers.remove('Cookie');
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isHanimuHost(identity.host)) {
+    // §1097: Hanimu website session only to
+    // hanimu.tv/www, never the m.hanimu.tv CDN.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.remove(HttpHeaders.authorizationHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
+          if (!hanimuSessionCookieAllowed(options.uri.host)) {
             options.headers.remove(HttpHeaders.cookieHeader);
             options.headers.remove('Cookie');
           }

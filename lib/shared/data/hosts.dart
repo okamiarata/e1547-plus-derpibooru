@@ -252,6 +252,7 @@ const Set<String> knownNonBooruDomains = {
   'pawpalzsocial.com',
   'mangadex.org',
   'hanime.tv',
+  'hanimu.tv',
   'picarto.tv',
   'pawchive.pw',
   'toonkotsu.com',
@@ -482,6 +483,23 @@ bool nhentaiSessionCookieAllowed(String host) {
 bool isComixHost(String input) =>
     _isDomainFamily(input, ['comix.ws', 'comix.li', 'comix.st', 'comix.to']);
 bool isHentaiDbHost(String input) => _isDomainFamily(input, ['hentaidb.xyz']);
+
+/// §1097 Hanimu host (hanimu.tv, not hanime.tv):
+/// adult manga face in Manga/Series, video face in
+/// Streaming, shared account, guest reads plus
+/// optional website session. No faviconHosts entry:
+/// no real PNG bundled yet, so the generic globe /
+/// site favicon path stands (noted, not invented).
+bool isHanimuHost(String input) => _isDomainFamily(input, ['hanimu.tv']);
+
+/// §1097: the saved Hanimu website session only
+/// travels to hanimu.tv/www, never the m.hanimu.tv
+/// media CDN or linked hosts.
+bool hanimuSessionCookieAllowed(String host) {
+  final String name = host.trim().toLowerCase();
+  return name == 'hanimu.tv' || name == 'www.hanimu.tv';
+}
+
 bool isTmoHentaiHost(String input) => _isDomainFamily(input, ['tmohentai.app']);
 bool isMyHentaiGalleryHost(String input) =>
     _isDomainFamily(input, ['myhentaigallery.com']);
@@ -509,6 +527,7 @@ bool isAdultMangaArchiveHost(String input) =>
     isVerMangaPornoHost(input) ||
     isNhentaiHost(input) ||
     isHentaiDbHost(input) ||
+    isHanimuHost(input) ||
     isTmoHentaiHost(input) ||
     isMyGalleryHost(input);
 

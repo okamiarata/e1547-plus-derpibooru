@@ -171,6 +171,9 @@ class _TagDisplayState extends State<TagDisplay> {
                 // (tag:/artist:/parody:/character:/
                 // group:/language:/category:), §1013.
                 ? nhentaiTagSearchTag(entry.key, tag)
+                : isHanimuHost(host)
+                // §1097: tap searches tag=/q= routes.
+                ? hanimuTagSearchTag(entry.key, tag)
                 : isPawchiveHost(host)
                 // §872: a Pawchive general tag opens the
                 // site tag page; the artist tag is the

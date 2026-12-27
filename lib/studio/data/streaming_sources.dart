@@ -31,6 +31,9 @@ import 'package:e1547/shared/data/video_embed.dart'
     show bilibiliOfficialEmbedUrl, twitchOfficialEmbedUrl;
 import 'package:e1547/shared/data/website_document.dart';
 import 'package:e1547/studio/data/feed_client.dart';
+import 'package:e1547/studio/data/hanimu_streaming.dart';
+
+export 'package:e1547/studio/data/hanimu_streaming.dart';
 import 'package:e1547/studio/data/picarto_feed.dart'
     show picartoLiveThumbnailUrl;
 import 'package:e1547/studio/data/playlist.dart';
@@ -82,6 +85,10 @@ enum StreamingSourceKind {
   pornhub,
   hentaila,
   hanime,
+  // §1097: Hanimu (hanimu.tv, not Hanime) — public
+  // catalogue API, official embed only, optional web
+  // session for the account library.
+  hanimu,
   hentaiHaven,
   // §996: HentaiDB video face (guest only, new
   // domain: no password/account/session ever).
@@ -598,6 +605,17 @@ const List<StreamingPreset> streamingPresets = [
     authOptions: ['none', 'web'],
   ),
   StreamingPreset(
+    kind: StreamingSourceKind.hanimu,
+    category: MultimediaSourceCategory.video,
+    name: 'Hanimu',
+    defaultUrl: 'https://hanimu.tv',
+    group: 'Adult / NSFW',
+    note:
+        'Guest catalogue/official embed; optional web session. Hanimu has no API key.',
+    nsfw: true,
+    authOptions: ['none', 'web'],
+  ),
+  StreamingPreset(
     kind: StreamingSourceKind.hentaiDb,
     category: MultimediaSourceCategory.video,
     name: 'HentaiDB',
@@ -636,6 +654,17 @@ const List<StreamingPreset> streamingPresets = [
     group: 'Adult / NSFW',
     note:
         'Guest streaming page/embed; optional web session. Hanime has no API key.',
+    nsfw: true,
+    authOptions: ['none', 'web'],
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.hanimu,
+    category: MultimediaSourceCategory.streaming,
+    name: 'Hanimu',
+    defaultUrl: 'https://hanimu.tv',
+    group: 'Adult / NSFW',
+    note:
+        'Guest streaming catalogue/official embed; optional web session. Hanimu has no API key.',
     nsfw: true,
     authOptions: ['none', 'web'],
   ),
@@ -1244,6 +1273,7 @@ bool streamingKindIsAnime(StreamingSourceKind kind) => switch (kind) {
 
 bool streamingKindIsHentaiSeries(StreamingSourceKind kind) => switch (kind) {
   StreamingSourceKind.hanime ||
+  StreamingSourceKind.hanimu ||
   StreamingSourceKind.hentaila ||
   StreamingSourceKind.hentaiDb ||
   StreamingSourceKind.hentaiHaven => true,
@@ -1476,6 +1506,9 @@ bool streamingPlaylistsSyncWithAccount(StreamingSourceKind kind) =>
       StreamingSourceKind.anipm ||
       StreamingSourceKind.youtube ||
       StreamingSourceKind.tiktok ||
+      // §1097: Hanimu account playlists (Watch Later
+      // included) sync in beside the local ones.
+      StreamingSourceKind.hanimu ||
       StreamingSourceKind.bilibili => true,
       _ => false,
     };
@@ -1488,6 +1521,13 @@ bool streamingPlaylistsSyncWithAccount(StreamingSourceKind kind) =>
 bool streamingIsCategoryFolderUrl(String url) {
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null) return false;
+  // §1097: Hanimu internal folders — tag/studio/
+  // playlist/categories open a listing, never a
+  // series' seasons; the series folder itself keeps
+  // series -> seasons -> episodes.
+  if (uri.scheme == 'fluffy-hanimu') {
+    return uri.host != 'series' && uri.host != 'video';
+  }
   if (uri.queryParameters.containsKey('genre') ||
       uri.queryParameters.containsKey('tag')) {
     return true;
@@ -1878,6 +1918,10 @@ bool streamingUrlIsNsfwService(String raw) {
   final String host = Uri.tryParse(raw)?.host.toLowerCase() ?? '';
   return host.contains('iwara.tv') ||
       host.contains('hanime') ||
+      // §1097: hanimu.tv is its own NSFW service
+      // (contains('hanime') never matches it).
+      host == 'hanimu.tv' ||
+      host.endsWith('.hanimu.tv') ||
       host.contains('rule34video') ||
       host.contains('e-hentai') ||
       host.contains('exhentai') ||
@@ -2370,6 +2414,8 @@ Future<List<StreamingEntry>> browseStreamingSource(
       );
     case StreamingSourceKind.hentaiDb:
       return _browseHentaiDb(source, dio: dio, path: path);
+    case StreamingSourceKind.hanimu:
+      return _browseHanimu(source, dio: dio, path: path);
     case StreamingSourceKind.hanime:
     case StreamingSourceKind.hentaiHaven:
       // §706: Hanime Popular = HAR /browse/trending.
@@ -5266,6 +5312,547 @@ Future<List<StreamingEntry>> _browseHanime(
   return entries;
 }
 
+/// §1097 Hanimu (hanimu.tv) Streaming face: public
+/// catalogue API for Home/Hot/Random/Search/
+/// Categories, account library (/api/me) for
+/// Favourites/Following/Playlist/History/Profile.
+/// Series are folders opening their episodes; an
+/// episode entry carries only the official embed URL
+/// (`/embed/<slug>?controls=0`) — streams play
+/// through the site's own player, never a scraped
+/// manifest. NSFW always; hard block applied in the
+/// parsers before anything paints.
+String _hanimuCookie(StreamingSource source) =>
+    source.secret.trim().contains('=') ? source.secret.trim() : '';
+
+StreamingEntry hanimuEpisodeEntry(HanimuVideo video) => StreamingEntry(
+  title: video.title,
+  url: video.embedUrl,
+  author: video.studioName.isNotEmpty ? video.studioName : 'Hanimu',
+  thumbnailUrl: video.thumbnailUrl.isNotEmpty
+      ? video.thumbnailUrl
+      : video.coverUrl,
+  nsfw: true,
+  originId: video.slug,
+  creatorId: video.seriesSlug,
+  category: [
+    if (video.episode.isNotEmpty) 'Episode ${video.episode}',
+    ...video.tags.take(3),
+  ].join(' / '),
+  description: video.description,
+  tags: video.tags,
+);
+
+StreamingEntry hanimuSeriesFolderEntry(HanimuVideo video) => StreamingEntry(
+  title: video.seriesName,
+  url:
+      'fluffy-hanimu://series/'
+      '${Uri.encodeComponent(video.seriesSlug)}',
+  isFolder: true,
+  isGroupFolder: true,
+  author: video.studioName.isNotEmpty ? video.studioName : 'Hanimu',
+  thumbnailUrl: video.coverUrl.isNotEmpty
+      ? video.coverUrl
+      : video.thumbnailUrl,
+  nsfw: true,
+  creatorId: video.seriesSlug,
+  category: 'Series',
+  description: video.description,
+  tags: video.tags,
+);
+
+/// Catalogue listings paint series cover folders
+/// (deduped by series slug, first/newest episode
+/// covers it); a video with no series stays a
+/// playable episode entry.
+List<StreamingEntry> hanimuSeriesFolders(List<HanimuVideo> videos) {
+  final Set<String> seen = {};
+  return [
+    for (final HanimuVideo video in videos)
+      if (video.seriesSlug.isEmpty)
+        hanimuEpisodeEntry(video)
+      else if (seen.add(video.seriesSlug))
+        hanimuSeriesFolderEntry(video),
+  ];
+}
+
+StreamingEntry hanimuTagFolder(String tag, {int count = 0}) => StreamingEntry(
+  title: tag,
+  url: 'fluffy-hanimu://tag/${Uri.encodeComponent(tag)}',
+  isFolder: true,
+  isGroupFolder: true,
+  author: 'Hanimu',
+  nsfw: true,
+  category: count > 0 ? 'Tag · $count videos' : 'Tag',
+);
+
+StreamingEntry hanimuStudioFolder(String slug, String name, {int count = 0}) =>
+    StreamingEntry(
+      title: name.isNotEmpty ? name : slug,
+      url: 'fluffy-hanimu://studio/${Uri.encodeComponent(slug)}',
+      isFolder: true,
+      isGroupFolder: true,
+      author: 'Hanimu',
+      nsfw: true,
+      category: count > 0 ? 'Studio · $count' : 'Studio',
+    );
+
+/// §1097 search grammar: free text is the catalogue
+/// `q`; `tag:<tag>` (repeatable, AND) is the tag
+/// filter a tag click sends — never folded into `q`;
+/// `studio:`/`series:` carry their catalogue filters.
+/// A tag value runs to the next prefix, so a clicked
+/// multi-word tag stays one tag.
+({String text, List<String> tags, String studio, String series})
+hanimuSearchQueryParse(String query) {
+  final String q = query.trim();
+  final RegExp prefix = RegExp(
+    r'(?:^|\s)(tag|studio|series):',
+    caseSensitive: false,
+  );
+  final List<RegExpMatch> matches = prefix.allMatches(q).toList();
+  if (matches.isEmpty) {
+    return (text: q, tags: const [], studio: '', series: '');
+  }
+  final List<String> tags = [];
+  String studio = '';
+  String series = '';
+  for (int i = 0; i < matches.length; i++) {
+    final int end = i + 1 < matches.length ? matches[i + 1].start : q.length;
+    final String value = q.substring(matches[i].end, end).trim();
+    if (value.isEmpty) continue;
+    switch (matches[i].group(1)!.toLowerCase()) {
+      case 'tag':
+        tags.add(value);
+      case 'studio':
+        studio = value;
+      case 'series':
+        series = value;
+    }
+  }
+  return (
+    text: q.substring(0, matches.first.start).trim(),
+    tags: tags,
+    studio: studio,
+    series: series,
+  );
+}
+
+/// Resolve account slugs (liked/history/playlist) to
+/// full episode entries through the detail route,
+/// in site order, blocked/gone slugs dropped.
+Future<List<StreamingEntry>> _hanimuEntriesForSlugs(
+  List<String> slugs, {
+  Dio? dio,
+}) async {
+  final List<String> capped = slugs.take(60).toList();
+  final List<StreamingEntry> out = [];
+  for (int i = 0; i < capped.length; i += 10) {
+    final List<HanimuVideo?> videos = await Future.wait([
+      for (final String slug in capped.skip(i).take(10))
+        hanimuVideoBySlug(slug, dio: dio),
+    ]);
+    out.addAll([
+      for (final HanimuVideo? video in videos)
+        if (video != null) hanimuEpisodeEntry(video),
+    ]);
+  }
+  return out;
+}
+
+Future<HanimuMeLibrary> _hanimuMeOrThrow(
+  StreamingSource source, {
+  required String section,
+  Dio? dio,
+}) async {
+  final String cookie = _hanimuCookie(source);
+  if (cookie.isEmpty) {
+    throw StateError(
+      'Hanimu $section needs your website session. '
+      'Sign in on Hanimu inside FluffyHoofs; Bookmarks '
+      'keeps your local saves without an account.',
+    );
+  }
+  final HanimuMeLibrary? me = await hanimuMe(cookie, dio: dio);
+  if (me == null) {
+    throw StateError(
+      'Hanimu did not accept the saved session for '
+      '$section; reconnect its website session in '
+      'Edit account and try again.',
+    );
+  }
+  return me;
+}
+
+Future<List<StreamingEntry>> _hanimuFollowingFolders(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final HanimuMeLibrary me = await _hanimuMeOrThrow(
+    source,
+    section: 'Following',
+    dio: dio,
+  );
+  String humanize(String slug) {
+    final String text = slug.replaceAll(RegExp(r'[-_]+'), ' ').trim();
+    return text.isEmpty
+        ? slug
+        : '${text[0].toUpperCase()}${text.substring(1)}';
+  }
+
+  StreamingEntry? folderFor(String target) {
+    if (target.startsWith('tag:')) {
+      final String tag = target.substring(4);
+      return hanimuSearchTermBlocked(tag) ? null : hanimuTagFolder(tag);
+    }
+    if (target.startsWith('studio:')) {
+      final String studio = target.substring(7);
+      return hanimuStudioFolder(studio, studio);
+    }
+    if (target.contains(':')) return null;
+    return StreamingEntry(
+      title: humanize(target),
+      url: 'fluffy-hanimu://series/${Uri.encodeComponent(target)}',
+      isFolder: true,
+      isGroupFolder: true,
+      author: 'Hanimu',
+      nsfw: true,
+      creatorId: target,
+      category: 'Following · Series',
+    );
+  }
+
+  return [
+    for (final String target in me.follows)
+      if (folderFor(target) case final StreamingEntry folder) folder,
+  ];
+}
+
+Future<List<StreamingEntry>> _browseHanimu(
+  StreamingSource source, {
+  Dio? dio,
+  String? path,
+}) async {
+  final String p = (path ?? '').trim();
+  if (p == 'follows') return _hanimuFollowingFolders(source, dio: dio);
+  final Uri? uri = Uri.tryParse(p);
+  if (uri != null && uri.scheme == 'fluffy-hanimu') {
+    final List<String> seg = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    switch (uri.host) {
+      case 'series':
+        if (seg.isEmpty) return const [];
+        final List<HanimuVideo> episodes = await hanimuSeriesEpisodes(
+          seg.join('/'),
+          dio: dio,
+        );
+        if (episodes.isEmpty) {
+          throw StateError(
+            'Hanimu answered without episodes for this '
+            'series. Try again in a moment.',
+          );
+        }
+        return [for (final HanimuVideo v in episodes) hanimuEpisodeEntry(v)];
+      case 'tag':
+        final String tag = seg.join('/');
+        if (tag.isEmpty || hanimuSearchTermBlocked(tag)) return const [];
+        final HanimuCataloguePage page = await hanimuCatalogue(
+          tags: [tag],
+          section: 'categories',
+          dio: dio,
+        );
+        return hanimuSeriesFolders(page.items);
+      case 'studio':
+        final String studio = seg.join('/');
+        if (studio.isEmpty) return const [];
+        final HanimuCataloguePage page = await hanimuCatalogue(
+          studio: studio,
+          section: 'categories',
+          dio: dio,
+        );
+        return hanimuSeriesFolders(page.items);
+      case 'categories':
+        if (seg.isNotEmpty && seg.first == 'studios') {
+          return [
+            for (final HanimuStudio studio in await hanimuStudios(dio: dio))
+              hanimuStudioFolder(studio.slug, studio.name, count: studio.count),
+          ];
+        }
+        return [
+          for (final ({String name, int count}) tag in await hanimuTags(
+            dio: dio,
+          ))
+            hanimuTagFolder(tag.name, count: tag.count),
+        ];
+      case 'playlist':
+        if (seg.isEmpty) return const [];
+        final HanimuMeLibrary me = await _hanimuMeOrThrow(
+          source,
+          section: 'Playlist',
+          dio: dio,
+        );
+        for (final HanimuPlaylist playlist in me.playlists) {
+          if (playlist.id == seg.join('/')) {
+            return _hanimuEntriesForSlugs(playlist.slugs, dio: dio);
+          }
+        }
+        throw StateError(
+          'Hanimu answered without that playlist on '
+          'your account. Reconnect its website session '
+          'and try again.',
+        );
+      case 'public-playlist':
+        final List<String> slugs = [
+          for (final String slug
+              in (uri.queryParameters['slugs'] ?? '').split(','))
+            if (slug.trim().isNotEmpty) Uri.decodeComponent(slug.trim()),
+        ];
+        return _hanimuEntriesForSlugs(slugs, dio: dio);
+    }
+  }
+  // A reopened embed (bookmark/personal copy) resolves
+  // to its one episode entry, never a listing.
+  if (uri != null &&
+      (uri.host == 'hanimu.tv' || uri.host.endsWith('.hanimu.tv')) &&
+      uri.pathSegments.length >= 2 &&
+      uri.pathSegments.first == 'embed') {
+    final HanimuVideo? video = await hanimuVideoBySlug(
+      uri.pathSegments[1],
+      dio: dio,
+    );
+    return video == null ? const [] : [hanimuEpisodeEntry(video)];
+  }
+  final bool popular = p == 'popular';
+  final HanimuCataloguePage page = await hanimuCatalogue(
+    sort: popular ? 'popular' : 'latest',
+    section: popular ? 'hot' : 'home',
+    dio: dio,
+  );
+  final List<StreamingEntry> entries = hanimuSeriesFolders(page.items);
+  if (entries.isEmpty) {
+    throw StateError(
+      'Hanimu answered without cards for this section. '
+      'Try again in a moment.',
+    );
+  }
+  return entries;
+}
+
+Future<List<StreamingEntry>> _searchHanimu(
+  StreamingSource source,
+  String query, {
+  Dio? dio,
+}) async {
+  final parsed = hanimuSearchQueryParse(query);
+  // A prohibited term/tag answers empty and never
+  // navigates; the catalogue is not even asked.
+  if (hanimuSearchTermBlocked(parsed.text) ||
+      parsed.tags.any(hanimuSearchTermBlocked)) {
+    return const [];
+  }
+  final HanimuCataloguePage page = await hanimuCatalogue(
+    query: parsed.text,
+    tags: parsed.tags,
+    studio: parsed.studio,
+    series: parsed.series,
+    section: 'search',
+    dio: dio,
+  );
+  return hanimuSeriesFolders(page.items);
+}
+
+Future<List<StreamingEntry>> _browseHanimuSection(
+  StreamingSource source,
+  StreamingBrowseMode mode, {
+  Dio? dio,
+  int page = 1,
+}) async {
+  switch (mode) {
+    case StreamingBrowseMode.newStreams:
+    case StreamingBrowseMode.popular:
+      final bool popular = mode == StreamingBrowseMode.popular;
+      final HanimuCataloguePage result = await hanimuCatalogue(
+        sort: popular ? 'popular' : 'latest',
+        offset: page > 1 ? (page - 1) * 60 : 0,
+        section: popular ? 'hot' : 'home',
+        dio: dio,
+      );
+      final List<StreamingEntry> entries = hanimuSeriesFolders(result.items);
+      if (entries.isEmpty && page <= 1) {
+        throw StateError(
+          'Hanimu answered without cards for this '
+          'section. Try again in a moment.',
+        );
+      }
+      return entries;
+    case StreamingBrowseMode.random:
+      // Imitated Random: the catalogue has no random
+      // route, so draw one offset over its total —
+      // marked imitated in the log, never claimed as
+      // a site section.
+      final HanimuCataloguePage probe = await hanimuCatalogue(
+        limit: 1,
+        section: 'random',
+        dio: dio,
+      );
+      if (probe.total <= 0) {
+        throw StateError('Hanimu answered without a random title.');
+      }
+      HanimuCataloguePage draw = await hanimuCatalogue(
+        limit: 1,
+        offset: Random().nextInt(probe.total),
+        section: 'random',
+        dio: dio,
+      );
+      if (draw.items.isEmpty) draw = probe;
+      if (draw.items.isEmpty) {
+        throw StateError('Hanimu answered without a random title.');
+      }
+      Logger('Hanimu').info(
+        'Hanimu leg face=video section=random outcome=ok-imitated',
+      );
+      return [hanimuEpisodeEntry(draw.items.first)];
+    case StreamingBrowseMode.categories:
+      return const [
+        StreamingEntry(
+          title: 'Tags',
+          url: 'fluffy-hanimu://categories/tags',
+          isFolder: true,
+          isGroupFolder: true,
+          author: 'Hanimu',
+          nsfw: true,
+          category: 'Categories',
+        ),
+        StreamingEntry(
+          title: 'Studios',
+          url: 'fluffy-hanimu://categories/studios',
+          isFolder: true,
+          isGroupFolder: true,
+          author: 'Hanimu',
+          nsfw: true,
+          category: 'Categories',
+        ),
+      ];
+    case StreamingBrowseMode.favourites:
+      final HanimuMeLibrary me = await _hanimuMeOrThrow(
+        source,
+        section: 'Favourites',
+        dio: dio,
+      );
+      return _hanimuEntriesForSlugs(me.likedSlugs, dio: dio);
+    case StreamingBrowseMode.history:
+      final HanimuMeLibrary me = await _hanimuMeOrThrow(
+        source,
+        section: 'History',
+        dio: dio,
+      );
+      return _hanimuEntriesForSlugs(me.historySlugs, dio: dio);
+    case StreamingBrowseMode.follows:
+      return _hanimuFollowingFolders(source, dio: dio);
+    case StreamingBrowseMode.playlists:
+      // Account lists (own + Watch Later) merge beside
+      // the local folders in the widget; public lists
+      // join labelled, only when the answer carries
+      // their items (no invented route to open one).
+      final List<StreamingEntry> folders = [];
+      final String cookie = _hanimuCookie(source);
+      if (cookie.isNotEmpty) {
+        final HanimuMeLibrary me = await _hanimuMeOrThrow(
+          source,
+          section: 'Playlist',
+          dio: dio,
+        );
+        final List<HanimuPlaylist> own = [...me.playlists]
+          ..sort(
+            (a, b) => (b.isWatchLater ? 1 : 0).compareTo(
+              a.isWatchLater ? 1 : 0,
+            ),
+          );
+        folders.addAll([
+          for (final HanimuPlaylist playlist in own)
+            StreamingEntry(
+              title: playlist.name.isNotEmpty
+                  ? playlist.name
+                  : playlist.isWatchLater
+                  ? 'Watch Later'
+                  : 'Playlist',
+              url:
+                  'fluffy-hanimu://playlist/'
+                  '${Uri.encodeComponent(playlist.id)}',
+              isFolder: true,
+              isGroupFolder: true,
+              author: 'Hanimu',
+              nsfw: true,
+              category: playlist.isWatchLater
+                  ? 'Watch Later · ${playlist.slugs.length} videos'
+                  : 'Account playlist · ${playlist.slugs.length} videos',
+            ),
+        ]);
+      }
+      try {
+        for (final HanimuPlaylist playlist in await hanimuPublicPlaylists(
+          cookie: cookie,
+          dio: dio,
+        )) {
+          if (playlist.slugs.isEmpty) continue;
+          folders.add(
+            StreamingEntry(
+              title: playlist.name.isNotEmpty
+                  ? playlist.name
+                  : 'Public playlist',
+              url:
+                  'fluffy-hanimu://public-playlist?slugs='
+                  '${playlist.slugs.map(Uri.encodeComponent).join(',')}',
+              isFolder: true,
+              isGroupFolder: true,
+              author: 'Hanimu',
+              nsfw: true,
+              category: 'Public playlist · ${playlist.slugs.length} videos',
+            ),
+          );
+        }
+      } on Object {
+        // Public lists are a bonus beside the account
+        // ones; their failure never hides the account's.
+      }
+      return folders;
+    case StreamingBrowseMode.profile:
+      if (_hanimuCookie(source).isEmpty) {
+        return const [
+          StreamingEntry(
+            title: 'Hanimu',
+            url: 'https://hanimu.tv',
+            author: 'Hanimu',
+            category: 'Guest — sign in for your library',
+            needsSignIn: true,
+            nsfw: true,
+          ),
+        ];
+      }
+      final HanimuMeLibrary me = await _hanimuMeOrThrow(
+        source,
+        section: 'Profile',
+        dio: dio,
+      );
+      return [
+        StreamingEntry(
+          title: me.username.isNotEmpty ? me.username : 'Hanimu',
+          url: 'https://hanimu.tv',
+          author: 'Hanimu',
+          category:
+              'Liked ${me.likedSlugs.length} · '
+              'Playlists ${me.playlists.length} · '
+              'Following ${me.follows.length} · '
+              'History ${me.historySlugs.length}',
+          nsfw: true,
+        ),
+      ];
+    default:
+      return _browseHanimu(source, dio: dio);
+  }
+}
+
 /// §671: every query token must appear in the entry
 /// title (channel — stream title rows carry both). URLs
 /// are never matched: they can carry credentials.
@@ -5424,6 +6011,8 @@ Future<List<StreamingEntry>> searchStreamingSource(
       return found;
     case StreamingSourceKind.hentaiDb:
       return _browseHentaiDb(source, dio: dio, query: q);
+    case StreamingSourceKind.hanimu:
+      return _searchHanimu(source, q, dio: dio);
     case StreamingSourceKind.hentaiHaven:
       // §835: never the latest rail as «results».
       return searchHentaiHaven(source, q, dio: dio);
@@ -6159,6 +6748,8 @@ bool externalMediaUrlIsNsfw(String raw) {
       host.contains('pornhub.') ||
       host.contains('hentaila') ||
       host.contains('hanime') ||
+      host == 'hanimu.tv' ||
+      host.endsWith('.hanimu.tv') ||
       host.contains('hentaihaven') ||
       host.contains('hentaiser') ||
       host.contains('murrtube') ||
@@ -6963,6 +7554,29 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
         playlist,
         bookmarks,
       ];
+    case StreamingSourceKind.hanimu:
+      // §1097: every section is a real route — Home
+      // (sort=latest), Hot (sort=popular), Random
+      // (imitated offset draw), Categories (tags +
+      // studios), Favourites (account liked votes),
+      // Following (account follows), Playlist (own +
+      // Watch Later + public), History (account),
+      // local Status (no Status of its own, never
+      // faked as sync), Bookmarks, Profile (/api/me).
+      return [
+        home,
+        hot,
+        random,
+        categories,
+        search,
+        favourites,
+        following,
+        playlist,
+        history,
+        status,
+        bookmarks,
+        profile,
+      ];
     case StreamingSourceKind.hentaiHaven:
       return [
         home,
@@ -7333,6 +7947,7 @@ streamingDrawerSections() {
       StreamingSourceKind.picarto,
       StreamingSourceKind.hentaila,
       StreamingSourceKind.hanime,
+      StreamingSourceKind.hanimu,
       StreamingSourceKind.hentaiHaven,
       StreamingSourceKind.anikoto,
       StreamingSourceKind.animeonsen,
@@ -7512,6 +8127,29 @@ String? streamingDefinedSectionUrl(
       'https://hanime.tv/browse/trending',
     (StreamingSourceKind.hanime, StreamingBrowseMode.random) =>
       'https://hanime.tv/browse/random',
+    // §1097: Hanimu sections read its JSON API in
+    // browseStreamingDefinedSection; these URLs only
+    // mark the account/catalogue routes as defined
+    // (Favourites/Playlist gating), never scraped.
+    // Status stays null: local, no account route.
+    (StreamingSourceKind.hanimu, StreamingBrowseMode.newStreams) =>
+      'https://hanimu.tv/api/v1/videos?sort=latest',
+    (StreamingSourceKind.hanimu, StreamingBrowseMode.popular) =>
+      'https://hanimu.tv/api/v1/videos?sort=popular',
+    (StreamingSourceKind.hanimu, StreamingBrowseMode.random) =>
+      'https://hanimu.tv/api/v1/videos?sort=latest',
+    (StreamingSourceKind.hanimu, StreamingBrowseMode.categories) =>
+      'https://hanimu.tv/api/v1/tags',
+    (StreamingSourceKind.hanimu, StreamingBrowseMode.favourites) =>
+      'https://hanimu.tv/api/me',
+    (StreamingSourceKind.hanimu, StreamingBrowseMode.follows) =>
+      'https://hanimu.tv/api/me',
+    (StreamingSourceKind.hanimu, StreamingBrowseMode.playlists) =>
+      'https://hanimu.tv/api/me',
+    (StreamingSourceKind.hanimu, StreamingBrowseMode.history) =>
+      'https://hanimu.tv/api/me',
+    (StreamingSourceKind.hanimu, StreamingBrowseMode.profile) =>
+      'https://hanimu.tv/api/me',
     (StreamingSourceKind.hentaiHaven, StreamingBrowseMode.newStreams) =>
       'https://hentaihaven.xxx/watch/?sort=latest',
     (StreamingSourceKind.hentaiHaven, StreamingBrowseMode.popular) =>
@@ -7684,6 +8322,12 @@ String? streamingDefinedSearchUrl(StreamingSource source, String query) {
           ? 'https://hentaila.com/catalogo?letter=${enc(rest.toUpperCase())}'
           : 'https://hentaila.com/catalogo?search=${enc(q)}',
     StreamingSourceKind.hanime => hanimeSearchUrl(q),
+    // §1097: tag: is the catalogue tag filter, never
+    // folded into the free-text q.
+    StreamingSourceKind.hanimu =>
+      prefix == 'tag'
+          ? 'https://hanimu.tv/api/v1/videos?tag=${enc(rest)}'
+          : 'https://hanimu.tv/api/v1/videos?q=${enc(q)}',
     StreamingSourceKind.hentaiHaven =>
       prefix == 'genre'
           ? 'https://hentaihaven.xxx/search/?genre=${enc(rest)}'
@@ -10483,6 +11127,24 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
       'Following, Events and Profile.',
     );
   }
+  // §1097: Hanimu sections read its JSON API (public
+  // catalogue + account library), never a scraped
+  // page. Status/Bookmarks stay local in the widget
+  // and never reach here.
+  if (source.kind == StreamingSourceKind.hanimu &&
+      const {
+        StreamingBrowseMode.newStreams,
+        StreamingBrowseMode.popular,
+        StreamingBrowseMode.random,
+        StreamingBrowseMode.categories,
+        StreamingBrowseMode.favourites,
+        StreamingBrowseMode.follows,
+        StreamingBrowseMode.playlists,
+        StreamingBrowseMode.history,
+        StreamingBrowseMode.profile,
+      }.contains(mode)) {
+    return _browseHanimuSection(source, mode, dio: dio, page: page);
+  }
   // §749: Twitch My Categories are the categories the
   // account really follows (HAR FollowingGames), never
   // scraped SPA links titled "following".
@@ -11183,6 +11845,8 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
 bool streamingKindHasPopularRoute(StreamingSourceKind kind) => const {
   StreamingSourceKind.hentaila,
   StreamingSourceKind.hanime,
+  // §1097: Hot = catalogue sort=popular.
+  StreamingSourceKind.hanimu,
   StreamingSourceKind.hentaiHaven,
   StreamingSourceKind.anikoto,
   StreamingSourceKind.anipm,
@@ -11393,6 +12057,7 @@ Future<List<StreamingEntry>> fetchStreamingCategoryFolders(
 String? streamingGenreSearchPrefix(StreamingSourceKind kind) => switch (kind) {
   StreamingSourceKind.hentaila => 'genre:',
   StreamingSourceKind.hanime => 'tag:',
+  StreamingSourceKind.hanimu => 'tag:',
   _ => null,
 };
 
@@ -11460,6 +12125,9 @@ List<StreamingWatchStatus> streamingStatusesFor(StreamingSourceKind kind) =>
     switch (kind) {
       StreamingSourceKind.hentaila ||
       StreamingSourceKind.hanime ||
+      // §1097: no Status of its own — the full local
+      // lists, guest included, never faked as sync.
+      StreamingSourceKind.hanimu ||
       StreamingSourceKind.hentaiDb ||
       StreamingSourceKind.hentaiHaven ||
       StreamingSourceKind.animeonsen ||
@@ -11918,7 +12586,11 @@ bool streamingLikeSyncsWithAccount(StreamingSource source) =>
         // on the account (HAR hanime-play like/
         // dislike/playlist), written by the site's
         // own signed page script, never local.
-        source.kind == StreamingSourceKind.hanime);
+        source.kind == StreamingSourceKind.hanime ||
+        // §1097: Hanimu heart = account vote
+        // (PUT /api/library/votes/<slug>), confirmed
+        // by the site's 204; guest keeps Bookmarks.
+        source.kind == StreamingSourceKind.hanimu);
 
 String twitchOAuthAuthorizeUrl({String state = ''}) =>
     Uri.https('id.twitch.tv', '/oauth2/authorize', {

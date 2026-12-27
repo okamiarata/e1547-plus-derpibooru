@@ -1770,6 +1770,11 @@ bool customHostCaptureSessionReady({
         // is aniPmSessionAuthenticated's /api/auth/me,
         // guest answers {"user":null}.
         'anipm.pk',
+        // §1097: Hanimu too; its proof is
+        // hanimuSessionAuthenticated's /api/me, guest
+        // answers a null user. The generic marker scan
+        // must never light its check.
+        'hanimu.tv',
       }.contains(bareCustomHostName(host))) {
     return false;
   }

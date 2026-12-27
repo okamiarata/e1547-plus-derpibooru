@@ -36,6 +36,9 @@ class _MangaRandomPageState extends State<MangaRandomPage> {
     if (isMyGalleryHost(client.identity.host)) {
       return client.posts.myGalleryRandomClient();
     }
+    if (isHanimuHost(client.identity.host)) {
+      return client.posts.hanimuRandomClient();
+    }
     return isToonkotsuHost(client.identity.host)
         ? client.posts.toonkotsuRandom()
         : client.posts.mangaDexRandom();
@@ -68,6 +71,7 @@ class _MangaRandomPageState extends State<MangaRandomPage> {
     if (!isMangaDexHost(client.identity.host) &&
         !isNhentaiHost(client.identity.host) &&
         !isMyGalleryHost(client.identity.host) &&
+        !isHanimuHost(client.identity.host) &&
         !isToonkotsuHost(client.identity.host)) {
       return const PostsPage(params: PostParams(tags: 'order:random'));
     }

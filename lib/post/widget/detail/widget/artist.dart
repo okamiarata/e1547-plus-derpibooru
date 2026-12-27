@@ -180,7 +180,7 @@ class ArtistDisplay extends StatelessWidget {
                     ? uploaderSearchTag(host, artistHandleFor(post, host: host))
                     // §1050: nhentai artist subscribes as
                     // artist:<tag>, never the plain name.
-                    : isNhentaiHost(host) &&
+                    : (isNhentaiHost(host) || isHanimuHost(host)) &&
                           filterArtists(post.tags['artist'] ?? []).isNotEmpty
                     ? 'artist:${filterArtists(post.tags['artist'] ?? []).first}'
                     : (isBooruArtistTagHost(host) || !byHandle) &&
@@ -241,7 +241,7 @@ class ArtistDisplay extends StatelessWidget {
                               // page; the artist row opens
                               // artist:<tag> search, never
                               // UserLoadingPage(0).
-                              : isNhentaiHost(host) &&
+                              : (isNhentaiHost(host) || isHanimuHost(host)) &&
                                     filterArtists(
                                       post.tags['artist'] ?? [],
                                     ).isNotEmpty
@@ -277,7 +277,8 @@ class ArtistDisplay extends StatelessWidget {
                                       ? post.uploaderName!
                                       : byHandle ||
                                             isPixiv ||
-                                            isNhentaiHost(host)
+                                            isNhentaiHost(host) ||
+                                            isHanimuHost(host)
                                       ? artistHandleFor(post, host: host)
                                       : post.uploaderId.toString()),
                               maxLines: 1,
@@ -612,7 +613,10 @@ class _ArtistNameState extends State<ArtistName> {
           for (String artist in artists)
             TagGesture(
               // §1050: nhentai artist tap = artist:<tag>.
-              tag: isNhentaiHost(host) ? 'artist:$artist' : artist,
+              // §1097: Hanimu artist tap likewise (q=).
+              tag: isNhentaiHost(host) || isHanimuHost(host)
+                  ? 'artist:$artist'
+                  : artist,
               child: Padding(
                 padding: const EdgeInsets.all(4),
                 child: Row(

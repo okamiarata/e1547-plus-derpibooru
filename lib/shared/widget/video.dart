@@ -1541,6 +1541,41 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   bool _playerStalled = false;
   Timer? _stallTimer;
 
+  /// §1097: Hanimu official embed state, fed by the
+  /// postMessage bridge (JavaScriptChannel on mobile,
+  /// drained queue on the desktop inline stage). The
+  /// controls row below the stage and the published
+  /// [EmbedPlayerControls.stateFor] read this one truth;
+  /// nothing is ever drawn over the video rectangle.
+  EmbedPlayerState? _hanimuState;
+  String? _hanimuError;
+  double? _hanimuDragSeconds;
+  bool _hanimuReadyLogged = false;
+  int _hanimuHelloTries = 0;
+  InlineDesktopWebViewController? _hanimuInlineController;
+  HttpServer? _hanimuInlineServer;
+  String? _hanimuInlineUrl;
+  Timer? _hanimuPollTimer;
+
+  static final Logger _hanimuLogger = Logger('HanimuPlayer');
+
+  bool get _isHanimu => isHanimuPlayerUrl(_url);
+
+  /// §1097: desktop Hanimu plays inside the app on the
+  /// §1094/§1095 inline stage (loopback wrapper page,
+  /// same bridge HTML as mobile) — never a stream
+  /// extraction, never the §852 window unless the
+  /// inline surface itself falls back to it on Linux.
+  bool get _hanimuDesktopInline =>
+      philomenaDesktopWebView && _isHanimu && inlineDesktopWebViewSupported;
+
+  /// §1097: desktop without the inline surface (Linux
+  /// embedding unavailable) keeps the honest §852
+  /// window with the same bridge wrapper — never the
+  /// sign-in fallback copy, never extraction.
+  bool get _hanimuDesktopWindow =>
+      philomenaDesktopWebView && _isHanimu && !_hanimuDesktopInline;
+
   /// §951 (Okami 2026-12-24 10:04 CST Android Anikoto
   /// fullscreen: chips de subtítulos persistentes):
   /// in the fill surfaces (flechita expandida y
@@ -1619,64 +1654,326 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// elements answer directly; a cross-origin iframe
   /// player inside an episode page cannot be reached
   /// from here and keeps its own controls.
-  late final EmbedPlayerControl _control = ({bool? play, bool? muted}) async {
-    final WebViewController? controller = _controller;
-    // §971: the integrated native player is the one
-    // sounding whenever it resolved — drive it first,
-    // even when a WebView controller also exists on
-    // this surface (its JS mute never reached mpv,
-    // so the bar mute painted off and kept sounding).
-    final VideoPlayer? integrated = _desktopIntegrated?.player;
-    if (integrated != null) {
-      if (play != null) {
-        if (play) {
-          await integrated.play();
-        } else {
-          await integrated.pause();
+  late final EmbedPlayerControl _control =
+      ({bool? play, bool? muted, double? seekToSeconds, double? volume}) async {
+        // §1097: Hanimu answers only its official
+        // postMessage protocol — the cross-origin iframe
+        // has no reachable <video> and no stream is ever
+        // extracted. Play/pause/mute/seek/volume all ride
+        // the bridge; setVolume does not unmute on the
+        // site, so raising volume from muted unmutes first.
+        if (_isHanimu) {
+          if (play != null) {
+            await _hanimuCommand(play ? 'play' : 'pause');
+          }
+          if (muted != null) {
+            await _hanimuCommand(muted ? 'mute' : 'unmute');
+          }
+          if (seekToSeconds != null) {
+            await _hanimuCommand('seek', [seekToSeconds]);
+          }
+          if (volume != null) {
+            final double level = volume.clamp(0, 1);
+            if (level > 0 && (_hanimuState?.muted ?? false)) {
+              await _hanimuCommand('unmute');
+            }
+            await _hanimuCommand('setVolume', [level]);
+          }
+          return;
         }
+        final WebViewController? controller = _controller;
+        // §971: the integrated native player is the one
+        // sounding whenever it resolved — drive it first,
+        // even when a WebView controller also exists on
+        // this surface (its JS mute never reached mpv,
+        // so the bar mute painted off and kept sounding).
+        final VideoPlayer? integrated = _desktopIntegrated?.player;
+        if (integrated != null) {
+          if (play != null) {
+            if (play) {
+              await integrated.play();
+            } else {
+              await integrated.pause();
+            }
+          }
+          if (muted != null) {
+            setIntegratedPlayerMuted(_url, embed: muted);
+          }
+          if (controller == null) return;
+        }
+        if (controller == null) {
+          // §852: desktop bar play/pause/mute drives the
+          // native player window's <video> elements.
+          final Webview? window = _desktopWindow?.webview;
+          if (window == null) return;
+          final String playJs = play == null
+              ? ''
+              : play
+              ? 'v.play().catch(function(){});'
+              : 'v.pause();';
+          final String muteJs = muted == null ? '' : 'v.muted=${muted};';
+          try {
+            await window.evaluateJavaScript(
+              'document.querySelectorAll("video").forEach(function(v){'
+              '$playJs$muteJs});',
+            );
+          } on Object {
+            // Window closed / page still loading.
+          }
+          return;
+        }
+        final String playJs = play == null
+            ? ''
+            : play
+            ? 'v.play().catch(function(){});'
+            : 'v.pause();';
+        final String muteJs = muted == null ? '' : 'v.muted=${muted};';
+        try {
+          await controller.runJavaScript(
+            'document.querySelectorAll("video").forEach(function(v){'
+            '$playJs$muteJs});',
+          );
+        } on Object {
+          // Page still loading / no video element yet: the
+          // onPageFinished apply below reasserts the state.
+        }
+      };
+
+  /// §1097: one official-protocol command through
+  /// whichever surface hosts the wrapper page (mobile
+  /// WebView, desktop inline stage, §852 window).
+  Future<void> _hanimuCommand(
+    String method, [
+    List<Object?> args = const [],
+  ]) async {
+    final String js =
+        'window.__fluffyHanimuPost && '
+        'window.__fluffyHanimuPost(${jsonEncode(hanimuEmbedCommandJson(method, args: args))});';
+    try {
+      final InlineDesktopWebViewController? inline = _hanimuInlineController;
+      if (inline != null) {
+        await inline.evaluateJavaScript(js);
+        return;
       }
-      if (muted != null) {
-        setIntegratedPlayerMuted(_url, embed: muted);
+      final WebViewController? controller = _controller;
+      if (controller != null) {
+        await controller.runJavaScript(js);
+        return;
       }
-      if (controller == null) return;
+      await _desktopWindow?.webview?.evaluateJavaScript(js);
+    } on Object {
+      // Page still loading; hello/ready reasserts state.
     }
-    if (controller == null) {
-      // §852: desktop bar play/pause/mute drives the
-      // native player window's <video> elements.
-      final Webview? window = _desktopWindow?.webview;
-      if (window == null) return;
-      final String playJs = play == null
-          ? ''
-          : play
-          ? 'v.play().catch(function(){});'
-          : 'v.pause();';
-      final String muteJs = muted == null ? '' : 'v.muted=${muted};';
-      try {
-        await window.evaluateJavaScript(
-          'document.querySelectorAll("video").forEach(function(v){'
-          '$playJs$muteJs});',
-        );
-      } on Object {
-        // Window closed / page still loading.
+  }
+
+  /// §1097: bridge messages (events/replies) land here
+  /// on every surface. State publishes to the registry
+  /// and repaints the below-stage controls; an error
+  /// event becomes an honest message under the stage,
+  /// never a permanent black rectangle.
+  void _onHanimuMessage(Object? raw) {
+    if (!_isHanimu) return;
+    final HanimuEmbedMessage? message = parseHanimuEmbedMessage(raw);
+    if (message == null) return;
+    final EmbedPlayerState? state = message.state;
+    if (state != null) {
+      EmbedPlayerControls.publishState(
+        scope: widget.controlScope,
+        url: _url,
+        state: state,
+      );
+    }
+    if (message.event == 'error') {
+      final String code = message.errorCode ?? 'media';
+      _hanimuLogger.info('HanimuPlayer leg', {'outcome': 'error-$code'});
+      if (mounted) {
+        setState(() {
+          if (state != null) _hanimuState = state;
+          _hanimuError = code == 'not_found'
+              ? 'This video is no longer available on Hanimu.'
+              : 'Hanimu could not play this video.';
+        });
       }
       return;
     }
-    final String playJs = play == null
-        ? ''
-        : play
-        ? 'v.play().catch(function(){});'
-        : 'v.pause();';
-    final String muteJs = muted == null ? '' : 'v.muted=${muted};';
-    try {
-      await controller.runJavaScript(
-        'document.querySelectorAll("video").forEach(function(v){'
-        '$playJs$muteJs});',
-      );
-    } on Object {
-      // Page still loading / no video element yet: the
-      // onPageFinished apply below reasserts the state.
+    final bool firstReady =
+        !_hanimuReadyLogged &&
+        (message.event == 'ready' ||
+            message.event == 'canplay' ||
+            (state?.ready ?? false));
+    if (firstReady) {
+      _hanimuReadyLogged = true;
+      _hanimuLogger.info('HanimuPlayer leg', {'outcome': 'ready'});
+      // Opening a detail plays, like every sibling
+      // embed — unless the bar already paused/muted it.
+      final bool shouldPlay = widget.embedShouldPlay?.call() ?? true;
+      if (shouldPlay) {
+        unawaited(_hanimuCommand('play'));
+      } else {
+        unawaited(_hanimuCommand('pause'));
+      }
+      if (widget.embedMuted?.call() ?? false) {
+        unawaited(_hanimuCommand('mute'));
+      }
     }
-  };
+    if (state == null || !mounted) return;
+    final EmbedPlayerState? previous = _hanimuState;
+    final bool visibleChange =
+        previous == null ||
+        previous.playing != state.playing ||
+        previous.muted != state.muted ||
+        previous.volume != state.volume ||
+        previous.duration != state.duration ||
+        previous.quality != state.quality ||
+        previous.autoQuality != state.autoQuality ||
+        previous.qualityHeights.length != state.qualityHeights.length ||
+        previous.currentTime.floor() != state.currentTime.floor();
+    if (visibleChange) {
+      setState(() {
+        _hanimuState = state;
+        if (state.playing) _hanimuError = null;
+      });
+    } else {
+      _hanimuState = state;
+    }
+  }
+
+  /// §1097: desktop inline stage for Hanimu — the
+  /// bridge wrapper served from loopback (a real
+  /// embedding origin, like the §972 window wrapper)
+  /// into the §1094/§1095 InlineDesktopWebView. Its
+  /// own controller/server, so sign-in surfaces and
+  /// their sessions are untouched. Events come back by
+  /// draining the wrapper queue; hello retries until
+  /// the player answers ready.
+  void _acquireHanimuInline() {
+    if (_hanimuInlineController != null) return;
+    final InlineDesktopWebViewController controller =
+        InlineDesktopWebViewController();
+    _hanimuInlineController = controller;
+    _hanimuHelloTries = 0;
+    unawaited(() async {
+      try {
+        final HttpServer server = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        if (!mounted || _hanimuInlineController != controller) {
+          await server.close(force: true);
+          return;
+        }
+        _hanimuInlineServer = server;
+        final String html = hanimuEmbeddedIframePlayerHtml(
+          embeddedPlayerUrlFor(_url),
+        );
+        server.listen((HttpRequest request) {
+          request.response
+            ..headers.contentType = ContentType.html
+            ..write(html);
+          request.response.close();
+        });
+        _hanimuInlineUrl = 'http://127.0.0.1:${server.port}/';
+        if (mounted) setState(() {});
+      } on Object {
+        _hanimuLogger.info('HanimuPlayer leg', {'outcome': 'inline-error'});
+        if (mounted) {
+          setState(() {
+            _hanimuError = 'The Hanimu player could not start.';
+          });
+        }
+      }
+    }());
+    _startHanimuPoll();
+  }
+
+  void _startHanimuPoll() {
+    _hanimuPollTimer?.cancel();
+    _hanimuPollTimer = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => unawaited(_pollHanimuBridge()),
+    );
+  }
+
+  Future<void> _pollHanimuBridge() async {
+    if (!mounted) return;
+    final InlineDesktopWebViewController? controller = _hanimuInlineController;
+    final Webview? window = _desktopWindow?.webview;
+    if (controller == null && window == null) return;
+    if (!_hanimuReadyLogged && _hanimuHelloTries < 40) {
+      _hanimuHelloTries++;
+      await _hanimuCommand('hello');
+    }
+    try {
+      const String drainJs =
+          'window.__fluffyHanimuDrain ? '
+          'window.__fluffyHanimuDrain() : "[]"';
+      final Object? result = controller != null
+          ? await controller.evaluateJavaScript(drainJs)
+          : await window!.evaluateJavaScript(drainJs);
+      Object? decoded = result;
+      if (decoded is String) {
+        try {
+          decoded = jsonDecode(decoded);
+        } on Object {
+          return;
+        }
+      }
+      if (decoded is String) {
+        try {
+          decoded = jsonDecode(decoded);
+        } on Object {
+          return;
+        }
+      }
+      if (decoded is List) {
+        for (final Object? entry in decoded) {
+          _onHanimuMessage(entry);
+        }
+      }
+    } on Object {
+      // Stage still mounting; the next poll retries.
+    }
+  }
+
+  /// §1097: leaving/closing silences Hanimu through
+  /// the bridge first (pause + mute, no ghost audio),
+  /// then the inline surface and its loopback server go.
+  void _releaseHanimuInline({bool silence = true}) {
+    _hanimuPollTimer?.cancel();
+    _hanimuPollTimer = null;
+    final InlineDesktopWebViewController? controller = _hanimuInlineController;
+    _hanimuInlineController = null;
+    _hanimuInlineUrl = null;
+    final HttpServer? server = _hanimuInlineServer;
+    _hanimuInlineServer = null;
+    if (server != null) unawaited(server.close(force: true));
+    if (controller == null) return;
+    if (silence) {
+      unawaited(() async {
+        try {
+          await controller.evaluateJavaScript(
+            'window.__fluffyHanimuPost && '
+            'window.__fluffyHanimuPost(${jsonEncode(hanimuEmbedCommandJson('pause'))});'
+            'window.__fluffyHanimuPost && '
+            'window.__fluffyHanimuPost(${jsonEncode(hanimuEmbedCommandJson('mute'))});',
+          );
+        } on Object {
+          // Already gone; dispose below ends it anyway.
+        }
+        controller.dispose();
+      }());
+    } else {
+      controller.dispose();
+    }
+  }
+
+  /// §1097: pause + mute through the bridge before a
+  /// surface leaves, whatever hosts the wrapper.
+  void _silenceHanimu() {
+    if (!_isHanimu) return;
+    unawaited(_hanimuCommand('pause'));
+    unawaited(_hanimuCommand('mute'));
+  }
 
   /// §843: resolved Bilibili embeds (aid/cid filled
   /// from the view API) by opened URL, so detail ->
@@ -2922,7 +3219,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
       if (!mounted || generation != _loadGeneration) return;
       if (embeddedPlayerNeedsIframeWrapper(url)) {
         await controller.loadHtmlString(
-          embeddedIframePlayerHtml(embed),
+          // §1097: Hanimu gets the postMessage bridge
+          // wrapper, never the bare iframe.
+          isHanimuPlayerUrl(url)
+              ? hanimuEmbeddedIframePlayerHtml(embed)
+              : embeddedIframePlayerHtml(embed),
           baseUrl: embedPlayerBaseUrl,
         );
       } else {
@@ -2979,7 +3280,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// desktop integrated routes Okami confirmed. Every
   /// other mobile source keeps its WebView player.
   bool get _integratedStage =>
-      philomenaDesktopWebView || mobileNativeIntegratedUrl(_url);
+      // §1097: Hanimu has no integrated kind by site
+      // rule (official player only) — desktop takes the
+      // inline stage, mobile the WebView wrapper.
+      !_isHanimu &&
+      (philomenaDesktopWebView || mobileNativeIntegratedUrl(_url));
 
   /// §929: honest fallback when the integrated route
   /// names no stream or playback dies before a frame:
@@ -3295,7 +3600,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           0,
         );
         entry.wrapperServer = server;
-        final String html = embeddedIframePlayerHtml(launchUrl);
+        // §1097: if Hanimu ever reaches the §852 window
+        // (inline fallback), it keeps the bridge wrapper.
+        final String html = isHanimuPlayerUrl(_url)
+            ? hanimuEmbeddedIframePlayerHtml(launchUrl)
+            : embeddedIframePlayerHtml(launchUrl);
         server.listen((HttpRequest request) {
           request.response
             ..headers.contentType = ContentType.html
@@ -3434,6 +3743,9 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   }
 
   Future<int> _currentPositionSeconds() async {
+    // §1097: the bridge state is the position truth;
+    // the wrapper page has no reachable <video>.
+    if (_isHanimu) return _hanimuState?.currentTime.floor() ?? 0;
     final VideoPlayer? integrated = _desktopIntegrated?.player;
     if (integrated != null) return integrated.state.position.inSeconds;
     const String js =
@@ -3631,7 +3943,12 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   }
 
   void _register() {
-    if (_controller == null && !_integratedStage) return;
+    if (_controller == null &&
+        !_integratedStage &&
+        !_hanimuDesktopInline &&
+        _desktopWindow == null) {
+      return;
+    }
     EmbedPlayerControls.register(
       scope: widget.controlScope,
       url: _url,
@@ -3640,6 +3957,9 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   }
 
   void _applySessionState() {
+    // §1097: ask the official player for its state;
+    // ready then applies play/pause/mute (_onHanimuMessage).
+    if (_isHanimu) unawaited(_hanimuCommand('hello'));
     final bool? shouldPlay = widget.embedShouldPlay?.call();
     final bool? muted = widget.embedMuted?.call();
     if (shouldPlay == false || muted == true) {
@@ -3660,6 +3980,18 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     _choiceVersion.addListener(_onChoiceChanged);
     _scheduleFillChromeHide();
     unawaited(_probeEpisodeChoices());
+    if (_hanimuDesktopInline) {
+      // §1097: official player inside the app stage.
+      _acquireHanimuInline();
+      _register();
+      return;
+    }
+    if (_hanimuDesktopWindow) {
+      _acquireDesktopWindow();
+      _startHanimuPoll();
+      _register();
+      return;
+    }
     if (_integratedStage) {
       // §895/§929: integrated stage first; the §852
       // window (desktop) or site-player WebView
@@ -3694,6 +4026,12 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         'Chrome/131.0 Mobile Safari/537.36',
       )
       ..setBackgroundColor(Colors.black)
+      // §1097: Hanimu bridge events (origin-checked in
+      // the wrapper, protocol-checked again in Dart).
+      ..addJavaScriptChannel(
+        'FluffyHanimuPlayer',
+        onMessageReceived: (message) => _onHanimuMessage(message.message),
+      )
       ..setNavigationDelegate(
         NavigationDelegate(
           // §710: popups (Stripchat on HentaiLa) never
@@ -3710,6 +4048,12 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           onPageFinished: (_) {
             _applySessionState();
             _armStallProbe();
+            // §1097: Hanimu is exempt from the fullscreen
+            // lock — controls=0 already draws no site
+            // controls and the wrapper grants the iframe
+            // no fullscreen permission; nothing of ours
+            // is injected over its image.
+            if (_isHanimu) return;
             // §834: one fullscreen only — the app's.
             // The player's own fullscreen button is
             // hidden/neutralized in the page (official
@@ -3768,6 +4112,15 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   @override
   void didUpdateWidget(EmbeddedPagePlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      // §1097: the old Hanimu surface goes silent
+      // before its URL is replaced (no ghost audio).
+      _silenceHanimu();
+      _hanimuState = null;
+      _hanimuError = null;
+      _hanimuDragSeconds = null;
+      _hanimuReadyLogged = false;
+    }
     if (oldWidget.url != widget.url ||
         !identical(oldWidget.controlScope, widget.controlScope)) {
       EmbedPlayerControls.unregister(
@@ -3783,7 +4136,19 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     }
     if (oldWidget.url != widget.url) {
       _playerStalled = false;
-      if (_integratedStage) {
+      if (_hanimuDesktopInline) {
+        _releaseDesktopIntegrated();
+        _releaseDesktopWindow();
+        _releaseHanimuInline(silence: false);
+        _acquireHanimuInline();
+      } else if (_hanimuDesktopWindow) {
+        _releaseDesktopIntegrated();
+        _releaseHanimuInline(silence: false);
+        _releaseDesktopWindow();
+        _acquireDesktopWindow();
+        _startHanimuPoll();
+      } else if (_integratedStage) {
+        _releaseHanimuInline(silence: false);
         // §852/§929: playlist advance — leave the old
         // video's integrated entry/window, join/open
         // the new one's.
@@ -3792,6 +4157,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         _acquireDesktopIntegrated();
       } else {
         _releaseDesktopIntegrated();
+        _releaseHanimuInline(silence: false);
         _ensureWebViewController();
         _load(_url);
       }
@@ -3805,6 +4171,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     _loadGeneration++;
     _stallTimer?.cancel();
     _fillChromeTimer?.cancel();
+    // §1097: pause + mute through the bridge on the
+    // way out; the inline release silences its own
+    // surface before disposing it.
+    if (_hanimuInlineController == null) _silenceHanimu();
+    _releaseHanimuInline();
     _releaseDesktopIntegrated();
     _releaseDesktopWindow();
     final EmbedPlayerControl? underneath = EmbedPlayerControls.unregister(
@@ -4196,6 +4567,167 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     );
   }
 
+  static String _hanimuTime(double seconds) {
+    final int total = seconds.isFinite && seconds > 0 ? seconds.floor() : 0;
+    final int minutes = total ~/ 60;
+    final int rest = total % 60;
+    return '$minutes:${rest.toString().padLeft(2, '0')}';
+  }
+
+  /// §1097: Hanimu controls in their own row BELOW
+  /// the stage — play/pause, seek, time, mute, volume
+  /// and quality, all through the official protocol.
+  /// Nothing here ever paints over the video
+  /// rectangle (site rule); an error replaces the row
+  /// with an honest message and Retry, below the stage.
+  Widget _hanimuControls(BuildContext context) {
+    final EmbedPlayerState? state = _hanimuState;
+    final String? error = _hanimuError;
+    if (error != null) {
+      return SizedBox(
+        height: 52,
+        child: Row(
+          children: [
+            const SizedBox(width: 12),
+            const Icon(
+              Icons.videocam_off_outlined,
+              color: Colors.white54,
+              size: 20,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(error, style: const TextStyle(color: Colors.white70)),
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('Retry'),
+              onPressed: () {
+                setState(() {
+                  _hanimuError = null;
+                  _hanimuReadyLogged = false;
+                });
+                if (_hanimuDesktopInline) {
+                  _releaseHanimuInline(silence: false);
+                  _acquireHanimuInline();
+                } else if (_hanimuDesktopWindow) {
+                  _releaseDesktopWindow();
+                  _acquireDesktopWindow();
+                  _startHanimuPoll();
+                } else {
+                  _load(_url);
+                }
+              },
+            ),
+          ],
+        ),
+      );
+    }
+    final bool playing = state?.playing ?? false;
+    final bool muted = state?.muted ?? false;
+    final double duration = state?.duration ?? 0;
+    final double position = (_hanimuDragSeconds ?? state?.currentTime ?? 0)
+        .clamp(0, duration > 0 ? duration : double.infinity);
+    final List<int> heights = state?.qualityHeights ?? const [];
+    return SizedBox(
+      height: 52,
+      child: Row(
+        children: [
+          IconButton(
+            icon: Icon(
+              playing ? Icons.pause : Icons.play_arrow,
+              color: Colors.white,
+            ),
+            tooltip: playing ? 'Pause' : 'Play',
+            onPressed: () => unawaited(_control(play: !playing)),
+          ),
+          Expanded(
+            child: Slider(
+              value: duration > 0 ? position : 0,
+              max: duration > 0 ? duration : 1,
+              onChanged: duration > 0
+                  ? (value) => setState(() => _hanimuDragSeconds = value)
+                  : null,
+              onChangeEnd: duration > 0
+                  ? (value) {
+                      setState(() => _hanimuDragSeconds = null);
+                      unawaited(_control(seekToSeconds: value));
+                    }
+                  : null,
+            ),
+          ),
+          Text(
+            '${_hanimuTime(position)} / ${_hanimuTime(duration)}',
+            style: const TextStyle(color: Colors.white70, fontSize: 12),
+          ),
+          IconButton(
+            icon: Icon(
+              muted || (state?.volume ?? 1) == 0
+                  ? Icons.volume_off
+                  : Icons.volume_up,
+              color: Colors.white,
+            ),
+            tooltip: muted ? 'Unmute' : 'Mute',
+            onPressed: () => unawaited(_control(muted: !muted)),
+          ),
+          SizedBox(
+            width: 72,
+            child: Slider(
+              value: muted ? 0 : (state?.volume ?? 1).clamp(0, 1),
+              onChanged: (value) => unawaited(_control(volume: value)),
+            ),
+          ),
+          if (heights.isNotEmpty)
+            PopupMenuButton<Object>(
+              tooltip: 'Quality',
+              icon: const Icon(Icons.high_quality, color: Colors.white),
+              onSelected: (value) =>
+                  unawaited(_hanimuCommand('setQuality', [value])),
+              itemBuilder: (context) => [
+                const PopupMenuItem<Object>(value: 'auto', child: Text('Auto')),
+                for (final int height in heights)
+                  PopupMenuItem<Object>(
+                    value: height,
+                    child: Text('${height}p'),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// §1097: desktop inline stage surface (wrapper
+  /// page in the §1094/§1095 embedded WebView).
+  Widget _hanimuInlineStage(BuildContext context) {
+    final String? url = _hanimuInlineUrl;
+    final InlineDesktopWebViewController? controller = _hanimuInlineController;
+    if (url == null || controller == null) {
+      return const ColoredBox(
+        color: Colors.black,
+        child: Center(child: HexagonalLoadingIndicator(size: 32)),
+      );
+    }
+    return InlineDesktopWebView(
+      key: ValueKey<String>(url),
+      initialUrl: url,
+      controller: controller,
+      // Only the loopback wrapper and the official
+      // embed host may navigate this surface.
+      shouldAllowNavigation: (uri) =>
+          uri.host == '127.0.0.1' ||
+          uri.host == 'hanimu.tv' ||
+          uri.host.endsWith('.hanimu.tv'),
+      onLoadError: (_, _) {
+        _hanimuLogger.info('HanimuPlayer leg', {'outcome': 'inline-error'});
+        if (mounted && _hanimuError == null) {
+          setState(() {
+            _hanimuError = 'The Hanimu player could not start.';
+          });
+        }
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final WebViewController? controller = _controller;
@@ -4211,7 +4743,9 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     // the site-player WebView.
     final bool showIntegrated =
         _integratedStage && !(_desktopIntegrated?.failed ?? false);
-    final Widget surface = controller == null || showIntegrated
+    final Widget surface = _hanimuDesktopInline
+        ? _hanimuInlineStage(context)
+        : controller == null || showIntegrated
         ? _desktopStage(context)
         : WebViewWidget(
             // §951: in fill surfaces the platform view
@@ -4229,7 +4763,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             // list, seek bar), not the detail page.
             gestureRecognizers: embeddedPlayerGestureRecognizers(),
           );
-    final Widget boxed = _playerStalled
+    final Widget boxed = _playerStalled && !_isHanimu
         ? Stack(
             fit: StackFit.expand,
             children: [
@@ -4311,8 +4845,12 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           final double blurSigma = MediaQuery.sizeOf(context).shortestSide < 600
               ? 16
               : 28;
+          // §1097: no Figma blur/overlay treatment over
+          // or around Hanimu — plain stage, bar below.
           final Widget? posterBackground =
-              !showIntegrated && widget.fillBackgroundUrl.isNotEmpty
+              !_isHanimu &&
+                  !showIntegrated &&
+                  widget.fillBackgroundUrl.isNotEmpty
               ? Stack(
                   fit: StackFit.expand,
                   children: [
@@ -4363,7 +4901,14 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                       builder: (context, hidden, child) => AnimatedPadding(
                         duration: const Duration(milliseconds: 200),
                         padding: EdgeInsets.only(
-                          bottom: showIntegrated || hidden > 0
+                          // §1097: Hanimu stage always ends
+                          // above the floating bar plus its
+                          // own controls row — the bar sits
+                          // below the stage, never over the
+                          // image, even when chrome hides.
+                          bottom: _isHanimu
+                              ? widget.fillBottomInset + 52
+                              : showIntegrated || hidden > 0
                               ? 0
                               : widget.fillBottomInset,
                         ),
@@ -4390,6 +4935,16 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                       ),
                     ),
                   ),
+                  if (_isHanimu)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: widget.fillBottomInset,
+                      child: ColoredBox(
+                        color: Colors.black,
+                        child: _hanimuControls(context),
+                      ),
+                    ),
                   if (choices != null)
                     Positioned(
                       left: 0,
@@ -4426,7 +4981,8 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final Widget? choices = _episodeChoiceControls(context);
-        final double buttonRowHeight = choices == null ? 52 : 108;
+        final double buttonRowHeight =
+            (choices == null ? 52 : 108) + (_isHanimu ? 52 : 0);
         Widget stage = AspectRatio(aspectRatio: 16 / 9, child: boxed);
         if (constraints.maxHeight.isFinite &&
             constraints.maxWidth.isFinite &&
@@ -4442,6 +4998,9 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           mainAxisSize: MainAxisSize.min,
           children: [
             stage,
+            // §1097: controls below the stage rectangle.
+            if (_isHanimu)
+              ColoredBox(color: Colors.black, child: _hanimuControls(context)),
             if (choices != null) ...[const SizedBox(height: 8), choices],
             const SizedBox(height: 8),
             TextButton.icon(

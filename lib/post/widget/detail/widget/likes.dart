@@ -53,6 +53,9 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     !isHentaiDbHost(host) &&
     !isComixHost(host) &&
     !isBatCaveHost(host) &&
+    // §1097: Hanimu manga has no account
+    // favourite/like (HAR); no heart, Bookmarks.
+    !isHanimuHost(host) &&
     // §814: Hanime community images have no like on the
     // site (the card only links the full image, HAR
     // hanime-gallery); the heart fell through to the

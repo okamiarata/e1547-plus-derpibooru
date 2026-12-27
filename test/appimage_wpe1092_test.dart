@@ -105,4 +105,21 @@ void main() {
       expect(workflow, contains('libwebkit2gtk'), reason: path);
     }
   });
+
+  test('§1095 Linux sign-in opens embedded first, window only fallback', () {
+    final String surface = File(
+      'lib/shared/widget/inline_desktop_webview.dart',
+    ).readAsStringSync();
+    // §1094 shipped the plumbing but initState opened the
+    // external window unconditionally: no embedded page, and
+    // the Confirm bar hidden behind that window.
+    expect(surface, contains('unawaited(_openLinux())'));
+    expect(surface, isNot(contains('if (Platform.isLinux) unawaited(_openFallbackWindow())')));
+    expect(
+      surface.indexOf('WebkitWaylandController.create'),
+      lessThan(surface.indexOf('Future<void> _openFallbackWindow')),
+    );
+    expect(surface, contains('embedded.launch(widget.initialUrl)'));
+    expect(surface, contains('Confirm session button is below'));
+  });
 }

@@ -37,6 +37,8 @@ bool isUploadTargetListed(Identity identity) =>
     !isComixHost(identity.host) &&
     // §1011: BatCave only reads in the app.
     !isBatCaveHost(identity.host) &&
+    // §1097: Hanimu manga only reads in the app.
+    !isHanimuHost(identity.host) &&
     // §1008: galleries only read + favourite.
     !isMyGalleryHost(identity.host) &&
     // §678: Yerf VCL's API only reads; uploading happens

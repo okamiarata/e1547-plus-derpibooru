@@ -91,6 +91,8 @@ class PoolClient {
 
   bool get _isHentaiDb => isHentaiDbHost(identity.host);
 
+  bool get _isHanimu => isHanimuHost(identity.host);
+
   /// §679 IWIFTP folders are browsed with folder:<path>
   /// search, not pools.
   bool get _isIwiftp => isIwiftpHost(identity.host);
@@ -248,6 +250,9 @@ class PoolClient {
     }
     if (_isBatCave) {
       return _getBatCavePool(id: id, cancelToken: cancelToken);
+    }
+    if (_isHanimu) {
+      return _getHanimuPool(id: id, cancelToken: cancelToken);
     }
     if (_isComix) {
       return _getComixPool(id: id, cancelToken: cancelToken);
@@ -441,6 +446,13 @@ class PoolClient {
     }
     if (_isBatCave) {
       return _pageBatCavePools(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isHanimu) {
+      return _pageHanimuPools(
         page: page,
         query: query,
         cancelToken: cancelToken,
@@ -644,6 +656,7 @@ class PoolClient {
         _isBatCave ||
         _isMyGallery ||
         _isHentaiDb ||
+        _isHanimu ||
         _isPawchive) {
       final List<Pool> pools = [];
       for (final int id in ids) {
@@ -2066,6 +2079,80 @@ class PoolClient {
         for (final Post c in comics) _batCavePool(c, [c]),
       ];
     } on BatCaveException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §1097: session cookie only with a real
+  /// signed-in identity; guest pools carry none.
+  String? get _hanimuCookie {
+    final String? cookie = hanimuSessionCookie(identity.headers);
+    final String username = identity.username?.trim().toLowerCase() ?? '';
+    if (cookie == null || username.isEmpty || username == 'anonymous') {
+      return null;
+    }
+    return cookie;
+  }
+
+  Pool _hanimuPool(Post work, List<Post> pages) => Pool(
+    id: work.id,
+    name: work.description.split('\n').first,
+    createdAt: work.createdAt,
+    updatedAt: work.createdAt,
+    description: work.sources.firstOrNull ?? '',
+    postIds: [for (final Post p in pages) p.id],
+    postCount: pages.length,
+    active: true,
+  );
+
+  Future<Pool> _getHanimuPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final String? hash = hanimuHashForId(id);
+    if (hash == null) {
+      throw UnsupportedError(
+        'That Hanimu pool is not loaded yet. '
+        'Open it from Manga Home or search first.',
+      );
+    }
+    try {
+      // Pool reuses the detail just loaded
+      // (enrichment/detail cache), never refetching
+      // into a transient wall.
+      final detail = await hanimuDetail(
+        dio,
+        hash,
+        cancelToken: cancelToken,
+        cookie: _hanimuCookie,
+        preferCache: true,
+      );
+      return _hanimuPool(
+        detail.post,
+        detail.pages.isEmpty ? [detail.post] : detail.pages,
+      );
+    } on HanimuException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Pool>> _pageHanimuPools({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final List<Post> works = await hanimuSearch(
+        dio,
+        tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+        cookie: _hanimuCookie,
+      );
+      return [
+        for (final Post w in works) _hanimuPool(w, [w]),
+      ];
+    } on HanimuException catch (e) {
       throw UnsupportedError(e.message);
     }
   }

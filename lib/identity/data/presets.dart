@@ -186,6 +186,13 @@ class SourcePreset {
   /// account or website session, NSFW always.
   bool get isHentaiDb => isHentaiDbHost(host);
 
+  /// Hanimu (§1097): adult manga/doujinshi archive,
+  /// Manga/Series face here (Streaming video face is
+  /// its own preset/round, never mixed), guest API
+  /// reads plus optional website session, NSFW
+  /// always, no manga favourite/like (Bookmarks).
+  bool get isHanimu => isHanimuHost(host);
+
   /// nhentai (§994): adult doujinshi/manga archive,
   /// Manga/Series only, guest API v2 reads plus
   /// optional website session, NSFW always, read-only.
@@ -409,6 +416,14 @@ const List<SourcePreset> sourcePresets = [
   // account or website session is offered, no API key.
   // NSFW always, read-only, Bookmarks not likes.
   SourcePreset(name: 'HentaiDB', host: 'https://hentaidb.xyz'),
+  // Hanimu (§1097, Okami HARs): adult manga/
+  // doujinshi. Manga/Series only (never Gallery, not
+  // dual), guest JSON API reads, optional website
+  // session (shared account with its Streaming
+  // face), no API key, NSFW always, read-only,
+  // Bookmarks not likes (manga has no account
+  // favourite), hard minor block.
+  SourcePreset(name: 'Hanimu', host: 'https://hanimu.tv'),
   // nhentai (§994, Okami): adult doujinshi/manga
   // archive. Manga/Series only (never Gallery),
   // guest API v2 reads, optional website session,
@@ -528,6 +543,11 @@ bool sourceWebsiteSessionOnly(String host) =>
     isComixHost(host) ||
     isBatCaveHost(host) ||
     isMyGalleryHost(host) ||
+    // §1097: Hanimu sign-in is the site's own
+    // /signin (password + Google OAuth); website
+    // session only, guest reads stay. Not guest-only:
+    // the account is real (shared with Streaming).
+    isHanimuHost(host) ||
     isMangaDexHost(host) ||
     isSheezyHost(host) ||
     isTumblrHost(host) ||
@@ -736,6 +756,7 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   'vercomicsporno.com': SourceCategory.general,
   'vermangasporno.com': SourceCategory.general,
   'hentaidb.xyz': SourceCategory.general,
+  'hanimu.tv': SourceCategory.general,
   'nhentai.net': SourceCategory.general,
   'tmohentai.app': SourceCategory.general,
   'comix.ws': SourceCategory.general,
@@ -776,6 +797,8 @@ bool isNsfwClassifiedSourceHost(String host) =>
     _bareHost(host) == 'vermangasporno.com' ||
     // §996: adult archive, NSFW by default.
     _bareHost(host) == 'hentaidb.xyz' ||
+    // §1097: adult archive, NSFW by default.
+    _bareHost(host) == 'hanimu.tv' ||
     // §994: adult archive, NSFW by default.
     _bareHost(host) == 'nhentai.net' ||
     // §997: adult doujinshi, NSFW by default.
@@ -931,6 +954,7 @@ bool isMangaSeriesSource(String host, {Map<String, String>? headers}) {
       isBatCaveHost(host) ||
       isMyGalleryHost(host) ||
       isHentaiDbHost(host) ||
+      isHanimuHost(host) ||
       isIwiftpHost(host)) {
     return true;
   }
