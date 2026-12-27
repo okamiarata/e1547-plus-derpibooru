@@ -106,7 +106,8 @@ jobs:
           sudo apt-get install -y clang cmake ninja-build pkg-config \
             libgtk-3-dev liblzma-dev libmpv-dev mpv rpm flatpak flatpak-builder \
             libwebkit2gtk-4.1-dev libsoup-3.0-dev \
-            libabsl20260107 libavif16 libgav1-2 libinput10 libmtdev1t64 libwacom9 libyuv0
+            libabsl20260107 libavif16 libgav1-2 libinput10 libmtdev1t64 libwacom9 libyuv0 \
+            libsecret-1-dev libepoxy-dev libwayland-dev
 
       - name: parse flutter version
         run: |
