@@ -268,6 +268,10 @@ void pushPostLoadingPage(
   if (navigator == null) return;
   navigator.push(
     DismissRoute<void>(
+      // §1123: named so a new Streaming detail can
+      // replace this page instead of stacking over
+      // a stale error from the previous source.
+      settings: const RouteSettings(name: 'fluffy-post-detail-loading'),
       builder: (context) => PostRouteScope(
         params: null,
         filter: filter,

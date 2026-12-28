@@ -65,7 +65,16 @@ class _MangaStatusPageState extends State<MangaStatusPage> {
       ];
     }
     if (!isMangaDexHost(client.identity.host)) {
-      return const [];
+      // §1121: local status rows of the selected
+      // source only; never MangaDex copy or sync.
+      return [
+        for (final MangaLocalStatusRow row in mangaLocalStatusRowsFor(
+          settings.mangaSourceLocalStatuses.value,
+          host: client.identity.host,
+          status: _status,
+        ))
+          mangaLocalStatusPost(row),
+      ];
     }
     // §789: confirmed session = account Library,
     // even when the access JWT aged out (renew from
@@ -145,6 +154,13 @@ class _MangaStatusPageState extends State<MangaStatusPage> {
   }
 
   Future<void> _move(Post post, MangaLibraryStatus status) async {
+    final Client client = context.read<Client>();
+    if (!isMangaDexHost(client.identity.host) &&
+        !isToonkotsuHost(client.identity.host)) {
+      setLocalMangaStatus(context, post: post, status: status);
+      if (mounted) _retry();
+      return;
+    }
     final String? mangaId = mangaDexMangaIdForPost(post);
     if (mangaId == null) return;
     await setMangaLibraryStatus(context, mangaId: mangaId, status: status);
@@ -188,7 +204,7 @@ class _MangaStatusPageState extends State<MangaStatusPage> {
                                         null))
                             ? 'Guest Library on this device. Sign in and it syncs to your MangaDex account.'
                             : 'Your MangaDex Library, by reading status.'
-                      : 'Reading status syncs with the MangaDex Library. This source has no verified Library route yet.',
+                      : 'Your ${mangaSourceDisplayName(client.identity.host)} reading status on this device. This source has no verified account Library sync, so nothing here is synced or faked.',
                 ),
               ),
             ),
@@ -262,7 +278,7 @@ class _MangaStatusPageState extends State<MangaStatusPage> {
                                 ? 'Nothing in ${_toonkotsuStatus.label} yet. Use Reading status in a manga menu.'
                                 : mangaDex
                                 ? 'Nothing in ${_status.label} yet.'
-                                : 'Open MangaDex to see your Library here.',
+                                : 'Nothing in ${_status.label} yet for ${mangaSourceDisplayName(client.identity.host)}. Use Reading status in a manga menu.',
                           ),
                           textAlign: TextAlign.center,
                         ),

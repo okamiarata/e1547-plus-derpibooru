@@ -7,8 +7,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart' show Logger;
-import 'package:e1547/post/data/hanimu.dart'
-    show hanimuSessionAuthenticated;
+import 'package:e1547/post/data/hanimu.dart' show hanimuSessionAuthenticated;
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -3982,47 +3981,73 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   // (Bilibili fresh_idx/offset/cursor, YouTube
   // continuation, TikTok cursor/pullType, Live
   // max_time) through the same defined-section call.
-  bool get _harSourcePaginates =>
-      ((_source.kind == StreamingSourceKind.bilibili ||
-              _source.kind == StreamingSourceKind.youtube ||
-              _source.kind == StreamingSourceKind.tiktok ||
-              // §865-§866: Picarto explore paginates
-              // page=<n> (Home/Following/Clips).
-              (_source.kind == StreamingSourceKind.picarto &&
-                  _definedVariant != 'manageFollows') ||
-              // §868: AnimeOnsen Home index paginates
-              // start/limit=30 on scroll.
-              (_source.kind == StreamingSourceKind.animeonsen &&
-                  _mode == StreamingBrowseMode.newStreams) ||
-              // §1099: Hanimu Home/Hot paginate the
-              // catalogue by offset on scroll; without
-              // this the grouped first page (60 episodes
-              // collapsing to a handful of series) was
-              // the whole Home — cut short (Okami
-              // 2026-12-27 02:13 CST).
-              (_source.kind == StreamingSourceKind.hanimu &&
-                  (_mode == StreamingBrowseMode.newStreams ||
-                      _mode == StreamingBrowseMode.popular))) ||
-          // §859: Anikoto rooms paginate ?page=<n>.
-          (_source.kind == StreamingSourceKind.anikoto &&
-              _mode == StreamingBrowseMode.watch2gether)) &&
+  // §1120: an opened HentaiDB Categories folder
+  // (fluffy-hentaidb://categories/anime|r34|3d) or
+  // its Home/Hot paginates on scroll; without this
+  // the first page was the whole folder and scrolling
+  // stopped loading new cards (Okami 2026-12-27
+  // 18:11 CST, worst in R34).
+  String? get _hentaiDbCategoryKind {
+    if (_source.kind != StreamingSourceKind.hentaiDb) return null;
+    final Uri? uri = widget.path == null ? null : Uri.tryParse(widget.path!);
+    if (uri == null || uri.scheme != 'fluffy-hentaidb') return null;
+    final String? kind = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .lastOrNull;
+    return const {'anime', 'r34', '3d'}.contains(kind) ? kind : null;
+  }
+
+  bool get _hentaiDbPaginates =>
+      _source.kind == StreamingSourceKind.hentaiDb &&
       widget.channel == null &&
-      widget.path == null &&
       _searchQuery.trim().isEmpty &&
-      const {
-        StreamingBrowseMode.newStreams,
-        StreamingBrowseMode.popular,
-        StreamingBrowseMode.follows,
-        StreamingBrowseMode.favourites,
-        StreamingBrowseMode.watchLater,
-        StreamingBrowseMode.playlists,
-        StreamingBrowseMode.history,
-        StreamingBrowseMode.profile,
-        StreamingBrowseMode.categories,
-        StreamingBrowseMode.events,
-        StreamingBrowseMode.watch2gether,
-        StreamingBrowseMode.clips,
-      }.contains(_mode);
+      (_hentaiDbCategoryKind != null ||
+          (widget.path == null &&
+              (_mode == StreamingBrowseMode.newStreams ||
+                  _mode == StreamingBrowseMode.popular)));
+
+  bool get _harSourcePaginates =>
+      _hentaiDbPaginates ||
+      ((_source.kind == StreamingSourceKind.bilibili ||
+                  _source.kind == StreamingSourceKind.youtube ||
+                  _source.kind == StreamingSourceKind.tiktok ||
+                  // §865-§866: Picarto explore paginates
+                  // page=<n> (Home/Following/Clips).
+                  (_source.kind == StreamingSourceKind.picarto &&
+                      _definedVariant != 'manageFollows') ||
+                  // §868: AnimeOnsen Home index paginates
+                  // start/limit=30 on scroll.
+                  (_source.kind == StreamingSourceKind.animeonsen &&
+                      _mode == StreamingBrowseMode.newStreams) ||
+                  // §1099: Hanimu Home/Hot paginate the
+                  // catalogue by offset on scroll; without
+                  // this the grouped first page (60 episodes
+                  // collapsing to a handful of series) was
+                  // the whole Home — cut short (Okami
+                  // 2026-12-27 02:13 CST).
+                  (_source.kind == StreamingSourceKind.hanimu &&
+                      (_mode == StreamingBrowseMode.newStreams ||
+                          _mode == StreamingBrowseMode.popular))) ||
+              // §859: Anikoto rooms paginate ?page=<n>.
+              (_source.kind == StreamingSourceKind.anikoto &&
+                  _mode == StreamingBrowseMode.watch2gether)) &&
+          widget.channel == null &&
+          widget.path == null &&
+          _searchQuery.trim().isEmpty &&
+          const {
+            StreamingBrowseMode.newStreams,
+            StreamingBrowseMode.popular,
+            StreamingBrowseMode.follows,
+            StreamingBrowseMode.favourites,
+            StreamingBrowseMode.watchLater,
+            StreamingBrowseMode.playlists,
+            StreamingBrowseMode.history,
+            StreamingBrowseMode.profile,
+            StreamingBrowseMode.categories,
+            StreamingBrowseMode.events,
+            StreamingBrowseMode.watch2gether,
+            StreamingBrowseMode.clips,
+          }.contains(_mode);
 
   Future<void> _loadMoreCatalogue() async {
     final Map<String, String>? query = _catalogueQuery;
@@ -4048,6 +4073,13 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
           ? await browseHentaiHavenListingPage(
               _source,
               listingUrl: listingUrl,
+              page: next,
+            )
+          : _hentaiDbPaginates
+          ? await browseHentaiDbListingPage(
+              _source,
+              path: widget.path,
+              popular: _mode == StreamingBrowseMode.popular,
               page: next,
             )
           : await browseStreamingDefinedSection(
@@ -4486,9 +4518,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     // was the mixed Home.
     if (_source.kind == StreamingSourceKind.hentaiDb &&
         (_mode == StreamingBrowseMode.categories ||
-            (widget.path ?? '').startsWith(
-              'fluffy-hentaidb://categories/',
-            ))) {
+            (widget.path ?? '').startsWith('fluffy-hentaidb://categories/'))) {
       return raw;
     }
     final bool searching = _searchQuery.trim().isNotEmpty;
@@ -5155,6 +5185,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       return Image.network(
         entry.avatarUrl,
         fit: BoxFit.cover,
+        // §1120: same media headers as every other
+        // surface (§1106 HentaiDB Referer + browser
+        // UA, guest only, no cookie); bare requests
+        // walled and painted the placeholder.
+        headers: mediaHttpHeaders(entry.avatarUrl),
         errorBuilder: (_, _, _) => Center(
           child: Icon(entry.isFolder ? Icons.folder : Icons.live_tv, size: 40),
         ),
@@ -6452,6 +6487,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                       ? Image.network(
                                           entry.thumbnailUrl,
                                           fit: BoxFit.cover,
+                                          headers: mediaHttpHeaders(
+                                            entry.thumbnailUrl,
+                                          ),
                                           errorBuilder: (_, _, _) =>
                                               const Center(
                                                 child: Icon(
@@ -6687,6 +6725,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                       Image.network(
                                         entry.thumbnailUrl,
                                         fit: BoxFit.cover,
+                                        headers: mediaHttpHeaders(
+                                          entry.thumbnailUrl,
+                                        ),
                                         errorBuilder: (_, _, _) =>
                                             _cardPlaceholder(entry),
                                       )

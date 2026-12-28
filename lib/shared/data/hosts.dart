@@ -540,6 +540,46 @@ bool isMixedMangaHost(String input) =>
     isBatCaveHost(input) ||
     isBilibiliMangaHost(input);
 
+/// §1121: display name of the selected Manga source,
+/// so shared Manga pages (Status, Updates) name the
+/// source in hand, never MangaDex by default outside
+/// MangaDex (Okami 2026-12-28: Hanimu Manga showed
+/// MangaDex copy). Unknown hosts fall back to their
+/// bare host name, never another source's name.
+String mangaSourceDisplayName(String input) {
+  if (_isDomainFamily(input, ['mangadex.org'])) return 'MangaDex';
+  if (isToonkotsuHost(input)) return 'ToonKotsu';
+  if (isHanimuHost(input)) return 'Hanimu';
+  if (isHentaiDbHost(input)) return 'HentaiDB';
+  if (isNhentaiHost(input)) return 'nhentai';
+  if (isComixHost(input)) return 'Comix';
+  if (isTmoHentaiHost(input)) return 'TMOHentai';
+  if (isMyHentaiGalleryHost(input)) return 'MyHentaiGallery';
+  if (isMyMangaGalleryHost(input)) return 'MyMangaGallery';
+  if (isBatCaveHost(input)) return 'BatCave';
+  if (isVerComicsPornoHost(input)) return 'VerComicsPorno';
+  if (isVerMangaPornoHost(input)) return 'VerMangaPorno';
+  if (_isDomainFamily(input, ['e-hentai.org'])) return 'E-Hentai';
+  if (_isDomainFamily(input, ['exhentai.org'])) return 'ExHentai';
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) name = uri.host;
+  name = name.split('/').first;
+  if (name.startsWith('www.')) name = name.substring(4);
+  return name.isEmpty ? 'this source' : name;
+}
+
+/// §1121: Manga sources without a verified account
+/// Library/Status route keep reading status local on
+/// this device, complete with the same categories,
+/// never faking account sync (Okami 2026-12-20).
+/// MangaDex syncs its Library and ToonKotsu keeps its
+/// own local Library, so neither is listed here.
+bool isLocalMangaStatusHost(String input) =>
+    isAdultMangaArchiveHost(input) ||
+    isMixedMangaHost(input) ||
+    _isDomainFamily(input, ['e-hentai.org', 'exhentai.org']);
+
 /// §669 Hanime host (NSFW Gallery images + Streaming).
 bool isHanimeHost(String input) {
   String name = input.trim().toLowerCase();

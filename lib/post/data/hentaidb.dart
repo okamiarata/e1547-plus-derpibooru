@@ -958,13 +958,19 @@ List<HentaiDbCard> parseHentaiDbApiCards(
       final String id = field(row, ['k', 'id']);
       if (id.isNotEmpty) path = '/comics/$id';
     }
+    // §1120: /api/3d rows (HAR §1009) carry id/s/t/p
+    // and no href; the detail route is /3d/<id>.
+    if (path.isEmpty && section == '3D') {
+      final String id = field(row, ['s', 'id', 'k']);
+      if (id.isNotEmpty) path = '/3d/$id';
+    }
     if (path.isEmpty) continue;
     if (!path.startsWith('/')) path = '/$path';
     // Faces never mix: the manga face keeps only book
     // routes, the video face never takes a book route.
     if (section == 'Comics' && !path.startsWith('/comics/')) continue;
     if (section != 'Comics' && path.startsWith('/comics/')) continue;
-    final String coverRaw = field(row, [
+    String coverRaw = field(row, [
       'c',
       'p',
       'cover',
@@ -972,6 +978,18 @@ List<HentaiDbCard> parseHentaiDbApiCards(
       'thumb',
       'thumbnail',
     ]);
+    // §1120 (Okami 2026-12-27 18:12 CST: «en r34 ni
+    // siquiera cargan bien las unicas que hay»): an
+    // R34 row whose cover field arrives empty still
+    // names its media folder in k (HAR row shape
+    // c=/cm/<k>/cover.webp); derive that same cover
+    // instead of painting the placeholder. A wrong
+    // guess still lands on the placeholder through
+    // the image error builder, never a fake card.
+    if (coverRaw.isEmpty && section == 'R34') {
+      final String k = field(row, ['k']);
+      if (k.isNotEmpty) coverRaw = '/cm/$k/cover.webp';
+    }
     if (prohibitedSignals(
       host: hentaiDbBaseUrl,
       tags: [
@@ -1273,6 +1291,14 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
   Dio dio, {
   String section = 'home',
   String query = '',
+  // §1120 (Okami 2026-12-27 18:11 CST: «al scrolear
+  // dejan de cargar nuevas», Categories Anime
+  // H/R34/3D): scroll page, 1 = first. R34/3D read
+  // their HAR APIs by offset o=(page-1)*60; the
+  // Anime H HTML listing asks page/o and a repeated
+  // first page deduplicates to an honest end in the
+  // widget, never an endless scroll.
+  int page = 1,
   CancelToken? cancelToken,
 }) async {
   final bool popular = section == 'popular';
@@ -1307,84 +1333,109 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
   }
   final List<HentaiDbCard> cards = [];
   // Anime h: home/search HTML cards (/s, /watch).
-  if (!oneKind || onlyAnime) try {
-    final Uri animeUri = Uri.parse('$hentaiDbBaseUrl/').replace(
-      queryParameters: {
-        if (q.isNotEmpty) 'q': q,
-        if (popular && q.isEmpty) 'sort': 'popular',
-      },
-    );
-    final String html = await _fetchHtml(
-      dio,
-      animeUri.toString(),
-      cancelToken: cancelToken,
-    );
-    cards.addAll(
-      parseHentaiDbVideoList(
-        html,
-      ).where((HentaiDbCard c) => c.section == 'Anime H'),
-    );
-  } on Object catch (e) {
-    // §1044: name the leg and its status; a bare
-    // outcome=error could not tell wall from parser.
-    _logger.info(
-      'HentaiDb leg face=video section=anime outcome=error '
-      'status=${e is DioException ? e.response?.statusCode : null} '
-      'wall=${e is HentaiDbException}',
-    );
-  }
+  if (!oneKind || onlyAnime)
+    try {
+      final Uri animeUri = Uri.parse('$hentaiDbBaseUrl/').replace(
+        queryParameters: {
+          if (q.isNotEmpty) 'q': q,
+          if (popular && q.isEmpty) 'sort': 'popular',
+          if (page > 1) 'page': '$page',
+          if (page > 1) 'o': '${(page - 1) * 60}',
+        },
+      );
+      final String html = await _fetchHtml(
+        dio,
+        animeUri.toString(),
+        cancelToken: cancelToken,
+      );
+      cards.addAll(
+        parseHentaiDbVideoList(
+          html,
+        ).where((HentaiDbCard c) => c.section == 'Anime H'),
+      );
+    } on Object catch (e) {
+      // §1044: name the leg and its status; a bare
+      // outcome=error could not tell wall from parser.
+      _logger.info(
+        'HentaiDb leg face=video section=anime outcome=error '
+        'status=${e is DioException ? e.response?.statusCode : null} '
+        'wall=${e is HentaiDbException}',
+      );
+    }
   // R34 videos only (v=1), never galleries.
-  if (!oneKind || onlyR34) try {
-    final String body = await _fetchApi(dio, '/api/r34', {
-      'o': '0',
-      'n': '60',
-      if (popular || q.isNotEmpty) 'sort': 'popular',
-      if (q.isNotEmpty) 'q': q,
-    }, cancelToken: cancelToken);
-    cards.addAll(parseHentaiDbApiCards(body, section: 'R34'));
-  } on Object catch (e) {
-    // §1044: name the leg and its status; a bare
-    // outcome=error could not tell wall from parser.
-    _logger.info(
-      'HentaiDb leg face=video section=r34 outcome=error '
-      'status=${e is DioException ? e.response?.statusCode : null} '
-      'wall=${e is HentaiDbException}',
-    );
-  }
-  // 3D animations listing HTML (detail short codes
-  // live only in its anchors).
-  if (!oneKind || only3d) try {
-    final Uri uri3d = Uri.parse('$hentaiDbBaseUrl/3d').replace(
-      queryParameters: {
+  if (!oneKind || onlyR34)
+    try {
+      final String body = await _fetchApi(dio, '/api/r34', {
+        'o': '${(page - 1) * 60}',
+        'n': '60',
+        if (popular || q.isNotEmpty) 'sort': 'popular',
         if (q.isNotEmpty) 'q': q,
-        if (popular && q.isEmpty) 'sort': 'popular',
-      },
-    );
-    final String html = await _fetchHtml(
-      dio,
-      uri3d.toString(),
-      cancelToken: cancelToken,
-    );
-    cards.addAll(
-      parseHentaiDbVideoList(html).where((HentaiDbCard c) => c.section == '3D'),
-    );
-  } on Object catch (e) {
-    // §1044: name the leg and its status; a bare
-    // outcome=error could not tell wall from parser.
-    _logger.info(
-      'HentaiDb leg face=video section=3d outcome=error '
-      'status=${e is DioException ? e.response?.statusCode : null} '
-      'wall=${e is HentaiDbException}',
-    );
-  }
+      }, cancelToken: cancelToken);
+      cards.addAll(parseHentaiDbApiCards(body, section: 'R34'));
+    } on Object catch (e) {
+      // §1044: name the leg and its status; a bare
+      // outcome=error could not tell wall from parser.
+      _logger.info(
+        'HentaiDb leg face=video section=r34 outcome=error '
+        'status=${e is DioException ? e.response?.statusCode : null} '
+        'wall=${e is HentaiDbException}',
+      );
+    }
+  // 3D animations: the Categories folder reads the
+  // HAR /api/3d rows by offset (§1120 scroll), the
+  // mixed Home/Hot first page keeps the listing HTML
+  // (detail short codes live only in its anchors).
+  if (!oneKind || only3d)
+    try {
+      final int before3d = cards.length;
+      if (only3d) {
+        final String body = await _fetchApi(dio, '/api/3d', {
+          'o': '${(page - 1) * 60}',
+          'n': '60',
+          if (popular || q.isNotEmpty) 'sort': 'popular',
+          if (q.isNotEmpty) 'q': q,
+        }, cancelToken: cancelToken);
+        cards.addAll(parseHentaiDbApiCards(body, section: '3D'));
+      }
+      if (cards.length == before3d && page == 1) {
+        final Uri uri3d = Uri.parse('$hentaiDbBaseUrl/3d').replace(
+          queryParameters: {
+            if (q.isNotEmpty) 'q': q,
+            if (popular && q.isEmpty) 'sort': 'popular',
+          },
+        );
+        final String html = await _fetchHtml(
+          dio,
+          uri3d.toString(),
+          cancelToken: cancelToken,
+        );
+        cards.addAll(
+          parseHentaiDbVideoList(
+            html,
+          ).where((HentaiDbCard c) => c.section == '3D'),
+        );
+      }
+    } on Object catch (e) {
+      // §1044: name the leg and its status; a bare
+      // outcome=error could not tell wall from parser.
+      _logger.info(
+        'HentaiDb leg face=video section=3d outcome=error '
+        'status=${e is DioException ? e.response?.statusCode : null} '
+        'wall=${e is HentaiDbException}',
+      );
+    }
   final List<HentaiDbCard> enriched = cards.isEmpty
       ? cards
       : await hentaiDbEnrichSeriesCards(dio, cards, cancelToken: cancelToken);
   _logger.info(
     'HentaiDb leg face=video outcome=${enriched.isEmpty ? 'empty' : 'ok'} '
-    'section=$section cards=${enriched.length}',
+    'section=$section page=$page cards=${enriched.length} '
+    'covers=${enriched.where((HentaiDbCard c) => (c.cover ?? '').isNotEmpty).length}',
   );
-  if (enriched.isEmpty) {
+  // §1120: an empty scroll page is the honest end of
+  // the listing, never the wall message under cards
+  // already painted.
+  if (enriched.isEmpty && page == 1) {
     throw const HentaiDbException(_wallMessage);
   }
   return enriched;

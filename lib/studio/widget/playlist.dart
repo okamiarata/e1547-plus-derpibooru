@@ -1532,6 +1532,9 @@ Future<void> openPlaylistItem(
           : null,
     ),
     syntheticMultimedia: true,
+    // §1123: origin is the item's own source host,
+    // never the ambient Manga/Gallery client.
+    originHost: item.sourceHost.isEmpty ? null : item.sourceHost,
     onOpenArtist: onOpenArtist,
     onToggleOriginLike: originLike
         ? (liked) async {
@@ -2200,18 +2203,60 @@ class _ExpandedSurface {
   /// its title bar; the detail marker does not.
   final bool isPage;
   VoidCallback? minimize;
+
+  /// §1124 (Okami 2026-12-28 00:59 CST phone,
+  /// HentaiLa detail): «La barra de reproduccion
+  /// sigue bugeandose al abrirla con la flecha y
+  /// enrollarla con la flecha, desaparece los
+  /// conttoles de la flecha, la x y el texto» —
+  /// after expand -> enroll the bar stayed in its
+  /// expanded layout (controls + timeline, black,
+  /// no title/flechita/X) over the detail. A token
+  /// whose route is no longer current (covered by
+  /// a page pushed in another navigator, where
+  /// §1103's didPushNext never fires, or already
+  /// popping) must not keep the bar expanded or
+  /// suppress its flechita/X trusting a title bar
+  /// that is not on screen. Null only between the
+  /// synchronous claim on expand and the page's
+  /// first dependencies, when it is current.
+  Route<dynamic>? route;
+
+  bool get isCurrent => route == null || route!.isCurrent;
 }
 
 final List<_ExpandedSurface> _expandedSurfaces = [];
 
 bool get _expandedPageAlive =>
-    _expandedSurfaces.any((surface) => surface.isPage);
+    _expandedSurfaces.any((surface) => surface.isPage && surface.isCurrent);
+
+/// §1124: the expanded bar layout belongs only to
+/// a surface whose route is on screen now.
+bool get _expandedLayoutActive =>
+    playbackExpanded.value &&
+    _expandedSurfaces.any((surface) => surface.isCurrent);
+
+/// §1124: register/unregister can leave the flag
+/// value unchanged (covered page suspends while a
+/// marker remains, uncovered reclaims) — pulse it
+/// so the bar re-evaluates who is current instead
+/// of painting the stale layout until some other
+/// rebuild happens by.
+void _pulsePlaybackExpanded() {
+  if (!playbackExpanded.value) return;
+  playbackExpanded.value = false;
+  playbackExpanded.value = true;
+}
 
 void _registerExpandedSurface(_ExpandedSurface surface) {
   if (!_expandedSurfaces.contains(surface)) {
     _expandedSurfaces.add(surface);
   }
-  playbackExpanded.value = true;
+  if (playbackExpanded.value) {
+    _pulsePlaybackExpanded();
+  } else {
+    playbackExpanded.value = true;
+  }
 }
 
 void _unregisterExpandedSurface(_ExpandedSurface surface) {
@@ -2226,6 +2271,10 @@ void _unregisterExpandedSurface(_ExpandedSurface surface) {
         playbackExpanded.value = false;
       }
     });
+  } else {
+    // §1124: a surface remains but who carries
+    // flechita/X may have changed — repaint now.
+    _pulsePlaybackExpanded();
   }
 }
 
@@ -2304,6 +2353,12 @@ class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker>
   bool _covered = false;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _surface.route = ModalRoute.of(context);
+  }
+
+  @override
   void didPushNext() {
     _covered = true;
     _unregisterExpandedSurface(_surface);
@@ -2320,6 +2375,12 @@ class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker>
     super.initState();
     _surface.minimize = () {
       _unregisterExpandedSurface(_surface);
+      // §1124: enroll is an event, not dispose —
+      // restore the collapsed bar (title + flechita
+      // + X) synchronously, never next frame.
+      if (_expandedSurfaces.isEmpty) {
+        playbackExpanded.value = false;
+      }
       if (mounted) Navigator.of(context).maybePop();
     };
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2368,7 +2429,14 @@ void expandPlaybackFullscreen(
   // Flip it synchronously on expand and never stack a
   // second page while already expanded; the page's
   // generation guard still owns clearing it on exit.
-  if (playbackExpanded.value) return;
+  // §1124: a stranded flag whose surfaces are all
+  // covered/popping must not block expanding again
+  // (the bar flechita would do nothing forever).
+  if (playbackExpanded.value && _expandedLayoutActive) return;
+  if (playbackExpanded.value) {
+    _expandedSurfaces.clear();
+    playbackExpanded.value = false;
+  }
   // §1058: claim the page token synchronously, so
   // the bar never sees expanded=true with no owner.
   final _ExpandedSurface surface = _ExpandedSurface(Object(), isPage: true);
@@ -2455,6 +2523,7 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    widget.surface.route = ModalRoute.of(context);
     _hideApplies = fullscreenMenuHideApplies(context);
   }
 
@@ -2568,6 +2637,13 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
     // title + flechita + X during the slide back;
     // a marker still alive keeps expanded honestly.
     _unregisterExpandedSurface(widget.surface);
+    // §1124: enroll restores title + flechita + X
+    // in the bar synchronously during the slide
+    // back; the post-frame heal alone left the
+    // expanded layout stranded over the detail.
+    if (_expandedSurfaces.isEmpty) {
+      playbackExpanded.value = false;
+    }
     _menuHide.release();
     // §626: this page was pushed by expand; pop it
     // directly (maybePop can be vetoed by scopes in
@@ -3443,12 +3519,15 @@ class PlaylistPlaybackBar extends StatelessWidget {
                 }
                 return ValueListenableBuilder<bool>(
                   valueListenable: playbackExpanded,
-                  builder: (context, expanded, _) {
+                  builder: (context, flag, _) {
+                    // §1124: layout follows a current
+                    // surface, not the raw flag.
+                    final bool expanded = flag && _expandedLayoutActive;
                     // §1058: expanded with no owner left
                     // is stranded — heal back to the
                     // collapsed bar (title + flechita + X)
                     // instead of painting controls only.
-                    if (expanded && _expandedSurfaces.isEmpty) {
+                    if (flag && _expandedSurfaces.isEmpty) {
                       WidgetsBinding.instance.addPostFrameCallback((_) {
                         if (_expandedSurfaces.isEmpty) {
                           playbackExpanded.value = false;
@@ -3605,8 +3684,18 @@ class PlaylistPlaybackBar extends StatelessWidget {
       // re-resolves the sounding player after
       // fullscreen instead of freezing on the
       // released instance's clock.
-      listenable: Listenable.merge([session, integratedPlayersVersion]),
+      listenable: Listenable.merge([
+        session,
+        integratedPlayersVersion,
+        // §1124: expanded layout follows the flag
+        // and route currency, re-evaluated here on
+        // every session/flag change — never a stale
+        // parameter captured by the outer builder.
+        playbackExpanded,
+      ]),
       builder: (context, _) {
+        expanded = _expandedLayoutActive;
+        expandedBarButtons = expanded && !_expandedPageAlive;
         final PlaylistItem? item = session.item;
         final String? key = session.playerKey;
         // §620: media-session sync/actions live in

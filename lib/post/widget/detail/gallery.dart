@@ -34,9 +34,47 @@ mixin PostSearchRouteAware<T extends StatefulWidget> on State<T> {
   }
 }
 
+/// §1123 (Okami 2026-12-28 00:50 CST teléfono,
+/// HentaiLa reproduciendo en la barra y detalle
+/// «That Hanimu manga is not loaded yet» en todas
+/// las fuentes Streaming): a detail fetch may only
+/// run through the post's own source. The ambient
+/// client (last Manga/Gallery source) must never
+/// claim a Streaming/Video post from another host
+/// and send its synthetic id to that source's
+/// Manga loader (Okami 2026-12-28 00:51 CST: solo
+/// pasa si en Manga se queda seleccionada Hanimu;
+/// con otra fuente en Manga, HentaiLa abre bien).
+/// A post whose canonical sources
+/// name a host fetches only when one matches the
+/// client; no source host keeps the old behaviour.
+bool postDetailFetchHostMatches(String clientHost, Post post) {
+  String norm(String value) {
+    final Uri? uri = Uri.tryParse(value);
+    // Internal fluffy-* schemes carry no real host;
+    // only http(s) sources name an origin host.
+    if (uri != null &&
+        uri.scheme.isNotEmpty &&
+        uri.scheme != 'http' &&
+        uri.scheme != 'https') {
+      return '';
+    }
+    final String host = uri?.host ?? value;
+    return host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
+  }
+
+  final List<String> hosts = [
+    for (final String source in post.sources)
+      if (norm(source).isNotEmpty) norm(source),
+  ];
+  if (hosts.isEmpty) return true;
+  return hosts.contains(norm(clientHost));
+}
+
 bool postNeedsDetailFetch(Client? client, Post post) {
   if (client == null) return false;
   final String host = client.identity.host;
+  if (!postDetailFetchHostMatches(host, post)) return false;
   return (isFurAffinityHost(host) && isFurAffinityPartialPost(post)) ||
       (isFursuitDbHost(host) && isFursuitDbPartialPost(post)) ||
       (isTailspaceHost(host) && isTailspacePartialPost(post)) ||

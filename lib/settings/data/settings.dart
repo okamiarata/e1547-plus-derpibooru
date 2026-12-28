@@ -510,6 +510,15 @@ class Settings extends NotifiedSettings {
         initialValue: const [],
       );
 
+  /// §1121: local reading-status rows for Manga
+  /// sources with no verified account Library route,
+  /// keyed by source host. Never synced or faked.
+  late final ValueNotifier<List<String>> mangaSourceLocalStatuses =
+      createSetting<List<String>>(
+        key: 'mangaSourceLocalStatuses',
+        initialValue: const [],
+      );
+
   /// §710: last Streaming source opened, encoded
   /// `id|kind|name` (never a secret or URL), so the
   /// side menu shows that source family's sections

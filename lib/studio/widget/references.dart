@@ -1625,7 +1625,14 @@ Future<void> pushResolvedPostDetail(
   // partial-detail gate sent a cold Downloads open
   // to a fetch that answered «not loaded yet»
   // instead of showing the downloaded post offline.
+  // §1123: a synthetic Multimedia/Streaming detail
+  // is already complete (title/artist/tags/playable
+  // URL from its own source); it never fetches by id
+  // through the ambient client, whose Manga loader
+  // answered «not loaded yet» over every Streaming
+  // source while the episode played in the bar.
   if (!downloadedCopy &&
+      !syntheticMultimedia &&
       client != null &&
       postNeedsDetailFetch(client, post)) {
     pushPostLoadingPage(context, post.id, clientOverride: client);
@@ -1635,8 +1642,21 @@ Future<void> pushResolvedPostDetail(
   final PostFilter? filter = readOrNull<PostFilter?>();
   final NavigatorState? navigator = MenuNavigatorScope.maybeOf(context);
   if (navigator == null) return;
+  // §1123: opening a Streaming/Video episode replaces
+  // a stale detail/error route left on top by the
+  // previous source instead of stacking over it, so
+  // closing the new detail never reveals the old
+  // source's «Failed to load post» page.
+  if (syntheticMultimedia) {
+    navigator.popUntil(
+      (route) =>
+          route.settings.name != 'fluffy-post-detail' &&
+          route.settings.name != 'fluffy-post-detail-loading',
+    );
+  }
   await navigator.push(
     DismissRoute<void>(
+      settings: const RouteSettings(name: 'fluffy-post-detail'),
       builder: (context) => ImageCacheSizeProvider(
         size: cacheSize,
         child: PostRouteScope(
@@ -1650,7 +1670,16 @@ Future<void> pushResolvedPostDetail(
             originLiked: originLiked,
             originHost:
                 originHost ??
-                (client == null
+                // §1123: the post's own host names its
+                // origin, never the ambient client.
+                (post.sources
+                        .map((source) => Uri.tryParse(source)?.host ?? '')
+                        .firstWhere((host) => host.isNotEmpty, orElse: () => '')
+                        .isNotEmpty
+                    ? post.sources
+                          .map((source) => Uri.tryParse(source)?.host ?? '')
+                          .firstWhere((host) => host.isNotEmpty)
+                    : client == null
                     ? null
                     : (Uri.tryParse(client.identity.host)?.host ??
                           client.identity.host)),

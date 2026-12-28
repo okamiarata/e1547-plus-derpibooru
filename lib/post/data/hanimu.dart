@@ -122,6 +122,32 @@ bool hanimuHashProhibited(String hash) => _prohibitedHashes.contains(hash);
 /// forever (nhentai §1090).
 bool isHanimuPartialPost(Post post) {
   if (post.relationships.parentId != null) return false;
+  // §1122 (Okami 2026-12-28 00:32 CST teléfono
+  // Streaming, barra reproduciendo el episodio y
+  // detalle «That Hanimu manga is not loaded yet»):
+  // only a Manga card is partial. A Streaming/Video
+  // episode or series folder opens as the synthetic
+  // playlist post (negative id, /embed//hentai/ or
+  // fluffy-hanimu:// source, no children); calling
+  // it partial sent its detail to the Manga loader,
+  // which knows no such id, and the episode never
+  // painted. The two faces never mix (§1097, the
+  // HentaiDB §1107 pattern). A Manga card is known
+  // by its registered manga:/page: key or its
+  // canonical /manga/ source (cold Status/Downloads
+  // reconstructions keep that source, §1119/§1121).
+  if (post.id <= 0) return false;
+  if (hanimuHashForId(post.id) == null) {
+    final String source = post.sources.firstOrNull ?? '';
+    final Uri? uri = Uri.tryParse(source);
+    final List<String> seg =
+        (uri?.path ?? source).split('/').where((e) => e.isNotEmpty).toList();
+    if (uri?.scheme == 'fluffy-hanimu' ||
+        seg.isEmpty ||
+        seg.first != 'manga') {
+      return false;
+    }
+  }
   final String? hash = hanimuHashForId(post.id);
   if (hash != null && identical(_knownDetails[hash]?.post, post)) {
     return false;

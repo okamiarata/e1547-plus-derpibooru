@@ -126,8 +126,7 @@ class MangaDexStatusButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!postIsMangaDexManga(context, post) &&
-        !postIsToonkotsuManga(context, post)) {
+    if (!postHasMangaLibraryStatus(context, post)) {
       return const SizedBox.shrink();
     }
     return IconButton(
@@ -146,7 +145,11 @@ class MangaDexStatusButton extends StatelessWidget {
 bool postHasMangaLibraryStatus(BuildContext context, Post post) {
   final String host = context.read<Client>().identity.host;
   return (isMangaDexHost(host) && mangaDexMangaIdForPost(post) != null) ||
-      (isToonkotsuHost(host) && toonkotsuCodeForPost(post) != null);
+      (isToonkotsuHost(host) && toonkotsuCodeForPost(post) != null) ||
+      // §1121: sources with no verified account Library
+      // route (Hanimu Manga and siblings) keep status
+      // local on this device, never MangaDex copy/sync.
+      isLocalMangaStatusHost(host);
 }
 
 /// Assign a Library status from any manga tile/detail.
@@ -155,8 +158,13 @@ Future<void> showMangaLibraryStatusPicker(
   BuildContext context,
   Post post,
 ) async {
-  if (isToonkotsuHost(context.read<Client>().identity.host)) {
+  final String host = context.read<Client>().identity.host;
+  if (isToonkotsuHost(host)) {
     await showToonkotsuLibraryStatusPicker(context, post);
+    return;
+  }
+  if (isLocalMangaStatusHost(host)) {
+    await showLocalMangaStatusPicker(context, post);
     return;
   }
   final String? mangaId = mangaDexMangaIdForPost(post);
@@ -317,6 +325,64 @@ void setToonkotsuLibraryStatus(
     cover: post.preview ?? post.sample ?? post.file,
     status: status == ToonkotsuLibraryStatus.liked ? null : status,
     liked: status == ToonkotsuLibraryStatus.liked ? true : null,
+  );
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(context.tr('Saved locally in ${status.label}'))),
+  );
+}
+
+/// §1121: local-only status picker for Manga sources
+/// with no verified account Library route. The copy
+/// names the selected source and says local; no sync
+/// is faked and MangaDex is never mentioned here.
+Future<void> showLocalMangaStatusPicker(
+  BuildContext context,
+  Post post,
+) async {
+  final String host = context.read<Client>().identity.host;
+  final String source = mangaSourceDisplayName(host);
+  final MangaLibraryStatus?
+  status = await showModalBottomSheet<MangaLibraryStatus>(
+    context: context,
+    builder: (context) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            title: Text(context.tr('Reading status')),
+            subtitle: Text(
+              context.tr(
+                'Saved locally on this device for $source. '
+                'This source has no verified account Library sync.',
+              ),
+            ),
+          ),
+          for (final MangaLibraryStatus candidate in MangaLibraryStatus.values)
+            ListTile(
+              leading: const Icon(Icons.menu_book),
+              title: Text(context.tr(candidate.label)),
+              onTap: () => Navigator.of(context).pop(candidate),
+            ),
+        ],
+      ),
+    ),
+  );
+  if (status == null || !context.mounted) return;
+  setLocalMangaStatus(context, post: post, status: status);
+}
+
+void setLocalMangaStatus(
+  BuildContext context, {
+  required Post post,
+  required MangaLibraryStatus status,
+}) {
+  final String host = context.read<Client>().identity.host;
+  final Settings settings = context.read<Settings>();
+  settings.mangaSourceLocalStatuses.value = mangaLocalStatusRowsWith(
+    settings.mangaSourceLocalStatuses.value,
+    host: host,
+    post: post,
+    status: status,
   );
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(content: Text(context.tr('Saved locally in ${status.label}'))),

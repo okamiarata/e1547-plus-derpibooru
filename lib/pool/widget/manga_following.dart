@@ -55,7 +55,18 @@ class _MangaFollowingPageState extends State<MangaFollowingPage> {
       updates.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return updates.take(60).toList();
     }
-    if (!isMangaDexHost(client.identity.host)) return const [];
+    if (!isMangaDexHost(client.identity.host)) {
+      // §1121: no verified updates feed for this
+      // source; show its local Status manga, named as
+      // such, never MangaDex followed chapters.
+      return [
+        for (final MangaLocalStatusRow row in mangaLocalStatusRowsFor(
+          settings.mangaSourceLocalStatuses.value,
+          host: client.identity.host,
+        ))
+          mangaLocalStatusPost(row),
+      ];
+    }
     // §789: a confirmed session whose access JWT aged
     // out is still the account, not guest — resolve
     // (renewing from the refresh token if needed)
@@ -140,9 +151,11 @@ class _MangaFollowingPageState extends State<MangaFollowingPage> {
                 context.tr(
                   toonkotsu
                       ? 'New chapters of your ToonKotsu Library manga.'
-                      : guest
-                      ? 'New chapters of your guest Library manga. Sign in to sync with your MangaDex account.'
-                      : 'New chapters of the manga you follow on MangaDex.',
+                      : mangaDex
+                      ? guest
+                            ? 'New chapters of your guest Library manga. Sign in to sync with your MangaDex account.'
+                            : 'New chapters of the manga you follow on MangaDex.'
+                      : 'Manga with a reading status in ${mangaSourceDisplayName(client.identity.host)} on this device. This source has no verified updates feed yet.',
                 ),
               ),
             ),
@@ -181,7 +194,9 @@ class _MangaFollowingPageState extends State<MangaFollowingPage> {
                         padding: const EdgeInsets.all(24),
                         child: Text(
                           context.tr(
-                            'No novedades yet. Follow a manga or give it a reading status and its new chapters land here.',
+                            mangaDex || toonkotsu
+                                ? 'No novedades yet. Follow a manga or give it a reading status and its new chapters land here.'
+                                : 'No ${mangaSourceDisplayName(client.identity.host)} manga with a reading status yet. Give one a status and it lands here; Bookmarks stay separate.',
                           ),
                           textAlign: TextAlign.center,
                         ),

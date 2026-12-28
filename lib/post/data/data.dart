@@ -22,6 +22,7 @@ export 'itch.dart';
 export 'itaku.dart';
 export 'komga.dart';
 export 'mangadex.dart';
+export 'manga_local_status.dart';
 export 'rule34.dart';
 export 'weasyl.dart';
 export 'json.dart';

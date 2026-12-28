@@ -2467,6 +2467,7 @@ Future<List<StreamingEntry>> _browseHentaiDb(
   Dio? dio,
   String? path,
   String query = '',
+  int page = 1,
 }) async {
   try {
     final Dio client = dio ?? streamingDio();
@@ -2492,6 +2493,7 @@ Future<List<StreamingEntry>> _browseHentaiDb(
             ? 'popular'
             : 'home',
         query: query,
+        page: page,
       );
     }
     return [
@@ -2501,6 +2503,22 @@ Future<List<StreamingEntry>> _browseHentaiDb(
     throw StateError(e.message);
   }
 }
+
+/// §1120: scroll page of a HentaiDB listing — a
+/// Categories folder (Anime H/R34/3D) or Home/Hot.
+/// Guest only; an empty page ends the listing.
+Future<List<StreamingEntry>> browseHentaiDbListingPage(
+  StreamingSource source, {
+  Dio? dio,
+  String? path,
+  bool popular = false,
+  required int page,
+}) => _browseHentaiDb(
+  source,
+  dio: dio,
+  path: popular ? 'popular' : path,
+  page: page,
+);
 
 /// §1071: one HentaiDB video-face card as a Streaming
 /// entry. A series card (/s/<id>) is a folder opening
@@ -5369,9 +5387,7 @@ StreamingEntry hanimuSeriesFolderEntry(HanimuVideo video) => StreamingEntry(
   isFolder: true,
   isGroupFolder: true,
   author: video.studioName.isNotEmpty ? video.studioName : 'Hanimu',
-  thumbnailUrl: video.coverUrl.isNotEmpty
-      ? video.coverUrl
-      : video.thumbnailUrl,
+  thumbnailUrl: video.coverUrl.isNotEmpty ? video.coverUrl : video.thumbnailUrl,
   nsfw: true,
   creatorId: video.seriesSlug,
   category: 'Series',
@@ -5513,9 +5529,7 @@ Future<List<StreamingEntry>> _hanimuFollowingFolders(
   );
   String humanize(String slug) {
     final String text = slug.replaceAll(RegExp(r'[-_]+'), ' ').trim();
-    return text.isEmpty
-        ? slug
-        : '${text[0].toUpperCase()}${text.substring(1)}';
+    return text.isEmpty ? slug : '${text[0].toUpperCase()}${text.substring(1)}';
   }
 
   StreamingEntry? folderFor(String target) {
@@ -5622,8 +5636,9 @@ Future<List<StreamingEntry>> _browseHanimu(
         );
       case 'public-playlist':
         final List<String> slugs = [
-          for (final String slug
-              in (uri.queryParameters['slugs'] ?? '').split(','))
+          for (final String slug in (uri.queryParameters['slugs'] ?? '').split(
+            ',',
+          ))
             if (slug.trim().isNotEmpty) Uri.decodeComponent(slug.trim()),
         ];
         return _hanimuEntriesForSlugs(slugs, dio: dio);
@@ -5727,9 +5742,9 @@ Future<List<StreamingEntry>> _browseHanimuSection(
       if (draw.items.isEmpty) {
         throw StateError('Hanimu answered without a random title.');
       }
-      Logger('Hanimu').info(
-        'Hanimu leg face=video section=random outcome=ok-imitated',
-      );
+      Logger(
+        'Hanimu',
+      ).info('Hanimu leg face=video section=random outcome=ok-imitated');
       return [hanimuEpisodeEntry(draw.items.first)];
     case StreamingBrowseMode.categories:
       return const [
@@ -5783,9 +5798,8 @@ Future<List<StreamingEntry>> _browseHanimuSection(
         );
         final List<HanimuPlaylist> own = [...me.playlists]
           ..sort(
-            (a, b) => (b.isWatchLater ? 1 : 0).compareTo(
-              a.isWatchLater ? 1 : 0,
-            ),
+            (a, b) =>
+                (b.isWatchLater ? 1 : 0).compareTo(a.isWatchLater ? 1 : 0),
           );
         folders.addAll([
           for (final HanimuPlaylist playlist in own)
