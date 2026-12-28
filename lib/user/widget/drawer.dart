@@ -285,7 +285,10 @@ class DrawerModeSwitcher extends StatelessWidget {
                       return Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: canDrag
-                            ? Draggable<DrawerMode>(
+                            ? LongPressDraggable<DrawerMode>(
+                                // §1131: click first, drag
+                                // after a beat (clickDragDelay).
+                                delay: clickDragDelay,
                                 data: value,
                                 // §605: keep menu open + drop
                                 // target reachable during drag.

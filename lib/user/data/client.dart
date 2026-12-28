@@ -2204,6 +2204,7 @@ class UserClient {
             ehentaiSearchQuery('uploader:$username'),
             page: 1,
             cancelToken: cancelToken,
+            signedIn: hasCustomHostSession(identity.headers),
           ).catchError((Object e) {
             throw UnsupportedError(e is EhentaiException ? e.message : '$e');
           });

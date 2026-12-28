@@ -1569,3 +1569,32 @@ Future<T> pixivFamilyGate<T>(
   _pixivFamilyTail = result.then<void>((_) {}, onError: (_) {});
   return result;
 }
+
+/// §1139: hidden-session bookmark answer. Only an explicit
+/// `error:false` ajax envelope confirms the heart synced;
+/// a challenge page or transport envelope never does.
+bool pixivBookmarkAjaxOk(String raw) {
+  try {
+    final Object? decoded = jsonDecode(raw);
+    return decoded is Map && decoded['error'] == false;
+  } on Object {
+    return false;
+  }
+}
+
+int? pixivBookmarkIdFromAjax(String raw) {
+  try {
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is Map && decoded['body'] is Map) {
+      final int id =
+          int.tryParse(
+            (decoded['body'] as Map)['last_bookmark_id']?.toString() ?? '',
+          ) ??
+          0;
+      return id > 0 ? id : null;
+    }
+  } on Object {
+    return null;
+  }
+  return null;
+}

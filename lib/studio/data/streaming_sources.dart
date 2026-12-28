@@ -2716,6 +2716,39 @@ List<StreamingEntry> parseHentaiLaCatalogoData(
   return entries;
 }
 
+/// §1126 (Okami 2026-12-28 02:28 CST: «No funciona
+/// la busqueda en hentaila», Search «incest» answered
+/// without catalogue results + Sign in): the catalogue
+/// search= leg matches titles, so a genre word in
+/// English finds nothing while the site genre is
+/// «Incesto» (slug incesto, §777). A search that
+/// answers empty retries as the site's own genre when
+/// the query names one (real genre list, never an
+/// invented slug); still empty is an honest empty,
+/// never a sign-in error blaming the session.
+String? hentaiLaGenreSlugForQuery(String query, List<StreamingEntry> genres) {
+  String norm(String v) => v
+      .toLowerCase()
+      .replaceAll(RegExp(r'[áàä]'), 'a')
+      .replaceAll(RegExp(r'[éèë]'), 'e')
+      .replaceAll(RegExp(r'[íìï]'), 'i')
+      .replaceAll(RegExp(r'[óòö]'), 'o')
+      .replaceAll(RegExp(r'[úùü]'), 'u')
+      .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+      .replaceAll(RegExp(r'^-+|-+$'), '');
+  String q = norm(query);
+  // English genre word Okami searched; the site genre
+  // is Spanish. Only aliases proven by a report.
+  const Map<String, String> aliases = {'incest': 'incesto'};
+  q = aliases[q] ?? q;
+  if (q.isEmpty) return null;
+  for (final StreamingEntry genre in genres) {
+    final String slug = Uri.tryParse(genre.url)?.queryParameters['genre'] ?? '';
+    if (norm(slug) == q || norm(genre.title) == q) return slug;
+  }
+  return null;
+}
+
 /// §896 (Okami 2026-12-21 20:52-20:53 CST: AniPM
 /// «marca que estoy en guest» and reconnecting opened
 /// a black sign-in page): AniPM's own session route
@@ -5988,16 +6021,56 @@ Future<List<StreamingEntry>> searchStreamingSource(
           : entries;
     case StreamingSourceKind.hentaila:
       // §688 HAR: /catalogo?search=, genre:<slug> filter,
-      // letter:<X> alphabetical.
-      return _browseHentaiLa(
+      // letter:<X> alphabetical. §1126: an empty title
+      // search retries as the site genre it names
+      // («incest» → genre incesto); still empty returns
+      // honest empty, never the sign-in catalogue error.
+      if (q.startsWith('genre:') || q.startsWith('letter:')) {
+        return _browseHentaiLa(
+          source,
+          dio: dio,
+          query: q.startsWith('genre:')
+              ? {'genre': q.substring(6)}
+              : {'letter': q.substring(7).toUpperCase()},
+          allowEmpty: true,
+        );
+      }
+      final List<StreamingEntry> found = await _browseHentaiLa(
         source,
         dio: dio,
-        query: q.startsWith('genre:')
-            ? {'genre': q.substring(6)}
-            : q.startsWith('letter:')
-            ? {'letter': q.substring(7).toUpperCase()}
-            : {'search': q},
+        query: {'search': q},
+        allowEmpty: true,
       );
+      if (found.isNotEmpty) {
+        Logger(
+          'HentaiLa',
+        ).info('HentaiLa leg section=search outcome=ok cards=${found.length}');
+        return found;
+      }
+      try {
+        final String? slug = hentaiLaGenreSlugForQuery(
+          q,
+          await fetchHentaiLaCategories(source, dio: dio),
+        );
+        if (slug != null) {
+          final List<StreamingEntry> byGenre = await _browseHentaiLa(
+            source,
+            dio: dio,
+            query: {'genre': slug},
+            allowEmpty: true,
+          );
+          Logger('HentaiLa').info(
+            'HentaiLa leg section=search outcome=genre cards=${byGenre.length}',
+          );
+          return byGenre;
+        }
+      } on Object {
+        // Genre list unreachable: honest empty below.
+      }
+      Logger(
+        'HentaiLa',
+      ).info('HentaiLa leg section=search outcome=empty cards=0');
+      return const [];
     case StreamingSourceKind.hanime:
       // §744: search/tag/random/trending read the
       // catalogue the site loads (search page is a

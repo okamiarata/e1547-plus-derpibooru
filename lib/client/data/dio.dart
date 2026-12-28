@@ -172,10 +172,13 @@ Dio createDefaultDio(
                   redditBrowserUserAgent)
             // WildDream's www walls the app agent outright (403
             // on like/Favorites, phone 2026-12-11): captured
-            // agent when there is one, a browser agent otherwise.
+            // agent when there is one, a browser agent
+            // matching this platform otherwise (§1144 PC:
+            // the fixed Android agent from Linux desktop
+            // walled both hosts, the Pixiv §660 lesson).
             : isWildDreamHost(identity.host)
             ? (philomenaBrowserUserAgent(identity.headers) ??
-                  wildDreamBrowserUserAgent)
+                  browserUserAgentForPlatform)
             // BOOTH likewise: signed in on BOOTH itself, the
             // app agent still got an empty listing on the
             // phone (2026-12-11); captured agent wins, a
@@ -364,7 +367,12 @@ Dio createDefaultDio(
       // §1097: Hanimu guest reads carry no cookie;
       // the saved one rides in base headers, so the
       // adapter's guest marker strips it per leg.
-      isHanimuHost(identity.host)) {
+      isHanimuHost(identity.host) ||
+      // §1142: Weasyl official-API legs carry the guest
+      // marker — the API reads no website cookie (Follow
+      // HTML keeps it, no marker there), and a stale
+      // captured cookie must not poison public reads.
+      isWeasylHost(identity.host)) {
     // §1016/§1017 guest retry of a public listing whose saved
     // auth/cookie hid every file: marker stays in the
     // app, Authorization and Cookie stay home.

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 
@@ -372,9 +374,40 @@ String? _tbStr(Map<dynamic, dynamic> map, String key) {
 int _tbInt(Object? value) =>
     value is int ? value : int.tryParse('${value ?? ''}') ?? 0;
 
+/// §1140 (Okami 2026-12-28 11:39 CST, PC: «Tumblr da
+/// error» con sesión guardada): Dio can hand the JSON
+/// body back as a String, and wrapped-timeline rows can
+/// nest the post under `post:` — both read as an empty
+/// feed and the honest reconnect error, session or not.
+String tumblrApiShape(Object? data) {
+  Object? value = data;
+  if (value is String) {
+    try {
+      value = jsonDecode(value);
+    } on Object {
+      return 'string-undecodable';
+    }
+  }
+  if (value is! Map) return 'not-map';
+  final Object? meta = value['meta'];
+  final Object? response = value['response'];
+  final String status = meta is Map ? '${meta['status']}' : 'none';
+  final String keys = response is Map
+      ? (response.keys.map((k) => '$k').toList()..sort()).join(',')
+      : 'none';
+  return 'meta=$status responseKeys=$keys';
+}
+
 ({List<Post> posts, String? nextHref}) tumblrPostsFromApiJson(Object? data) {
   final List<Post> posts = [];
   String? nextHref;
+  if (data is String) {
+    try {
+      data = jsonDecode(data);
+    } on Object {
+      return (posts: posts, nextHref: null);
+    }
+  }
   if (data is! Map) return (posts: posts, nextHref: null);
   final Object? response = data['response'];
   if (response is! Map) return (posts: posts, nextHref: null);
@@ -406,8 +439,12 @@ int _tbInt(Object? value) =>
   } else if (response['posts'] is List) {
     elements = response['posts'] as List;
   }
-  for (final Object? raw in elements) {
-    if (raw is! Map) continue;
+  for (final Object? element in elements) {
+    if (element is! Map) continue;
+    // §1140: wrapped rows nest the post itself.
+    final Map<dynamic, dynamic> raw = element['post'] is Map
+        ? element['post'] as Map
+        : element;
     // §985: rows without objectType but with the post
     // shape (blog + id + content/trail) are posts;
     // ads/carousels carry neither and stay out.

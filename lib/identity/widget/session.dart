@@ -802,11 +802,34 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
     if (isPhilomenaHost(identity.host)) {
       return PhilomenaDesktopSessionCapturePage(identity: identity);
     }
-    if (isPixivHost(identity.host) || isBoothHost(identity.host)) {
+    if (isPixivHost(identity.host) ||
+        isBoothHost(identity.host) ||
+        isFanboxHost(identity.host)) {
       return PixivDesktopSessionCapturePage(
         identity: identity,
-        service: isBoothHost(identity.host) ? 'booth' : 'pixiv',
+        service: isBoothHost(identity.host)
+            ? 'booth'
+            : isFanboxHost(identity.host)
+            ? 'fanbox'
+            : 'pixiv',
       );
+    }
+    // §1135: SoFurry and sisters had no desktop route and
+    // fell through to the mobile CookieCapturePage, whose
+    // webview_flutter platform is null on PC (null check).
+    if (isSoFurryHost(identity.host)) {
+      return SoFurryDesktopSessionCapturePage(identity: identity);
+    }
+    if (isWildDreamHost(identity.host)) {
+      return WildDreamDesktopSessionCapturePage(identity: identity);
+    }
+    if (isInkbunnyHost(identity.host) ||
+        isWeasylHost(identity.host) ||
+        isItchHost(identity.host) ||
+        isDanbooruUploadHost(identity.host) ||
+        isFListHost(identity.host) ||
+        isItakuHost(identity.host)) {
+      return CustomHostDesktopSessionCapturePage(identity: identity);
     }
     if (isRedditHost(identity.host)) {
       return RedditDesktopSessionCapturePage(identity: identity);
@@ -1303,7 +1326,7 @@ Future<bool> maybeOpenSoFurryWebsiteSession(
   if (!_soFurryAutoSessionAttempted.add(identity.id)) return false;
   await Navigator.of(context).push(
     MaterialPageRoute(
-      builder: (context) => soFurryWebSessionCapturePage(context, identity),
+      builder: (context) => hostSessionCapturePage(context, identity),
     ),
   );
   return true;
@@ -1820,7 +1843,7 @@ class ItchWebSessionSection extends StatelessWidget {
                   await Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (context) =>
-                          itchWebSessionCapturePage(context, shown),
+                          hostSessionCapturePage(context, shown),
                     ),
                   );
                   await refresh();
@@ -1945,7 +1968,7 @@ class ItakuWebSessionSection extends StatelessWidget {
                   await Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (context) =>
-                          itakuWebSessionCapturePage(context, shown),
+                          hostSessionCapturePage(context, shown),
                     ),
                   );
                   await refresh();
@@ -2070,7 +2093,7 @@ class WeasylWebSessionSection extends StatelessWidget {
                   await Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (context) =>
-                          weasylWebSessionCapturePage(context, shown),
+                          hostSessionCapturePage(context, shown),
                     ),
                   );
                   await refresh();
@@ -2196,7 +2219,7 @@ class InkbunnyWebSessionSection extends StatelessWidget {
                   await Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (context) =>
-                          inkbunnyWebSessionCapturePage(context, shown),
+                          hostSessionCapturePage(context, shown),
                     ),
                   );
                   await refresh();
@@ -2920,7 +2943,7 @@ class SoFurrySessionSection extends StatelessWidget {
                   await Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (context) =>
-                          soFurryWebSessionCapturePage(context, shown),
+                          hostSessionCapturePage(context, shown),
                     ),
                   );
                   await refresh();

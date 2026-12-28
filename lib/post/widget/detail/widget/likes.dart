@@ -773,6 +773,8 @@ class FavoriteButton extends StatelessWidget {
                             isEhentaiFamilyHost(client.identity.host) ||
                             isBoothHost(client.identity.host) ||
                             isPixivHost(client.identity.host) ||
+                            isInkbunnyHost(client.identity.host) ||
+                            isItakuHost(client.identity.host) ||
                             isNewgroundsHost(client.identity.host))
                         ? ''
                         : switch (error) {
@@ -781,6 +783,8 @@ class FavoriteButton extends StatelessWidget {
                             DeviantArtException(:final message) => message,
                             BoothException(:final message) => message,
                             PixivException(:final message) => message,
+                            InkbunnyException(:final message) => message,
+                            ItakuException(:final message) => message,
                             WildDreamException(:final message) => message,
                             ItchException(:final message) => message,
                             EhentaiException(:final message) => message,

@@ -667,6 +667,13 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     if (_refreshingReadiness || !mounted) return;
     _refreshingReadiness = true;
     try {
+      // §1137: adblock in-page popunders (Pawchive
+      // AliExpress) on every poll.
+      try {
+        await controller.runJavaScript(captureAdblockScript(_targetHost));
+      } on Object {
+        // A failed injection proves nothing extra.
+      }
       final String host = _targetHost;
       final List<Cookie> cookies = await _readCaptureCookies();
       if (!mounted) return;

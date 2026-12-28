@@ -46,8 +46,10 @@ void main() {
     // §1102 supersedes the release-only reveal: it
     // also reschedules the inactivity hide of the
     // bottom controls (title bar still always here).
-    expect(branch, contains('_menuHide.release();'));
-    expect(branch, contains('_scheduleHide();'));
+    // §1129: both through _revealInterface (release +
+    // reschedule behind the post-hide echo guard).
+    expect(branch, contains('onReveal: _revealInterface,'));
+    expect(branch, contains('onFillActivity: _revealInterface,'));
     expect(branch, contains('onExit: _minimize'));
   });
 }

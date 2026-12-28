@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// el click derecho», «los botones de modo tampoco
 /// reaccionan, no me dejan ir a otras secciones, me
 /// obliga a quedarme en streaming». Every dead control
-/// is wrapped in a plain-drag [Draggable] (tabs §832,
+/// is wrapped in a plain-drag Draggable (tabs §832,
 /// mode icons §394/§605) or a horizontal scroll view
 /// (the tab bar): a real mouse click micro-moves, the
 /// drag/scroll recognizer wins the gesture arena, and
@@ -20,6 +20,22 @@ import 'package:flutter/material.dart';
 /// never activates. Pair it with [ClickActivationGuard]
 /// when the child also keeps its own onTap/onPressed,
 /// so one click never runs the action twice.
+/// §1131 (Okami 2026-12-28 11:11 CST, PC, tras cerrar
+/// el expandido Hanimu): «no esta reaccionando en este
+/// momento las pestañas, no me deja ni cerrar la
+/// actual». A plain-drag Draggable starts its session
+/// on the click's micro-movement; if the release lands
+/// over a native embed view (WebKitGTK subsurface) the
+/// pointer-up can never reach Flutter, the drag (and
+/// the pointer) strands, and every later click on the
+/// tab bar/mode icons dies while hover still paints.
+/// Clickable draggables are therefore
+/// LongPressDraggables waiting this long before a drag
+/// may start: a click finishes first, a deliberate
+/// drag holds a beat and still works
+/// (reorder/split/detach unchanged).
+const Duration clickDragDelay = Duration(milliseconds: 180);
+
 class PointerClickActivator extends StatefulWidget {
   const PointerClickActivator({
     super.key,
@@ -54,8 +70,18 @@ class _PointerClickActivatorState extends State<PointerClickActivator> {
   @override
   Widget build(BuildContext context) => Listener(
     behavior: HitTestBehavior.translucent,
+    // §1131: a hover with no buttons while a press is
+    // still tracked means the release was eaten (native
+    // embed view) — drop the stranded press so the next
+    // real click activates instead of being read as the
+    // tail of a dead one.
+    onPointerHover: (event) {
+      if (_pointer != null && event.buttons == 0) _clear();
+    },
     onPointerDown: (event) {
       if (event.buttons != kPrimaryButton) return;
+      // §1131: a fresh press always replaces a tracked
+      // one; a stranded press never vetoes this click.
       _pointer = event.pointer;
       _downPosition = event.position;
       _downTime = DateTime.now();

@@ -128,8 +128,7 @@ class InlineDesktopWebViewController {
     final wk.WebkitWaylandController? embedded = _embedded;
     if (embedded != null) {
       try {
-        final List<wk.WebkitCookie> cookies =
-            await embedded.getAllCookies();
+        final List<wk.WebkitCookie> cookies = await embedded.getAllCookies();
         return [
           for (final wk.WebkitCookie cookie in cookies)
             WebviewCookie(
@@ -344,14 +343,19 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
     Uri refused,
     String Function() lastAllowed,
   ) {
+    // §1146: a refused non-HTTP(S) scheme (the OAuth
+    // fluffyhoof:// callback) can never be a main-frame
+    // hijack the engine landed on — verifying it could read
+    // location.href as that scheme and relaunch the last
+    // allowed page (the authorize page) over a captured
+    // callback. Only web navigations need the §1109 check.
+    if (!refusedNavigationNeedsVerify(refused)) return;
     _refusedCheck?.cancel();
     _refusedCheck = Timer(const Duration(milliseconds: 1200), () async {
       if (!mounted || _embedded != embedded) return;
       String? href;
       try {
-        final String? raw = await embedded.evaluateJavaScript(
-          'location.href',
-        );
+        final String? raw = await embedded.evaluateJavaScript('location.href');
         // The embedded bridge JSON-encodes string results.
         href = raw == null ? null : _decodeEmbeddedString(raw);
       } on Object {
@@ -360,6 +364,9 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
       if (!mounted || _embedded != embedded) return;
       final Uri? current = Uri.tryParse(href ?? '');
       if (current == null || current.host.isEmpty) return;
+      // §1146: never relaunch over a captured non-HTTP(S)
+      // callback the page reports as its location.
+      if (!refusedNavigationNeedsVerify(current)) return;
       if (widget.shouldAllowNavigation(current)) {
         // Subframe report: the sign-in page itself is
         // fine. Keep the controller URL honest too.
@@ -539,3 +546,11 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
 bool desktopSignInUsesInlineWebView(String source) =>
     source.contains('InlineDesktopWebView') &&
     !source.contains('WebviewWindow.create');
+
+/// §1146: only refused web navigations need the §1109
+/// subframe/hijack verification. A refused app scheme (the
+/// OAuth `fluffyhoof://` callback) is captured by the caller
+/// synchronously and must never trigger a relaunch of the
+/// last allowed page.
+bool refusedNavigationNeedsVerify(Uri uri) =>
+    uri.scheme == 'http' || uri.scheme == 'https';

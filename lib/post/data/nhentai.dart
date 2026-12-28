@@ -618,6 +618,95 @@ List<Post> parseNhentaiList(Object? data) {
   );
 }
 
+/// §1127 (Okami 2026-12-28 02:41 CST, teléfono build
+/// §1120–§1124, nhentai con solo 3 posts y «No more
+/// posts»: «Nhentai sale incompleta», tras buscar
+/// «incest» en HentaiLa §1126): a plain-word search
+/// rides the site search as a title word, so a tag
+/// word («incest») answers the few titles naming it
+/// instead of the whole tag. The tag form is the
+/// site's own applied syntax (§1013 `tag:"furry"`):
+/// when page 1 of a plain search comes back short of
+/// a full page, retry it as that tag and keep
+/// whichever answered more; the decision is
+/// remembered so later pages follow the same route
+/// instead of falling back to the short title list.
+/// Field searches (`tag:`, `title:`…), Home recent
+/// and Hot sort-only keep their exact route; the
+/// hard-block exclusions ride both legs.
+const int nhentaiListPerPage = 25;
+
+final Set<String> _nhentaiTagRetryQueries = {};
+
+/// The plain positive phrase of a query, or null
+/// when it carries any field/order/rating/pool term
+/// (those already name their exact route) or names
+/// a prohibited tag. Negative plain terms stay as
+/// exclusions on both legs.
+String? nhentaiPlainSearchPhrase(String tags) {
+  final List<String> positives = [];
+  for (final String word in _nhentaiTerms(tags.trim())) {
+    final String lower = word.toLowerCase();
+    if (lower.startsWith('order:') ||
+        lower.startsWith('rating:') ||
+        lower.startsWith('pool:')) {
+      continue;
+    }
+    if (word.startsWith('-')) continue;
+    if (word.contains(':')) return null;
+    positives.add(word.replaceAll('_', ' '));
+  }
+  if (positives.isEmpty) return null;
+  final String phrase = positives.join(' ');
+  if (_nhentaiQueryBlocked([phrase])) return null;
+  return phrase;
+}
+
+/// The tag-form route for a plain query, keeping
+/// its sort and negative exclusions, or null when
+/// the query is not a plain search.
+({String path, Map<String, dynamic> query})? nhentaiTagRetryRoute(
+  String tags,
+  int page,
+) {
+  final String? phrase = nhentaiPlainSearchPhrase(tags);
+  if (phrase == null) return null;
+  String? sort;
+  final List<String> exclusions = [];
+  for (final String word in _nhentaiTerms(tags.trim())) {
+    final String lower = word.toLowerCase();
+    if (lower == 'order:rank' ||
+        lower == 'order:score' ||
+        lower == 'order:favcount') {
+      sort = 'popular';
+    } else if (lower == 'order:popular-today') {
+      sort = 'popular-today';
+    } else if (lower == 'order:popular-week') {
+      sort = 'popular-week';
+    } else if (word.startsWith('-') && !word.contains(':')) {
+      exclusions.add(_nhentaiTerm(word));
+    }
+  }
+  return (
+    path: '/api/v2/search',
+    query: {
+      'query': ['tag:"$phrase"', ...exclusions, ..._exclusions].join(' '),
+      'page': page,
+      'per_page': nhentaiListPerPage,
+      'sort': ?sort,
+    },
+  );
+}
+
+/// Raw list rows before the hard-block filter, so
+/// the log can tell a short server answer from a
+/// full page the block filtered down.
+int nhentaiListRawCount(Object? data) => switch (data) {
+  final Map<String, dynamic> map => (map['result'] as List?)?.length ?? 0,
+  final List<dynamic> list => list.length,
+  _ => 0,
+};
+
 Future<Object?> _getJson(
   Dio dio,
   String path, {
@@ -702,27 +791,62 @@ Future<List<Post>> nhentaiSearch(
   CancelToken? cancelToken,
   String? cookie,
 }) async {
-  final route = nhentaiListRoute(tags, page);
+  final String retryKey = tags.trim().toLowerCase();
+  final ({String path, Map<String, dynamic> query})? tagRoute =
+      nhentaiTagRetryRoute(tags, page);
+  // §1127: a plain query already proven short as a
+  // title search follows its tag route on every
+  // page, so scrolling never falls back to the
+  // 3-post list.
+  final bool rememberedRetry =
+      tagRoute != null && _nhentaiTagRetryQueries.contains(retryKey);
+  final route = rememberedRetry ? tagRoute : nhentaiListRoute(tags, page);
   if (route == null) {
     _logger.info('Nhentai leg outcome=prohibited-query page=$page');
     return const [];
   }
-  final Object? data = await _getJson(
-    dio,
-    route.path,
-    query: route.query,
-    cancelToken: cancelToken,
-    cookie: cookie,
-    retryTransient: true,
-    guestFallback: true,
-  );
-  final List<Post> posts = parseNhentaiList(data);
+  Future<List<Post>> fetch(
+    ({String path, Map<String, dynamic> query}) route,
+  ) async {
+    final Object? data = await _getJson(
+      dio,
+      route.path,
+      query: route.query,
+      cancelToken: cancelToken,
+      cookie: cookie,
+      retryTransient: true,
+      guestFallback: true,
+    );
+    final List<Post> posts = parseNhentaiList(data);
+    final int raw = nhentaiListRawCount(data);
+    _logger.info(
+      'Nhentai leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
+      'page=$page posts=${posts.length} raw=$raw '
+      'blocked=${raw - posts.length} '
+      'cookie=${cookie == null ? 'none' : 'present'}',
+    );
+    return posts;
+  }
+
+  final List<Post> posts = await fetch(route);
+  if (rememberedRetry ||
+      tagRoute == null ||
+      page != 1 ||
+      posts.length >= nhentaiListPerPage) {
+    return posts;
+  }
+  // §1127: short plain page 1 — retry as the tag
+  // and keep whichever answered more. A tag retry
+  // that answers no more leaves the plain list
+  // (a real short title search) untouched.
+  final List<Post> tagPosts = await fetch(tagRoute);
   _logger.info(
-    'Nhentai leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
-    'page=$page posts=${posts.length} '
-    'cookie=${cookie == null ? 'none' : 'present'}',
+    'Nhentai leg outcome=tag-retry plain=${posts.length} '
+    'tag=${tagPosts.length}',
   );
-  return posts;
+  if (tagPosts.length <= posts.length) return posts;
+  _nhentaiTagRetryQueries.add(retryKey);
+  return tagPosts;
 }
 
 Future<({Post post, List<Post> pages})> nhentaiDetail(
@@ -943,8 +1067,10 @@ Future<List<Post>> nhentaiFavorites(
     for (final Post post in parseNhentaiList(data))
       post.copyWith(isFavorited: true),
   ];
+  final int rawFavorites = nhentaiListRawCount(data);
   _logger.info(
-    'Nhentai leg outcome=favorites page=$page posts=${posts.length}',
+    'Nhentai leg outcome=favorites page=$page posts=${posts.length} '
+    'raw=$rawFavorites blocked=${rawFavorites - posts.length}',
   );
   return posts;
 }

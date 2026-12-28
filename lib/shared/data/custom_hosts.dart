@@ -1983,19 +1983,28 @@ bool customHostCaptureSessionReady({
       bareHost == 'pawchive.pw' ||
       pageHost.endsWith('itaku.ee') ||
       bareHost == 'itaku.ee') {
+    // §1137 (Okami 2026-12-28 11:33 CST, PC): an
+    // AliExpress popup lit Pawchive Confirm on the
+    // Login page itself. An alien page never proves
+    // this source, and the visible-text probe carries
+    // no password field: guest DMs/Account hrefs plus
+    // a guest cookie satisfied the old marker scan
+    // because "Login"/"Register" (no space) missed
+    // the guest prompt.
+    final bool ownPage =
+        (bareHost == 'pawchive.pw' && pageHost.endsWith('pawchive.pw')) ||
+        (bareHost == 'itaku.ee' && pageHost.endsWith('itaku.ee')) ||
+        (bareHost.isEmpty &&
+            (pageHost.endsWith('pawchive.pw') ||
+                pageHost.endsWith('itaku.ee')));
+    if (!ownPage) return false;
     final bool guestPrompt =
         html.contains('log in') ||
+        html.contains('login') ||
+        html.contains('register') ||
         html.contains('sign up') ||
         html.contains('iniciar sesión') ||
         html.contains('registrarse');
-    final bool signedMarker =
-        html.contains('logout') ||
-        html.contains('log out') ||
-        html.contains('/account') ||
-        html.contains('/dashboard') ||
-        html.contains('/messages') ||
-        html.contains('/notifications') ||
-        html.contains('/settings');
     final bool realCookie = cookies.entries.any((entry) {
       final String name = entry.key.toLowerCase();
       return entry.value.isNotEmpty &&
@@ -2012,12 +2021,21 @@ bool customHostCaptureSessionReady({
           !name.contains('language');
     });
     final bool loginForm =
-        html.contains('type="password"') || html.contains("type='password'");
+        html.contains('type="password"') ||
+        html.contains("type='password'") ||
+        (html.contains('username') && html.contains('password'));
     final bool logoutMarker =
         html.contains('logout') || html.contains('log out');
+    final String expected = (expectedUsername ?? '').trim().toLowerCase();
+    final bool namedUser = expected.isNotEmpty && html.contains(expected);
+    // §1137: only Logout / the expected username on
+    // the source's own page lights; guest hrefs
+    // (/account, /messages) never do. §767 kept:
+    // Logout beside a footer "Log in" still lights,
+    // off the login form.
     if (realCookie &&
         !loginForm &&
-        (logoutMarker || (signedMarker && !guestPrompt))) {
+        (logoutMarker || (namedUser && !guestPrompt))) {
       return true;
     }
     if ((bareHost == 'pawchive.pw' || bareHost == 'itaku.ee') && guestPrompt) {

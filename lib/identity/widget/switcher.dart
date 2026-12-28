@@ -1337,6 +1337,11 @@ Future<void> openIdentitySignIn(BuildContext context, Identity identity) {
       isNewgroundsHost(identity.host) ||
       isPawpalzHost(identity.host) ||
       isWeasylHost(identity.host) ||
+      // §1136: itch.io/Danbooru website session opens its
+      // capture directly (auto-opener §1132 included),
+      // like Inkbunny/Weasyl sisters.
+      isItchHost(identity.host) ||
+      isDanbooruUploadHost(identity.host) ||
       isInkbunnyHost(identity.host);
   final bool named = identity.username?.trim().isNotEmpty ?? false;
   if (webSession && (named || isRule34Host(identity.host))) {

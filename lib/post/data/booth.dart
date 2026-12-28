@@ -11,15 +11,25 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/user/user.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' show parse;
 
+final _logger = Logger('Booth');
+
 class BoothException implements Exception {
-  const BoothException(this.message);
+  const BoothException(this.message, {this.statusCode});
   final String message;
+
+  /// §1145: HTTP status when BOOTH answered one, so the
+  /// caller can tell a walled saved session (401/403 —
+  /// retry in the live embedded session, then guest for
+  /// public listings) from a missing page. Never a
+  /// cookie or token.
+  final int? statusCode;
   @override
   String toString() => message;
 }
@@ -1140,11 +1150,24 @@ Future<String> boothHtmlGet(
     );
   }
   if (response.statusCode == 401 || response.statusCode == 403) {
+    // §1145 (Okami, 2026-12-28 12:22 CST, PC): Home died
+    // on this 403 with a saved BOOTH session — the guest
+    // fallback below only ran on an empty listing, never
+    // on the throw, and the live embedded session was
+    // never tried outside Favorites/profile. Name the
+    // status and that the saved session stays; the
+    // caller retries hidden/guest before surfacing this.
+    _logger.info(
+      'BoothFeed leg=dio outcome=error '
+      'status=${response.statusCode} host=${uri?.host} '
+      'guest=$guest',
+    );
     throw BoothException(
       'BOOTH needs your sign-in for this (HTTP '
-      '${response.statusCode}). Connect the BOOTH website '
-      'session (its own link in Edit account), then try '
-      'again.',
+      '${response.statusCode}). Your saved BOOTH website '
+      'session was not deleted; reconnect it (its own '
+      'link in Edit account), then try again.',
+      statusCode: response.statusCode,
     );
   }
   if (response.statusCode != 200) {
@@ -1152,6 +1175,7 @@ Future<String> boothHtmlGet(
       'BOOTH served no page for $url '
       '(HTTP ${response.statusCode}). The shop or item may '
       'not exist.',
+      statusCode: response.statusCode,
     );
   }
   return response.data?.toString() ?? '';
@@ -1185,6 +1209,49 @@ Future<Object?> boothJsonGet(
       'account, connect the BOOTH website session (its own '
       'link in Edit account), then try again.',
     );
+  }
+}
+
+/// §1145: read [url] inside the live embedded web
+/// session (live cookies, real browser agent) after the
+/// saved-session Dio leg answered 401/403 — the same
+/// fallback Favorites/profile already had, now for
+/// Home/search/shop and the account pages. BOOTH's own
+/// session only, scoped to the URL's booth.pm host,
+/// never mixed with Pixiv/FANBOX (§1138). Returns the
+/// document, or null when there is no reader or the leg
+/// failed; the caller decides usability by parsing, so
+/// a login/challenge page proves nothing. Nothing
+/// auto-saves; Confirm stays opaque until a real
+/// session and saving is still Okami's tap.
+Future<String?> boothHiddenDocument(
+  String url, {
+  int? status,
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  final String? host = Uri.tryParse(url)?.host;
+  if (reader == null || host == null || !host.endsWith('booth.pm')) {
+    _logger.info(
+      'BoothFeed leg=hidden outcome=no-reader '
+      'status=$status host=$host',
+    );
+    return null;
+  }
+  try {
+    final String document = await reader(host: host, url: url).timeout(timeout);
+    _logger.info(
+      'BoothFeed leg=hidden outcome=ok '
+      'status=$status host=$host',
+    );
+    return document;
+  } on Object catch (error) {
+    _logger.info(
+      'BoothFeed leg=hidden '
+      'outcome=${hiddenSessionFailureOutcome(error)} '
+      'status=$status host=$host',
+    );
+    return null;
   }
 }
 

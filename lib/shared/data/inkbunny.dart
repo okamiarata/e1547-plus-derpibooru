@@ -23,6 +23,8 @@
 /// inkbunny.net/www (dio layer).
 library;
 
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/shared/data/media_headers.dart';
 
@@ -882,6 +884,88 @@ List<InkbunnyFollow> inkbunnyMembersHtml(String html, {String? exclude}) {
 /// §335 write confirmation: `/*-secure- {"success":"yes"} */`.
 bool inkbunnyWriteConfirmed(String body) =>
     body.contains('"success":"yes"') || body.contains("'success':'yes'");
+
+/// §1141 (Okami 2026-12-28 11:42 CST, PC: «Inkbunny da
+/// error al dar like», «Failed to add Post #4012050 to
+/// favorites»): the fav write only replayed the saved
+/// cookie through Dio, so a stale/walled jar failed
+/// while the embedded browser session (§1135 desktop
+/// capture) could still be live — the Pixiv §1139 /
+/// nhentai §1064 shape. Hidden leg: same §335 HAR
+/// route run as a page script standing on the
+/// submission page; token and cookies never leave
+/// the page, only the outcome rides the envelope.
+/// Set operation (add/remove), never a toggle, so
+/// the retry cannot double-flip.
+String inkbunnyFavoriteHiddenScript({
+  required int submissionId,
+  required bool favorite,
+}) =>
+    '''
+    let outcome = 'error';
+    let status = 0;
+    try {
+      const tokenEl = document.getElementById('general-global_token');
+      const removeEl = document.getElementById('fav_block_remove');
+      const token = tokenEl ? (tokenEl.value || '') : '';
+      if (!token || !removeEl) {
+        outcome = 'no-widget';
+      } else {
+        const hidden = removeEl.style.display === 'none' ||
+          getComputedStyle(removeEl).display === 'none';
+        const isFav = !hidden;
+        if (isFav === ${favorite ? 'true' : 'false'}) {
+          outcome = 'already';
+        } else {
+          const form = new URLSearchParams();
+          form.set('token', token);
+          form.set('stars', ${favorite ? "'3'" : "''"});
+          form.set('add', ${favorite ? "'true'" : "''"});
+          form.set('remove', ${favorite ? "''" : "'true'"});
+          form.set('submission_id', '$submissionId');
+          const res = await fetch('/submissionfav_process.php', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'x-requested-with': 'XMLHttpRequest' },
+            body: form,
+          });
+          status = res.status;
+          const text = await res.text();
+          outcome = (res.ok &&
+            (text.includes('"success":"yes"') ||
+             text.includes("'success':'yes'")))
+            ? 'ok' : 'unconfirmed';
+        }
+      }
+    } catch (e) {
+      outcome = 'error';
+      status = 0;
+    }
+    post(JSON.stringify({ outcome: outcome, status: status }));
+    ''';
+
+/// §1141: parse the hidden-leg envelope tolerantly;
+/// anything unreadable is 'error', never a synced
+/// heart dressed up from a transport answer.
+String inkbunnyFavoriteHiddenOutcome(String envelope) {
+  try {
+    final Object? decoded = jsonDecode(envelope);
+    if (decoded is Map) {
+      final String outcome = decoded['outcome']?.toString() ?? '';
+      if (const {
+        'ok',
+        'already',
+        'no-widget',
+        'unconfirmed',
+      }.contains(outcome)) {
+        return outcome;
+      }
+    }
+  } on Object {
+    // fall through
+  }
+  return 'error';
+}
 
 InkbunnySession? _inkbunnyGuestMediaSession;
 

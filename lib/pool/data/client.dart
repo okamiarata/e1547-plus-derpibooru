@@ -1032,6 +1032,7 @@ class PoolClient {
         search,
         page: page ?? 1,
         cancelToken: cancelToken,
+        signedIn: hasCustomHostSession(identity.headers),
       );
       return result.galleries
           .take(limit ?? result.galleries.length)

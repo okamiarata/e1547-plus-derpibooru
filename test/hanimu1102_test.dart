@@ -35,8 +35,9 @@ void main() {
     );
     expect(body, contains('!session.embedPaused'));
     expect(body, contains('_menuHide.set(true)'));
-    // Reveal reschedules, activity on the stage too.
-    expect(playlist, contains('onFillActivity: () {'));
+    // Reveal reschedules, activity on the stage too
+    // (§1129: through the post-hide echo guard).
+    expect(playlist, contains('onFillActivity: _revealInterface,'));
   });
 
   test('§1102 stage reserve lifts and row hides', () {

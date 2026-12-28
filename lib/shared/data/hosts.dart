@@ -679,8 +679,13 @@ bool captureHostNavigationAllowed(String targetHost, Uri uri) {
     'kurosearch.com': ['rule34.xxx'],
     'e-hentai.org': ['exhentai.org'],
     'exhentai.org': ['e-hentai.org'],
-    'fanbox.cc': ['pixiv.net'],
-    'booth.pm': ['pixiv.net'],
+    // §1138: Pixiv-family shortcuts (Android capture)
+    // navigate between the three own sign-in pages;
+    // PC shows the same options, so the family is
+    // mutual. Ad/popup hosts stay refused.
+    'pixiv.net': ['fanbox.cc', 'booth.pm'],
+    'fanbox.cc': ['pixiv.net', 'booth.pm'],
+    'booth.pm': ['pixiv.net', 'fanbox.cc'],
     'yerf.org': ['vcl.yerf.org'],
     'vcl.yerf.org': ['yerf.org'],
     // §753: YouTube sign-in starts on Google and
@@ -754,6 +759,64 @@ bool captureHostNavigationAllowed(String targetHost, Uri uri) {
     return true;
   }
   return authHosts.any((auth) => host == auth || host.endsWith('.$auth'));
+}
+
+/// §1137: adblock for website-session captures
+/// (Okami 2026-12-28 11:33 CST: Pawchive opened an
+/// AliExpress popup and Confirm lit before sign-in).
+/// Navigation policy already refuses alien main-frame
+/// hops (§703/§1109), but popunders run in-page:
+/// this script, re-injected on each readiness poll,
+/// neutralizes window.open / alien link clicks and
+/// removes alien ad iframes. Same-host, identity
+/// provider and captcha hosts stay working, so login
+/// and bot checks are untouched.
+String captureAdblockScript(String targetHost) {
+  String bare = targetHost.trim().toLowerCase();
+  final Uri? parsed = Uri.tryParse(bare);
+  if (parsed != null && parsed.host.isNotEmpty) bare = parsed.host;
+  if (bare.startsWith('www.')) bare = bare.substring(4);
+  return "(() => {"
+      "if (window.__fluffyAdblock) return 'on';"
+      "window.__fluffyAdblock = true;"
+      "const target = '$bare';"
+      "const allowed = [target, 'accounts.google.com',"
+      "'accounts.youtube.com', 'appleid.apple.com',"
+      "'facebook.com', 'discord.com', 'github.com',"
+      "'login.microsoftonline.com', 'login.microsoft.com',"
+      "'login.live.com', 'twitter.com', 'x.com',"
+      "'steamcommunity.com', 'twitch.tv', 'patreon.com',"
+      "'challenges.cloudflare.com', 'hcaptcha.com',"
+      "'recaptcha.net', 'google.com', 'gstatic.com',"
+      "'firebaseapp.com', 'supabase.co', 'auth0.com',"
+      "'okta.com', 'keycloak.org', 'kurosearch.com',"
+      "'rule34.xxx', 'exhentai.org', 'e-hentai.org',"
+      "'pixiv.net', 'ani.pm', 'ani.nz', 'ani.vg',"
+      "'anipm.pk', 'yerf.org'];"
+      "const ok = (raw) => { try {"
+      "const u = new URL(raw, location.href);"
+      "if (u.protocol !== 'http:' && u.protocol !== 'https:')"
+      " return true;"
+      "const h = u.hostname.replace(/^www\\./, '');"
+      "return allowed.some(a => h === a || h.endsWith('.' + a));"
+      "} catch (e) { return true; } };"
+      "const nativeOpen = window.open;"
+      "window.open = function(url, ...rest) {"
+      "if (url && !ok(url)) return null;"
+      "return nativeOpen.call(window, url, ...rest); };"
+      "document.addEventListener('click', (e) => {"
+      "const a = e.target && e.target.closest"
+      " ? e.target.closest('a[href]') : null;"
+      "if (a && a.href && !ok(a.href)) {"
+      "e.preventDefault(); e.stopPropagation(); }"
+      "}, true);"
+      "const sweep = () => {"
+      "document.querySelectorAll('iframe[src]').forEach(f => {"
+      "if (!ok(f.src)) f.remove(); }); };"
+      "sweep();"
+      "new MutationObserver(sweep).observe("
+      "document.documentElement, {childList: true, subtree: true});"
+      "return 'on'; })()";
 }
 
 /// §845: whether [uri] is an external identity-provider

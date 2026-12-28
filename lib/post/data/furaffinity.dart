@@ -1047,18 +1047,22 @@ bool furAffinityCaptureProof({
 }
 
 /// Whether a FurAffinity capture is complete enough to enable the
-/// manual save check: non-empty `a` + `b` values, a non-empty
-/// `cf_clearance` captured with them, and the page proof of
-/// [furAffinityCapturePageProvesLogin]. A session saved without
-/// its clearance (or with a stale stored one merged back in) is
-/// exactly the session that then asks for sign-in again on every
-/// section, so an incomplete capture never lights the check.
-/// Nothing saves automatically; the tap re-verifies this.
+/// manual save check: non-empty `a` + `b` values and the page
+/// proof of [furAffinityCapturePageProvesLogin]. `cf_clearance`
+/// rides along when Cloudflare issued one, but it is not
+/// required: §1132 (Okami 2026-12-28 11:16 CST, PC) signed in
+/// inside the embedded page with no challenge shown, so no
+/// clearance was ever minted and Confirm stayed opaque forever
+/// over a real session — Hanimu, whose proof needs no
+/// clearance, detected fine on the same PC. The page naming
+/// the user is the session proof; a guest/login/challenge page
+/// still never lights the check. Nothing saves automatically;
+/// the tap re-verifies this.
 bool furAffinityCaptureSessionReady({
   required Map<String, String> cookies,
   required String pageHtml,
 }) {
-  for (final String name in const ['a', 'b', 'cf_clearance']) {
+  for (final String name in const ['a', 'b']) {
     if ((cookies[name] ?? '').isEmpty) return false;
   }
   return furAffinityCapturePageProvesLogin(pageHtml);

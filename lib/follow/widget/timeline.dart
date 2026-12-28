@@ -1009,11 +1009,16 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
     final bool needsSignIn = sessionErrorNeedsSignIn(error.value);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: SessionErrorCard(
-        title: 'Could not load ${error.key}',
-        message: friendlySourceError(error.value),
-        onRetry: _refresh,
-        onSignIn: needsSignIn ? () => _signInAgain(error.key) : null,
+      child: AutoWebSessionOpener(
+        errorText: friendlySourceError(error.value),
+        resolveIdentity: () => _source.identityForErrorHost(error.key),
+        onReturn: _refresh,
+        child: SessionErrorCard(
+          title: 'Could not load ${error.key}',
+          message: friendlySourceError(error.value),
+          onRetry: _refresh,
+          onSignIn: needsSignIn ? () => _signInAgain(error.key) : null,
+        ),
       ),
     );
   }

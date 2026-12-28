@@ -523,6 +523,16 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
           }
         } catch (e) {}
       }
+      // §1134 PC: the desktop hidden profile may carry
+      // the session only as a cookie (inline login and
+      // hidden window are different stores), so scan
+      // document.cookie for the same long-token shape.
+      try {
+        for (const part of document.cookie.split(';')) {
+          const eq = part.indexOf('=');
+          if (eq > 0) scan(decodeURIComponent(part.slice(eq + 1)), 0);
+        }
+      } catch (e) {}
       return [...new Set(found)].sort((a, b) => b.length - a.length);
     };
     let candidates = collect();
@@ -536,8 +546,13 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
     let body = '';
     for (const token of candidates.slice(0, 6)) {
       try {
+        // §1134 PC log: hidden leg status=200 empty,
+        // then failed-timeout run-script 40s — a hung
+        // candidate fetch burned the whole leg. Bound
+        // each candidate so the leg answers honestly.
         const res = await fetch(${jsonEncode(url)}, {
           credentials: 'include',
+          signal: AbortSignal.timeout(8000),
           headers: {
             'accept': 'application/json, text/plain, */*',
             'x-date': new Date().toString().slice(0, 33),

@@ -91,13 +91,20 @@ class PostList extends StatelessWidget {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  child: _FurAffinityChallengeBanner(
-                    pixiv: state.error is PixivChallengeException,
-                    diagnostic: state.error is PixivChallengeException
-                        ? (state.error! as PixivChallengeException).diagnostic
-                        : null,
-                    onSignedIn: () => query.invalidate(),
-                    onRetry: () => query.invalidate(),
+                  child: AutoWebSessionOpener(
+                    errorText:
+                        'This source needs a website session. '
+                        'Please sign in again.',
+                    identity: context.read<IdentityClient>().identity,
+                    onReturn: () => query.invalidate(),
+                    child: _FurAffinityChallengeBanner(
+                      pixiv: state.error is PixivChallengeException,
+                      diagnostic: state.error is PixivChallengeException
+                          ? (state.error! as PixivChallengeException).diagnostic
+                          : null,
+                      onSignedIn: () => query.invalidate(),
+                      onRetry: () => query.invalidate(),
+                    ),
                   ),
                 ),
               ),
@@ -124,31 +131,45 @@ class PostList extends StatelessWidget {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(_readablePostError(state.error)!),
-                          const SizedBox(height: 12),
-                          FilledButton.icon(
-                            onPressed: () async {
-                              final Identity identity = context
-                                  .read<IdentityClient>()
-                                  .identity;
-                              await Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (context) =>
-                                      hostSessionCapturePage(context, identity),
-                                ),
-                              );
-                              await query.invalidate();
-                            },
-                            icon: const Icon(Icons.add),
-                            label: Text(context.tr('Reconnect BOOTH session')),
-                          ),
-                        ],
+                  // §1145: the BOOTH banner bypassed the
+                  // §1132 auto-opener, so on PC the website
+                  // session never opened by itself — only
+                  // the manual Reconnect button showed.
+                  child: AutoWebSessionOpener(
+                    errorText: _readablePostError(state.error)!,
+                    identity: context.read<IdentityClient>().identity,
+                    onReturn: () => query.invalidate(),
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(_readablePostError(state.error)!),
+                            const SizedBox(height: 12),
+                            FilledButton.icon(
+                              onPressed: () async {
+                                final Identity identity = context
+                                    .read<IdentityClient>()
+                                    .identity;
+                                await Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (context) =>
+                                        hostSessionCapturePage(
+                                          context,
+                                          identity,
+                                        ),
+                                  ),
+                                );
+                                await query.invalidate();
+                              },
+                              icon: const Icon(Icons.add),
+                              label: Text(
+                                context.tr('Reconnect BOOTH session'),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -174,24 +195,31 @@ class PostList extends StatelessWidget {
                   // grey alert with Retry, plus direct
                   // Sign in when the message asks for a
                   // session — never text alone.
-                  child: SessionErrorCard(
-                    title: context.tr('Failed to load posts'),
-                    message: friendlySourceError(
+                  child: AutoWebSessionOpener(
+                    errorText: friendlySourceError(
                       _readablePostError(state.error)!,
                     ),
-                    onRetry: () => query.invalidate(),
-                    onSignIn:
-                        sessionErrorNeedsSignIn(
-                          _readablePostError(state.error)!,
-                        )
-                        ? () async {
-                            final Identity identity = context
-                                .read<IdentityClient>()
-                                .identity;
-                            await openIdentitySignIn(context, identity);
-                            await query.invalidate();
-                          }
-                        : null,
+                    identity: context.read<IdentityClient>().identity,
+                    onReturn: () => query.invalidate(),
+                    child: SessionErrorCard(
+                      title: context.tr('Failed to load posts'),
+                      message: friendlySourceError(
+                        _readablePostError(state.error)!,
+                      ),
+                      onRetry: () => query.invalidate(),
+                      onSignIn:
+                          sessionErrorNeedsSignIn(
+                            _readablePostError(state.error)!,
+                          )
+                          ? () async {
+                              final Identity identity = context
+                                  .read<IdentityClient>()
+                                  .identity;
+                              await openIdentitySignIn(context, identity);
+                              await query.invalidate();
+                            }
+                          : null,
+                    ),
                   ),
                 ),
               ),
@@ -1103,9 +1131,21 @@ String? _readablePostError(Object? error) => switch (error) {
   WildDreamException(:final message) => message,
   SoFurryException(:final message) => message,
   BoothException(:final message) => message,
+  // §1147: a plain Bluesky failure (guest Home 403/429/
+  // network) names itself with Retry/Sign in instead of
+  // the bare «Failed to load posts» Okami saw on PC; the
+  // guest-search/expired subclasses keep their banner.
+  BlueskyException(:final message) => message,
   ItchException(:final message) => message,
   CustomHostException(:final message) => message,
   TwitterNitterFailoverException(:final message) => message,
   UnsupportedError(message: final String message) => message,
+  // §1132: a bare 401/403 (FurAffinity PC, Okami
+  // 2026-12-28) is a session failure, not a generic
+  // one: friendlySourceError names sign-in, so the
+  // card and the auto-open below can act on it.
+  final Object error
+      when sessionErrorNeedsSignIn(friendlySourceError('$error')) =>
+    friendlySourceError('$error'),
   _ => null,
 };

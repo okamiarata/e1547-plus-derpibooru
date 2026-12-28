@@ -2787,6 +2787,12 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
     if (_checking || (!_pageFinished && !haven)) return;
     _checking = true;
     try {
+      // §1137: adblock in-page popunders on every poll.
+      try {
+        await _controller.runJavaScript(captureAdblockScript(widget.url));
+      } on Object {
+        // A failed injection proves nothing extra.
+      }
       final WebviewCookieManager manager = WebviewCookieManager();
       // §808: first origin (the sign-in host) wins
       // duplicate names — a subdomain's cf_clearance
@@ -3263,6 +3269,12 @@ class _StreamingDesktopWebSessionPageState
           captureExternalAuthHost(widget.url, currentUri)) {
         _sawExternalAuth = true;
         return;
+      }
+      // §1137: adblock in-page popunders on every poll.
+      try {
+        await webview.evaluateJavaScript(captureAdblockScript(widget.url));
+      } on Object {
+        // A failed injection proves nothing extra.
       }
       final List<WebviewCookie> all = await webview.cookiesFor([
         widget.url,
@@ -6363,40 +6375,50 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                     return Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),
-                        child: SessionErrorCard(
-                          title: 'Could not browse ${_source.name}',
-                          message: friendlySourceError('${snapshot.error}'),
-                          // §676: auth/401 asks to sign in
-                          // (embedded), Retry is only for
-                          // network/server failures.
-                          // §677: a wrong own-server address
-                          // (404) offers Edit account beside
-                          // Retry; never a raw DioException.
-                          onRetry:
-                              sessionErrorNeedsSignIn(
-                                    friendlySourceError('${snapshot.error}'),
-                                  ) &&
-                                  streamingSourceCanSignIn(_source)
-                              ? null
-                              : _retry,
-                          onSignIn:
-                              sessionErrorNeedsSignIn(
-                                    friendlySourceError('${snapshot.error}'),
-                                  ) &&
-                                  streamingSourceCanSignIn(_source)
+                        child: AutoWebSessionOpener(
+                          errorText: friendlySourceError('${snapshot.error}'),
+                          openOverride: streamingSourceCanSignIn(_source)
                               ? _signIn
-                              : sessionErrorNeedsEditAccount(
-                                  friendlySourceError('${snapshot.error}'),
-                                )
-                              ? _editAccount
                               : null,
-                          signInLabel:
-                              sessionErrorNeedsSignIn(
+                          keyOverride:
+                              'streaming|${_source.baseUrl}|'
+                              '${_source.username}|'
+                              '${friendlySourceError('${snapshot.error}').hashCode}',
+                          child: SessionErrorCard(
+                            title: 'Could not browse ${_source.name}',
+                            message: friendlySourceError('${snapshot.error}'),
+                            // §676: auth/401 asks to sign in
+                            // (embedded), Retry is only for
+                            // network/server failures.
+                            // §677: a wrong own-server address
+                            // (404) offers Edit account beside
+                            // Retry; never a raw DioException.
+                            onRetry:
+                                sessionErrorNeedsSignIn(
+                                      friendlySourceError('${snapshot.error}'),
+                                    ) &&
+                                    streamingSourceCanSignIn(_source)
+                                ? null
+                                : _retry,
+                            onSignIn:
+                                sessionErrorNeedsSignIn(
+                                      friendlySourceError('${snapshot.error}'),
+                                    ) &&
+                                    streamingSourceCanSignIn(_source)
+                                ? _signIn
+                                : sessionErrorNeedsEditAccount(
                                     friendlySourceError('${snapshot.error}'),
-                                  ) &&
-                                  streamingSourceCanSignIn(_source)
-                              ? 'Sign in'
-                              : 'Edit account',
+                                  )
+                                ? _editAccount
+                                : null,
+                            signInLabel:
+                                sessionErrorNeedsSignIn(
+                                      friendlySourceError('${snapshot.error}'),
+                                    ) &&
+                                    streamingSourceCanSignIn(_source)
+                                ? 'Sign in'
+                                : 'Edit account',
+                          ),
                         ),
                       ),
                     );
@@ -7849,20 +7871,25 @@ class _MultimediaGallerySourcePageState
                       // the stored clearance — it is only
                       // replaced when the user confirms the
                       // fresh session capture.
-                      child: SessionErrorCard(
-                        title:
-                            'Could not load '
-                            '${linkToDisplay(_identity.host)}',
-                        message: friendlySourceError('$_error'),
-                        onRetry: () => _load(reset: true),
-                        onSignIn: sessionErrorNeedsSignIn('$_error')
-                            ? () async {
-                                await openIdentitySignIn(context, _identity);
-                                if (mounted) {
-                                  await _load(reset: true);
+                      child: AutoWebSessionOpener(
+                        errorText: friendlySourceError('$_error'),
+                        identity: _identity,
+                        onReturn: () => _load(reset: true),
+                        child: SessionErrorCard(
+                          title:
+                              'Could not load '
+                              '${linkToDisplay(_identity.host)}',
+                          message: friendlySourceError('$_error'),
+                          onRetry: () => _load(reset: true),
+                          onSignIn: sessionErrorNeedsSignIn('$_error')
+                              ? () async {
+                                  await openIdentitySignIn(context, _identity);
+                                  if (mounted) {
+                                    await _load(reset: true);
+                                  }
                                 }
-                              }
-                            : null,
+                              : null,
+                        ),
                       ),
                     ),
                   )

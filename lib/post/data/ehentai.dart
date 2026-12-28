@@ -20,6 +20,7 @@ library;
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/data/post.dart';
 import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/shared/shared.dart';
@@ -729,12 +730,51 @@ List<String> _splitQuery(String tags) {
   return tokens;
 }
 
+final _logger = Logger('Ehentai');
+
+/// §1149: a hidden-session answer only counts when it is
+/// a real page — never the bot check, the sad panda or an
+/// empty body the Dio leg already saw.
+bool ehentaiHtmlUsable(String html) =>
+    html.trim().isNotEmpty &&
+    !ehentaiIsChallenge(html) &&
+    !ehentaiIsSadPanda(html);
+
+/// §1149: read [url] inside the embedded web session
+/// (live cookies, real browser agent), like WildDream
+/// §1144 / BOOTH §1145. Only the two family hosts, each
+/// with its own session; a foreign host is refused and
+/// no cookie ever crosses between E-Hentai and ExHentai.
+/// Null when there is no reader or the page is unusable.
+Future<String?> ehentaiHiddenDocument(String url) async {
+  if (!isEhentaiFamilyHost(url)) return null;
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  final String html = await reader(host: ehentaiBaseUrl(url), url: url);
+  return ehentaiHtmlUsable(html) ? html : null;
+}
+
+/// §1149: the walled-answer error, readable enough to
+/// survive friendlySourceError (§1144/§1145) and to fire
+/// the PC auto web-session opener (§1132) instead of
+/// dying as the generic «refused this sign-in (403)»
+/// with only Retry (Okami 2026-12-28 12:37 CST, PC).
+String ehentaiWalledError(
+  String url, {
+  required int status,
+  required bool signedIn,
+}) =>
+    '${ehentaiDisplayName(url)} answered HTTP $status. '
+    '${signedIn ? 'Your saved website session was not deleted; reconnect' : 'Reconnect'} '
+    'the website session in Edit account and try again.';
+
 Future<String> ehentaiHtmlGet(
   Dio dio,
   String url, {
   Map<String, Object?>? queryParameters,
   CancelToken? cancelToken,
   bool guest = false,
+  bool signedIn = false,
 }) async {
   final Response response;
   try {
@@ -772,28 +812,68 @@ Future<String> ehentaiHtmlGet(
       statusCode: 509,
     );
   }
-  if (ehentaiIsChallenge(html)) {
-    throw EhentaiException(
-      '${ehentaiDisplayName(url)} answered with a bot check. '
-      'Reconnect the website session in Edit account and '
-      'try again.',
-      statusCode: status,
+  final bool challenge = ehentaiIsChallenge(html);
+  final bool sadPanda = ehentaiIsSadPanda(html);
+  if (challenge || sadPanda || status >= 400) {
+    // §1149 (Okami 2026-12-28 12:37 CST, PC): Home with a
+    // saved website session died on Dio HTTP 403 as the
+    // generic «refused this sign-in», only Retry — the
+    // embedded profile may still hold a live session the
+    // replayed jar no longer passes. Last leg: read the
+    // same page inside the hidden web session, like
+    // WildDream §1144 / BOOTH §1145. The guest retry
+    // (§812) never takes it: that leg must stay cookieless.
+    // 509 above stays final and is never retried here.
+    if (!guest) {
+      final Uri full = Uri.parse(url).replace(
+        queryParameters: queryParameters?.map(
+          (key, value) => MapEntry(key, '$value'),
+        ),
+      );
+      try {
+        final String? hidden = await ehentaiHiddenDocument(full.toString());
+        _logger.info(
+          'EhentaiFeed leg=hidden '
+          'outcome=${hidden != null ? 'ok' : websiteDocumentReader == null ? 'no-reader' : 'unusable'} '
+          'signed=$signedIn status=$status '
+          'host=${ehentaiDisplayName(url)}',
+        );
+        if (hidden != null) return hidden;
+      } on Object catch (error) {
+        _logger.info(
+          'EhentaiFeed leg=hidden '
+          'outcome=${hiddenSessionFailureOutcome(error)} '
+          'signed=$signedIn status=$status '
+          'host=${ehentaiDisplayName(url)}',
+        );
+      }
+    }
+    _logger.info(
+      'EhentaiFeed leg=dio outcome=error signed=$signedIn '
+      'guest=$guest status=$status '
+      'host=${ehentaiDisplayName(url)}',
     );
-  }
-  if (ehentaiIsSadPanda(html)) {
+    if (challenge) {
+      throw EhentaiException(
+        '${ehentaiDisplayName(url)} answered with a bot check. '
+        '${signedIn ? 'Your saved website session was not deleted; reconnect' : 'Reconnect'} '
+        'the website session in Edit account and try again.',
+        statusCode: status,
+      );
+    }
+    if (sadPanda) {
+      throw EhentaiException(
+        isExhentaiHost(url)
+            ? 'ExHentai needs an approved account session: sign '
+                  'in on the website (Edit account) with an '
+                  'account that has ExHentai access.'
+            : 'E-Hentai answered with an empty page (sad panda): '
+                  'that gallery may be removed or restricted.',
+        statusCode: status,
+      );
+    }
     throw EhentaiException(
-      isExhentaiHost(url)
-          ? 'ExHentai needs an approved account session: sign '
-                'in on the website (Edit account) with an '
-                'account that has ExHentai access.'
-          : 'E-Hentai answered with an empty page (sad panda): '
-                'that gallery may be removed or restricted.',
-      statusCode: status,
-    );
-  }
-  if (status >= 400) {
-    throw EhentaiException(
-      '${ehentaiDisplayName(url)} answered HTTP $status.',
+      ehentaiWalledError(url, status: status, signedIn: signedIn),
       statusCode: status,
     );
   }
@@ -896,6 +976,7 @@ ehentaiListingPage(
   int? cursor,
   CancelToken? cancelToken,
   bool guest = false,
+  bool signedIn = false,
 }) async {
   final String base = ehentaiBaseUrl(host);
   final String html = await ehentaiHtmlGet(
@@ -908,6 +989,7 @@ ehentaiListingPage(
     },
     cancelToken: cancelToken,
     guest: guest,
+    signedIn: signedIn,
   );
   final int? nextCursor = ehentaiNextCursor(html);
   final List<({int gid, String token})> refs = ehentaiListingRefs(html);

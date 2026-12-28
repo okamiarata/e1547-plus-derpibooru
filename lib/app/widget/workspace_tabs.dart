@@ -582,7 +582,11 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
                     ),
                   )
                 : null,
-            child: Draggable<int>(
+            child: LongPressDraggable<int>(
+              // §1131: a click must never start the drag
+              // session (see clickDragDelay) — reorder,
+              // split and detach still work holding a beat.
+              delay: clickDragDelay,
               data: tabIndex,
               feedback: Material(elevation: 6, child: chip),
               childWhenDragging: Opacity(opacity: 0.35, child: chip),
@@ -727,87 +731,103 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
             final double topInset = media.viewPadding.top;
             return Column(
               children: [
-                Material(
-                  color: Theme.of(context).colorScheme.surfaceContainerLow,
-                  child: Padding(
-                    padding: EdgeInsets.only(top: topInset),
-                    child: SizedBox(
-                      height: 40,
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: [
-                                  _tabChip(
-                                    context,
-                                    settings,
-                                    tabIndex: 0,
-                                    label: settings.drawerMode.value.label,
-                                    icon: settings.drawerMode.value.icon,
-                                  ),
-                                  for (int i = 0; i < specs.length; i++)
+                // §1131: touching the tab bar first prunes
+                // modal-menu routes stranded on a disposed
+                // Navigator (§1077), so a dead overlay count
+                // can never keep chrome above the content
+                // swallowing the bar's clicks; a genuinely
+                // open menu is active and untouched. The
+                // bar itself stays a Column sibling above
+                // the content — no expanded player, menu or
+                // barrier inside a tab can cover it.
+                Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: (_) => ModalMenuObserver.pruneStale(),
+                  child: Material(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    child: Padding(
+                      padding: EdgeInsets.only(top: topInset),
+                      child: SizedBox(
+                        height: 40,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: [
                                     _tabChip(
                                       context,
                                       settings,
-                                      tabIndex: i + 1,
-                                      // §1080: a fresh tab says
-                                      // «New tab» until it
-                                      // navigates to a mode,
-                                      // section or search.
-                                      label: specs[i].isNewTab
-                                          ? context.tr('New tab')
-                                          : specs[i].mode.label,
-                                      icon: specs[i].isNewTab
-                                          ? Icons.tab_outlined
-                                          : specs[i].mode.icon,
-                                      spec: specs[i],
+                                      tabIndex: 0,
+                                      label: settings.drawerMode.value.label,
+                                      icon: settings.drawerMode.value.icon,
                                     ),
-                                  // §739: fixed normal size and tap
-                                  // target whatever the tab count.
-                                  PointerClickActivator(
-                                    onActivate: newTab,
-                                    child: IconButton(
-                                      tooltip: 'New tab',
-                                      iconSize: 24,
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(
-                                        minWidth: 40,
-                                        minHeight: 40,
+                                    for (int i = 0; i < specs.length; i++)
+                                      _tabChip(
+                                        context,
+                                        settings,
+                                        tabIndex: i + 1,
+                                        // §1080: a fresh tab says
+                                        // «New tab» until it
+                                        // navigates to a mode,
+                                        // section or search.
+                                        label: specs[i].isNewTab
+                                            ? context.tr('New tab')
+                                            : specs[i].mode.label,
+                                        icon: specs[i].isNewTab
+                                            ? Icons.tab_outlined
+                                            : specs[i].mode.icon,
+                                        spec: specs[i],
                                       ),
-                                      icon: const Icon(Icons.add),
-                                      onPressed: newTab,
+                                    // §739: fixed normal size and tap
+                                    // target whatever the tab count.
+                                    PointerClickActivator(
+                                      onActivate: newTab,
+                                      child: IconButton(
+                                        tooltip: 'New tab',
+                                        iconSize: 24,
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 40,
+                                          minHeight: 40,
+                                        ),
+                                        icon: const Icon(Icons.add),
+                                        onPressed: newTab,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            // §606: drop a post here to open it in
+                            // a new tab with its panel's source.
+                            DragTarget<FluffyDragItem>(
+                              onAcceptWithDetails: (details) => _newTab(
+                                settings,
+                                spec: WorkspaceTabSpec(
+                                  mode: details.data.mode,
+                                  identityId: details.data.identityId,
+                                ),
+                                post: details.data.post,
+                              ),
+                              builder: (context, candidate, rejected) =>
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    child: Icon(
+                                      Icons.open_in_new,
+                                      color: candidate.isNotEmpty
+                                          ? Theme.of(
+                                              context,
+                                            ).colorScheme.primary
+                                          : Theme.of(context).disabledColor,
                                     ),
                                   ),
-                                ],
-                              ),
                             ),
-                          ),
-                          // §606: drop a post here to open it in
-                          // a new tab with its panel's source.
-                          DragTarget<FluffyDragItem>(
-                            onAcceptWithDetails: (details) => _newTab(
-                              settings,
-                              spec: WorkspaceTabSpec(
-                                mode: details.data.mode,
-                                identityId: details.data.identityId,
-                              ),
-                              post: details.data.post,
-                            ),
-                            builder: (context, candidate, rejected) => Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                              child: Icon(
-                                Icons.open_in_new,
-                                color: candidate.isNotEmpty
-                                    ? Theme.of(context).colorScheme.primary
-                                    : Theme.of(context).disabledColor,
-                              ),
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),

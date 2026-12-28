@@ -3068,7 +3068,10 @@ class _ItchFollowsPageState extends State<_ItchFollowsPage> {
                         onPressed: () async {
                           await Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (context) => itchWebSessionCapturePage(
+                              // §1136: shared router — desktop
+                              // capture on PC, never the mobile
+                              // CookieCapturePage (null platform).
+                              builder: (context) => hostSessionCapturePage(
                                 context,
                                 context.read<Client>().identity,
                               ),

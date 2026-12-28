@@ -11,7 +11,11 @@
 /// never asks for the account password.
 library;
 
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
+import 'package:e1547/logs/logs.dart';
+import 'package:e1547/shared/data/danbooru.dart';
 
 const String weasylBaseUrl = 'https://www.weasyl.com';
 
@@ -131,6 +135,18 @@ WeasylLink? parseWeasylLink(String link) {
 
 /// One official-API call. [apiKey] is the user's own key or
 /// null for guest; it travels only to weasyl.com.
+///
+/// §1142 (Okami 2026-12-28 11:44 CST, PC Gallery Weasyl
+/// Anonymous «Failed to load posts»): the official API
+/// reads no website cookie, yet the captured session
+/// cookie rides in base headers (§330 Follow needs it on
+/// HTML), and a stale/revoked API key answers 401 where
+/// the public frontpage loads guest (§680 named the key,
+/// not the cookie). API legs therefore carry the guest
+/// marker so the dio layer strips Cookie/Authorization,
+/// and a rejected key on a public GET retries once as
+/// guest instead of killing Home. Writes and whoami keep
+/// failing honestly — guest cannot favorite or validate.
 Future<Object?> weasylApi(
   Dio dio,
   String path, {
@@ -139,21 +155,40 @@ Future<Object?> weasylApi(
   bool post = false,
   CancelToken? cancelToken,
 }) async {
-  final Response<Object?> response = await dio.request<Object?>(
+  Future<Response<Object?>> call(String? key) => dio.request<Object?>(
     '$weasylBaseUrl$path',
     queryParameters: query.isEmpty ? null : query,
     options: Options(
       method: post ? 'POST' : 'GET',
       headers: {
-        if (apiKey != null && apiKey.trim().isNotEmpty)
-          'X-Weasyl-API-Key': apiKey.trim(),
+        if (key != null && key.trim().isNotEmpty)
+          'X-Weasyl-API-Key': key.trim(),
       },
+      extra: {danbooruGuestRetryExtra: true},
       validateStatus: (_) => true,
       responseType: ResponseType.json,
     ),
     cancelToken: cancelToken,
   );
-  final int status = response.statusCode ?? 0;
+  Response<Object?> response = await call(apiKey);
+  int status = response.statusCode ?? 0;
+  final bool hasKey = apiKey != null && apiKey.trim().isNotEmpty;
+  if ((status == 401 || status == 403) &&
+      hasKey &&
+      !post &&
+      !path.contains('whoami')) {
+    Logger('Weasyl').info(
+      'Weasyl leg outcome=guest-retry path=$path status=$status',
+    );
+    response = await call(null);
+    status = response.statusCode ?? 0;
+  }
+  if (status != 200) {
+    Logger('Weasyl').info(
+      'Weasyl leg outcome=error path=$path status=$status '
+      'key=${hasKey ? 'present' : 'none'}',
+    );
+  }
   if (status == 401 || status == 403) {
     throw const WeasylException(
       'Weasyl refused that request: sign in with your own '
@@ -170,7 +205,15 @@ Future<Object?> weasylApi(
       'connection and try again.',
     );
   }
-  return response.data;
+  final Object? data = response.data;
+  if (data is String && data.trim().isNotEmpty) {
+    try {
+      return jsonDecode(data);
+    } on FormatException {
+      return data;
+    }
+  }
+  return data;
 }
 
 /// Validates [apiKey] against `/api/whoami` (login

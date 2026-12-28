@@ -23,6 +23,13 @@ bool sessionErrorNeedsSignIn(String message) {
       // error cards showed no Sign in button (Okami capture,
       // 2026-12-14).
       lower.contains('website session') ||
+      // §1134 PawPalz PC: its honest error is Spanish
+      // («Reconecta la sesión web en Editar cuenta»),
+      // so §1132 auto-open/Sign in never fired.
+      lower.contains('reconecta la sesión') ||
+      lower.contains('reconecta la sesion') ||
+      lower.contains('sesión web') ||
+      lower.contains('sesion web') ||
       lower.contains('requires signing in') ||
       lower.contains('sign in on the website') ||
       lower.contains('connect the') && lower.contains('session');
@@ -44,6 +51,21 @@ String friendlySourceError(String message) {
   // tablet) is a sign-in problem, not a raw DioException
   // dump with validateStatus boilerplate.
   final String lower = text.toLowerCase();
+  // §1144: an already-readable source error naming its
+  // hosts and the reconnect fix (WildDream PC 403) must
+  // survive verbatim — rewriting it as a bare refused
+  // sign-in hid that guest/mirror also walled and that
+  // the saved session was kept.
+  if ((lower.contains('did not answer') ||
+          // §1145: BOOTH's readable 403 («needs your
+          // sign-in… saved website session was not
+          // deleted; reconnect it, its own link in Edit
+          // account») was rewritten as the generic
+          // refused sign-in, hiding the own-link fix.
+          lower.contains('website session')) &&
+      (lower.contains('reconnect') || lower.contains('website session'))) {
+    return text.replaceFirst(RegExp(r'^[A-Za-z]+Exception:\s*'), '');
+  }
   if (lower.contains('status code of 401') ||
       lower.contains('http 401') ||
       lower.contains('401 unauthorized')) {
@@ -83,3 +105,27 @@ String friendlySourceError(String message) {
   text = text.replaceFirst(RegExp(r'^[A-Za-z]+Exception:\s*'), '');
   return text.isEmpty ? message : text;
 }
+
+/// §1132: on PC, a load that fails because a website
+/// session is required opens that session capture by
+/// itself (Okami 2026-12-28 11:13 CST: FurAffinity
+/// Gallery only showed «Failed to load posts»). Pure
+/// gate so the rule is testable: desktop only, the
+/// error really asks for sign-in, and this exact
+/// source+error has not already auto-opened (no loop
+/// when the user cancels or the session still fails;
+/// the manual Sign in button stays).
+bool autoWebSessionShouldOpen({
+  required bool isDesktop,
+  required String errorText,
+  required bool alreadyOpened,
+}) => isDesktop && !alreadyOpened && sessionErrorNeedsSignIn(errorText);
+
+/// §1132: identity of one auto-open, so two tabs or
+/// panels failing on the same source open one capture,
+/// never a stack of them.
+String autoWebSessionKey({
+  required String host,
+  required String? username,
+  required String errorText,
+}) => '$host|${username ?? ''}|${errorText.hashCode}';

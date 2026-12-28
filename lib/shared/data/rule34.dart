@@ -74,10 +74,20 @@ const String rule34CaptureProbeScript = r'''
 (() => {
   const lines = [document.documentElement.outerHTML];
   const descriptor = (e) => [
-    e.type, e.name, e.id, e.placeholder,
+    e.type, e.name, e.id, e.placeholder, e.title,
     e.getAttribute && e.getAttribute('aria-label'),
     e.labels && e.labels[0] && e.labels[0].innerText,
     e.closest && e.closest('label') && e.closest('label').innerText,
+    // §1148: Kurosearch Account labels the pair by its
+    // section heading, not per-field labels, so the
+    // desktop probe never named the fields and Confirm
+    // stayed opaque with the pair on screen (Okami PC
+    // 2026-12-28). Carry the nearest heading too.
+    e.closest && e.closest('section,form,fieldset') &&
+      e.closest('section,form,fieldset')
+        .querySelector('h1,h2,h3,h4,legend') &&
+      e.closest('section,form,fieldset')
+        .querySelector('h1,h2,h3,h4,legend').innerText,
   ].filter(Boolean).join(' ').toLowerCase();
   const emit = (desc, value) => {
     if (!value) return;
@@ -90,7 +100,16 @@ const String rule34CaptureProbeScript = r'''
     if (/api_?key|user_?id/i.test(v)) lines.push(v);
   };
   document.querySelectorAll('input,textarea').forEach((e) => {
-    emit(descriptor(e), e.value);
+    const desc = descriptor(e);
+    // A login password is never harvested: only a
+    // password field its own descriptor calls an API
+    // key/token may emit (§254, kept in §1148).
+    if (e.type === 'password' &&
+        !/api[_ -]?key|access[_ -]?token/.test(
+          [e.name, e.id, e.placeholder,
+           e.getAttribute && e.getAttribute('aria-label')]
+            .filter(Boolean).join(' ').toLowerCase())) return;
+    emit(desc, e.value);
   });
   [window.localStorage, window.sessionStorage].forEach((store) => {
     try {
@@ -207,10 +226,19 @@ String rule34UserUrl(String username) =>
       RegExp(r'api_key=([A-Za-z0-9_-]{8,})').firstMatch(text) ??
       RegExp(
         r'"(?:apiKey|api_key)"\s*:\s*"([A-Za-z0-9_-]{8,})"',
+      ).firstMatch(text) ??
+      RegExp(
+        r'api[_ ]?key\s*[:#]\s*"?([A-Za-z0-9_-]{8,})"?',
+        caseSensitive: false,
       ).firstMatch(text);
   final RegExpMatch? user =
       RegExp(r'user_id=(\d+)').firstMatch(text) ??
-      RegExp(r'"(?:userId|user_id)"\s*:\s*"?(\d+)"?').firstMatch(text);
+      RegExp(r'"(?:userId|user_id)"\s*:\s*"?(\d+)"?').firstMatch(text) ??
+      // §1148: Account may render the pair as labelled
+      // text (User ID: 123 / API key: …) with no = or
+      // JSON quotes; that on-screen pair lights Confirm.
+      RegExp(r'user[_ ]?id\s*[:#]\s*(\d+)', caseSensitive: false)
+          .firstMatch(text);
   if (key == null || user == null) return null;
   return (userId: user.group(1)!, apiKey: key.group(1)!);
 }

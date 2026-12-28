@@ -29,6 +29,14 @@ import 'package:dio/dio.dart';
 ///   the AT URI (see [blueskyPostId]), and the URI itself is kept
 ///   in a small registry so detail/like calls can find it again.
 const String blueskyPublicApiBase = 'https://public.api.bsky.app/xrpc';
+
+/// §1147 (Okami 2026-12-28 12:26 CST, PC Bluesky Anonymous
+/// «Failed to load posts»): the uncached AppView. The public
+/// host's CDN answers some guest reads (searchPosts measured
+/// 403 as a CDN page, getFeed Discover on Okami's PC) where
+/// this host serves the same unauthenticated read, so a guest
+/// 401/403 retries here once before failing honest.
+const String blueskyAppViewApiBase = 'https://api.bsky.app/xrpc';
 const String blueskyServiceApiBase = 'https://bsky.social/xrpc';
 
 /// Bluesky's official Discover / What's Hot feed generator, used
@@ -36,6 +44,13 @@ const String blueskyServiceApiBase = 'https://bsky.social/xrpc';
 /// one from the AT Protocol feed documentation.
 const String blueskyWhatsHotFeedUri =
     'at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot';
+
+/// §1147: Bluesky's official non-personalized Hot Classic
+/// feed, the guest Home/Hot fallback when Discover
+/// (whats-hot, personalized for signed-in accounts) refuses
+/// a guest read on both AppView hosts.
+const String blueskyHotClassicFeedUri =
+    'at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/hot-classic';
 
 /// Identity-headers keys holding the Bluesky session. They are
 /// per-identity config, never sent as HTTP headers of their own:
@@ -863,13 +878,29 @@ class BlueskyApiClient {
         // Fall through to the guest read below.
       }
     }
-    final Response<dynamic> response = await _send(
-      'GET',
-      '$blueskyPublicApiBase/$endpoint',
-      queryParameters: queryParameters,
-      cancelToken: cancelToken,
-    );
-    return _jsonMap(response.data);
+    try {
+      final Response<dynamic> response = await _send(
+        'GET',
+        '$blueskyPublicApiBase/$endpoint',
+        queryParameters: queryParameters,
+        cancelToken: cancelToken,
+      );
+      return _jsonMap(response.data);
+    } on BlueskyException catch (e) {
+      // §1147: guest 401/403 from the public CDN is not yet
+      // proof the read needs sign-in — the uncached AppView
+      // serves some of these unauthenticated. Retry once
+      // there; a second refusal stays the honest error
+      // (guest search still becomes its sign-in banner).
+      if (e.statusCode != 401 && e.statusCode != 403) rethrow;
+      final Response<dynamic> response = await _send(
+        'GET',
+        '$blueskyAppViewApiBase/$endpoint',
+        queryParameters: queryParameters,
+        cancelToken: cancelToken,
+      );
+      return _jsonMap(response.data);
+    }
   }
 
   /// POST one authenticated XRPC [endpoint] (likes). Needs a

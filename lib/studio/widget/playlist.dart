@@ -14,6 +14,7 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -2222,59 +2223,118 @@ class _ExpandedSurface {
   /// first dependencies, when it is current.
   Route<dynamic>? route;
 
+  /// §1130 (Okami 2026-12-28 11:08 CST PC, Hanimu
+  /// detail, build §1120–§1124): «La barra de
+  /// reproducción sigue bugeandose al cerrarse con
+  /// la flecha en pc tambien, y ademas sale
+  /// transparente, solo se muestran los controles
+  /// flotando y sin la x ni la flecha». On PC each
+  /// tab/panel owns its Navigator, session and bar
+  /// (§653), but this owner list and flag are
+  /// global: a surface expanded in one tab (its
+  /// route isCurrent in THAT navigator, even while
+  /// the tab sits inactive) kept every other tab's
+  /// bar in the transparent expanded layout, no
+  /// title/flecha/X. Owners carry their navigator;
+  /// a bar only follows owners of its own.
+  NavigatorState? navigator;
+
   bool get isCurrent => route == null || route!.isCurrent;
+
+  bool isCurrentIn(NavigatorState? barNavigator) =>
+      isCurrent &&
+      (barNavigator == null ||
+          navigator == null ||
+          identical(navigator, barNavigator));
 }
 
 final List<_ExpandedSurface> _expandedSurfaces = [];
 
-bool get _expandedPageAlive =>
-    _expandedSurfaces.any((surface) => surface.isPage && surface.isCurrent);
+bool _expandedPageAliveIn(NavigatorState? navigator) => _expandedSurfaces.any(
+  (surface) => surface.isPage && surface.isCurrentIn(navigator),
+);
 
 /// §1124: the expanded bar layout belongs only to
 /// a surface whose route is on screen now.
-bool get _expandedLayoutActive =>
+/// §1130: and only in this bar's own tab/panel
+/// navigator on PC.
+bool _expandedLayoutActiveIn(NavigatorState? navigator) =>
     playbackExpanded.value &&
-    _expandedSurfaces.any((surface) => surface.isCurrent);
+    _expandedSurfaces.any((surface) => surface.isCurrentIn(navigator));
 
-/// §1124: register/unregister can leave the flag
-/// value unchanged (covered page suspends while a
-/// marker remains, uncovered reclaims) — pulse it
-/// so the bar re-evaluates who is current instead
-/// of painting the stale layout until some other
-/// rebuild happens by.
-void _pulsePlaybackExpanded() {
-  if (!playbackExpanded.value) return;
-  playbackExpanded.value = false;
-  playbackExpanded.value = true;
+bool get _expandedLayoutActive => _expandedLayoutActiveIn(null);
+
+/// §1125 (Okami 2026-12-28 01:58 CST phone,
+/// HentaiLa, after build §1120–§1124): «Sigue
+/// bugeandose la barra de reproduccion, ahora al
+/// cerrarse se pone transparente y desaparecio la
+/// flecha y la cruz». §1124's pulse flipped the
+/// flag false->true from register/unregister —
+/// including the expanded page's initState, mid
+/// build — so every bar/shell listener threw
+/// markNeedsBuild during build and the repaint
+/// that restores the collapsed bar (opaque fondo,
+/// title, flecha, X) was lost on device. Owners
+/// changing is its own version signal now, bumped
+/// after the frame when called during build; the
+/// flag itself only ever flips outside build.
+final ValueNotifier<int> _expandedSurfacesVersion = ValueNotifier<int>(0);
+bool _expandedVersionBumpQueued = false;
+
+void _bumpExpandedSurfacesVersion() {
+  if (SchedulerBinding.instance.schedulerPhase ==
+      SchedulerPhase.persistentCallbacks) {
+    if (_expandedVersionBumpQueued) return;
+    _expandedVersionBumpQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _expandedVersionBumpQueued = false;
+      _expandedSurfacesVersion.value++;
+    });
+  } else {
+    _expandedSurfacesVersion.value++;
+  }
+}
+
+void _setPlaybackExpanded(bool value) {
+  if (playbackExpanded.value == value) return;
+  if (SchedulerBinding.instance.schedulerPhase ==
+      SchedulerPhase.persistentCallbacks) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Re-derive from the owners still alive then,
+      // never a stale flip queued mid-build.
+      playbackExpanded.value = _expandedSurfaces.any(
+        (surface) => surface.isCurrent,
+      );
+    });
+  } else {
+    playbackExpanded.value = value;
+  }
 }
 
 void _registerExpandedSurface(_ExpandedSurface surface) {
   if (!_expandedSurfaces.contains(surface)) {
     _expandedSurfaces.add(surface);
   }
-  if (playbackExpanded.value) {
-    _pulsePlaybackExpanded();
-  } else {
-    playbackExpanded.value = true;
-  }
+  _bumpExpandedSurfacesVersion();
+  _setPlaybackExpanded(true);
 }
 
 void _unregisterExpandedSurface(_ExpandedSurface surface) {
   _expandedSurfaces.remove(surface);
-  if (_expandedSurfaces.isEmpty) {
+  _bumpExpandedSurfacesVersion();
+  if (!_expandedSurfaces.any((surface) => surface.isCurrent)) {
     // §1058: dispose runs with the tree locked, so
     // flipping the notifier synchronously throws
     // markNeedsBuild; the token is already out, the
     // flag follows next frame (still mid-slide).
+    // §1125: no CURRENT owner left is enough — a
+    // covered/popping token must not keep the bar
+    // in its transparent expanded layout.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_expandedSurfaces.isEmpty) {
+      if (!_expandedSurfaces.any((surface) => surface.isCurrent)) {
         playbackExpanded.value = false;
       }
     });
-  } else {
-    // §1124: a surface remains but who carries
-    // flechita/X may have changed — repaint now.
-    _pulsePlaybackExpanded();
   }
 }
 
@@ -2356,6 +2416,7 @@ class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _surface.route = ModalRoute.of(context);
+    _surface.navigator = _surface.route?.navigator;
   }
 
   @override
@@ -2378,7 +2439,7 @@ class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker>
       // §1124: enroll is an event, not dispose —
       // restore the collapsed bar (title + flechita
       // + X) synchronously, never next frame.
-      if (_expandedSurfaces.isEmpty) {
+      if (!_expandedSurfaces.any((surface) => surface.isCurrent)) {
         playbackExpanded.value = false;
       }
       if (mounted) Navigator.of(context).maybePop();
@@ -2439,7 +2500,8 @@ void expandPlaybackFullscreen(
   }
   // §1058: claim the page token synchronously, so
   // the bar never sees expanded=true with no owner.
-  final _ExpandedSurface surface = _ExpandedSurface(Object(), isPage: true);
+  final _ExpandedSurface surface = _ExpandedSurface(Object(), isPage: true)
+    ..navigator = navigator;
   _registerExpandedSurface(surface);
   // §665: unroll upward from the bar to real
   // fullscreen instead of a plain page push.
@@ -2519,11 +2581,17 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
   // §910: a fullscreen page in the split secondary
   // panel must not hide the primary panel's menu.
   bool _hideApplies = true;
+  // §1129: when the inactivity hide last fired, so
+  // a reveal synthesized by the layout shift itself
+  // (video growing under a stationary cursor) can
+  // be told apart from a real mouse move.
+  DateTime? _interfaceHiddenAt;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     widget.surface.route = ModalRoute.of(context);
+    widget.surface.navigator = widget.surface.route?.navigator;
     _hideApplies = fullscreenMenuHideApplies(context);
   }
 
@@ -2614,9 +2682,38 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
           ? !session.embedPaused
           : (_player()?.state.playing ?? false);
       if (playing) {
+        _interfaceHiddenAt = DateTime.now();
         _menuHide.set(true);
       }
     });
+  }
+
+  /// §1129 (Okami 2026-12-28 10:43 CST PC Hanimu
+  /// expandido: «Con inactividad el video si se
+  /// agranda pero los controles no se esconden»):
+  /// the §1102 hide fired and the reserve lifted
+  /// (video grew), but the controls were back over
+  /// it. Growing under a stationary PC cursor
+  /// shifts the stage layout, and the hover that
+  /// shift synthesizes revealed the interface again
+  /// at once — hide, grow, reveal, shrink, loop.
+  /// A reveal landing right after the hide is that
+  /// echo, not the user: ignore it and stay hidden;
+  /// the next real mouse move/wheel/tap reveals and
+  /// reschedules as before. Pause still never hides
+  /// (the timer checks playing when it fires), and
+  /// the §1101 title/exit above never hides.
+  void _revealInterface() {
+    final DateTime? hiddenAt = _interfaceHiddenAt;
+    if (hiddenAt != null &&
+        fullscreenMenuHiddenCount.value > 0 &&
+        DateTime.now().difference(hiddenAt) <
+            const Duration(milliseconds: 800)) {
+      return;
+    }
+    _interfaceHiddenAt = null;
+    _menuHide.release();
+    _scheduleHide();
   }
 
   VideoPlayer? _player() {
@@ -2641,7 +2738,7 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
     // in the bar synchronously during the slide
     // back; the post-frame heal alone left the
     // expanded layout stranded over the detail.
-    if (_expandedSurfaces.isEmpty) {
+    if (!_expandedSurfaces.any((surface) => surface.isCurrent)) {
       playbackExpanded.value = false;
     }
     _menuHide.release();
@@ -2827,11 +2924,9 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
       return FullscreenExitScope(
         // §1102: reveal also reschedules the inactivity
         // hide (Hanimu bottom controls + bar; the title
-        // bar above stays, §1101).
-        onReveal: () {
-          _menuHide.release();
-          _scheduleHide();
-        },
+        // bar above stays, §1101). §1129: through the
+        // post-hide echo guard.
+        onReveal: _revealInterface,
         onExit: _minimize,
         child: Scaffold(
           backgroundColor: Colors.black,
@@ -2851,10 +2946,8 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
                   // controls row count as activity —
                   // reveal the bottom interface and push
                   // the inactivity hide out again.
-                  onFillActivity: () {
-                    _menuHide.release();
-                    _scheduleHide();
-                  },
+                  // §1129: same echo guard as onReveal.
+                  onFillActivity: _revealInterface,
                   fillBottomInset: _expandedBarHeight(context),
                   fillBackgroundUrl: item.thumbnailUrl,
                 ),
@@ -3517,19 +3610,34 @@ class PlaylistPlaybackBar extends StatelessWidget {
                     ModalMenuObserver.pruneStale();
                   });
                 }
-                return ValueListenableBuilder<bool>(
-                  valueListenable: playbackExpanded,
-                  builder: (context, flag, _) {
+                return ListenableBuilder(
+                  // §1125: owners changing (covered,
+                  // uncovered, enrolled) repaints who
+                  // carries flecha/X even when the
+                  // flag value itself does not flip.
+                  listenable: Listenable.merge([
+                    playbackExpanded,
+                    _expandedSurfacesVersion,
+                  ]),
+                  builder: (context, _) {
+                    final bool flag = playbackExpanded.value;
                     // §1124: layout follows a current
                     // surface, not the raw flag.
-                    final bool expanded = flag && _expandedLayoutActive;
+                    final bool expanded =
+                        flag &&
+                        _expandedLayoutActiveIn(navigatorKey?.currentState);
                     // §1058: expanded with no owner left
                     // is stranded — heal back to the
                     // collapsed bar (title + flechita + X)
                     // instead of painting controls only.
-                    if (flag && _expandedSurfaces.isEmpty) {
+                    if (flag &&
+                        !_expandedSurfaces.any(
+                          (surface) => surface.isCurrent,
+                        )) {
                       WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (_expandedSurfaces.isEmpty) {
+                        if (!_expandedSurfaces.any(
+                          (surface) => surface.isCurrent,
+                        )) {
                           playbackExpanded.value = false;
                         }
                       });
@@ -3557,7 +3665,11 @@ class PlaylistPlaybackBar extends StatelessWidget {
                             // other expanded state (detail
                             // fullscreen marker, stranded flag)
                             // gets them in the bar itself.
-                            expandedBarButtons: expanded && !_expandedPageAlive,
+                            expandedBarButtons:
+                                expanded &&
+                                !_expandedPageAliveIn(
+                                  navigatorKey?.currentState,
+                                ),
                           ),
                         ),
                         // §1076 (Okami 2026-12-26 11:23 CST
@@ -3589,7 +3701,10 @@ class PlaylistPlaybackBar extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
-                                if (!expanded || !_expandedPageAlive)
+                                if (!expanded ||
+                                    !_expandedPageAliveIn(
+                                      navigatorKey?.currentState,
+                                    ))
                                   IconButton(
                                     visualDensity: VisualDensity.compact,
                                     padding: EdgeInsets.zero,
@@ -3691,11 +3806,14 @@ class PlaylistPlaybackBar extends StatelessWidget {
         // and route currency, re-evaluated here on
         // every session/flag change — never a stale
         // parameter captured by the outer builder.
+        // §1125: and on every owner change.
         playbackExpanded,
+        _expandedSurfacesVersion,
       ]),
       builder: (context, _) {
-        expanded = _expandedLayoutActive;
-        expandedBarButtons = expanded && !_expandedPageAlive;
+        expanded = _expandedLayoutActiveIn(navigatorKey?.currentState);
+        expandedBarButtons =
+            expanded && !_expandedPageAliveIn(navigatorKey?.currentState);
         final PlaylistItem? item = session.item;
         final String? key = session.playerKey;
         // §620: media-session sync/actions live in
@@ -4003,49 +4121,27 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                   if (hideClose)
                                     const SizedBox(width: 40, height: 40)
                                   else
-                                    ValueListenableBuilder<bool>(
-                                      valueListenable: playbackExpanded,
-                                      builder: (context, expanded, _) => IconButton(
-                                        visualDensity: VisualDensity.compact,
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(
-                                          minWidth: 40,
-                                          minHeight: 40,
-                                        ),
-                                        iconSize: 26,
-                                        icon: Icon(
-                                          expanded
-                                              ? Icons.keyboard_arrow_down
-                                              : Icons.keyboard_arrow_up,
-                                        ),
-                                        tooltip: expanded
-                                            ? context.tr('Minimize')
-                                            : context.tr('Expand'),
-                                        onPressed: () {
-                                          if (expanded) {
-                                            playbackExpanded.value = false;
-                                            // §799: the fullscreen page
-                                            // releases its own menu hold
-                                            // on dispose; no absolute reset
-                                            // here (it clobbered the detail
-                                            // frame's counted hold).
-                                            final NavigatorState? navigator =
-                                                navigatorKey?.currentState ??
-                                                MenuNavigatorScope.maybeOf(
-                                                  context,
-                                                ) ??
-                                                Navigator.maybeOf(context);
-                                            navigator
-                                                ?.pop(); // §648: maybePop can be vetoed by shell scopes
-                                          } else {
-                                            expandPlaybackFullscreen(
-                                              context,
-                                              navigator:
-                                                  navigatorKey?.currentState,
-                                              hasInlineMenu: hasInlineMenu,
-                                            );
-                                          }
-                                        },
+                                    // §1125: the title row only
+                                    // paints collapsed, so this
+                                    // flecha always points up
+                                    // and expands — never a
+                                    // down arrow popping the
+                                    // detail under a stranded
+                                    // flag.
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 40,
+                                        minHeight: 40,
+                                      ),
+                                      iconSize: 26,
+                                      icon: const Icon(Icons.keyboard_arrow_up),
+                                      tooltip: context.tr('Expand'),
+                                      onPressed: () => expandPlaybackFullscreen(
+                                        context,
+                                        navigator: navigatorKey?.currentState,
+                                        hasInlineMenu: hasInlineMenu,
                                       ),
                                     ),
                                   // §852: placeholder while the

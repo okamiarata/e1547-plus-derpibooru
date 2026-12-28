@@ -1593,6 +1593,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   bool _fillChromeVisible = true;
   Timer? _fillChromeTimer;
 
+  /// §1129: last hover position that counted as
+  /// activity; hover synthesized at the same spot
+  /// by the hide's layout shift does not reveal.
+  Offset? _lastFillHoverPosition;
+
   void _scheduleFillChromeHide() {
     if (!widget.fill) return;
     _fillChromeTimer?.cancel();
@@ -4852,12 +4857,21 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           final double blurSigma = MediaQuery.sizeOf(context).shortestSide < 600
               ? 16
               : 28;
-          // §1097: no Figma blur/overlay treatment over
-          // or around Hanimu — plain stage, bar below.
+          // §1128 (Okami 2026-12-28 10:41 CST PC
+          // Hanimu expandido: «En hanimu el reproductor
+          // no muestra blur del fondo»): §1097 read the
+          // site rule (nothing drawn over the image) as
+          // no blur around Hanimu either, so its stage
+          // sat on plain black sides. The one general
+          // blur (§951) paints BEHIND/AROUND the
+          // contained video rectangle, never over it:
+          // the embed gives no frame, so the official
+          // poster/thumbnail fills, blurred+darkened,
+          // like every other WebView fallback. Title
+          // above (§1101) and controls below stay
+          // outside the rectangle; subtitles uncovered.
           final Widget? posterBackground =
-              !_isHanimu &&
-                  !showIntegrated &&
-                  widget.fillBackgroundUrl.isNotEmpty
+              !showIntegrated && widget.fillBackgroundUrl.isNotEmpty
               ? Stack(
                   fit: StackFit.expand,
                   children: [
@@ -4894,7 +4908,13 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
               _revealFillChrome();
               widget.onFillActivity?.call();
             },
-            onPointerHover: (_) {
+            onPointerHover: (event) {
+              // §1129: real movement only (see
+              // _lastFillHoverPosition).
+              if (event.position == _lastFillHoverPosition) {
+                return;
+              }
+              _lastFillHoverPosition = event.position;
               _revealFillChrome();
               widget.onFillActivity?.call();
             },
@@ -4986,10 +5006,11 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                                 child: child,
                               ),
                             ),
-                        child: ColoredBox(
-                          color: Colors.black,
-                          child: _hanimuControls(context),
-                        ),
+                        // §1128: no black strip of its
+                        // own — the row floats over the
+                        // one general blur (§951), still
+                        // below the video rectangle.
+                        child: _hanimuControls(context),
                       ),
                     ),
                   if (choices != null)

@@ -409,6 +409,15 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // §1036 failure. Referer + browser UA below, both
     // faces; guest only, no cookie ever rides here.
     fallback = 'https://hentaidb.xyz/';
+  } else if (host == 'rule34.xxx' || host.endsWith('.rule34.xxx')) {
+    // §1148 (Okami 2026-12-28 12:32 CST): Kurosearch PC
+    // Home posts/authors loaded, every cover a warning
+    // triangle. Preview/sample/file media on the
+    // rule34.xxx CDN family (wimg/us/…) is only ever
+    // hotlinked from kurosearch.com pages; bare grid
+    // requests are walled like §526/§1106. Referer +
+    // browser UA below; the API pair never rides here.
+    fallback = 'https://kurosearch.com/';
   } else if (host == 'preview.redd.it' ||
       host == 'i.redd.it' ||
       host == 'external-preview.redd.it' ||
@@ -493,6 +502,7 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
         fallback == 'https://vercomicsporno.com/' ||
         fallback == 'https://vermangasporno.com/' ||
         fallback == 'https://hentaidb.xyz/' ||
+        fallback == 'https://kurosearch.com/' ||
         fallback == 'https://www.fanbox.cc/' ||
         (fallback?.startsWith('https://e-hentai.org/') ?? false) ||
         (fallback?.startsWith('https://exhentai.org/') ?? false))

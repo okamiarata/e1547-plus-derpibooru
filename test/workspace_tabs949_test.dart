@@ -190,6 +190,9 @@ void main() {
       from,
       kind: PointerDeviceKind.mouse,
     );
+    // §1131: the drag starts after holding a beat, so
+    // a click can never start (and strand) the session.
+    await tester.pump(clickDragDelay + const Duration(milliseconds: 50));
     await gesture.moveBy(const Offset(-24, 0));
     await tester.pump();
     await gesture.moveTo(to);

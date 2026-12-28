@@ -230,6 +230,14 @@ class FullscreenExitScope extends StatefulWidget {
 class _FullscreenExitScopeState extends State<FullscreenExitScope> {
   final FocusNode _focusNode = FocusNode(debugLabel: 'fullscreen-exit');
 
+  /// §1129: last hover position that revealed. A
+  /// layout shift under a stationary cursor (the
+  /// video growing when the interface hides) can
+  /// synthesize hover at the SAME position; that is
+  /// not the user moving the mouse and must not
+  /// reveal what just hid.
+  Offset? _lastHoverPosition;
+
   @override
   void dispose() {
     _focusNode.dispose();
@@ -258,7 +266,14 @@ class _FullscreenExitScopeState extends State<FullscreenExitScope> {
           // frame/bar (and their exit buttons) back,
           // like every desktop player. Touch never
           // hovers, so mobile immersive is unchanged.
-          onHover: (_) => widget.onReveal?.call(),
+          // §1129: only a real move reveals — hover
+          // synthesized at the same position by the
+          // hide's own layout shift does not.
+          onHover: (event) {
+            if (event.position == _lastHoverPosition) return;
+            _lastHoverPosition = event.position;
+            widget.onReveal?.call();
+          },
           child: Listener(
             // §912: the wheel reveals too («Si sirve
             // usar el scroll») without consuming it.
@@ -2120,7 +2135,11 @@ Widget _modeDraggable(
     return child;
   }
   final Color accent = Theme.of(context).colorScheme.primary;
-  return Draggable<DrawerMode>(
+  return LongPressDraggable<DrawerMode>(
+    // §1131: click first, drag after a beat (see
+    // clickDragDelay) — a stranded drag session must
+    // never eat the mode/tab clicks after it.
+    delay: clickDragDelay,
     data: mode,
     feedback: Material(
       color: Colors.transparent,

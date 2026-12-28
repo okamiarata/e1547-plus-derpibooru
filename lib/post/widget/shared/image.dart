@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
@@ -337,18 +338,63 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     // than 15s before the tile warns and evicts the
     // partial download.
     final bool ngfiles = (_url ?? '').contains('.ngfiles.com/');
-    _timeoutTimer = Timer(Duration(seconds: sprite || ngfiles ? 60 : 15), () {
-      if (!mounted || _loaded) return;
-      setState(() => _timedOut = true);
-      _scheduleRetry();
-    });
+    // §1133 (Okami 2026-12-28 11:18 CST, PC e926 grid
+    // all hexagon: «E621 sigue fallando a veces»): a
+    // challenged static*.e926.net request hangs instead
+    // of erroring, so the 15s timeout burned per attempt
+    // before the §1110 mirror was ever tried. Six
+    // seconds is plenty for a preview tier; the mirror
+    // then gets its own full timeout.
+    final bool e926Static = _isE926StaticUrl(_url);
+    _timeoutTimer = Timer(
+      Duration(seconds: sprite || ngfiles ? 60 : e926Static ? 6 : 15),
+      () {
+        if (!mounted || _loaded) return;
+        setState(() => _timedOut = true);
+        _scheduleRetry();
+      },
+    );
   }
 
   static const int _maxRetries = 3;
 
+  static bool _isE926StaticUrl(String? url) =>
+      url != null &&
+      RegExp(r'^static\d+\.e926\.net$').hasMatch(Uri.tryParse(url)?.host ?? '');
+
+  static bool _isE621FamilyStaticUrl(String url) => RegExp(
+    r'^static\d+\.(e621|e926)\.net$',
+  ).hasMatch(Uri.tryParse(url)?.host ?? '');
+
   void _scheduleRetry() {
     final String? url = _url;
     if (url == null) return;
+    // §1133: §1110 made the e621 mirror the first
+    // fallback, but it still sat behind three same-URL
+    // retries against the challenged e926 CDN, each
+    // burning its timeout — the whole PC grid stayed
+    // hexagon. A challenged host does not heal inside
+    // one tile's retry loop: first failure on
+    // static*.e926.net goes straight to the same-tier
+    // mirror (post itself stays e926). The mirror URL
+    // is a different cache key, so no negative cache
+    // from the e926 failure can poison it, and the
+    // failed e926 entry is evicted by the fallback path.
+    if (_isE926StaticUrl(url)) {
+      final String? fallback = _fallbackUrl;
+      if (fallback != null &&
+          RegExp(
+            r'^static\d+\.e621\.net$',
+          ).hasMatch(Uri.tryParse(fallback)?.host ?? '')) {
+        Logger('E621').info('E621 leg', {
+          'host': Uri.tryParse(url)?.host ?? '',
+          'outcome': 'mirror-fallback',
+          'attempt': _attempt,
+        });
+        _scheduleFallback();
+        return;
+      }
+    }
     if (_attempt >= _maxRetries) {
       // Retrying the same URL is done; the post carries the
       // same image under another size's URL (the detail
@@ -370,8 +416,14 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     // re-trips the limit. itch.zone covers back off longer
     // and spread by URL hash so tiles do not retry in sync.
     final bool itchMedia = url.contains('.itch.zone/');
+    // §1133: same spread for the e621 family CDN — a
+    // whole grid retrying in sync re-trips the throttle
+    // that failed it («sigue fallando a veces»).
+    final bool e621Family = _isE621FamilyStaticUrl(url);
     final int retryMs = itchMedia
         ? 4000 * (_attempt + 1) + (url.hashCode.abs() % 2000)
+        : e621Family
+        ? 1500 * (_attempt + 1) + (url.hashCode.abs() % 1500)
         : 900 * (_attempt + 1);
     _retryTimer = Timer(Duration(milliseconds: retryMs), () async {
       if (refreshSid) {

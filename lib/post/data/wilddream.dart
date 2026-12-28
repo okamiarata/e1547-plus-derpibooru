@@ -1030,9 +1030,62 @@ Future<String> wildDreamHtmlGet(
       }
     }
   }
+  // §1144 (Okami, 2026-12-28 12:19 CST, PC): both Dio
+  // hosts answered 403 with a saved website session, so
+  // Home died as «refused this sign-in» even though guest
+  // is complete and the embedded profile may still hold a
+  // live session. Last leg: read the www page inside the
+  // hidden web session (live cookies, real browser agent),
+  // like FurAffinity/BOOTH. Session only ever on www.
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) {
+    _logger.info(
+      'WildDreamFeed leg=hidden outcome=no-reader '
+      'signed=$signedIn status=$lastStatus',
+    );
+  } else {
+    try {
+      final Uri url = Uri.parse(
+        '$wildDreamBaseUrl$path',
+      ).replace(
+        queryParameters: queryParameters?.map(
+          (key, value) => MapEntry(key, '$value'),
+        ),
+      );
+      final String html = await reader(
+        host: wildDreamBaseUrl,
+        url: url.toString(),
+      );
+      if (wildDreamHtmlLooksUsable(html)) {
+        _logger.info(
+          'WildDreamFeed leg=hidden outcome=ok '
+          'signed=$signedIn status=$lastStatus',
+        );
+        return html;
+      }
+      _logger.info(
+        'WildDreamFeed leg=hidden outcome=unusable '
+        'signed=$signedIn status=$lastStatus',
+      );
+    } on Object catch (error) {
+      _logger.info(
+        'WildDreamFeed leg=hidden '
+        'outcome=${hiddenSessionFailureOutcome(error)} '
+        'signed=$signedIn status=$lastStatus',
+      );
+    }
+  }
+  _logger.info(
+    'WildDreamFeed leg=dio outcome=error signed=$signedIn '
+    'status=$lastStatus failures=${failures.join(',')}',
+  );
   throw WildDreamException(
-    'WildDream did not answer (${failures.join('; ')}). '
-    'Check your connection and try again.',
+    signedIn
+        ? 'WildDream did not answer (${failures.join('; ')}). '
+              'Your saved website session was not deleted; '
+              'reconnect it in Edit account and try again.'
+        : 'WildDream did not answer (${failures.join('; ')}). '
+              'Check your connection and try again.',
     statusCode: lastStatus,
   );
 }

@@ -203,6 +203,15 @@ String hiddenSessionFailureOutcome(Object error) {
   if (text.contains('needs an https') || text.contains('needs https')) {
     return 'failed-bad-url';
   }
+  // §1140 (Okami 2026-12-28 11:39 CST, Tumblr PC):
+  // fetchJson wraps `error:status:401` in an
+  // UnsupportedError, so a dead saved session read as
+  // failed-unsupported and hid that both legs were
+  // simply unauthenticated. Name the status.
+  final RegExpMatch? status = RegExp(
+    r'status:(\d{3})',
+  ).firstMatch(text);
+  if (status != null) return 'failed-status-${status.group(1)}';
   if (error is UnsupportedError) return 'failed-unsupported';
   if (error is StateError) return 'failed-state';
   return 'failed-other';

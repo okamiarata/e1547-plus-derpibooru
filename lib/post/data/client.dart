@@ -4651,16 +4651,58 @@ class PostClient {
         'Itaku in Edit account.',
       );
     }
-    final Post current = await itakuSubmission(dio, postId);
-    if (current.isFavorited == like) return;
-    final Object? data = await itakuApi(
-      dio,
-      '/api/galleries/images/$postId/like/',
-    );
-    if (data is! Map || data['liked_by_you'] != like) {
-      throw UnsupportedError(
-        'Itaku did not confirm the like change; check it on Itaku.',
+    final Logger logger = Logger('ItakuLike');
+    try {
+      final Post current = await itakuSubmission(dio, postId);
+      if (current.isFavorited == like) {
+        logger.info('ItakuLike leg outcome=already like=$like');
+        return;
+      }
+      final Object? data = await itakuApi(
+        dio,
+        '/api/galleries/images/$postId/like/',
       );
+      if (data is! Map || data['liked_by_you'] != like) {
+        logger.info('ItakuLike leg outcome=unconfirmed like=$like');
+        throw const ItakuException(
+          'Itaku did not confirm the like change with your '
+          'saved website session (it was not deleted); '
+          'refresh it in Edit account and try again.',
+        );
+      }
+      logger.info('ItakuLike leg outcome=ok like=$like');
+    } on Object catch (e) {
+      if (e is! ItakuException && e is! DioException) rethrow;
+      // §1143: saved-cookie leg failed; retry once in
+      // the live hidden website session before giving
+      // up. Saved session is never deleted.
+      final bool ok = await _itakuLikeHidden(postId, like: like);
+      if (!ok) rethrow;
+    }
+  }
+
+  Future<bool> _itakuLikeHidden(int postId, {required bool like}) async {
+    final Logger logger = Logger('ItakuLike');
+    final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+    if (runner == null) {
+      logger.info('ItakuLike leg=hidden outcome=no-runner like=$like');
+      return false;
+    }
+    try {
+      final String envelope = await runner(
+        pageUrl: itakuImageUrl(postId),
+        script: itakuLikeHiddenScript(postId: postId, like: like),
+        waitForLoad: true,
+      ).timeout(const Duration(seconds: 25));
+      final String outcome = itakuLikeHiddenOutcome(envelope);
+      logger.info('ItakuLike leg=hidden outcome=$outcome like=$like');
+      return outcome == 'ok' || outcome == 'already';
+    } on Object catch (e) {
+      logger.info(
+        'ItakuLike leg=hidden '
+        'outcome=${hiddenSessionFailureOutcome(e)} like=$like',
+      );
+      return false;
     }
   }
 
@@ -6732,16 +6774,52 @@ class PostClient {
     Map<String, dynamic> params, {
     CancelToken? cancelToken,
   }) async {
-    final Map<String, dynamic> json = await _bluesky.get(
-      'app.bsky.feed.getFeed',
-      queryParameters: {...params, 'feed': feedUri},
-      publicFallback: true,
-      cancelToken: cancelToken,
-    );
-    return (
-      views: blueskyPostsFromFeed(json),
-      cursor: json['cursor'] as String?,
-    );
+    final Logger logger = Logger('BlueskyFeed');
+    try {
+      final Map<String, dynamic> json = await _bluesky.get(
+        'app.bsky.feed.getFeed',
+        queryParameters: {...params, 'feed': feedUri},
+        publicFallback: true,
+        cancelToken: cancelToken,
+      );
+      final List<BlueskyPostView> views = blueskyPostsFromFeed(json);
+      logger.info(
+        'BlueskyFeed leg outcome=ok guest=${!_bluesky.hasSession} '
+        'feed=${feedUri.split('/').last} posts=${views.length}',
+      );
+      return (views: views, cursor: json['cursor'] as String?);
+    } on BlueskyException catch (e) {
+      logger.info(
+        'BlueskyFeed leg outcome=error guest=${!_bluesky.hasSession} '
+        'feed=${feedUri.split('/').last} status=${e.statusCode} '
+        'error=${e.error}',
+      );
+      // §1147 (Okami 2026-12-28 12:26 CST, PC Bluesky
+      // Anonymous Home «Failed to load posts»): Discover is
+      // personalized and can refuse guests even on the
+      // uncached AppView (§1147 guest retry in the API
+      // client). Guest Home/Hot then falls back once to the
+      // official non-personalized Hot Classic feed; a feed
+      // the user picked never silently swaps, and signed-in
+      // failures stay honest.
+      if (_bluesky.hasSession ||
+          feedUri != blueskyWhatsHotFeedUri ||
+          (e.statusCode != 401 && e.statusCode != 403)) {
+        rethrow;
+      }
+      final Map<String, dynamic> json = await _bluesky.get(
+        'app.bsky.feed.getFeed',
+        queryParameters: {...params, 'feed': blueskyHotClassicFeedUri},
+        publicFallback: true,
+        cancelToken: cancelToken,
+      );
+      final List<BlueskyPostView> views = blueskyPostsFromFeed(json);
+      logger.info(
+        'BlueskyFeed leg outcome=hot-classic-fallback '
+        'guest=true posts=${views.length}',
+      );
+      return (views: views, cursor: json['cursor'] as String?);
+    }
   }
 
   /// A Bluesky post's thread (parents, the post, replies).
@@ -10877,6 +10955,14 @@ class PostClient {
             cancelToken: cancelToken,
           );
           parsed = tumblrPostsFromApiJson(response.data);
+          if (parsed.posts.isEmpty) {
+            Logger('TumblrFeed').info(
+              'TumblrFeed leg=dio outcome=empty '
+              'status=${response.statusCode} '
+              'shape=${tumblrApiShape(response.data)} '
+              'route=${route.path} page=$pageNumber',
+            );
+          }
         } on DioException catch (e) {
           Logger('TumblrFeed').info(
             'TumblrFeed leg=dio outcome=error '
@@ -12819,42 +12905,102 @@ class PostClient {
     final Set<int> seen = _boothSeenIds.putIfAbsent(key, () => {});
     if (pageNumber <= 1) seen.clear();
     bool boothAgeGate = false;
-    List<Post> posts = switch (translated.kind) {
-      BoothQueryKind.favorites => await boothWishListPosts(
-        dio,
-        page: pageNumber,
-        cancelToken: cancelToken,
-      ),
-      BoothQueryKind.history =>
-        pageNumber > 1
-            ? const <Post>[]
-            : boothPostsFromItemListJson(
-                await boothJsonGet(dio, url, cancelToken: cancelToken),
-              ),
-      BoothQueryKind.following => boothPostsFromHtml(
-        await boothHtmlGet(dio, url, cancelToken: cancelToken),
-      ),
-      BoothQueryKind.library =>
-        pageNumber > 1
-            ? const <Post>[]
-            : boothPostsFromLibraryHtml(
-                await boothHtmlGet(dio, url, cancelToken: cancelToken),
-              ),
-      _ => await () async {
-        final String html = await boothHtmlGet(
+    List<Post> posts;
+    try {
+      posts = switch (translated.kind) {
+        BoothQueryKind.favorites => await boothWishListPosts(
           dio,
-          url,
+          page: pageNumber,
           cancelToken: cancelToken,
-        );
-        boothAgeGate = isBoothAgeGateHtml(html);
-        // The gate's recommended safe cards are not the
-        // listing (phone 2026-12-11 night: a dozen cards,
-        // then "No more posts").
-        return boothAgeGate
-            ? const <Post>[]
-            : boothPostsFromHtml(html, shop: translated.shop);
-      }(),
-    };
+        ),
+        BoothQueryKind.history =>
+          pageNumber > 1
+              ? const <Post>[]
+              : boothPostsFromItemListJson(
+                  await boothJsonGet(dio, url, cancelToken: cancelToken),
+                ),
+        BoothQueryKind.following => boothPostsFromHtml(
+          await boothHtmlGet(dio, url, cancelToken: cancelToken),
+        ),
+        BoothQueryKind.library =>
+          pageNumber > 1
+              ? const <Post>[]
+              : boothPostsFromLibraryHtml(
+                  await boothHtmlGet(dio, url, cancelToken: cancelToken),
+                ),
+        _ => await () async {
+          final String html = await boothHtmlGet(
+            dio,
+            url,
+            cancelToken: cancelToken,
+          );
+          boothAgeGate = isBoothAgeGateHtml(html);
+          // The gate's recommended safe cards are not the
+          // listing (phone 2026-12-11 night: a dozen cards,
+          // then "No more posts").
+          return boothAgeGate
+              ? const <Post>[]
+              : boothPostsFromHtml(html, shop: translated.shop);
+        }(),
+      };
+    } on BoothException catch (e) {
+      // §1145 (Okami, 2026-12-28 12:22 CST, PC): Home
+      // answered HTTP 403 with the saved BOOTH session
+      // and died there — the guest retry below only ran
+      // on an empty listing, never on the throw, and
+      // only Favorites/profile tried the live embedded
+      // session. Retry once inside that session (its
+      // own booth.pm cookies, §1138), then as guest for
+      // public listings; the saved session is never
+      // deleted and the honest error still names the
+      // reconnect when both legs wall.
+      if ((e.statusCode != 401 && e.statusCode != 403) ||
+          translated.kind == BoothQueryKind.favorites ||
+          (cancelToken?.isCancelled ?? false)) {
+        rethrow;
+      }
+      posts = const [];
+      final String? document = await boothHiddenDocument(
+        url,
+        status: e.statusCode,
+      );
+      if (document != null) {
+        boothAgeGate = isBoothAgeGateHtml(document);
+        posts = switch (translated.kind) {
+          BoothQueryKind.history => boothPostsFromItemListJson(
+            boothJsonFromDocument(document),
+          ),
+          BoothQueryKind.library => boothPostsFromLibraryHtml(document),
+          _ =>
+            boothAgeGate
+                ? const <Post>[]
+                : boothPostsFromHtml(document, shop: translated.shop),
+        };
+      }
+      if (posts.isEmpty &&
+          translated.kind != BoothQueryKind.following &&
+          translated.kind != BoothQueryKind.library &&
+          translated.kind != BoothQueryKind.history &&
+          translated.rating != 'e') {
+        // Public listing: the saved cookie itself may be
+        // what BOOTH walls. Real guest, session untouched.
+        try {
+          final String html = await boothHtmlGet(
+            dio,
+            url,
+            cancelToken: cancelToken,
+            guest: true,
+          );
+          boothAgeGate = isBoothAgeGateHtml(html);
+          posts = boothAgeGate
+              ? const []
+              : boothPostsFromHtml(html, shop: translated.shop);
+        } on BoothException {
+          // Both legs walled: honest error below.
+        }
+      }
+      if (posts.isEmpty) throw e;
+    }
     final bool boothListingKind =
         translated.kind != BoothQueryKind.favorites &&
         translated.kind != BoothQueryKind.following &&
@@ -13861,6 +14007,71 @@ class PostClient {
     required bool favorite,
   }) async {
     _requireInkbunnyWebSession('Inkbunny favorites');
+    try {
+      await _inkbunnySetFavoriteDio(postId, favorite: favorite);
+    } on Object catch (e) {
+      if (e is! InkbunnyException && e is! DioException) rethrow;
+      // §1141: saved-cookie leg failed; retry once in
+      // the live hidden website session before giving
+      // up. Saved session is never deleted.
+      final bool ok = await _inkbunnyFavoriteHidden(postId, favorite: favorite);
+      if (!ok) rethrow;
+    }
+  }
+
+  Future<bool> _inkbunnyFavoriteHidden(
+    int postId, {
+    required bool favorite,
+  }) async {
+    final Logger logger = Logger('InkbunnyLike');
+    final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+    final int submissionId =
+        inkbunnyDecodePagePostId(postId)?.submissionId ?? postId;
+    if (runner == null) {
+      logger.info(
+        'InkbunnyLike leg=hidden outcome=no-runner favorite=$favorite',
+      );
+      return false;
+    }
+    try {
+      final String envelope = await runner(
+        pageUrl: '$inkbunnyBaseUrl/s/$submissionId',
+        script: inkbunnyFavoriteHiddenScript(
+          submissionId: submissionId,
+          favorite: favorite,
+        ),
+        waitForLoad: true,
+      ).timeout(const Duration(seconds: 25));
+      final String outcome = inkbunnyFavoriteHiddenOutcome(envelope);
+      logger.info(
+        'InkbunnyLike leg=hidden outcome=$outcome favorite=$favorite',
+      );
+      if (outcome != 'ok' && outcome != 'already') return false;
+      _inkbunnyMarkFavorite(submissionId, favorite: favorite);
+      return true;
+    } on Object catch (e) {
+      logger.info(
+        'InkbunnyLike leg=hidden '
+        'outcome=${hiddenSessionFailureOutcome(e)} favorite=$favorite',
+      );
+      return false;
+    }
+  }
+
+  void _inkbunnyMarkFavorite(int submissionId, {required bool favorite}) {
+    for (final int id in _inkbunnyPosts.keys.toList()) {
+      if ((inkbunnyDecodePagePostId(id)?.submissionId ?? id) == submissionId) {
+        _inkbunnyPosts[id] = _inkbunnyPosts[id]!.copyWith(
+          isFavorited: favorite,
+        );
+      }
+    }
+  }
+
+  Future<void> _inkbunnySetFavoriteDio(
+    int postId, {
+    required bool favorite,
+  }) async {
     final Logger logger = Logger('InkbunnyLike');
     final int submissionId =
         inkbunnyDecodePagePostId(postId)?.submissionId ?? postId;
@@ -13875,8 +14086,9 @@ class PostClient {
         'cookie=${inkbunnyCookieHeader(identity.headers) != null}',
       );
       throw const InkbunnyException(
-        'Inkbunny session expired or the submission offered '
-        'no favorite button; reconnect in Edit account.',
+        'Inkbunny did not offer a favorite button with '
+        'your saved website session (it was not deleted); '
+        'refresh it in Edit account and try again.',
       );
     }
     if (inkbunnyFavState(html) == favorite) {
@@ -13918,13 +14130,7 @@ class PostClient {
         'account and try again.',
       );
     }
-    for (final int id in _inkbunnyPosts.keys.toList()) {
-      if ((inkbunnyDecodePagePostId(id)?.submissionId ?? id) == submissionId) {
-        _inkbunnyPosts[id] = _inkbunnyPosts[id]!.copyWith(
-          isFavorited: favorite,
-        );
-      }
-    }
+    _inkbunnyMarkFavorite(submissionId, favorite: favorite);
   }
 
   /// §335 resolve `fav:<username>` to the numeric id from
@@ -14316,6 +14522,7 @@ class PostClient {
           cursor: cursor,
           cancelToken: cancelToken,
           guest: guest,
+          signedIn: hasCustomHostSession(identity.headers),
         );
         if (result.rawEmpty ||
             result.nextCursor == null ||
@@ -17894,6 +18101,80 @@ class PostClient {
   /// Bookmark/un-bookmark (the heart). Writes need the website
   /// session plus the CSRF token from a Pixiv page.
   Future<void> _pixivSetBookmark(int postId, {required bool bookmark}) async {
+    try {
+      await _pixivSetBookmarkDio(postId, bookmark: bookmark);
+    } on PixivChallengeException {
+      // §1139 (Okami 2026-12-28 11:37 CST, PC: «Ya inicie
+      // sesión en pixiv pero da error al dar like», bot
+      // check notice): Dio replaying the saved jar is
+      // challenged while the embedded browser session is
+      // live. Retry once inside that hidden session
+      // (live cookies + page CSRF, neither exposed);
+      // the saved session is never deleted.
+      final bool ok = await _pixivBookmarkHidden(postId, bookmark: bookmark);
+      if (!ok) rethrow;
+    }
+  }
+
+  Future<bool> _pixivBookmarkHidden(
+    int postId, {
+    required bool bookmark,
+  }) async {
+    final WebsiteJsonPoster? poster = websiteJsonPoster;
+    final int illustId = pixivDecodePagePostId(postId)?.illustId ?? postId;
+    final int? bookmarkId = _pixivBookmarkIds[illustId];
+    if (poster == null || (!bookmark && bookmarkId == null)) {
+      _pixivLikeLogger.info('PixivLike leg', {
+        'action': bookmark ? 'add' : 'delete',
+        'leg': 'hidden',
+        'outcome': poster == null ? 'no-poster' : 'no-bookmark-id',
+      });
+      return false;
+    }
+    try {
+      final String raw = await poster(
+        pageUrl: '$pixivBaseUrl/artworks/$illustId',
+        url: bookmark
+            ? '$pixivBaseUrl/ajax/illusts/bookmarks/add'
+            : '$pixivBaseUrl/ajax/illusts/bookmarks/delete',
+        body: jsonEncode(
+          bookmark
+              ? {
+                  'illust_id': illustId.toString(),
+                  'restrict': 0,
+                  'comment': '',
+                  'tags': <String>[],
+                }
+              : {'bookmark_id': bookmarkId.toString()},
+        ),
+        csrfTokenFromPage: true,
+      ).timeout(const Duration(seconds: 25));
+      final int? newId = pixivBookmarkIdFromAjax(raw);
+      final bool ok = pixivBookmarkAjaxOk(raw);
+      _pixivLikeLogger.info('PixivLike leg', {
+        'action': bookmark ? 'add' : 'delete',
+        'leg': 'hidden',
+        'outcome': ok ? 'ok' : 'unconfirmed',
+      });
+      if (ok && bookmark && newId != null) {
+        _pixivBookmarkIds[illustId] = newId;
+      }
+      if (ok && !bookmark) _pixivBookmarkIds.remove(illustId);
+      return ok;
+    } on Object {
+      _pixivLikeLogger.info('PixivLike leg', {
+        'action': bookmark ? 'add' : 'delete',
+        'leg': 'hidden',
+        'outcome': 'error',
+      });
+      return false;
+    }
+  }
+
+  Future<void> _pixivSetBookmarkDio(
+    int postId, {
+    required bool bookmark,
+  }) async {
     if (!hasPixivSession(identity.headers)) {
       throw const PixivException(
         'Pixiv bookmarks need sign-in. $pixivSessionHelp',
@@ -17978,7 +18259,7 @@ class PostClient {
       });
       if (e.response?.statusCode == 403) {
         throw const PixivChallengeException(
-          pixivChallengeHelp,
+          pixivChallengeWithSessionHelp,
           'http-403',
           403,
         );
@@ -18013,7 +18294,7 @@ class PostClient {
     }
     if (data is String && isPixivChallengeHtml(data)) {
       throw PixivChallengeException(
-        pixivChallengeHelp,
+        pixivChallengeWithSessionHelp,
         'challenge-page',
         response.statusCode,
       );
@@ -18027,7 +18308,7 @@ class PostClient {
     if ((response.statusCode ?? 200) >= 400) {
       if (response.statusCode == 403) {
         throw const PixivChallengeException(
-          pixivChallengeHelp,
+          pixivChallengeWithSessionHelp,
           'http-403',
           403,
         );
@@ -18076,7 +18357,7 @@ class PostClient {
         });
         if (e.response?.statusCode == 403) {
           throw const PixivChallengeException(
-            pixivChallengeHelp,
+            pixivChallengeWithSessionHelp,
             'http-403',
             403,
           );
@@ -18102,7 +18383,7 @@ class PostClient {
       if (outcome == 'ok') return pixivCsrfToken(html)!;
       if (outcome == 'challenge-page') {
         throw PixivChallengeException(
-          pixivChallengeHelp,
+          pixivChallengeWithSessionHelp,
           'challenge-page',
           response.statusCode,
         );

@@ -13,6 +13,8 @@
 /// local.
 library;
 
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 
 const String itakuBaseUrl = 'https://itaku.ee';
@@ -176,4 +178,81 @@ Future<Object?> itakuApi(
     );
   }
   return response.data;
+}
+
+/// §1143 (Okami 2026-12-28 12:17 CST, PC: «Tambien en
+/// itaku da error al dar like», «Failed to add Post
+/// #1421730 to favorites»): the like write only replayed
+/// the saved cookie through Dio (§333), so a stale or
+/// walled jar failed while the embedded browser session
+/// could still be live — the Inkbunny §1141 / Pixiv
+/// §1139 shape. Hidden leg: same §333 HAR route run as
+/// a page script standing on the image page. The route
+/// toggles, so the script first reads `liked_by_you`
+/// from the detail API inside the page and only toggles
+/// when it differs — the retry cannot double-flip.
+/// Cookies and CSRF never leave the page; only the
+/// outcome rides the envelope.
+String itakuLikeHiddenScript({
+  required int postId,
+  required bool like,
+}) =>
+    '''
+    let outcome = 'error';
+    let status = 0;
+    try {
+      const detail = await fetch(
+        '/api/galleries/images/$postId/',
+        { credentials: 'include',
+          headers: { 'Accept': 'application/json' } });
+      status = detail.status;
+      const current = detail.ok ? await detail.json() : null;
+      if (!current || typeof current.liked_by_you !== 'boolean') {
+        outcome = 'no-state';
+      } else if (current.liked_by_you === ${like ? 'true' : 'false'}) {
+        outcome = 'already';
+      } else {
+        const csrf = (document.cookie.split(';')
+          .map((pair) => pair.trim())
+          .find((pair) => pair.startsWith('csrftoken=')) || '')
+          .slice('csrftoken='.length);
+        const res = await fetch(
+          '/api/galleries/images/$postId/like/',
+          { credentials: 'include',
+            headers: { 'Accept': 'application/json',
+              'x-requested-with': 'XMLHttpRequest',
+              ...(csrf ? { 'x-csrftoken': csrf } : {}) } });
+        status = res.status;
+        const data = res.ok ? await res.json().catch(() => null) : null;
+        outcome = (data && data.liked_by_you === ${like ? 'true' : 'false'})
+          ? 'ok' : 'unconfirmed';
+      }
+    } catch (e) {
+      outcome = 'error';
+      status = 0;
+    }
+    post(JSON.stringify({ outcome: outcome, status: status }));
+    ''';
+
+/// §1143: parse the hidden-leg envelope tolerantly;
+/// anything unreadable is 'error', never a synced
+/// heart dressed up from a transport answer.
+String itakuLikeHiddenOutcome(String envelope) {
+  try {
+    final Object? decoded = jsonDecode(envelope);
+    if (decoded is Map) {
+      final String outcome = decoded['outcome']?.toString() ?? '';
+      if (const {
+        'ok',
+        'already',
+        'no-state',
+        'unconfirmed',
+      }.contains(outcome)) {
+        return outcome;
+      }
+    }
+  } on Object {
+    // fall through
+  }
+  return 'error';
 }

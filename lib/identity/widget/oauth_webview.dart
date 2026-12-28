@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:e1547/logs/logs.dart' show Logger;
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -128,6 +129,14 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
 
   void _captureCallback(Uri uri) {
     if (_finished || _pendingCallback != null) return;
+    // §1146: name the capture without values, so the exported
+    // log proves the callback arrived even when the engine
+    // paints its own non-HTTP(S) redirect error page.
+    Logger('OAuthCallback').info(
+      'OAuthCallback leg provider=${uri.path} outcome=captured '
+      'hasCode=${uri.queryParameters['code']?.isNotEmpty == true} '
+      'hasError=${uri.queryParameters.containsKey('error')}',
+    );
     if (mounted) {
       setState(() {
         _pendingCallback = uri;
@@ -288,7 +297,19 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
                 ),
               ),
             Expanded(
-              child: desktop
+              // §1146 (Okami 2026-12-28 12:24 CST, DeviantArt
+              // PC): the engine paints its own white
+              // "Redirection to URL with a scheme that is not
+              // HTTP(S)" error page for the fluffyhoof://
+              // callback even though it was captured and
+              // Confirm lit — and confirming then reported
+              // cancelled. Once captured, the WebView leaves
+              // the tree entirely: no error page, and the
+              // native texture can no longer swallow or
+              // misroute the Confirm tap.
+              child: _pendingCallback != null
+                  ? const OAuthCallbackCapturedPanel()
+                  : desktop
                   ? InlineDesktopWebView(
                       initialUrl: widget.authorizeUri.toString(),
                       controller: _desktopWebview,
@@ -363,4 +384,33 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
       ),
     );
   }
+}
+
+/// §1146: shown instead of the WebView once the provider
+/// callback is captured, so the engine's non-HTTP(S) redirect
+/// error page never paints and Confirm is the only next step.
+/// Nothing is exchanged or saved until that tap.
+class OAuthCallbackCapturedPanel extends StatelessWidget {
+  const OAuthCallbackCapturedPanel({super.key});
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.check_circle_outline, size: 48),
+          const SizedBox(height: 16),
+          Text(
+            context.tr(
+              'Sign-in returned to FluffyHoofs. '
+              'Tap Confirm session below to save it.',
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    ),
+  );
 }

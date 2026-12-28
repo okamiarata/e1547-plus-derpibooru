@@ -100,7 +100,7 @@ class IdentityPage extends StatelessWidget {
         if (isItakuHost(target.host)) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
-              builder: (context) => itakuWebSessionCapturePage(context, target),
+              builder: (context) => hostSessionCapturePage(context, target),
             ),
           );
           return;

@@ -101,6 +101,112 @@ class SignInErrorButton extends StatelessWidget {
   }
 }
 
+/// §1132: opens the website-session capture by itself
+/// on PC when a load fails asking for sign-in (Okami
+/// 2026-12-28 11:13 CST). Once per source+error per
+/// app run: cancelling, or returning with the load
+/// still failing, never reopens it in a loop — the
+/// manual Sign in button on the error card stays.
+/// Confirm still only enables on a real session and
+/// saving is still only Okami's tap (§1095/§1109);
+/// guest-valid and guest-only sources never reach
+/// here because their errors do not ask for sign-in
+/// or they offer no sign-in at all.
+class AutoWebSessionOpener extends StatefulWidget {
+  const AutoWebSessionOpener({
+    super.key,
+    required this.errorText,
+    this.identity,
+    this.resolveIdentity,
+    this.openOverride,
+    this.keyOverride,
+    this.onReturn,
+    required this.child,
+  });
+
+  final String errorText;
+  final Identity? identity;
+  final Future<Identity?> Function()? resolveIdentity;
+
+  /// §1132: Streaming sources sign in through their
+  /// own page, not an [Identity]; the opener still
+  /// guards once-per-source+error for them.
+  final Future<void> Function()? openOverride;
+  final String? keyOverride;
+  final VoidCallback? onReturn;
+  final Widget child;
+
+  static final Set<String> _opened = <String>{};
+
+  /// Test seam: forget which captures auto-opened.
+  static void resetOpenedForTest() => _opened.clear();
+
+  @override
+  State<AutoWebSessionOpener> createState() => _AutoWebSessionOpenerState();
+}
+
+class _AutoWebSessionOpenerState extends State<AutoWebSessionOpener> {
+  bool _scheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeOpen();
+  }
+
+  @override
+  void didUpdateWidget(AutoWebSessionOpener oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.errorText != widget.errorText) _maybeOpen();
+  }
+
+  void _maybeOpen() {
+    if (_scheduled) return;
+    if (!autoWebSessionShouldOpen(
+      isDesktop: philomenaDesktopWebView,
+      errorText: widget.errorText,
+      alreadyOpened: false,
+    )) {
+      return;
+    }
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _scheduled = false;
+      if (!mounted) return;
+      Identity? identity = widget.identity;
+      if (widget.openOverride == null) {
+        identity ??= await widget.resolveIdentity?.call();
+      }
+      if (!mounted) return;
+      if (identity == null && widget.openOverride == null) return;
+      final String key =
+          widget.keyOverride ??
+          autoWebSessionKey(
+            host: identity!.host,
+            username: identity.username,
+            errorText: widget.errorText,
+          );
+      if (!autoWebSessionShouldOpen(
+        isDesktop: philomenaDesktopWebView,
+        errorText: widget.errorText,
+        alreadyOpened: AutoWebSessionOpener._opened.contains(key),
+      )) {
+        return;
+      }
+      AutoWebSessionOpener._opened.add(key);
+      if (widget.openOverride != null) {
+        await widget.openOverride!();
+      } else {
+        await openIdentitySignIn(context, identity!);
+      }
+      if (mounted) widget.onReturn?.call();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// §618: unified grey session/error alert — theme grey
 /// surface, vector icon, direct Sign in action. Never a
 /// red alert for an expired session.

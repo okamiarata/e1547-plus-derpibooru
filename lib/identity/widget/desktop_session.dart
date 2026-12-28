@@ -5,6 +5,7 @@ import 'package:desktop_webview_window/desktop_webview_window.dart'
 import 'package:e1547/account/account.dart';
 import 'package:e1547/account/widget/cookie.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
@@ -168,11 +169,12 @@ class PixivDesktopSessionCapturePage extends DesktopSessionCapturePage {
                  'BOOTH). When the Confirm button lights up, '
                  'tap it to save the BOOTH session.',
            _ =>
-             'Sign in with your Pixiv account in the browser '
-                 'window that just opened (solve the bot check '
-                 'if it appears). FANBOX and BOOTH each have '
-                 'their own website-session link in Edit '
-                 'account. When the Confirm button lights up, '
+             'Sign in with your Pixiv account in the sign-in '
+                 'page below (solve the bot check '
+                 'if it appears). FANBOX and BOOTH have their '
+                 'own options below, like on Android — same '
+                 'account, distinct session each. When the '
+                 'Confirm button lights up, '
                  'tap it to save the session.',
          },
          notSignedInMessage:
@@ -234,14 +236,19 @@ class CustomHostDesktopSessionCapturePage extends DesktopSessionCapturePage {
   CustomHostDesktopSessionCapturePage({super.key, required super.identity})
     : super(
         // §278: declared login page of a JSON gallery with likes.
-        signInUrl:
-            (JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ?? '')
-                .isNotEmpty
+        signInUrl: isItchHost(identity.host)
+            // §1136: same login page mobile capture opens.
+            ? itchLoginUrl
+            : (JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ??
+                      '')
+                  .isNotEmpty
             ? JsonGallerySpecs.instance.forHost(identity.host)!.loginUrl
             : null,
         signInPath:
-            (JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ?? '')
-                .isEmpty
+            !isItchHost(identity.host) &&
+                (JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ??
+                        '')
+                    .isEmpty
             ? '/'
             : null,
         sessionCookieNames: const {},
@@ -260,6 +267,30 @@ class CustomHostDesktopSessionCapturePage extends DesktopSessionCapturePage {
             'website first, then tap Confirm.',
         saveSession: saveCustomHostDesktopWebSession,
         expectedUsername: identity.username,
+      );
+}
+
+/// §1135 desktop SoFurry website-session complement:
+/// embedded capture like mobile, Confirm opaque until the
+/// signed-in page proves the expected account, manual save.
+class SoFurryDesktopSessionCapturePage extends DesktopSessionCapturePage {
+  SoFurryDesktopSessionCapturePage({super.key, required super.identity})
+    : super(
+        signInUrl: 'https://sofurry.com/',
+        sessionCookieNames: const {},
+        instructions:
+            'Optional complement to PAT/OAuth for Adult '
+            'content and likes. Sign in on SoFurry itself '
+            'in the sign-in page below. When the Confirm '
+            'button lights up, tap it to save. Nothing is '
+            'saved automatically.',
+        notSignedInMessage:
+            'No SoFurry website session found yet — sign '
+            'in on SoFurry first, then tap Confirm.',
+        saveSession: saveCustomHostDesktopWebSession,
+        expectedUsername:
+            soFurrySessionFromHeaders(identity.headers)?.username ??
+            identity.username,
       );
 }
 
@@ -389,6 +420,15 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   // Confirm stays opaque; saving is manual only.
   bool _hanimuSignedIn = false;
 
+  // §1138: Pixiv-family service currently being signed
+  // in on desktop. Android capture shows Pixiv/FANBOX/
+  // BOOTH shortcut options inside the page; PC showed
+  // none, only text pointing at Edit account. The
+  // options switch service + own sign-in page here,
+  // each with its own readiness proof, never mixing
+  // sessions.
+  late String _pixivService = widget.pixivFamilyService;
+
   // §845: one refresh at a time, like mobile
   // (_refreshingReadiness) and Streaming desktop
   // (_checking) — overlapping polls could overwrite a
@@ -434,9 +474,10 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       return furAffinityCaptureSessionReady(cookies: _cookies, pageHtml: html);
     }
     if (isPixivHost(widget.identity.host) ||
-        isBoothHost(widget.identity.host)) {
+        isBoothHost(widget.identity.host) ||
+        isFanboxHost(widget.identity.host)) {
       return pixivFamilyServiceCaptureReady(
-        service: widget.pixivFamilyService,
+        service: _pixivService,
         cookies: _cookies,
         pageHtml: html,
         pageUrl: _pageUrl,
@@ -473,6 +514,11 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         isFListHost(widget.identity.host) ||
         isTailspaceHost(widget.identity.host) ||
         isSoFurryHost(widget.identity.host) ||
+        // §1135: sisters routed to desktop capture;
+        // same manual proof, never mobile WebView.
+        isInkbunnyHost(widget.identity.host) ||
+        isWeasylHost(widget.identity.host) ||
+        isItchHost(widget.identity.host) ||
         isDanbooruUploadHost(widget.identity.host) ||
         // §703: §701 manual-proof presets (MangaDex token
         // lives in Web Storage; see mobile capture).
@@ -529,6 +575,25 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     return captureHostNavigationAllowed(widget.identity.host, uri);
   }
 
+  /// §1138: switch Pixiv-family service inside the
+  /// desktop capture, like Android's shortcuts. Own
+  /// page per service; Confirm proof follows it.
+  Future<void> _switchPixivService(String service) async {
+    if (_saving || _done || service == _pixivService) return;
+    setState(() {
+      _pixivService = service;
+      _error = null;
+      _pageHtml = null;
+      _pageUrl = null;
+    });
+    await _webview.launch(switch (service) {
+      'fanbox' => fanboxHomeUrl,
+      'booth' => boothHomeUrl,
+      _ => pixivLoginUrl,
+    });
+    unawaited(_refreshCookies());
+  }
+
   Future<void> _reloadSignIn() async {
     setState(() => _error = null);
     await _webview.launch(_signInUrl);
@@ -557,6 +622,16 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         // §853: on the provider page Confirm stays
         // opaque below bar too.
         return;
+      }
+      // §1137: adblock in-page popunders (Pawchive
+      // AliExpress) on every poll; login/captcha hosts
+      // stay allowed in the script itself.
+      try {
+        await webview.evaluateJavaScript(
+          captureAdblockScript(widget.identity.host),
+        );
+      } on Object {
+        // A failed injection proves nothing extra.
       }
       final List<WebviewCookie> all = await webview.cookiesFor([
         _signInUrl,
@@ -591,9 +666,20 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       }
       final bool wasSignedIn = _signedIn;
       final bool changed =
-          agent != _userAgent || !_mapsEqual(cookies, _cookies);
+          agent != _userAgent ||
+          !_mapsEqual(cookies, _cookies) ||
+          // §1148: a page that gains the Kurosearch pair
+          // (or the fallback banner) without cookie/agent
+          // change still repaints and logs detection.
+          pageHtml != _pageHtml;
       _pageHtml = pageHtml;
       _pageUrl = pageUrl;
+      // §1132: judge the fresh snapshot, not the stale
+      // cookie map — _signedIn read _cookies before the
+      // assignment below, so a poll whose cookies had
+      // just landed could miss lighting Confirm.
+      _cookies = cookies;
+      _userAgent = agent;
       if (isHanimuHost(widget.identity.host)) {
         // §1097: ask /api/me with the captured
         // cookies; only a named username lights
@@ -606,10 +692,17 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         }
       }
       if (changed || _signedIn != wasSignedIn) {
-        setState(() {
-          _cookies = cookies;
-          _userAgent = agent;
-        });
+        // §1132: named detection leg, no values, so a
+        // Confirm that stays opaque says which leg is
+        // missing in the exported log.
+        Logger('SessionDetect').info(
+          'SessionDetect leg host=${widget.identity.host} '
+          'outcome=${_signedIn ? 'ready' : 'waiting'} '
+          'cookies=${cookies.keys.where((String n) => n == 'a' || n == 'b' || n == 'cf_clearance').join(',')} '
+          'pageProof=${pageHtml != null && isFurAffinityHost(widget.identity.host) ? furAffinityCapturePageProvesLogin(pageHtml) : '-'} '
+          'pair=${isRule34Host(widget.identity.host) ? (rule34CaptureSessionReady(pageHtml: pageHtml, pageUrl: pageUrl) ? 'found' : 'missing') : '-'}',
+        );
+        setState(() {});
       }
     } on Object catch (_) {
       // The window closed between calls; its onClose handler deals
@@ -625,6 +718,9 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       isFListHost(widget.identity.host) ||
       isTailspaceHost(widget.identity.host) ||
       isSoFurryHost(widget.identity.host) ||
+      isInkbunnyHost(widget.identity.host) ||
+      isWeasylHost(widget.identity.host) ||
+      isItchHost(widget.identity.host) ||
       isDanbooruUploadHost(widget.identity.host) ||
       // §703: see the readiness branch above.
       isNewgroundsHost(widget.identity.host) ||
@@ -840,6 +936,37 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                 widget.instructions,
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
+              // §1138: same Pixiv/FANBOX/BOOTH options
+              // Android capture shows, on PC too.
+              if (isPixivHost(widget.identity.host) ||
+                  isBoothHost(widget.identity.host) ||
+                  isFanboxHost(widget.identity.host)) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (service, label) in [
+                      ('pixiv', 'Pixiv'),
+                      ('fanbox', 'FANBOX'),
+                      ('booth', 'BOOTH'),
+                    ])
+                      OutlinedButton(
+                        onPressed: _saving
+                            ? null
+                            : () => unawaited(_switchPixivService(service)),
+                        style: _pixivService == service
+                            ? OutlinedButton.styleFrom(
+                                backgroundColor: Theme.of(
+                                  context,
+                                ).colorScheme.primaryContainer,
+                              )
+                            : null,
+                        child: Text(label),
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 8),
               Text(
                 context.tr(
