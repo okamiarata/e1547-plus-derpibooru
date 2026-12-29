@@ -345,9 +345,9 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     // before the §1110 mirror was ever tried. Six
     // seconds is plenty for a preview tier; the mirror
     // then gets its own full timeout.
-    final bool e926Static = _isE926StaticUrl(_url);
+    final bool e926Static = _url != null && _isE621FamilyStaticUrl(_url!);
     _timeoutTimer = Timer(
-      Duration(seconds: sprite || ngfiles ? 60 : e926Static ? 6 : 15),
+      Duration(seconds: sprite || ngfiles ? 60 : e926Static ? 10 : 15),
       () {
         if (!mounted || _loaded) return;
         setState(() => _timedOut = true);
@@ -358,10 +358,6 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
 
   static const int _maxRetries = 3;
 
-  static bool _isE926StaticUrl(String? url) =>
-      url != null &&
-      RegExp(r'^static\d+\.e926\.net$').hasMatch(Uri.tryParse(url)?.host ?? '');
-
   static bool _isE621FamilyStaticUrl(String url) => RegExp(
     r'^static\d+\.(e621|e926)\.net$',
   ).hasMatch(Uri.tryParse(url)?.host ?? '');
@@ -369,32 +365,12 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   void _scheduleRetry() {
     final String? url = _url;
     if (url == null) return;
-    // §1133: §1110 made the e621 mirror the first
-    // fallback, but it still sat behind three same-URL
-    // retries against the challenged e926 CDN, each
-    // burning its timeout — the whole PC grid stayed
-    // hexagon. A challenged host does not heal inside
-    // one tile's retry loop: first failure on
-    // static*.e926.net goes straight to the same-tier
-    // mirror (post itself stays e926). The mirror URL
-    // is a different cache key, so no negative cache
-    // from the e926 failure can poison it, and the
-    // failed e926 entry is evicted by the fallback path.
-    if (_isE926StaticUrl(url)) {
-      final String? fallback = _fallbackUrl;
-      if (fallback != null &&
-          RegExp(
-            r'^static\d+\.e621\.net$',
-          ).hasMatch(Uri.tryParse(fallback)?.host ?? '')) {
-        Logger('E621').info('E621 leg', {
-          'host': Uri.tryParse(url)?.host ?? '',
-          'outcome': 'mirror-fallback',
-          'attempt': _attempt,
-        });
-        _scheduleFallback();
-        return;
-      }
-    }
+    // §1153 enmienda: upstream no espeja ni cae de tier al
+    // primer fallo; pide la URL propia y espera. El espejo
+    // §658/§1110/§1133 y la caída §1153 nunca se probaron en
+    // dispositivo y solo agregaban churn de caché/timeout.
+    // Queda el reintento misma-URL disperso de abajo y, tras
+    // agotarlo, el fallback a otro tier propio.
     if (_attempt >= _maxRetries) {
       // Retrying the same URL is done; the post carries the
       // same image under another size's URL (the detail
@@ -569,7 +545,6 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       // was ever tried, so the grid never recovered.
       // The mirror of the same tier is the first
       // fallback now; the e926 tiers stay after it.
-      ..._e926MirrorUrls(widget.post, widget.size),
       ...switch (widget.size) {
         PostImageSize.preview => [widget.post.sample, widget.post.file],
         // §526: a failed sample falls back to the tile-sized
@@ -587,6 +562,8 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       // 2026-12-11: Favorites warning tiles that loaded on
       // open, where the detail @600 replaced the thumb).
       ..._furAffinityThumbSizes(current),
+      // §1153 enmienda: espejo solo tras agotar tiers propios.
+      ..._e926MirrorUrls(widget.post, widget.size),
     ];
     for (final String? candidate in candidates) {
       // §712: never fall back to a media file the image
@@ -616,11 +593,9 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     PostSummary post,
     PostImageSize size,
   ) sync* {
-    for (final String? url in switch (size) {
-      PostImageSize.preview => [post.preview, post.sample, post.file],
-      PostImageSize.sample => [post.sample, post.preview, post.file],
-      PostImageSize.file => [post.file, post.sample, post.preview],
-    }) {
+    // §1153 enmienda: último recurso tras tiers propios;
+    // preview primero por ser el tier ligero.
+    for (final String? url in [post.preview, post.sample, post.file]) {
       if (url == null) continue;
       final Uri? uri = Uri.tryParse(url);
       if (uri == null ||

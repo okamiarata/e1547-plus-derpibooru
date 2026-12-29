@@ -1131,6 +1131,21 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                 child: widget.instructions!,
               ),
+            // §1156: mobile twin of the desktop banner —
+            // a stored session shows as already saved on
+            // reopening sign-in (Picarto reference), and
+            // leaving without the check keeps it.
+            if (widget.targetIdentity != null &&
+                hasStoredWebsiteSession(widget.targetIdentity!))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Text(
+                  context.tr(
+                    'A session for this source is already saved in FluffyHoofs. This page may ask you to sign in again to reconnect it; leaving without the check keeps the saved session.',
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
             if (widget.navigationShortcuts.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),

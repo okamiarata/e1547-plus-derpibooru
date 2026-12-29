@@ -700,7 +700,8 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
           'outcome=${_signedIn ? 'ready' : 'waiting'} '
           'cookies=${cookies.keys.where((String n) => n == 'a' || n == 'b' || n == 'cf_clearance').join(',')} '
           'pageProof=${pageHtml != null && isFurAffinityHost(widget.identity.host) ? furAffinityCapturePageProvesLogin(pageHtml) : '-'} '
-          'pair=${isRule34Host(widget.identity.host) ? (rule34CaptureSessionReady(pageHtml: pageHtml, pageUrl: pageUrl) ? 'found' : 'missing') : '-'}',
+          'pair=${isRule34Host(widget.identity.host) ? (rule34CaptureSessionReady(pageHtml: pageHtml, pageUrl: pageUrl) ? 'found' : 'missing') : '-'} '
+          'stored=${hasStoredWebsiteSession(widget.identity) ? 'present' : 'absent'}',
         );
         setState(() {});
       }
@@ -772,7 +773,10 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       final Object? result = await webview.evaluateJavaScript(
         'navigator.userAgent',
       );
-      final String? agent = result is String ? result.trim() : null;
+      // §1155: the embedded Linux bridge JSON-encodes
+      // string results; storing the quoted agent would
+      // present a different agent than the login used.
+      final String? agent = decodeJavaScriptString(result)?.trim();
       return agent == null || agent.isEmpty ? null : agent;
     } on Object catch (_) {
       return null;
@@ -810,7 +814,12 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       final Object? result = await webview.evaluateJavaScript(
         'document.documentElement.outerHTML',
       );
-      final String? html = result is String ? result.trim() : null;
+      // §1155: same JSON-encoded bridge result as the
+      // probes above — undecoded outerHTML is an escaped
+      // quoted string no selector matches, so a signed-in
+      // FurAffinity profile never proved the login and
+      // Confirm never lit on PC.
+      final String? html = decodeJavaScriptString(result)?.trim();
       return html == null || html.isEmpty ? null : html;
     } on Object catch (_) {
       return null;
@@ -936,6 +945,22 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                 widget.instructions,
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
+              // §1155: the embedded page's jar is per
+              // attempt, so reopening capture can show the
+              // login form again even though the session
+              // Confirm saved persists in the app. Say so
+              // instead of looking unsaved.
+              // §1156: every source, like Picarto already
+              // did — not FurAffinity alone (§1155).
+              if (hasStoredWebsiteSession(widget.identity)) ...[
+                const SizedBox(height: 8),
+                Text(
+                  context.tr(
+                    'A session for $_host is already saved in FluffyHoofs. This page may ask you to sign in again to reconnect it; leaving without Confirm keeps the saved session.',
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
               // §1138: same Pixiv/FANBOX/BOOTH options
               // Android capture shows, on PC too.
               if (isPixivHost(widget.identity.host) ||

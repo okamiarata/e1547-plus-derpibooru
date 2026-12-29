@@ -276,15 +276,15 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // image broke (Okami 2026-12-18 21:21 CST).
     fallback = 'https://inkbunny.net/';
   } else if (RegExp(r'^static\d+\.(e621|e926)\.net$').hasMatch(host)) {
-    // §526 e621/e926 Home tiles black: the static CDN is
-    // only ever hotlinked from the site itself; bare app
-    // requests in a grid burst are throttled/403ed while
-    // the same URL loads in a browser. Referer + browser
-    // UA below, like the other CDNs here. §658: any
-    // staticN shard, not only static1.
-    fallback = host.endsWith('.e926.net')
-        ? 'https://e926.net/'
-        : 'https://e621.net/';
+    // §1153 enmienda (Okami 2026-12-29 12:48 CST: «En el
+    // e1547 original no falla», captura PC e926 Home con
+    // portadas): upstream pide esta media pelada, sin
+    // Referer ni agente navegador, y pinta. El §526 agregó
+    // Referer + UA navegador sobre la pila TLS de la app
+    // — la forma que Cloudflare puntúa como bot (§694) —
+    // y desde ahí la familia cuelga en el fork. Se restaura
+    // el camino upstream: sin headers inventados.
+    fallback = null;
   } else if (host == 'ehgt.org' ||
       host.endsWith('.ehgt.org') ||
       host == 'hath.network' ||
@@ -493,8 +493,6 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     ...?apiKey,
     if (basicAuth != null) 'Authorization': basicAuth,
     if (fallback == 'https://www.reddit.com/' ||
-        fallback == 'https://e621.net/' ||
-        fallback == 'https://e926.net/' ||
         fallback == 'https://inkbunny.net/' ||
         fallback == 'https://itch.io/' ||
         fallback == 'https://hentaila.com/' ||

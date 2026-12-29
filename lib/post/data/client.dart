@@ -16271,13 +16271,75 @@ class PostClient {
       // (next:{page,asOf} + source query; HAR 2026-12-10).
       // ?page=N is ignored, never invented.
       if (pageNumber <= 1) {
-        final String html = await get(plan.url);
-        parsed = customHostListPageFromHtml(
-          source,
-          html,
-          pageUrl: plan.url,
-          artistHint: plan.artist,
+        // §1154: public browse is guest-readable and the
+        // same browse must load signed-in (Okami
+        // 2026-12-29 13:00 CST); a Dio shell/wall with
+        // zero cards (PC No posts) falls back to the
+        // hidden live-session browser on the own host,
+        // guest or signed-in, never to a forced Sign in,
+        // a deleted session or a bare empty grid.
+        final bool artistAlleySignedIn =
+            (identity.username?.trim().isNotEmpty ?? false) ||
+            (identity.headers?.entries.any(
+                  (e) =>
+                      e.key.toLowerCase() == 'cookie' &&
+                      e.value.trim().isNotEmpty,
+                ) ??
+                false);
+        String html = '';
+        int? dioStatus;
+        try {
+          html = await get(plan.url);
+          parsed = customHostListPageFromHtml(
+            source,
+            html,
+            pageUrl: plan.url,
+            artistHint: plan.artist,
+          );
+        } on CustomHostException catch (e) {
+          dioStatus = e.statusCode;
+          parsed = const [];
+        }
+        Logger('ArtistAlley').info(
+          'ArtistAlley leg=dio outcome=${parsed.isEmpty ? 'empty' : 'ok'} '
+          'status=$dioStatus cards=${parsed.length} '
+          'session=${artistAlleySignedIn ? 'signed-in' : 'guest'}',
         );
+        if (parsed.isEmpty) {
+          String? hidden;
+          try {
+            hidden = await artistAlleyHiddenDocument(plan.url);
+          } on Object catch (e) {
+            Logger('ArtistAlley').info(
+              'ArtistAlley leg=hidden '
+              'outcome=${hiddenSessionFailureOutcome(e)} '
+              'status=$dioStatus cards=0',
+            );
+          }
+          if (hidden != null) {
+            html = hidden;
+            parsed = customHostListPageFromHtml(
+              source,
+              html,
+              pageUrl: plan.url,
+              artistHint: plan.artist,
+            );
+          }
+          Logger('ArtistAlley').info(
+            'ArtistAlley leg=hidden '
+            'outcome=${hidden == null ? (websiteDocumentReader == null ? 'no-reader' : 'unusable') : 'ok'} '
+            'status=$dioStatus cards=${parsed.length}',
+          );
+          if (parsed.isEmpty) {
+            throw CustomHostException(
+              artistAlleyBrowseError(
+                dioStatus,
+                signedIn: artistAlleySignedIn,
+              ),
+              statusCode: dioStatus,
+            );
+          }
+        }
         final ArtistAlleyContinuation? next = artistAlleyContinuationFromText(
           html,
         );

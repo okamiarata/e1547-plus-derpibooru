@@ -189,6 +189,10 @@ class _TagDisplayState extends State<TagDisplay> {
                         }.contains(tag)
                       ? 'service:$tag'
                       : 'tag:${tag.replaceAll(' ', '_')}'
+                : isVerComicsPornoHost(host) || isVerMangaPornoHost(host)
+                // §1151: tap searches the site tag/artist
+                // page, never the bare title word.
+                ? verTagSearchTag(host, entry.key, tag)
                 : isCustomHost
                 ? customHostTagSearchTag(entry.key, tag)
                 : null,

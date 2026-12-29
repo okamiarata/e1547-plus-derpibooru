@@ -1027,7 +1027,29 @@ String _extensionOf(String url) {
 /// `/msg/submissions/`, `/controls/`, ...).
 bool furAffinityCapturePageProvesLogin(String html) {
   if (isFurAffinityChallengeHtml(html)) return false;
-  return furAffinityLoggedInUser(furAffinityParseHtml(html)) != null;
+  final Document doc = furAffinityParseHtml(html);
+  if (furAffinityLoggedInUser(doc) != null) return true;
+  // §1155 (Okami 2026-12-29 13:10 CST, PC): the desktop
+  // profile page names the account and shows Edit Profile,
+  // but carries neither the mobile navigation nor
+  // img.loggedin_user_avatar the proof above reads, so
+  // Confirm stayed opaque over a real signed-in page and
+  // nothing ever saved — leaving and retrying showed the
+  // login form again. Edit Profile (/controls/) only
+  // renders on your own profile; a guest viewing someone
+  // else's profile never sees it, and the Log In link
+  // vetoes any stale markup.
+  bool editProfile = false;
+  bool logIn = false;
+  for (final Element link in doc.querySelectorAll('a')) {
+    final String href = link.attributes['href'] ?? '';
+    final String text = link.text.trim().toLowerCase();
+    if (href.contains('/controls/') && text.contains('edit profile')) {
+      editProfile = true;
+    }
+    if (href.contains('/login') && text.contains('log in')) logIn = true;
+  }
+  return editProfile && !logIn;
 }
 
 /// Whether a FurAffinity capture page that just finished loading

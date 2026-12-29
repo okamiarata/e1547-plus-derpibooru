@@ -1878,6 +1878,61 @@ User? tailspaceUserFromProfileData(
   );
 }
 
+/// §1152: a hidden-session answer is usable only as a real
+/// Tailspace page, never a login wall or bot check.
+bool tailspaceHtmlUsable(String html) {
+  final String lower = html.toLowerCase();
+  return html.trim().isNotEmpty &&
+      !lower.contains('just a moment') &&
+      !lower.contains('verify you are human') &&
+      (lower.contains('/c/') ||
+          lower.contains('/browse') ||
+          lower.contains('tailspace'));
+}
+
+/// §1152: read [url] inside the embedded web session (live
+/// cookies, real browser agent), like e-hentai §1149.
+/// Tailspace host only; null when no reader/unusable.
+Future<String?> tailspaceHiddenDocument(String url) async {
+  if (!isTailspaceHost(Uri.tryParse(url)?.host ?? '')) return null;
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  final String html = await reader(host: tailspaceBaseUrl, url: url);
+  return tailspaceHtmlUsable(html) ? html : null;
+}
+
+/// §1152: walled error readable enough to survive
+/// friendlySourceError and fire PC auto-opener §1132,
+/// instead of generic refused sign-in + only Retry
+/// (Okami 2026-12-29 12:44 CST, PC after sign-in).
+String tailspaceWalledError(int status, {required bool signedIn}) =>
+    'Tailspace answered HTTP $status. '
+    '${signedIn ? 'Your saved website session was not deleted; reconnect' : 'Reconnect'} '
+    'the website session in Edit account and try again.';
+
+bool _tailspaceSignedIn(Dio dio, String? cookie) =>
+    (cookie?.isNotEmpty ?? false) ||
+    '${dio.options.headers['Cookie'] ?? dio.options.headers['cookie'] ?? ''}'
+        .isNotEmpty;
+
+Future<String?> _tailspaceHiddenLeg(String url, int status) async {
+  try {
+    final String? hidden = await tailspaceHiddenDocument(url);
+    _logger.info(
+      'Tailspace leg=hidden '
+      'outcome=${hidden != null ? 'ok' : websiteDocumentReader == null ? 'no-reader' : 'unusable'} '
+      'status=$status',
+    );
+    return hidden;
+  } on Object catch (error) {
+    _logger.info(
+      'Tailspace leg=hidden '
+      'outcome=${hiddenSessionFailureOutcome(error)} status=$status',
+    );
+    return null;
+  }
+}
+
 /// One guest HTML GET. Sequential reads only; `/api/` is
 /// reserved for the user-authorised like toggle.
 Future<String> tailspaceHtmlGet(
@@ -1908,6 +1963,14 @@ Future<String> tailspaceHtmlGet(
     );
   } on DioException catch (e) {
     final int? status = e.response?.statusCode;
+    if (status == 401 || status == 403) {
+      final String? hidden = await _tailspaceHiddenLeg(url, status!);
+      if (hidden != null) return hidden;
+      throw TailspaceException(
+        tailspaceWalledError(status, signedIn: _tailspaceSignedIn(dio, cookie)),
+        statusCode: status,
+      );
+    }
     if (status != null) throw _tailspaceStatusError(status);
     throw TailspaceException(
       'Could not reach Tailspace: ${e.message ?? e.type.name}. '
@@ -1915,6 +1978,16 @@ Future<String> tailspaceHtmlGet(
     );
   }
   final int status = response.statusCode ?? 200;
+  if (status == 401 || status == 403) {
+    // §1152: Dio jar replay walled after PC sign-in; the
+    // embedded profile may still hold the live session.
+    final String? hidden = await _tailspaceHiddenLeg(url, status);
+    if (hidden != null) return hidden;
+    throw TailspaceException(
+      tailspaceWalledError(status, signedIn: _tailspaceSignedIn(dio, cookie)),
+      statusCode: status,
+    );
+  }
   if (status >= 400) throw _tailspaceStatusError(status);
   final Object? data = response.data;
   if (data is String) return data;

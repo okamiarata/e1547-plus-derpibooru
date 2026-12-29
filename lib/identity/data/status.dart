@@ -298,6 +298,49 @@ IdentityStatus identityStatus(Identity identity) {
   return IdentityStatus.ok;
 }
 
+/// §1156: whether a website session is already stored for
+/// [identity], whatever source family it belongs to — the
+/// shared proof behind the capture pages' "already saved"
+/// banner and the SessionDetect `stored=` leg. Picarto was
+/// one of the few that showed its saved session on reopening
+/// sign-in (Okami 2026-12-29 13:12 CST); every web-session
+/// source now answers through here instead of a per-source
+/// banner. Stored is not verified: only the live page proof
+/// lights Confirm, and leaving capture without Confirm
+/// keeps this session untouched.
+bool hasStoredWebsiteSession(Identity identity) {
+  final Map<String, String>? headers = identity.headers;
+  if (isFurAffinityHost(identity.host)) {
+    return hasFurAffinitySession(headers);
+  }
+  if (isPhilomenaHost(identity.host)) {
+    return hasPhilomenaWebSession(headers);
+  }
+  if (isPixivHost(identity.host) ||
+      isBoothHost(identity.host) ||
+      isFanboxHost(identity.host)) {
+    return hasPixivSession(headers);
+  }
+  if (isRedditHost(identity.host)) return hasRedditSession(headers);
+  if (isWildDreamHost(identity.host)) {
+    return hasWildDreamSession(headers);
+  }
+  if (isFListHost(identity.host)) return hasFListSession(headers);
+  if (isItakuHost(identity.host)) return hasItakuSession(headers);
+  if (isWeasylHost(identity.host)) return hasWeasylSession(headers);
+  if (isInkbunnyHost(identity.host)) {
+    return hasInkbunnySession(headers);
+  }
+  if (isRule34Host(identity.host)) {
+    return identity.username != null &&
+        (headers?[rule34ApiKeyHeader]?.isNotEmpty ?? false);
+  }
+  // Custom Host / Streaming / Manga web sessions (Picarto
+  // included): cookies or web-storage saved by the manual
+  // Confirm tap are the session.
+  return hasCustomHostSession(headers);
+}
+
 /// §364 session problem shown in Accounts / source selector.
 ///
 /// Honest local classification only: a stored session that

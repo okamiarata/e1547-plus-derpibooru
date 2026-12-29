@@ -1244,6 +1244,64 @@ Future<String> artistAlleyBrowsePost(
   return run;
 }
 
+
+/// §1154 (Okami 2026-12-29 12:55 CST, PC Gallery
+/// artistalley.org Anonymous «No posts»): the public
+/// browse loads guest in a browser (verified live
+/// 2026-12-29, listings + prices, no sign-in wall), so
+/// guest stays and is never removed; the Dio leg on PC
+/// answered a shell/wall with no readable cards and the
+/// grid showed bare No posts. Last leg: read the same
+/// browse page in the hidden guest browser (real agent,
+/// session optional on this source), own host only.
+bool artistAlleyGuestHtmlUsable(String html) {
+  final String lower = html.toLowerCase();
+  if (html.isEmpty ||
+      lower.contains('just a moment') ||
+      lower.contains('cf-challenge') ||
+      lower.contains('checking your browser')) {
+    return false;
+  }
+  return lower.contains('cdn.artistalley.org') ||
+      lower.contains('/browse') && lower.contains('all art');
+}
+
+Future<String?> artistAlleyHiddenDocument(String url) async {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || uri.host.toLowerCase() != 'artistalley.org') {
+    return null;
+  }
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  final String html = await reader(
+    host: 'https://artistalley.org',
+    url: url,
+  );
+  return artistAlleyGuestHtmlUsable(html) ? html : null;
+}
+
+/// §1154 honest browse error, guest and signed-in alike
+/// (Okami 2026-12-29 13:00 CST: «Tampoco carga al
+/// iniciar sesión»): public browse exists, so never bare
+/// No posts and never forced Sign in; signed-in names
+/// the saved session as kept, never deleted, and asks
+/// to reconnect the website session in Edit account.
+String artistAlleyBrowseError(int? status, {required bool signedIn}) =>
+    signedIn
+        ? 'Artist Alley no cargó con tu sesión'
+              '${status == null ? '' : ' (respondió $status)'}'
+              '. Tu sesión guardada no se borró; toca Try '
+              'again o reconecta la website session en '
+              'Edit account.'
+        : 'Artist Alley no cargó como guest'
+              '${status == null ? '' : ' (respondió $status)'}'
+              '. Su browse es público sin iniciar sesión; '
+              'toca Try again o conecta la website session '
+              'opcional en Edit account.';
+
+String artistAlleyGuestError(int? status) =>
+    artistAlleyBrowseError(status, signedIn: false);
+
 /// Commissions.gg homepage mixed list (HAR 2026-12-10):
 /// POST api.commissions.gg/api/v1/service/homepage-mixed-list
 /// `{search,tag,homepageLite,skipTotal,page,limit,browseSeed}`,

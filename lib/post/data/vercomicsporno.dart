@@ -10,8 +10,12 @@
 /// manga at `/doujins/<slug>/`. Cards are `pp-card`
 /// articles, reader pages live in `.pp-comic-content`,
 /// tags are `pp-tag` chips (`#Artist: X` = artist).
-/// Optional website session for the Cloudflare wall,
-/// no API key invented, no local like (Bookmarks).
+/// Guest-only for real (§1042: neither site has a
+/// sign-in): no Sign in, no API key invented, no
+/// local like (Bookmarks). A Cloudflare wall falls
+/// back to the hidden guest browser (§1150), never
+/// to a reconnect prompt for a session that cannot
+/// exist.
 /// NSFW always, hard prohibited block every surface.
 library;
 
@@ -61,8 +65,9 @@ const _Site _manga = _Site(
 );
 
 class VerComicsPornoException implements Exception {
-  const VerComicsPornoException(this.message);
+  const VerComicsPornoException(this.message, {this.statusCode});
   final String message;
+  final int? statusCode;
   @override
   String toString() => message;
 }
@@ -333,13 +338,21 @@ String? _slugFromHref(_Site site, String href) {
 List<Post> _parseList(_Site site, String html) {
   final Document doc = parse(html);
   final Map<String, Post> bySlug = {};
-  void add(String slug, String title, String? cover) {
+  void add(
+    String slug,
+    String title,
+    String? cover, {
+    List<String> tags = const [],
+    String? artist,
+  }) {
     if (cover == null || !_isContentImage(cover)) return;
     final Post post = _comicPost(
       site,
       slug: slug,
       title: title.isEmpty ? slug.replaceAll('-', ' ') : title,
       cover: cover,
+      tags: tags,
+      artist: artist,
     );
     if (_prohibited(site, post)) return;
     bySlug.putIfAbsent(slug, () => post);
@@ -358,7 +371,36 @@ List<Post> _parseList(_Site site, String html) {
             ?.replaceFirst(RegExp(r'^Portada de\s+'), '')
             .trim() ??
         '';
-    add(slug, title, _cardCover(site, card));
+    // §1151: card chips count too, so the hard block
+    // and detail never start from a tagless post when
+    // the listing itself names tags/artist.
+    final List<String> cardTags = [];
+    String? cardArtist;
+    for (final Element chip in card.querySelectorAll(
+      'a.pp-tag, a[rel~="tag"]',
+    )) {
+      final String label = chip.text
+          .trim()
+          .replaceFirst(RegExp(r'^#'), '')
+          .trim();
+      if (label.isEmpty) continue;
+      final RegExpMatch? artistChip = RegExp(
+        r'^(?:artist|artista|autor|author)\s*:\s*(.+)$',
+        caseSensitive: false,
+      ).firstMatch(label);
+      if (artistChip != null) {
+        cardArtist ??= artistChip.group(1)!.trim();
+      } else if (!cardTags.contains(label)) {
+        cardTags.add(label);
+      }
+    }
+    add(
+      slug,
+      title,
+      _cardCover(site, card),
+      tags: cardTags,
+      artist: cardArtist,
+    );
   }
   if (bySlug.isNotEmpty) return bySlug.values.toList();
   for (final Element a in doc.querySelectorAll('a[href]')) {
@@ -393,33 +435,107 @@ List<Post> parseVerMangaPornoList(String html) => _parseList(_manga, html);
           ?.attributes['content']
           ?.trim() ??
       slug.replaceAll('-', ' ');
+  // §1151 (Okami 2026-12-28 21:15 CST, phone detail
+  // VerMangaPorno «no artist», Pools/File/Sources but
+  // no tags section: «Pero no tiene tags»): only
+  // `a.pp-tag` counted, and the anchor fallback ran
+  // only when BOTH tags and artist were missing, so
+  // any other PanelPress spelling (rel=tag, plain
+  // /tags/ anchors, meta article:tag/keywords,
+  // JSON-LD keywords, «Artista:» chips) read as a
+  // tagless post — which also defeats the hard
+  // prohibited block. Every spelling merges, related
+  // pp-card chips never count, artist also from the
+  // title bracket `[Circle (Artist)]` / `[Artist]`.
   final List<String> tags = [];
   String? artist;
-  for (final Element a in doc.querySelectorAll('a.pp-tag[href]')) {
-    String label = a.text.trim().replaceFirst(RegExp(r'^#'), '').trim();
-    if (label.isEmpty) continue;
-    if (label.toLowerCase().startsWith('artist:')) {
-      artist ??= label.substring(7).trim();
-      continue;
+  void addTag(String raw) {
+    String label = raw.trim().replaceFirst(RegExp(r'^#'), '').trim();
+    if (label.isEmpty) return;
+    final RegExpMatch? artistChip = RegExp(
+      r'^(?:artist|artista|autor|author)\s*:\s*(.+)$',
+      caseSensitive: false,
+    ).firstMatch(label);
+    if (artistChip != null) {
+      artist ??= artistChip.group(1)!.trim();
+      return;
     }
-    if (!tags.contains(label)) tags.add(label);
+    if (!tags.any((t) => _tag(t) == _tag(label))) tags.add(label);
   }
-  if (tags.isEmpty && artist == null) {
-    for (final Element a in doc.querySelectorAll('a[href]')) {
-      final List<String> seg =
-          Uri.tryParse(
-            Uri.parse(site.base).resolve(a.attributes['href'] ?? '').toString(),
-          )?.pathSegments.where((s) => s.isNotEmpty).toList() ??
-          const [];
-      if (seg.length >= 2 &&
-          (seg.first == 'tags' || seg.first == 'etiquetas')) {
-        final String label = a.text.trim().isEmpty ? seg[1] : a.text.trim();
-        if (!tags.contains(label)) tags.add(label);
-      }
-      if (seg.length >= 2 &&
-          (seg.first == 'artistas' || seg.first == 'artista')) {
-        artist ??= a.text.trim().isEmpty ? seg[1] : a.text.trim();
-      }
+
+  bool inRelatedCard(Element el) {
+    Element? node = el.parent;
+    while (node != null) {
+      if (node.classes.contains('pp-card')) return true;
+      node = node.parent;
+    }
+    return false;
+  }
+
+  for (final Element a in doc.querySelectorAll(
+    'a.pp-tag[href], a[rel~="tag"][href], a[class*="tag"][href]',
+  )) {
+    if (inRelatedCard(a)) continue;
+    addTag(a.text);
+  }
+  for (final Element a in doc.querySelectorAll('a[href]')) {
+    if (inRelatedCard(a)) continue;
+    final List<String> seg =
+        Uri.tryParse(
+          Uri.parse(site.base).resolve(a.attributes['href'] ?? '').toString(),
+        )?.pathSegments.where((s) => s.isNotEmpty).toList() ??
+        const [];
+    if (seg.length >= 2 &&
+        (seg.first == 'tags' || seg.first == 'etiquetas' || seg.first == 'tag')) {
+      addTag(a.text.trim().isEmpty ? seg[1].replaceAll('-', ' ') : a.text);
+    }
+    if (seg.length >= 2 &&
+        (seg.first == 'artistas' ||
+            seg.first == 'artista' ||
+            seg.first == 'artist' ||
+            seg.first == 'author')) {
+      final String label = a.text.trim().replaceFirst(RegExp(r'^#'), '').trim();
+      artist ??= label.isEmpty
+          ? seg[1].replaceAll('-', ' ')
+          : label
+                .replaceFirst(
+                  RegExp(
+                    r'^(?:artist|artista|autor|author)\s*:\s*',
+                    caseSensitive: false,
+                  ),
+                  '',
+                )
+                .trim();
+    }
+  }
+  for (final Element meta in doc.querySelectorAll(
+    'meta[property="article:tag"], meta[name="keywords"]',
+  )) {
+    for (final String part in (meta.attributes['content'] ?? '').split(',')) {
+      addTag(part);
+    }
+  }
+  for (final Element script in doc.querySelectorAll(
+    'script[type="application/ld+json"]',
+  )) {
+    final RegExpMatch? keywords = RegExp(
+      r'"keywords"\s*:\s*"([^"]+)"',
+    ).firstMatch(script.text);
+    if (keywords == null) continue;
+    for (final String part in keywords.group(1)!.split(',')) {
+      addTag(part);
+    }
+  }
+  if (artist == null) {
+    final RegExpMatch? bracket = RegExp(
+      r'\[([^\]]+)\]',
+    ).firstMatch(title.trim());
+    final String? inside = bracket?.group(1)?.trim();
+    if (inside != null && inside.isNotEmpty) {
+      final RegExpMatch? circle = RegExp(
+        r'\(([^)]+)\)\s*$',
+      ).firstMatch(inside);
+      artist = (circle?.group(1) ?? inside).trim();
     }
   }
   final Element scope =
@@ -517,7 +633,7 @@ List<Post> parseVerMangaPornoList(String html) => _parseList(_manga, html);
         variants: null,
         tags: {
           'general': [for (final String t in tags) _tag(t)],
-          if (artist != null) 'artist': [_tag(artist)],
+          if (artist != null) 'artist': [_tag(artist!)],
         },
         uploaderId: 0,
         uploaderName: artist,
@@ -573,40 +689,103 @@ bool _looksLikeWall(String html) {
       lower.contains('attention required');
 }
 
+bool verGuestHtmlUsable(String html) =>
+    html.isNotEmpty &&
+    !_looksLikeWall(html) &&
+    (html.contains('pp-card') ||
+        html.contains('pp-comic-content') ||
+        html.contains('og:title'));
+
+/// §1150 (Okami 2026-12-28 21:13 CST, phone: «No carga
+/// vercomicsporno», bare «Failed to load posts»): the
+/// Dio leg alone died on the phone (wall/timeout/
+/// non-403 Dio errors rethrown raw, unreadable in the
+/// list) and the wall text told Okami to reconnect a
+/// website session §1042 proved does not exist. Last
+/// leg: read the same page in the hidden guest
+/// browser (real browser agent, no session to carry),
+/// like WildDream §1144 / BOOTH §1145 / e-hentai
+/// §1149. Only this site's own host, never a sibling.
+Future<String?> verGuestHiddenDocument(_Site site, String url) async {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || !site.isHost(uri.host)) return null;
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  final String html = await reader(host: site.base, url: url);
+  return verGuestHtmlUsable(html) ? html : null;
+}
+
+/// §1150 guest-honest error: never asks to reconnect
+/// a session that cannot exist (§1042), survives
+/// friendlySourceError, never fires Sign in.
+String verGuestError(String name, int? status) =>
+    '$name no cargó como guest'
+    '${status == null ? '' : ' (respondió $status)'}'
+    '. El sitio no tiene inicio de sesión; '
+    'revisa tu conexión y toca Try again.';
+
 Future<String> _fetchHtml(
   _Site site,
   Dio dio,
   String url, {
   CancelToken? cancelToken,
 }) async {
-  String wall() =>
-      '${site.name} respondió con comprobación de '
-      'Cloudflare. Reconecta la sesión web en Editar '
-      'cuenta y confirma con la palomita, luego reintenta.';
+  // Guest-honest: no sign-in exists to reconnect
+  // (§1042), so the error names the answer and Retry.
+  String guestError(int? status) =>
+      verGuestError(site.name, status);
+  Future<String> hiddenOrThrow(int? status) async {
+    try {
+      final String? hidden = await verGuestHiddenDocument(site, url);
+      site.logger.info(
+        '${site.name} leg=hidden '
+        'outcome=${hidden != null ? 'ok' : websiteDocumentReader == null ? 'no-reader' : 'unusable'} '
+        'status=$status '
+        'cards=${hidden == null ? 0 : 'pp-card'.allMatches(hidden).length}',
+      );
+      if (hidden != null) return hidden;
+    } on Object catch (error) {
+      site.logger.info(
+        '${site.name} leg=hidden '
+        'outcome=${hiddenSessionFailureOutcome(error)} '
+        'status=$status cards=0',
+      );
+    }
+    throw VerComicsPornoException(guestError(status), statusCode: status);
+  }
+
+  final Response<dynamic> response;
   try {
-    final Response<dynamic> response = await dio.get<dynamic>(
+    response = await dio.get<dynamic>(
       url,
       options: Options(
         responseType: ResponseType.plain,
-        headers: {'Referer': '${site.base}${site.homePath}'},
+        headers: {
+          'Accept': 'text/html,application/xhtml+xml',
+          'Referer': '${site.base}${site.homePath}',
+        },
+        validateStatus: (status) => status != null && status < 600,
       ),
       cancelToken: cancelToken,
     );
-    final String html = response.data?.toString() ?? '';
-    if (_looksLikeWall(html)) {
-      site.logger.info('${site.name} leg outcome=wall');
-      throw VerComicsPornoException(wall());
-    }
-    return html;
   } on DioException catch (e) {
+    if (CancelToken.isCancel(e)) rethrow;
     site.logger.info(
-      '${site.name} leg outcome=error status=${e.response?.statusCode}',
+      '${site.name} leg=dio outcome=error '
+      'status=${e.response?.statusCode} cards=0',
     );
-    if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
-      throw VerComicsPornoException(wall());
-    }
-    rethrow;
+    return hiddenOrThrow(e.response?.statusCode);
   }
+  final String html = response.data?.toString() ?? '';
+  final int status = response.statusCode ?? 0;
+  if (status >= 400 || _looksLikeWall(html)) {
+    site.logger.info(
+      '${site.name} leg=dio outcome=${_looksLikeWall(html) ? 'wall' : 'error'} '
+      'status=$status cards=${'pp-card'.allMatches(html).length}',
+    );
+    return hiddenOrThrow(status == 0 ? null : status);
+  }
+  return html;
 }
 
 /// Listing route for a query (HAR §1007): empty = Home,
@@ -655,6 +834,18 @@ String _listUrl(_Site site, String tags, int page) {
       : '${site.base}${site.homePath}/?s=$query';
 }
 
+/// §1151: detail tag tap searches the site tag page
+/// (`tag:<x>` → `/tags/<x>/`), artist the artist page
+/// where the site has one (VerComicsPorno
+/// `/artistas/<x>`; VerMangaPorno artist chips are
+/// tags, so `tag:artist-<x>`), never a bare title word.
+String verTagSearchTag(String host, String category, String tag) {
+  if (category == 'artist') {
+    return isVerComicsPornoHost(host) ? 'artist:$tag' : 'tag:artist-$tag';
+  }
+  return 'tag:$tag';
+}
+
 String verComicsPornoListUrl(String tags, int page) =>
     _listUrl(_comics, tags, page);
 String verMangaPornoListUrl(String tags, int page) =>
@@ -677,6 +868,7 @@ Future<List<Post>> _search(
   site.logger.info(
     '${site.name} leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
     'page=$page posts=${posts.length} '
+    'cards=${posts.length} '
     'covers=${posts.where((p) => p.preview != null).length}',
   );
   return posts;
@@ -734,7 +926,9 @@ Future<({Post post, List<Post> pages})> _detail(
     }
     if (detail.pages.isNotEmpty) _detailCache[key] = detail;
     site.logger.info(
-      '${site.name} leg outcome=detail pages=${detail.pages.length}',
+      '${site.name} leg outcome=detail pages=${detail.pages.length} '
+      'tags=${detail.post.allTags.length} '
+      'artist=${detail.post.uploaderName != null}',
     );
     return detail;
   } on Object {
