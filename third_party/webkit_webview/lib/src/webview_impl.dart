@@ -168,4 +168,14 @@ class WebkitWebviewImpl extends WebkitWebview {
             .toList() ??
         <WebkitCookie>[];
   }
+
+  @override
+  Future<void> setCookies(List<WebkitCookie> cookies) async {
+    await _channel.invokeMethod<void>(
+      'setCookies',
+      _args(<String, Object?>{
+        'cookies': [for (final WebkitCookie c in cookies) c.toJson()],
+      }),
+    );
+  }
 }

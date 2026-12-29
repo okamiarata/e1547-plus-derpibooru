@@ -525,29 +525,46 @@ Future<ItakuSearchPage> itakuSearchPage(
     },
     cancelToken: cancelToken,
   );
-  // §658: detail enrichment was one request at a time —
-  // a guest Home page of 30 rows took 31 sequential round
-  // trips and sat on empty tiles. Enrich in bounded
-  // parallel chunks, preserving row order; one
-  // unavailable row never empties the page.
-  final List<int> ids = [
-    for (final Map<String, dynamic> row in _maps(_map(data)['results']))
-      if (_int(row['id']) > 0) _int(row['id']),
+  // §1159 (Okami 2026-12-29 13:51 CST, PC: «Y tarda
+  // mucho en cargar nuevas imagenes»): every page
+  // enriched all 30 rows through detail (31 requests,
+  // chunks of 8) although list rows already carry
+  // tags/artist/preview/liked_by_you. Paint complete
+  // rows directly; detail only incomplete rows, in
+  // wider parallel chunks with a per-row timeout and
+  // the row itself as fallback, never blocking grid.
+  final List<Map<String, dynamic>> rows =
+      _maps(_map(data)['results']);
+  bool complete(Post? post) =>
+      post != null &&
+      (post.tags['general']?.length ?? 0) > 1 &&
+      (post.uploaderName?.isNotEmpty ?? false) &&
+      (post.preview?.isNotEmpty ?? false);
+  final List<Post?> painted = [
+    for (final Map<String, dynamic> row in rows)
+      itakuPostFromImage(row),
   ];
-  final List<Post> posts = [];
-  for (int start = 0; start < ids.length; start += 8) {
-    final List<Post?> chunk = await Future.wait([
-      for (final int id in ids.skip(start).take(8))
+  final List<int> missing = [
+    for (int i = 0; i < rows.length; i++)
+      if (painted[i] != null && !complete(painted[i])) i,
+  ];
+  for (int start = 0; start < missing.length; start += 15) {
+    await Future.wait([
+      for (final int i in missing.skip(start).take(15))
         () async {
           try {
-            return await itakuSubmission(dio, id, cancelToken: cancelToken);
-          } on ItakuException {
-            return null;
+            painted[i] = await itakuSubmission(
+              dio,
+              painted[i]!.id,
+              cancelToken: cancelToken,
+            ).timeout(const Duration(seconds: 6));
+          } on Object {
+            // Row fallback stays painted.
           }
         }(),
     ]);
-    posts.addAll(chunk.whereType<Post>());
   }
+  final List<Post> posts = painted.whereType<Post>().toList();
   return (posts: posts, nextCursor: _nextCursor(data));
 }
 

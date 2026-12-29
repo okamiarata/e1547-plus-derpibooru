@@ -81,4 +81,7 @@ abstract class WebkitWebview {
 
   /// Returns the cookies that apply to the current page.
   Future<List<WebkitCookie>> getAllCookies();
+
+  /// §1158: seeds [cookies] into this view's jar (Reconnect).
+  Future<void> setCookies(List<WebkitCookie> cookies);
 }

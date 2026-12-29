@@ -991,7 +991,31 @@ String _extensionOf(String url) {
   final Element? looseLink = doc.querySelector(
     'div.mobile-navigation div.aligncenter h2 a',
   );
-  return _faUserLink(looseLink);
+  final ({String username, String displayUsername})? fromLoose =
+      _faUserLink(looseLink);
+  if (fromLoose != null) return fromLoose;
+  // §1157 (Okami 2026-12-29 13:44 CST, PC build §1150–§1156:
+  // «Acabo de iniciar sesión en furaffinity y da error» — feed
+  // said session expired right after sign-in): §1155 taught the
+  // capture proof the desktop profile marks, but the feed parse
+  // still only read mobile navigation/avatar, so a desktop page
+  // served signed-in read as signed out. Desktop marks: Edit
+  // Profile (/controls/) or a logout link, vetoed by Log In;
+  // the username comes from a /user/ link on the same page.
+  bool desktopMark = false;
+  bool logIn = false;
+  ({String username, String displayUsername})? userLink;
+  for (final Element link in doc.querySelectorAll('a')) {
+    final String href = (link.attributes['href'] ?? '').toLowerCase();
+    final String text = link.text.trim().toLowerCase();
+    if (href.contains('/controls/') || href.contains('/logout')) {
+      desktopMark = true;
+    }
+    if (text == 'log in' || href.contains('/login')) logIn = true;
+    userLink ??= _faUserLink(link);
+  }
+  if (desktopMark && !logIn) return userLink;
+  return null;
 }
 
 /// Parses a `/user/<name>/` link into the (username, display name)

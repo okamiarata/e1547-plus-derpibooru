@@ -202,6 +202,57 @@ class InlineDesktopWebViewController {
     return found.values.toList();
   }
 
+  /// §1158: seeds the stored website session into this
+  /// attempt's jar before the sign-in page loads, so
+  /// Reconnect opens signed in instead of on Log In
+  /// (Okami 2026-12-29 13:48 CST). Returns whether the
+  /// surface accepted the seed; the Linux fallback window
+  /// has no cookie-seeding API and answers false honestly.
+  /// Values never log.
+  Future<bool> seedCookies(List<WebviewCookie> cookies) async {
+    if (_disposed || cookies.isEmpty) return false;
+    final wk.WebkitWaylandController? embedded = _embedded;
+    if (embedded != null) {
+      try {
+        await embedded.setCookies([
+          for (final WebviewCookie c in cookies)
+            wk.WebkitCookie(
+              name: c.name,
+              value: c.value,
+              domain: c.domain,
+              path: c.path,
+              expires: c.expires,
+              secure: c.secure,
+              httpOnly: c.httpOnly,
+              sessionOnly: c.sessionOnly,
+            ),
+        ]);
+        return true;
+      } on Object {
+        return false;
+      }
+    }
+    if (_window != null || Platform.isLinux) return false;
+    try {
+      final inline.CookieManager manager = inline.CookieManager.instance();
+      for (final WebviewCookie c in cookies) {
+        await manager.setCookie(
+          url: inline.WebUri('https://${c.domain.replaceFirst(RegExp(r'^\.'), '')}/'),
+          name: c.name,
+          value: c.value,
+          domain: c.domain,
+          path: c.path,
+          isSecure: c.secure,
+          isHttpOnly: c.httpOnly,
+          webViewController: _controller,
+        );
+      }
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
   void dispose() {
     _disposed = true;
     _controller = null;
@@ -226,6 +277,7 @@ class InlineDesktopWebView extends StatefulWidget {
     required this.shouldAllowNavigation,
     this.onCreated,
     this.onLoadError,
+    this.initialCookies = const [],
   });
 
   final String initialUrl;
@@ -233,6 +285,9 @@ class InlineDesktopWebView extends StatefulWidget {
   final bool Function(Uri uri) shouldAllowNavigation;
   final VoidCallback? onCreated;
   final void Function(String url, String message)? onLoadError;
+
+  /// §1158: stored session seeded before first load.
+  final List<WebviewCookie> initialCookies;
 
   @override
   State<InlineDesktopWebView> createState() => _InlineDesktopWebViewState();
@@ -323,6 +378,7 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
         unawaited(embedded.dispose());
         unawaited(_openFallbackWindow());
       });
+      await widget.controller.seedCookies(widget.initialCookies);
       embedded.launch(widget.initialUrl);
       widget.onCreated?.call();
       if (mounted) setState(() {});
@@ -501,8 +557,11 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
       initialSettings: inline.InAppWebViewSettings(
         useShouldOverrideUrlLoading: true,
       ),
-      onWebViewCreated: (controller) {
+      onWebViewCreated: (controller) async {
         widget.controller._attach(controller, widget.initialUrl);
+        if (await widget.controller.seedCookies(widget.initialCookies)) {
+          await widget.controller.launch(widget.initialUrl);
+        }
         widget.onCreated?.call();
       },
       shouldOverrideUrlLoading: (controller, action) async {

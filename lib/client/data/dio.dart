@@ -230,6 +230,14 @@ Dio createDefaultDio(
                   // worked, signed Search Failed under
                   // the app agent.
                   isNhentaiHost(identity.host) ||
+                  // §1161: Itaku/Inkbunny likes PC failed
+                  // under the app agent; session minted
+                  // under captured browser agent.
+                  isItakuHost(identity.host) ||
+                  isInkbunnyHost(identity.host) ||
+                  isTmoHentaiHost(identity.host) ||
+                  isMyGalleryHost(identity.host) ||
+                  isNewgroundsHost(identity.host) ||
                   // §1044: HentaiDB guest reads wall the
                   // app agent (Streaming Could not browse
                   // on the phone); HAR shape is a browser
@@ -352,7 +360,10 @@ Dio createDefaultDio(
       // manual Cookie header to its JSON API; Cronet
       // would regenerate it from its own store.
       // dart:io sends it verbatim.
-      isHanimuHost(identity.host)) {
+      isHanimuHost(identity.host) ||
+      // §1161: Itaku like cookie manual verbatim.
+      isItakuHost(identity.host) ||
+      isMyGalleryHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();

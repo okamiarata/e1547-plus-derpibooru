@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:e1547/identity/identity.dart';
@@ -7,6 +8,7 @@ import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/data/philomena_web.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/services.dart';
+import 'package:webkit_webview/webkit_webview.dart' as wk;
 
 /// Runs Philomena website writes (fave/vote) on desktop inside a
 /// hidden native browser window instead of Dio — the desktop twin of
@@ -344,6 +346,7 @@ class PhilomenaDesktopWebExecutor {
     String? readyScript,
     Duration timeout = const Duration(seconds: 30),
     bool waitForLoad = true,
+    Map<String, String> seedCookies = const {},
   }) => _queueFor(host).run(
     () => _navigateAndRun(
       host: host,
@@ -352,8 +355,105 @@ class PhilomenaDesktopWebExecutor {
       readyScript: readyScript,
       timeout: timeout,
       waitForLoad: waitForLoad,
+      seedCookies: seedCookies,
     ),
   );
+
+  /// §1161: Linux hidden leg with a stored session runs
+  /// in a headless WebKitGTK view seeded before first
+  /// navigation — desktop_webview_window has no cookie
+  /// API, so its window was born guest and every hidden
+  /// like ran signed out (Okami 2026-12-29 13:54 CST).
+  /// Bridge shim maps desktopWebview.postMessage onto
+  /// the WebKit message handler; silence §902 applies;
+  /// values never log, only seeded=true/false.
+  static Future<String> _navigateAndRunHeadless({
+    required String host,
+    required String url,
+    required String script,
+    String? readyScript,
+    required Duration timeout,
+    required Map<String, String> seedCookies,
+  }) async {
+    final Stopwatch watch = Stopwatch()..start();
+    final wk.WebkitWebview view = await wk.WebkitWindow.create(
+      configuration: const wk.WebkitConfiguration(
+        title: 'FluffyHoofs website helper',
+        headless: true,
+        muted: true,
+      ),
+    );
+    final Completer<String> pending = Completer<String>();
+    view.addOnWebMessageReceivedCallback((String message) {
+      if (!pending.isCompleted) pending.complete(message);
+    });
+    try {
+      view.addScriptToExecuteOnDocumentCreated(
+        'window.desktopWebview={postMessage:function(c,v){'
+        'window.webkit.messageHandlers.msgToNative.postMessage(v);}};',
+      );
+      await view.setCookies([
+        for (final MapEntry<String, String> e in seedCookies.entries)
+          wk.WebkitCookie(
+            name: e.key,
+            value: e.value,
+            domain: host,
+            path: '/',
+            expires: null,
+            secure: true,
+            httpOnly: false,
+            sessionOnly: false,
+          ),
+      ]);
+      view.launch(url);
+      // Readiness: poll probe like _waitForCsrf.
+      final String probe =
+          readyScript ??
+          "document.querySelector('meta[name=\"csrf-token\"]') "
+              "? 'YES' : 'NO'";
+      bool ready = false;
+      for (var i = 0; i < 60 && !ready; i++) {
+        try {
+          final String? r = await view.evaluateJavaScript(probe);
+          ready = r == 'YES' || r == '"YES"';
+        } on Object catch (_) {}
+        if (!ready) {
+          await Future<void>.delayed(
+            const Duration(milliseconds: 500),
+          );
+        }
+      }
+      if (!ready) {
+        throw UnsupportedError(
+          'The website helper could not load the site — '
+          'the bot check did not complete.',
+        );
+      }
+      await view.evaluateJavaScript(
+        '$hiddenWebSessionSilenceJs\n$script',
+      );
+      final String result = await pending.future.timeout(timeout);
+      _logger.info('Hidden web session leg', {
+        'host': host,
+        'ms': watch.elapsedMilliseconds,
+        'outcome': 'ok',
+        'seeded': true,
+        'engine': 'webkit-headless',
+      });
+      return result;
+    } on Object catch (error) {
+      _logger.info('Hidden web session leg', {
+        'host': host,
+        'ms': watch.elapsedMilliseconds,
+        'outcome': hiddenSessionFailureOutcome(error),
+        'seeded': true,
+        'engine': 'webkit-headless',
+      });
+      rethrow;
+    } finally {
+      view.close();
+    }
+  }
 
   static Future<String> _navigateAndRun({
     required String host,
@@ -362,7 +462,27 @@ class PhilomenaDesktopWebExecutor {
     String? readyScript,
     Duration timeout = const Duration(seconds: 30),
     bool waitForLoad = true,
+    Map<String, String> seedCookies = const {},
   }) async {
+    if (Platform.isLinux && seedCookies.isNotEmpty) {
+      return _navigateAndRunHeadless(
+        host: hiddenSessionHostKey(host),
+        url: url,
+        script: script,
+        readyScript: readyScript,
+        timeout: timeout,
+        seedCookies: seedCookies,
+      );
+    }
+    if (seedCookies.isNotEmpty) {
+      // Windows: desktop_webview_window has no cookie
+      // API; log honestly, Dio leg carries the session.
+      _logger.info('Hidden web session leg', {
+        'host': hiddenSessionHostKey(host),
+        'outcome': 'seed-unsupported',
+        'seeded': false,
+      });
+    }
     if (!philomenaDesktopWebView) {
       throw UnsupportedError(
         'The desktop website helper only runs on Windows and Linux.',
@@ -678,7 +798,7 @@ class PhilomenaDesktopWebExecutor {
       List<({String text, String href})> users,
     })
   >
-  readTagPage({required String host, required String slug}) async {
+  readTagPage({required String host, required String slug, Map<String, String> seedCookies = const {}}) async {
     final String script =
         '''
       (async () => {
@@ -721,7 +841,14 @@ class PhilomenaDesktopWebExecutor {
     ''';
     String result;
     try {
-      result = await run(host: host, script: script);
+      result = seedCookies.isNotEmpty && Platform.isLinux
+          ? await navigateAndRun(
+              host: host,
+              url: normalizeHostUrl(host),
+              script: script,
+              seedCookies: seedCookies,
+            )
+          : await run(host: host, script: script);
     } on TimeoutException {
       throw UnsupportedError(
         'The site took too long to answer. '
@@ -762,6 +889,7 @@ class PhilomenaDesktopWebExecutor {
     required String path,
     required String method,
     Map<String, dynamic>? body,
+    Map<String, String> seedCookies = const {},
   }) async {
     final String script =
         '''
@@ -792,7 +920,14 @@ class PhilomenaDesktopWebExecutor {
     ''';
     String result;
     try {
-      result = await run(host: host, script: script);
+      result = seedCookies.isNotEmpty && Platform.isLinux
+          ? await navigateAndRun(
+              host: host,
+              url: normalizeHostUrl(host),
+              script: script,
+              seedCookies: seedCookies,
+            )
+          : await run(host: host, script: script);
     } on TimeoutException {
       throw UnsupportedError(
         'The site took too long to answer the like. '

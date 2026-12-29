@@ -20,9 +20,10 @@ import 'package:dio/dio.dart';
 const String itakuBaseUrl = 'https://itaku.ee';
 
 class ItakuException implements Exception {
-  const ItakuException(this.message);
+  const ItakuException(this.message, {this.status});
 
   final String message;
+  final int? status;
 
   @override
   String toString() => message;
@@ -141,6 +142,7 @@ Future<Object?> itakuApi(
   Dio dio,
   String path, {
   Map<String, Object?> query = const {},
+  Map<String, String> headers = const {},
   CancelToken? cancelToken,
 }) async {
   final Response<Object?> response = await dio.request<Object?>(
@@ -148,7 +150,7 @@ Future<Object?> itakuApi(
     queryParameters: query.isEmpty ? null : query,
     options: Options(
       method: 'GET',
-      headers: const {'Accept': 'application/json'},
+      headers: {'Accept': 'application/json', ...headers},
       validateStatus: (_) => true,
       responseType: ResponseType.json,
     ),
@@ -159,10 +161,11 @@ Future<Object?> itakuApi(
     throw const ItakuException('That Itaku content was not found.');
   }
   if (status == 401 || status == 403) {
-    throw const ItakuException(
+    throw ItakuException(
       'Itaku refused that request: the content may need '
       'sign-in. Connect the website session in Edit '
       'account, or open it on itaku.ee (Browse).',
+      status: status,
     );
   }
   if (status == 429) {
@@ -178,6 +181,47 @@ Future<Object?> itakuApi(
     );
   }
   return response.data;
+}
+
+/// §1159 (Okami 2026-12-29 13:51 CST, PC build
+/// §1150-§1156: «No deja dar like itaku en pc»,
+/// snackbar refused/sign-in): the Dio like leg sent
+/// the saved cookie bare — no Referer/Origin/XHR
+/// shape, no CSRF header — and the §1143 hidden leg
+/// stands in a jar the stored session was never
+/// seeded into (§1158 seeded only the capture page),
+/// so both legs read guest. Send the site's own XHR
+/// shape on the Dio leg; CSRF value rides only to
+/// itaku.ee, never logs.
+Map<String, String> itakuLikeHeaders(
+  Map<String, String>? headers, {
+  required int postId,
+}) {
+  String? csrf;
+  for (final MapEntry<String, String> e
+      in (headers ?? const {}).entries) {
+    if (e.key.toLowerCase() != 'cookie') continue;
+    for (final String pair in e.value.split(';')) {
+      final int i = pair.indexOf('=');
+      if (i <= 0) continue;
+      if (pair.substring(0, i).trim().toLowerCase() ==
+          'csrftoken') {
+        csrf = pair.substring(i + 1).trim();
+      }
+    }
+  }
+  String? cookie;
+  for (final MapEntry<String, String> e
+      in (headers ?? const {}).entries) {
+    if (e.key.toLowerCase() == 'cookie') cookie = e.value;
+  }
+  return {
+    if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+    'Referer': itakuImageUrl(postId),
+    'Origin': itakuBaseUrl,
+    'X-Requested-With': 'XMLHttpRequest',
+    if (csrf != null && csrf.isNotEmpty) 'x-csrftoken': csrf,
+  };
 }
 
 /// §1143 (Okami 2026-12-28 12:17 CST, PC: «Tambien en
@@ -201,10 +245,27 @@ String itakuLikeHiddenScript({
     let outcome = 'error';
     let status = 0;
     try {
+      // §1159: SPA token in web storage, if the site
+      // keeps one there, rides as Authorization inside
+      // the page only; never leaves it.
+      let auth = '';
+      try {
+        for (const store of [localStorage, sessionStorage]) {
+          for (let i = 0; i < store.length && !auth; i++) {
+            const k = store.key(i) || '';
+            if (/token|auth/i.test(k)) {
+              const v = store.getItem(k) || '';
+              const m = v.match(/[A-Za-z0-9._-]{20,}/);
+              if (m) auth = 'Bearer ' + m[0];
+            }
+          }
+        }
+      } catch (e) {}
       const detail = await fetch(
         '/api/galleries/images/$postId/',
         { credentials: 'include',
-          headers: { 'Accept': 'application/json' } });
+          headers: { 'Accept': 'application/json',
+            ...(auth ? { 'Authorization': auth } : {}) } });
       status = detail.status;
       const current = detail.ok ? await detail.json() : null;
       if (!current || typeof current.liked_by_you !== 'boolean') {
@@ -221,7 +282,8 @@ String itakuLikeHiddenScript({
           { credentials: 'include',
             headers: { 'Accept': 'application/json',
               'x-requested-with': 'XMLHttpRequest',
-              ...(csrf ? { 'x-csrftoken': csrf } : {}) } });
+              ...(csrf ? { 'x-csrftoken': csrf } : {}),
+              ...(auth ? { 'Authorization': auth } : {}) } });
         status = res.status;
         const data = res.ok ? await res.json().catch(() => null) : null;
         outcome = (data && data.liked_by_you === ${like ? 'true' : 'false'})

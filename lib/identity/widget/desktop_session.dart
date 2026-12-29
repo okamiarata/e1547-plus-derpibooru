@@ -236,7 +236,11 @@ class CustomHostDesktopSessionCapturePage extends DesktopSessionCapturePage {
   CustomHostDesktopSessionCapturePage({super.key, required super.identity})
     : super(
         // §278: declared login page of a JSON gallery with likes.
-        signInUrl: isItchHost(identity.host)
+        signInUrl: isInkbunnyHost(identity.host)
+            // §1160: same login page mobile capture opens;
+            // root left PC capture without Inkbunny proof.
+            ? inkbunnyLoginUrl
+            : isItchHost(identity.host)
             // §1136: same login page mobile capture opens.
             ? itchLoginUrl
             : (JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ??
@@ -245,7 +249,8 @@ class CustomHostDesktopSessionCapturePage extends DesktopSessionCapturePage {
             ? JsonGallerySpecs.instance.forHost(identity.host)!.loginUrl
             : null,
         signInPath:
-            !isItchHost(identity.host) &&
+            !isInkbunnyHost(identity.host) &&
+                !isItchHost(identity.host) &&
                 (JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ??
                         '')
                     .isEmpty
@@ -462,6 +467,34 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       widget.signInUrl ??
       '${normalizeHostUrl(widget.identity.host)}${widget.signInPath}';
 
+  /// §1158: stored session cookies seeded into the embedded
+  /// jar on open/Reconnect, scoped to the capture hosts.
+  List<WebviewCookie> get _seedCookies {
+    final Map<String, String> stored =
+        storedWebsiteSessionCookies(widget.identity);
+    if (stored.isEmpty) return const [];
+    final Set<String> domains = {
+      for (final String url in captureUrlsForHost(widget.identity.host))
+        if (Uri.tryParse(url)?.host.isNotEmpty ?? false)
+          Uri.parse(url).host,
+    };
+    return [
+      for (final String domain in domains)
+        for (final MapEntry<String, String> e in stored.entries)
+          if (!isCloudflareCookie(e.key))
+          WebviewCookie(
+            name: e.key,
+            value: e.value,
+            domain: domain,
+            path: '/',
+            expires: null,
+            secure: true,
+            httpOnly: false,
+            sessionOnly: false,
+          ),
+    ];
+  }
+
   /// Whether the polled capture is complete enough to enable
   /// Save: the same readiness proof as the mobile check button
   /// (session values, clearance where the site issues one, and a
@@ -505,6 +538,15 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         cookies: _cookies,
         pageHtml: html,
         pageUrl: _pageUrl,
+      );
+    }
+    if (isInkbunnyHost(widget.identity.host)) {
+      // §1160: desktop used generic Custom Host proof, so
+      // Inkbunny signed page never lit Confirm on PC.
+      return inkbunnyCaptureSessionReady(
+        cookies: _cookies,
+        pageHtml: html,
+        expectedUsername: widget.expectedUsername,
       );
     }
     if (isHanimuHost(widget.identity.host)) {
@@ -699,9 +741,10 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
           'SessionDetect leg host=${widget.identity.host} '
           'outcome=${_signedIn ? 'ready' : 'waiting'} '
           'cookies=${cookies.keys.where((String n) => n == 'a' || n == 'b' || n == 'cf_clearance').join(',')} '
-          'pageProof=${pageHtml != null && isFurAffinityHost(widget.identity.host) ? furAffinityCapturePageProvesLogin(pageHtml) : '-'} '
+          'pageProof=${pageHtml != null && isFurAffinityHost(widget.identity.host) ? furAffinityCapturePageProvesLogin(pageHtml) : pageHtml != null && isInkbunnyHost(widget.identity.host) ? inkbunnyCaptureSessionReady(cookies: cookies, pageHtml: pageHtml, expectedUsername: widget.expectedUsername) : '-'} '
           'pair=${isRule34Host(widget.identity.host) ? (rule34CaptureSessionReady(pageHtml: pageHtml, pageUrl: pageUrl) ? 'found' : 'missing') : '-'} '
-          'stored=${hasStoredWebsiteSession(widget.identity) ? 'present' : 'absent'}',
+          'stored=${hasStoredWebsiteSession(widget.identity) ? 'present' : 'absent'} '
+          'seeded=${_seedCookies.isNotEmpty}',
         );
         setState(() {});
       }
@@ -1068,6 +1111,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                   child: InlineDesktopWebView(
                     key: ValueKey(_webViewGeneration),
                     initialUrl: _signInUrl,
+                    initialCookies: _seedCookies,
                     controller: _webview,
                     shouldAllowNavigation: _allowNavigation,
                     onCreated: _onWebViewCreated,

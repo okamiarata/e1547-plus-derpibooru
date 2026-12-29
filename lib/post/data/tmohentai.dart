@@ -1632,6 +1632,7 @@ Future<void> tmoHentaiSetFavorite(
         pageUrl: detailUrl,
         script: tmoHentaiFavoriteHiddenScript(favorite: favorite),
         waitForLoad: true,
+        seedCookies: hiddenSeedCookies({'cookie': ?cookie}),
       ).timeout(const Duration(seconds: 25));
       Object? decoded;
       try {

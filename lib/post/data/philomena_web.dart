@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Cookie;
 
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_cookie_manager_plus/webview_cookie_manager_plus.dart';
 
 /// Runs Philomena website writes (fave/vote) inside the app's hidden
 /// WebView instead of Dio.
@@ -166,12 +168,21 @@ class PhilomenaWebExecutor {
     String url,
     String script, {
     Duration timeout = const Duration(seconds: 30),
-  }) => _queue.run(() => _navigateAndRun(url, script, timeout: timeout));
+    Map<String, String> seedCookies = const {},
+  }) => _queue.run(
+    () => _navigateAndRun(
+      url,
+      script,
+      timeout: timeout,
+      seedCookies: seedCookies,
+    ),
+  );
 
   static Future<String> _navigateAndRun(
     String url,
     String script, {
     Duration timeout = const Duration(seconds: 30),
+    Map<String, String> seedCookies = const {},
   }) async {
     if (!philomenaWebViewSupported || philomenaDesktopWebView) {
       throw UnsupportedError(
@@ -196,6 +207,19 @@ class PhilomenaWebExecutor {
     // page.
     _ready = false;
     _readyWaiter = _newReadyWaiter();
+    // §1161: seed stored session before navigating.
+    if (seedCookies.isNotEmpty) {
+      final String host = Uri.tryParse(url)?.host ?? '';
+      try {
+        await WebviewCookieManager().setCookies([
+          for (final MapEntry<String, String> e
+              in seedCookies.entries)
+            Cookie(e.key, e.value)
+              ..domain = host
+              ..path = '/',
+        ]);
+      } on Object catch (_) {}
+    }
     final Completer<String> pending = Completer<String>();
     _pending = pending;
     try {

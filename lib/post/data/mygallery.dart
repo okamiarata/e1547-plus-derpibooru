@@ -529,7 +529,15 @@ Future<String> _fetchHtml(
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
       url,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {
+          'Accept': 'application/json, text/plain, */*',
+          'Referer': '${config.base}/',
+          'Origin': config.base,
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      ),
       cancelToken: cancelToken,
     );
     final String html = response.data?.toString() ?? '';
@@ -777,7 +785,15 @@ Future<List<String>> myGalleryTagSuggestions(
     final Response<dynamic> response = await dio.get<dynamic>(
       '${config.base}/tags',
       queryParameters: {'suggest': '1', 'term': term},
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {
+          'Accept': 'application/json, text/plain, */*',
+          'Referer': '${config.base}/',
+          'Origin': config.base,
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      ),
       cancelToken: cancelToken,
     );
     final List<String> suggestions = parseMyGalleryTagSuggestions(
@@ -825,7 +841,15 @@ Future<int?> _myGalleryResolveTagId(
     final Response<dynamic> response = await dio.get<dynamic>(
       '${config.base}/tags',
       queryParameters: {'suggest': '1', 'term': term},
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {
+          'Accept': 'application/json, text/plain, */*',
+          'Referer': '${config.base}/',
+          'Origin': config.base,
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      ),
       cancelToken: cancelToken,
     );
     final int? id = parseMyGalleryExactFilterId(
@@ -991,6 +1015,7 @@ Future<void> myGallerySetFavorite(
   int workId, {
   required bool favorite,
   required bool hasSession,
+  String? cookie,
 }) async {
   final config = myGalleryConfig(host);
   if (!hasSession) {
@@ -1004,7 +1029,15 @@ Future<void> myGallerySetFavorite(
     final Response<dynamic> response = await dio.get<dynamic>(
       '${config.base}/modify/favorite/$workId',
       queryParameters: {'gallery_id': workId},
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {
+          'Accept': 'application/json, text/plain, */*',
+          'Referer': '${config.base}/',
+          'Origin': config.base,
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      ),
     );
     final Object? data = response.data;
     final Map<String, dynamic>? json = data is Map
@@ -1020,7 +1053,16 @@ Future<void> myGallerySetFavorite(
     return json?['status']?.toString();
   }
 
-  String? status = await toggle();
+  String? status;
+  try {
+    status = await toggle();
+  } on DioException catch (e) {
+    _logger.info(
+      'MyGalleryLike leg=dio outcome=error '
+      'status=${e.response?.statusCode}',
+    );
+    rethrow;
+  }
   final String wanted = favorite ? '1' : '0';
   if (status != null && status != wanted) {
     status = await toggle();

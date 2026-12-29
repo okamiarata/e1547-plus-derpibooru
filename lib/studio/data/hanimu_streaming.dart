@@ -4,6 +4,8 @@ import 'package:dio/dio.dart';
 import 'package:e1547/logs/logs.dart' show Logger;
 import 'package:e1547/post/data/post.dart' show Rating;
 import 'package:e1547/post/data/prohibited_content.dart';
+import 'package:e1547/shared/data/media_headers.dart'
+    show browserUserAgentForPlatform;
 
 /// §1097 Hanimu (hanimu.tv — not Hanime) Streaming
 /// face. The catalogue API is public and keyless;
@@ -491,7 +493,11 @@ Map<String, String> _catalogueHeaders() => const {
 /// plus the site's `X-Hea: 1` marker on `/api/*`
 /// (never on the public `/api/v1/*` catalogue).
 Map<String, String> _accountHeaders(String cookie) => {
-  'User-Agent': hanimuUserAgent,
+  // §1161: account writes replay browser shape like
+  // the /api/me proof, not the catalogue app agent.
+  'User-Agent': browserUserAgentForPlatform,
+  'Referer': hanimuOrigin,
+  'Origin': hanimuOrigin,
   'Accept': 'application/json',
   'X-Hea': '1',
   if (cookie.trim().contains('=')) 'Cookie': cookie.trim(),

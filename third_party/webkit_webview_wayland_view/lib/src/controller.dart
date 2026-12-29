@@ -147,4 +147,8 @@ class WebkitWaylandController implements WebkitEmbeddedWebview {
 
   @override
   Future<List<WebkitCookie>> getAllCookies() => _webview.getAllCookies();
+
+  /// §1158: seeds the stored session (Reconnect).
+  Future<void> setCookies(List<WebkitCookie> cookies) =>
+      _webview.setCookies(cookies);
 }

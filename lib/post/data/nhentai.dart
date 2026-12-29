@@ -1269,6 +1269,7 @@ Future<void> nhentaiSetFavorite(
             favorite: favorite,
           ),
           waitForLoad: true,
+          seedCookies: hiddenSeedCookies({'cookie': ?cookie}),
         ).timeout(const Duration(seconds: 25));
         Object? probe;
         try {

@@ -622,6 +622,8 @@ Map<String, String> pawpalzApiHeaders(
   return {
     'Accept': 'application/json, text/plain, */*',
     'Referer': 'https://www.pawpalz.us/',
+    'Origin': 'https://www.pawpalz.us',
+    'Content-Type': 'application/json',
     'x-date': pawpalzXDate(now ?? DateTime.now()),
     if (xsrf != null) 'x-xsrf-token': xsrf,
     if (cookie != null) 'Cookie': cookie,
@@ -632,3 +634,61 @@ Map<String, String> pawpalzApiHeaders(
 /// all (presence only, for the PawPalzFeed log leg).
 bool pawpalzSessionHasCookie(Map<String, String>? headers) =>
     pawpalzApiHeaders(headers).containsKey('Cookie');
+
+/// §1161 hidden like: token scanned in page or saved
+/// candidate, envelope outcome/status/hasToken only.
+String pawpalzLikeHiddenScript({
+  required String type,
+  required int itemId,
+  required bool like,
+  String savedToken = '',
+}) {
+  final String url = like
+      ? '/api/v1/like'
+      : '/api/v1/like?item_id=$itemId&item_type=$type';
+  final String body = jsonEncode({
+    'item_id': itemId,
+    'item_type': type,
+    'reaction_id': 1,
+  });
+  return '''
+    try {
+      const found = [];
+      const scan = (v, d) => {
+        if (d > 5 || v == null) return;
+        if (typeof v === 'string') {
+          const s = v.trim().replace(/^Bearer\\s+/i, '');
+          if (s.length >= 100 && /^[A-Za-z0-9._~+/=-]+\$/.test(s)) found.push(s);
+          else if ((s.startsWith('{') || s.startsWith('[')) && d < 5) {
+            try { scan(JSON.parse(s), d + 1); } catch(e) {}
+          }
+          return;
+        }
+        if (typeof v === 'object') for (const k of Object.keys(v)) scan(v[k], d + 1);
+      };
+      for (const store of [window.localStorage, window.sessionStorage]) {
+        try { for (let i = 0; i < store.length; i++) scan(store.getItem(store.key(i) || ''), 0); } catch(e) {}
+      }
+      try { scan(document.cookie, 0); } catch(e) {}
+      const saved = ${jsonEncode(savedToken)};
+      if (saved) found.push(saved);
+      let lastStatus = 0;
+      for (const token of found) {
+        const res = await fetch(${jsonEncode(url)}, {
+          method: '${like ? 'POST' : 'DELETE'}', credentials: 'include',
+          headers: {'content-type':'application/json','x-xsrf-token':token},
+          ${like ? 'body: ${jsonEncode(body)},' : ''}
+        });
+        lastStatus = res.status;
+        try {
+          const j = await res.json();
+          if (j && j.data && j.data.is_liked === ${like ? 'true' : 'false'}) {
+            post(JSON.stringify({outcome:'ok',status:res.status,hasToken:true}));
+            return;
+          }
+        } catch(e) {}
+      }
+      post(JSON.stringify({outcome: found.length ? 'unconfirmed' : 'no-token', status:lastStatus, hasToken: found.length > 0}));
+    } catch(e) { post(JSON.stringify({outcome:'error',status:0,hasToken:false})); }
+    ''';
+}

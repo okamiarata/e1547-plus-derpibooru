@@ -339,6 +339,35 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     } on Object catch (_) {
       // Load with whatever cookies exist.
     }
+    // §1158: seed the stored session into the capture jar
+    // before loading, so Reconnect opens signed in instead
+    // of on Log In. Cloudflare cookies stay cleared (fresh
+    // challenge); values never log.
+    final Identity? target = widget.targetIdentity;
+    if (target != null) {
+      final Map<String, String> stored =
+          storedWebsiteSessionCookies(target);
+      final List<Cookie> seed = [
+        for (final String url in captureUrlsForHost(_targetHost))
+          for (final MapEntry<String, String> e in stored.entries)
+            if (!isCloudflareCookie(e.key))
+              Cookie(e.key, e.value)
+                ..domain = Uri.parse(url).host
+                ..path = '/'
+                ..secure = true,
+      ];
+      if (seed.isNotEmpty) {
+        try {
+          await WebviewCookieManager().setCookies(seed);
+          Logger('SessionDetect').info(
+            'SessionDetect leg host=$_targetHost '
+            'stored=present seeded=true',
+          );
+        } on Object {
+          // Seeding failure never blocks sign-in.
+        }
+      }
+    }
     if (!mounted) return;
     final Uri initial = Uri.parse(
       widget.initialUrl ?? normalizeHostUrl(_targetHost),

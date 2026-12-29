@@ -631,4 +631,44 @@ String? tumblrSessionCookie(Map<String, String>? headers) {
 /// §978: the like/follow writes carry `x-csrf`, whose
 /// token the dashboard page embeds as `csrfToken`.
 String? tumblrCsrfTokenFromHtml(String html) =>
-    RegExp(r'"csrfToken"\s*:\s*"([^"]+)"').firstMatch(html)?.group(1);
+    RegExp(r'"csrfToken"\s*:\s*"([^"]+)"').firstMatch(html)?.group(1) ??
+    RegExp(
+      r'&quot;csrfToken&quot;\s*:\s*&quot;([^&]+)&quot;',
+    ).firstMatch(html)?.group(1) ??
+    RegExp(r'csrf-token"[^>]*content="([^"]+)"').firstMatch(html)?.group(1);
+
+/// §1161 hidden like script: csrf read in page, POST
+/// credentials include, envelope outcome/status only.
+String tumblrLikeHiddenScript({
+  required Object id,
+  required Object placementId,
+  required String reblogKey,
+  required String blog,
+  required bool like,
+}) {
+  final String body = jsonEncode({
+    'id': id,
+    'placement_id': placementId,
+    'reblog_key': reblogKey,
+    'tumblelog_name': blog,
+    'context': 'dashboard',
+    'display_mode': 'regular',
+    'tab': 'following',
+  });
+  return '''
+    try {
+      const html = document.documentElement.innerHTML;
+      const m = html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
+        html.match(/csrf-token"[^>]*content="([^"]+)"/);
+      if (!m) { post(JSON.stringify({outcome:'no-csrf',status:0})); return; }
+      const res = await fetch('/api/v2/user/${like ? 'like' : 'unlike'}', {
+        method: 'POST', credentials: 'include',
+        headers: {'content-type':'application/json','x-csrf':m[1]},
+        body: ${jsonEncode(body)},
+      });
+      let ok = false;
+      try { const j = await res.json(); ok = j && j.meta && j.meta.status === 200; } catch(e) {}
+      post(JSON.stringify({outcome: ok ? 'ok' : 'unconfirmed', status: res.status}));
+    } catch(e) { post(JSON.stringify({outcome:'error',status:0})); }
+    ''';
+}

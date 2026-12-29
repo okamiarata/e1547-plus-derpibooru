@@ -9,7 +9,11 @@ import 'dart:async';
 /// with the post layer / widget tree), so the host widget
 /// registers the reader here.
 typedef WebsiteDocumentReader =
-    Future<String> Function({required String host, required String url});
+    Future<String> Function({
+      required String host,
+      required String url,
+      Map<String, String> seedCookies,
+    });
 
 WebsiteDocumentReader? websiteDocumentReader;
 
@@ -33,6 +37,7 @@ typedef WebsiteJsonFetcher =
       // every API call; without it the WebView fallback
       // was bot-checked exactly like plain HTTP).
       Map<String, String> headers,
+      Map<String, String> seedCookies,
     });
 
 WebsiteJsonFetcher? websiteJsonFetcher;
@@ -56,6 +61,7 @@ typedef WebsitePageScriptRunner =
       // executor's onPageFinished gate. Default keeps
       // the §920 start-while-loading probes untouched.
       bool waitForLoad,
+      Map<String, String> seedCookies,
     });
 
 WebsitePageScriptRunner? websitePageScriptRunner;
@@ -84,6 +90,7 @@ typedef WebsiteJsonPoster =
       // HAR 2026-12-21; without them the poster read
       // loggedOut on device even signed in).
       Map<String, String> headers,
+      Map<String, String> seedCookies,
     });
 
 WebsiteJsonPoster? websiteJsonPoster;
@@ -231,4 +238,57 @@ String hiddenSessionHostKey(String host) {
   final Uri? uri = Uri.tryParse(trimmed);
   if (uri != null && uri.host.isNotEmpty) return uri.host;
   return trimmed.split('/').first;
+}
+
+
+/// §1161 (Okami 2026-12-29 13:54 CST: «todas las
+/// fuentes que usan web sesión no dejan dar like en
+/// pc»): stored website-session cookies parsed from
+/// an identity Cookie header, to seed the hidden
+/// session before a like/write leg. §1158 seeded only
+/// the capture page; the desktop hidden window was
+/// born guest, so every hidden like leg ran signed
+/// out. Values never log.
+Map<String, String> hiddenSeedCookies(Map<String, String>? headers) {
+  String? cookie;
+  for (final MapEntry<String, String> e
+      in (headers ?? const {}).entries) {
+    if (e.key.toLowerCase() == 'cookie') cookie = e.value;
+  }
+  final Map<String, String> out = {};
+  for (final String pair in (cookie ?? '').split(';')) {
+    final int i = pair.indexOf('=');
+    if (i <= 0) continue;
+    final String name = pair.substring(0, i).trim();
+    final String value = pair.substring(i + 1).trim();
+    if (name.isNotEmpty && value.isNotEmpty) out[name] = value;
+  }
+  return out;
+}
+
+/// §1161: site XHR write headers shared by Dio like
+/// legs (Itaku §1159 pattern): Referer/Origin of the
+/// site's own page, X-Requested-With, and the CSRF
+/// cookie replayed as its header when the stored jar
+/// carries one. Cookie itself stays explicit at the
+/// call site (belt §984). Values never log; callers
+/// log presence only.
+Map<String, String> websiteWriteHeaders(
+  Map<String, String>? headers, {
+  required String referer,
+  required String origin,
+  List<String> csrfCookieNames = const ['csrftoken'],
+  String csrfHeader = 'x-csrftoken',
+}) {
+  final Map<String, String> jar = hiddenSeedCookies(headers);
+  String? csrf;
+  for (final String name in csrfCookieNames) {
+    csrf ??= jar[name];
+  }
+  return {
+    'Referer': referer,
+    'Origin': origin,
+    'X-Requested-With': 'XMLHttpRequest',
+    if (csrf != null && csrf.isNotEmpty) csrfHeader: csrf,
+  };
 }

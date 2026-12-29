@@ -341,6 +341,19 @@ bool hasStoredWebsiteSession(Identity identity) {
   return hasCustomHostSession(headers);
 }
 
+/// §1158: stored website-session cookies for [identity], to
+/// seed the capture WebView on Reconnect. The embedded jar is
+/// per attempt, so without seeding the page opened on Log In
+/// even though FluffyHoofs held a saved session (Okami
+/// 2026-12-29 13:48 CST, FurAffinity). Values never log.
+Map<String, String> storedWebsiteSessionCookies(Identity identity) {
+  if (!hasStoredWebsiteSession(identity)) return const {};
+  return parseCookieHeader(
+    identity.headers?[HttpHeaders.cookieHeader] ??
+        identity.headers?['Cookie'],
+  );
+}
+
 /// §364 session problem shown in Accounts / source selector.
 ///
 /// Honest local classification only: a stored session that

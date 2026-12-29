@@ -1057,6 +1057,7 @@ Future<void> _fanboxPost(
         url: 'https://api.fanbox.cc$path',
         body: body,
         csrfTokenFromPage: true,
+        seedCookies: hiddenSeedCookies(headers),
       ).timeout(const Duration(seconds: 25));
       return;
     } on Object {

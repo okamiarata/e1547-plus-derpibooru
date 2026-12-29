@@ -17942,6 +17942,8 @@ Future<void> hanimeSetReaction(
     final String answer = await runner(
       pageUrl: entry.url,
       script: hanimeReactionScript(liked: liked),
+      waitForLoad: true,
+      seedCookies: hiddenSeedCookies({'cookie': source.secret}),
     ).timeout(const Duration(seconds: 30));
     outcome = answer.trim();
   } on Object {

@@ -409,6 +409,8 @@ bool WebviewCore::Call(const std::string& method, GVariant* args, Reply reply) {
     PostTask([this]() { webkit_web_view_stop_loading(WEBKIT_WEB_VIEW(webview_)); });
   } else if (method == "close") {
     Close();
+  } else if (method == "setCookies") {
+    SetCookies(args);
   } else if (method == "getAllCookies") {
     GetAllCookies(std::move(reply));
     return true;
@@ -460,6 +462,36 @@ void WebviewCore::GetAllCookies(Reply reply) {
   // Answered from the callback: a nested main loop here would re-enter Flutter.
   webkit_cookie_manager_get_cookies(manager, uri, nullptr, OnCookiesFinished,
                                     new Reply(std::move(reply)));
+}
+
+void WebviewCore::SetCookies(GVariant* args) {
+  // §1158: seed the stored website session into this attempt's
+  // jar before the sign-in page loads, so Reconnect opens
+  // signed in instead of on Log In. Values never log.
+  g_autoptr(GVariant) list = Lookup(args, "cookies");
+  if (list == nullptr || !g_variant_is_of_type(list, G_VARIANT_TYPE_ARRAY)) return;
+  WebKitCookieManager* manager =
+      webkit_web_context_get_cookie_manager(webkit_web_view_get_context(WEBKIT_WEB_VIEW(webview_)));
+  GVariantIter iter;
+  g_variant_iter_init(&iter, list);
+  GVariant* item = nullptr;
+  while (g_variant_iter_next(&iter, "v", &item)) {
+    g_autoptr(GVariant) entry = Unbox(item);
+    if (entry == nullptr) continue;
+    const std::string name = LookupString(entry, "name");
+    const std::string value = LookupString(entry, "value");
+    const std::string domain = LookupString(entry, "domain");
+    std::string path = LookupString(entry, "path");
+    if (name.empty() || value.empty() || domain.empty()) continue;
+    if (path.empty()) path = "/";
+    SoupCookie* cookie = soup_cookie_new(name.c_str(), value.c_str(), domain.c_str(),
+                                         path.c_str(), -1);
+    if (cookie == nullptr) continue;
+    soup_cookie_set_secure(cookie, LookupBool(entry, "secure", true));
+    soup_cookie_set_http_only(cookie, LookupBool(entry, "httpOnly", false));
+    webkit_cookie_manager_add_cookie(manager, cookie, nullptr, nullptr, nullptr);
+    soup_cookie_free(cookie);
+  }
 }
 
 void WebviewCore::EvaluateJavaScript(const std::string& source, Reply reply) {

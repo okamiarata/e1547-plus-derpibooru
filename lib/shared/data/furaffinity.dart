@@ -484,14 +484,18 @@ class FurAffinityChallengeException extends DioException {
 class FurAffinitySignedOutException extends DioException {
   @override
   String toString() =>
-      'Your FurAffinity session has expired. Connect the '
+      'FurAffinity did not accept the saved session for this '
+      'page (it may be expired, or the browser check needs '
+      'refreshing). Connect the '
       'website session again: open this account, tap Edit, '
       'then "Website session", and sign in on the website '
       '(tick "Remember me").';
   FurAffinitySignedOutException({required super.requestOptions, super.response})
     : super(
         message:
-            'Your FurAffinity session has expired. Connect the '
+            'FurAffinity did not accept the saved session for this '
+      'page (it may be expired, or the browser check needs '
+      'refreshing). Connect the '
             'website session again: open this account, tap Edit, '
             'then "Website session", and sign in on the website '
             '(tick "Remember me").',

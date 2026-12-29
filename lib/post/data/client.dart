@@ -24,7 +24,7 @@ typedef FurAffinityWebReadDocument =
 /// Test hook for the hidden-WebView FurAffinity fav toggle:
 /// navigates the website helper to [favUrl] on [host].
 typedef FurAffinityWebToggleFavorite =
-    Future<void> Function({required String host, required String favUrl});
+    Future<void> Function({required String host, required String favUrl, Map<String, String> seedCookies});
 
 class PostClient {
   PostClient({
@@ -1255,6 +1255,16 @@ class PostClient {
           failure is! FurAffinitySignedOutException) {
         rethrow;
       }
+      Logger('FurAffinity').info('FurAffinity leg', {
+        'leg': 'dio',
+        'outcome': failure is FurAffinityChallengeException
+            ? 'challenge'
+            : 'signed-out',
+        'status': failure.response?.statusCode,
+        'stored': hasFurAffinitySession(identity.headers)
+            ? 'present'
+            : 'absent',
+      });
       final String html;
       try {
         html =
@@ -1274,6 +1284,11 @@ class PostClient {
       // user). A parse failure here surfaces as-is — a challenge
       // page from the WebView is still a challenge, and a login
       // form is still "not signed in".
+      Logger('FurAffinity').info('FurAffinity leg', {
+        'leg': 'hidden',
+        'outcome': 'read',
+        'status': 200,
+      });
       final Response synthetic = Response(
         requestOptions: RequestOptions(path: path),
         statusCode: 200,
@@ -1889,6 +1904,7 @@ class PostClient {
           FurAffinityWebExecutor.toggleFavorite)(
         host: identity.host,
         favUrl: favUrl,
+        seedCookies: hiddenSeedCookies(identity.headers),
       );
       if (!await confirmed()) {
         throw UnsupportedError(
@@ -2004,6 +2020,7 @@ class PostClient {
         path: '/images/$id/$action',
         method: method,
         body: data,
+        seedCookies: hiddenSeedCookies(identity.headers),
       );
       return;
     }
@@ -4661,6 +4678,7 @@ class PostClient {
       final Object? data = await itakuApi(
         dio,
         '/api/galleries/images/$postId/like/',
+        headers: itakuLikeHeaders(identity.headers, postId: postId),
       );
       if (data is! Map || data['liked_by_you'] != like) {
         logger.info('ItakuLike leg outcome=unconfirmed like=$like');
@@ -4673,6 +4691,11 @@ class PostClient {
       logger.info('ItakuLike leg outcome=ok like=$like');
     } on Object catch (e) {
       if (e is! ItakuException && e is! DioException) rethrow;
+      logger.info(
+        'ItakuLike leg=dio outcome=failed '
+        'status=${e is ItakuException ? e.status : (e as DioException).response?.statusCode} '
+        'like=$like',
+      );
       // §1143: saved-cookie leg failed; retry once in
       // the live hidden website session before giving
       // up. Saved session is never deleted.
@@ -4693,6 +4716,7 @@ class PostClient {
         pageUrl: itakuImageUrl(postId),
         script: itakuLikeHiddenScript(postId: postId, like: like),
         waitForLoad: true,
+        seedCookies: hiddenSeedCookies(identity.headers),
       ).timeout(const Duration(seconds: 25));
       final String outcome = itakuLikeHiddenOutcome(envelope);
       logger.info('ItakuLike leg=hidden outcome=$outcome like=$like');
@@ -8825,6 +8849,7 @@ class PostClient {
             cookie.trim().isNotEmpty &&
             (identity.username?.trim().isNotEmpty ?? false) &&
             identity.username?.trim().toLowerCase() != 'anonymous',
+        cookie: cookie,
       );
     } on MyGalleryException catch (e) {
       throw UnsupportedError(e.message);
@@ -9787,7 +9812,11 @@ class PostClient {
   /// optional website session cookie rides only to
   /// pawchive.pw (account favorites), never elsewhere.
   Map<String, String> get _pawchiveHeaders {
-    final String? cookie = identity.headers?[HttpHeaders.cookieHeader]?.trim();
+    // §1161: cookie header any capitalization.
+    final Map<String, String> jar = hiddenSeedCookies(identity.headers);
+    final String? cookie = jar.isEmpty
+        ? null
+        : jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
     return {
       'User-Agent': pawchiveUserAgent,
       'Accept': 'application/json',
@@ -10329,7 +10358,7 @@ class PostClient {
         'favourite it.',
       );
     }
-    final String? cookie = identity.headers?[HttpHeaders.cookieHeader]?.trim();
+    final String? cookie = _pawchiveHeaders[HttpHeaders.cookieHeader];
     if (cookie == null || cookie.isEmpty) {
       throw UnsupportedError(
         'Pawchive favourites need sign-in. Sign in on '
@@ -10814,6 +10843,49 @@ class PostClient {
   /// §978 account like (HAR like/unlike): POST with
   /// the dashboard page csrfToken as `x-csrf`.
   Future<void> _tumblrSetLike(int postId, {required bool like}) async {
+    try {
+      await _tumblrSetLikeDio(postId, like: like);
+    } on Object catch (e) {
+      if (e is! DioException && e is! UnsupportedError) rethrow;
+      final bool ok = await _tumblrLikeHidden(postId, like: like);
+      if (!ok) rethrow;
+    }
+  }
+
+  Future<bool> _tumblrLikeHidden(int postId, {required bool like}) async {
+    final Logger logger = Logger('TumblrLike');
+    final target = tumblrLikeTargetForPost(postId);
+    final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+    if (target == null || runner == null) {
+      logger.info('TumblrLike leg=hidden outcome=no-runner like=$like');
+      return false;
+    }
+    try {
+      final String envelope = await runner(
+        pageUrl: 'https://www.tumblr.com/dashboard',
+        script: tumblrLikeHiddenScript(
+          id: target.id,
+          placementId: target.placementId,
+          reblogKey: target.reblogKey,
+          blog: target.blog,
+          like: like,
+        ),
+        waitForLoad: true,
+        seedCookies: hiddenSeedCookies(identity.headers),
+      ).timeout(const Duration(seconds: 25));
+      Object? decoded;
+      try { decoded = jsonDecode(envelope); } on Object { decoded = null; }
+      final String outcome = decoded is Map ? '${decoded['outcome']}' : 'error';
+      final Object? status = decoded is Map ? decoded['status'] : 0;
+      logger.info('TumblrLike leg=hidden outcome=$outcome status=$status like=$like');
+      return outcome == 'ok';
+    } on Object catch (e) {
+      logger.info('TumblrLike leg=hidden outcome=${hiddenSessionFailureOutcome(e)} like=$like');
+      return false;
+    }
+  }
+
+  Future<void> _tumblrSetLikeDio(int postId, {required bool like}) async {
     final target = tumblrLikeTargetForPost(postId);
     if (target == null) {
       throw UnsupportedError(
@@ -11283,6 +11355,48 @@ class PostClient {
   /// 1, DELETE with query; the response confirms
   /// `is_liked`. Log line names outcome, never tokens.
   Future<void> _pawpalzSetLike(int postId, {required bool like}) async {
+    try {
+      await _pawpalzSetLikeDio(postId, like: like);
+    } on Object catch (e) {
+      if (e is! DioException && e is! UnsupportedError) rethrow;
+      final bool ok = await _pawpalzLikeHidden(postId, like: like);
+      if (!ok) rethrow;
+    }
+  }
+
+  Future<bool> _pawpalzLikeHidden(int postId, {required bool like}) async {
+    final Logger logger = Logger('PawPalzLike');
+    final target = pawpalzLikeTargetForPost(postId);
+    final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+    if (target == null || runner == null) {
+      logger.info('PawPalzLike leg=hidden outcome=no-runner like=$like');
+      return false;
+    }
+    try {
+      final String envelope = await runner(
+        pageUrl: 'https://www.pawpalz.us/',
+        script: pawpalzLikeHiddenScript(
+          type: target.type,
+          itemId: target.itemId,
+          like: like,
+          savedToken: pawpalzXsrfTokenFromHeaders(identity.headers) ?? '',
+        ),
+        waitForLoad: true,
+        seedCookies: hiddenSeedCookies(identity.headers),
+      ).timeout(const Duration(seconds: 25));
+      Object? decoded;
+      try { decoded = jsonDecode(envelope); } on Object { decoded = null; }
+      final String outcome = decoded is Map ? '${decoded['outcome']}' : 'error';
+      final Object? status = decoded is Map ? decoded['status'] : 0;
+      logger.info('PawPalzLike leg=hidden outcome=$outcome status=$status like=$like');
+      return outcome == 'ok';
+    } on Object catch (e) {
+      logger.info('PawPalzLike leg=hidden outcome=${hiddenSessionFailureOutcome(e)} like=$like');
+      return false;
+    }
+  }
+
+  Future<void> _pawpalzSetLikeDio(int postId, {required bool like}) async {
     final ({String type, int itemId})? target = pawpalzLikeTargetForPost(
       postId,
     );
@@ -12872,6 +12986,12 @@ class PostClient {
       dio,
       boothDecodeItemImagePostId(postId)?.itemId ?? postId,
     );
+    if (!result.wished) {
+      throw UnsupportedError(
+        'BOOTH did not confirm the wish; reconnect '
+        'the BOOTH website session and try again.',
+      );
+    }
     final Post? cached = _boothPosts[postId];
     if (cached != null) {
       _boothPosts[postId] = cached.copyWith(
@@ -13975,6 +14095,7 @@ class PostClient {
         responseType: ResponseType.plain,
         headers: {
           'Accept': 'text/html',
+          'Referer': inkbunnyBaseUrl,
           if (cookie != null) HttpHeaders.cookieHeader: cookie,
         },
         validateStatus: (status) => status != null && status < 500,
@@ -14041,6 +14162,7 @@ class PostClient {
           favorite: favorite,
         ),
         waitForLoad: true,
+        seedCookies: hiddenSeedCookies(identity.headers),
       ).timeout(const Duration(seconds: 25));
       final String outcome = inkbunnyFavoriteHiddenOutcome(envelope);
       logger.info(
@@ -14109,6 +14231,9 @@ class PostClient {
         responseType: ResponseType.plain,
         headers: {
           'Referer': '$inkbunnyBaseUrl/s/$submissionId',
+          // §1161: site XHR shape.
+          'Origin': inkbunnyBaseUrl,
+          'X-Requested-With': 'XMLHttpRequest',
           // §1020: explicit session cookie on the write too.
           if (inkbunnyCookieHeader(identity.headers) != null)
             HttpHeaders.cookieHeader: inkbunnyCookieHeader(identity.headers)!,
@@ -18165,7 +18290,8 @@ class PostClient {
   Future<void> _pixivSetBookmark(int postId, {required bool bookmark}) async {
     try {
       await _pixivSetBookmarkDio(postId, bookmark: bookmark);
-    } on PixivChallengeException {
+    } on PixivException {
+      // §1161: any Dio failure retries hidden seeded.
       // §1139 (Okami 2026-12-28 11:37 CST, PC: «Ya inicie
       // sesión en pixiv pero da error al dar like», bot
       // check notice): Dio replaying the saved jar is
@@ -18210,6 +18336,7 @@ class PostClient {
               : {'bookmark_id': bookmarkId.toString()},
         ),
         csrfTokenFromPage: true,
+        seedCookies: hiddenSeedCookies(identity.headers),
       ).timeout(const Duration(seconds: 25));
       final int? newId = pixivBookmarkIdFromAjax(raw);
       final bool ok = pixivBookmarkAjaxOk(raw);

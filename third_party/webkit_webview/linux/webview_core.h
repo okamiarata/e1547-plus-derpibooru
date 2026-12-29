@@ -106,6 +106,7 @@ class WebviewCore final {
   void AddScriptToExecuteOnDocumentCreated(const std::string& source);
   void SetApplicationNameForUserAgent(const std::string& name);
   void GetAllCookies(Reply reply);
+  void SetCookies(GVariant* args);
   void EvaluateJavaScript(const std::string& source, Reply reply);
   void Send(const char* name, GVariant* args);
 

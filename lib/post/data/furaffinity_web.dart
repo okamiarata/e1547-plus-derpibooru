@@ -73,6 +73,7 @@ abstract final class FurAffinityWebExecutor {
   static Future<void> toggleFavorite({
     required String host,
     required String favUrl,
+    Map<String, String> seedCookies = const {},
   }) async {
     String script(String post) =>
         '''
@@ -98,11 +99,13 @@ abstract final class FurAffinityWebExecutor {
           "'${PhilomenaDesktopWebExecutor.channelName}', value)",
         ),
         readyScript: desktopReadyScript,
+        seedCookies: seedCookies,
       );
     } else {
       result = await PhilomenaWebExecutor.navigateAndRun(
         favUrl,
         script('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
+        seedCookies: seedCookies,
       );
     }
     _logger.debug('Website fav toggle answered', {'result': result});
@@ -136,6 +139,7 @@ abstract final class FurAffinityWebExecutor {
   static Future<String> readDocument({
     required String host,
     required String url,
+    Map<String, String> seedCookies = const {},
   }) async {
     final String result;
     if (philomenaDesktopWebView) {
@@ -155,6 +159,7 @@ abstract final class FurAffinityWebExecutor {
         url: url,
         script: script,
         readyScript: desktopReadyScript,
+        seedCookies: seedCookies,
       );
     } else {
       // Poll past a bot challenge before reading: onPageFinished
@@ -214,6 +219,7 @@ abstract final class FurAffinityWebExecutor {
         url,
         script,
         timeout: const Duration(seconds: 20),
+        seedCookies: seedCookies,
       );
     }
     _logger.debug('Website document read answered', {
@@ -240,6 +246,7 @@ abstract final class FurAffinityWebExecutor {
     required String pageUrl,
     required String url,
     Map<String, String> headers = const {},
+    Map<String, String> seedCookies = const {},
   }) async {
     final Uri? page = Uri.tryParse(pageUrl);
     final Uri? target = Uri.tryParse(url);
@@ -307,12 +314,14 @@ abstract final class FurAffinityWebExecutor {
         // origin — waiting for the page's ad/tracker
         // tail to finish loading was pure open latency.
         waitForLoad: false,
+        seedCookies: seedCookies,
       );
     } else {
       result = await PhilomenaWebExecutor.navigateAndRun(
         pageUrl,
         script('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
         timeout: const Duration(seconds: 20),
+        seedCookies: seedCookies,
       );
     }
     _logger.debug('Website JSON fetch answered', {
@@ -336,6 +345,7 @@ abstract final class FurAffinityWebExecutor {
     required String pageUrl,
     required String script,
     bool waitForLoad = false,
+    Map<String, String> seedCookies = const {},
   }) async {
     final Uri? page = Uri.tryParse(pageUrl);
     if (page == null || page.scheme != 'https') {
@@ -404,12 +414,14 @@ abstract final class FurAffinityWebExecutor {
         // not mounted yet, then fell to the §852
         // window stuck on that same thumbnail.
         waitForLoad: waitForLoad,
+        seedCookies: seedCookies,
       );
     } else {
       result = await PhilomenaWebExecutor.navigateAndRun(
         pageUrl,
         wrap('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
         timeout: const Duration(seconds: 40),
+        seedCookies: seedCookies,
       );
     }
     // §922: a probe's `error:<outcome>` post is its
@@ -436,6 +448,7 @@ abstract final class FurAffinityWebExecutor {
     // §892: site XHR headers (YouTube Innertube),
     // merged over the defaults below.
     Map<String, String> headers = const {},
+    Map<String, String> seedCookies = const {},
   }) async {
     final Uri? page = Uri.tryParse(pageUrl);
     final Uri? target = Uri.tryParse(url);
@@ -490,12 +503,14 @@ abstract final class FurAffinityWebExecutor {
           "'${PhilomenaDesktopWebExecutor.channelName}', value)",
         ),
         readyScript: desktopReadyScript,
+        seedCookies: seedCookies,
       );
     } else {
       result = await PhilomenaWebExecutor.navigateAndRun(
         pageUrl,
         script('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
         timeout: const Duration(seconds: 20),
+        seedCookies: seedCookies,
       );
     }
     _logger.debug('Website JSON post answered', {
