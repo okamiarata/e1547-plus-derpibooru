@@ -51,7 +51,7 @@ void main() {
     });
 
     test('walled Dio leg falls to hidden guest browser', () async {
-      websiteDocumentReader = ({required host, required url}) async {
+      websiteDocumentReader = ({required host, required url, seedCookies = const {}}) async {
         expect(host, 'https://vercomicsporno.com');
         return _listHtml;
       };

@@ -218,6 +218,11 @@ class SourcePreset {
   /// reads plus optional website session (favourite
   /// heart syncs), NSFW always.
   bool get isMyGallery => isMyGalleryHost(host);
+
+  /// Nyiff (§1188): furry NSFW comic reader,
+  /// Manga/Series only, guest-only (no sign-in or
+  /// favourite on the site), NSFW always, read-only.
+  bool get isNyiff => isNyiffHost(host);
 }
 
 /// The sites offered in the picker, in picker order.
@@ -455,6 +460,13 @@ const List<SourcePreset> sourcePresets = [
   // block.
   SourcePreset(name: 'MyHentaiGallery', host: 'https://myhentaigallery.com'),
   SourcePreset(name: 'MyMangaGallery', host: 'https://mymangagallery.com'),
+  // Nyiff (§1188, Okami, valoración 2026-12-29):
+  // furry NSFW comic reader beside nhentai.
+  // Manga/Series only (never Gallery), guest-only
+  // (no sign-in/favourite on the site), no API
+  // key, NSFW always, read-only, Bookmarks not
+  // likes, hard minor block (child/young/cub).
+  SourcePreset(name: 'Nyiff', host: 'https://nyiff.net'),
 ];
 
 /// §660 guest matrix (Okami rule): a source whose sign-in
@@ -508,7 +520,9 @@ bool sourceGuestOnly(String host) =>
     isIwiftpHost(host) ||
     isHentaiDbHost(host) ||
     isVerComicsPornoHost(host) ||
-    isVerMangaPornoHost(host);
+    isVerMangaPornoHost(host) ||
+    // §1188: Nyiff has no sign-in either.
+    isNyiffHost(host);
 
 /// §673 verified auth matrix (Okami: Hanime also asked for
 /// an API, but Hanime has no API). A mode is offered only
@@ -715,6 +729,7 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   'furrystation.com': SourceCategory.furry,
   'aryion.com': SourceCategory.furry,
   'yiff.life': SourceCategory.furry,
+  'nyiff.net': SourceCategory.furry,
   'snootbooru.com': SourceCategory.furry,
   // FurTrack is fursuit photos, not commissions (Okami 2026-12-12).
   'furtrack.com': SourceCategory.furry,
@@ -801,6 +816,8 @@ bool isNsfwClassifiedSourceHost(String host) =>
     _bareHost(host) == 'hanimu.tv' ||
     // §994: adult archive, NSFW by default.
     _bareHost(host) == 'nhentai.net' ||
+    // §1188: adult archive, NSFW by default.
+    _bareHost(host) == 'nyiff.net' ||
     // §997: adult doujinshi, NSFW by default.
     _bareHost(host) == 'tmohentai.app' ||
     // §1008: adult archives, NSFW by default.
@@ -949,6 +966,7 @@ bool isMangaSeriesSource(String host, {Map<String, String>? headers}) {
       isVerComicsPornoHost(host) ||
       isVerMangaPornoHost(host) ||
       isNhentaiHost(host) ||
+      isNyiffHost(host) ||
       isTmoHentaiHost(host) ||
       isComixHost(host) ||
       isBatCaveHost(host) ||

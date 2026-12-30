@@ -140,6 +140,7 @@ abstract final class FurAffinityWebExecutor {
     required String host,
     required String url,
     Map<String, String> seedCookies = const {},
+    Map<String, String> seedWebStorage = const {},
   }) async {
     final String result;
     if (philomenaDesktopWebView) {
@@ -160,6 +161,7 @@ abstract final class FurAffinityWebExecutor {
         script: script,
         readyScript: desktopReadyScript,
         seedCookies: seedCookies,
+        seedWebStorage: seedWebStorage,
       );
     } else {
       // Poll past a bot challenge before reading: onPageFinished
@@ -200,7 +202,15 @@ abstract final class FurAffinityWebExecutor {
                 // killed the read (Failed Cloudflare on
                 // device, Streaming home already loaded).
                 html.indexOf('/comics/') !== -1 ||
-                html.indexOf('/manga/') !== -1) {
+                html.indexOf('/manga/') !== -1 ||
+                // §1165 VerComicsPorno/VerMangaPorno: a
+                // solved PanelPress listing carries
+                // pp-card while the challenge script
+                // lingers; without this the poll burned
+                // its wait and the reload killed the
+                // guest read («Vercomicsporno da error»).
+                html.indexOf('pp-card') !== -1 ||
+                html.indexOf('pp-comic-content') !== -1) {
               return false;
             }
             return $cloudflareChallengeJs;
@@ -220,6 +230,7 @@ abstract final class FurAffinityWebExecutor {
         script,
         timeout: const Duration(seconds: 20),
         seedCookies: seedCookies,
+        seedWebStorage: seedWebStorage,
       );
     }
     _logger.debug('Website document read answered', {
@@ -247,6 +258,7 @@ abstract final class FurAffinityWebExecutor {
     required String url,
     Map<String, String> headers = const {},
     Map<String, String> seedCookies = const {},
+    Map<String, String> seedWebStorage = const {},
   }) async {
     final Uri? page = Uri.tryParse(pageUrl);
     final Uri? target = Uri.tryParse(url);
@@ -315,6 +327,7 @@ abstract final class FurAffinityWebExecutor {
         // tail to finish loading was pure open latency.
         waitForLoad: false,
         seedCookies: seedCookies,
+        seedWebStorage: seedWebStorage,
       );
     } else {
       result = await PhilomenaWebExecutor.navigateAndRun(
@@ -322,6 +335,7 @@ abstract final class FurAffinityWebExecutor {
         script('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
         timeout: const Duration(seconds: 20),
         seedCookies: seedCookies,
+        seedWebStorage: seedWebStorage,
       );
     }
     _logger.debug('Website JSON fetch answered', {

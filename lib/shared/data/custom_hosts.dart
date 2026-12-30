@@ -1286,9 +1286,19 @@ JSON.stringify((() => {
       .map((e) => 'data-profile-button="' +
         (e.getAttribute('data-profile-button') || '') + '"').join(' ');
   return {
-    page: (document.body ? document.body.innerText : '') + ' ' +
+    // §1180: visible text first, hrefs after a marker —
+    // guest DOMs can carry hidden signed-only hrefs
+    // (Pawchive logout) that must not prove a session;
+    // proofs that need hrefs still search the whole page.
+    page: (document.body ? document.body.innerText : '') +
+      ' fluffyhoofs-hrefs: ' +
       Array.from(document.querySelectorAll('a')).map((a) => a.href).join(' ') +
-      ' ' + labels,
+      ' ' + labels + ' ' +
+      // §1166: hidden-input ids only (never values) — signed
+      // page proofs key on them (Inkbunny general-global_token)
+      // and innerText/hrefs never carried them.
+      Array.from(document.querySelectorAll('input[type="hidden"][id]'))
+        .map((e) => e.id).join(' '),
     storage: storage,
   };
 })())
@@ -1998,13 +2008,23 @@ bool customHostCaptureSessionReady({
             (pageHost.endsWith('pawchive.pw') ||
                 pageHost.endsWith('itaku.ee')));
     if (!ownPage) return false;
+    // §1180 (Okami 2026-12-30 09:14 CST, PC): after a
+    // blocked blank popup returned to the guest home,
+    // Confirm lit with no sign-in. The probe mixes
+    // visible text with every DOM href; a hidden
+    // logout href in the guest DOM beat the
+    // Login/Register veto. Judge this branch on the
+    // visible text before the hrefs marker; outerHTML
+    // fallback (no marker) keeps the whole page but a
+    // Login+Register pair vetoes below.
+    final String visible = html.split('fluffyhoofs-hrefs:').first;
     final bool guestPrompt =
-        html.contains('log in') ||
-        html.contains('login') ||
-        html.contains('register') ||
-        html.contains('sign up') ||
-        html.contains('iniciar sesión') ||
-        html.contains('registrarse');
+        visible.contains('log in') ||
+        visible.contains('login') ||
+        visible.contains('register') ||
+        visible.contains('sign up') ||
+        visible.contains('iniciar sesión') ||
+        visible.contains('registrarse');
     final bool realCookie = cookies.entries.any((entry) {
       final String name = entry.key.toLowerCase();
       return entry.value.isNotEmpty &&
@@ -2021,13 +2041,21 @@ bool customHostCaptureSessionReady({
           !name.contains('language');
     });
     final bool loginForm =
-        html.contains('type="password"') ||
-        html.contains("type='password'") ||
-        (html.contains('username') && html.contains('password'));
+        visible.contains('type="password"') ||
+        visible.contains("type='password'") ||
+        (visible.contains('username') && visible.contains('password'));
     final bool logoutMarker =
-        html.contains('logout') || html.contains('log out');
+        visible.contains('logout') || visible.contains('log out');
     final String expected = (expectedUsername ?? '').trim().toLowerCase();
-    final bool namedUser = expected.isNotEmpty && html.contains(expected);
+    final bool namedUser = expected.isNotEmpty && visible.contains(expected);
+    // §1180: no-marker fallback (outerHTML) — a visible
+    // Login+Register pair is the guest account menu and
+    // vetoes a hidden logout href in the markup.
+    if (!html.contains('fluffyhoofs-hrefs:') &&
+        visible.contains('login') &&
+        visible.contains('register')) {
+      return false;
+    }
     // §1137: only Logout / the expected username on
     // the source's own page lights; guest hrefs
     // (/account, /messages) never do. §767 kept:
@@ -2211,6 +2239,80 @@ bool customHostCaptureSessionReady({
     });
     if (loginPage || (guestPrompt && !logoutText)) return false;
     return realCookie && (loggedInCookie || (signedHref && logoutText));
+  }
+  // §1174: Artist Alley false negative (Okami
+  // 2026-12-29 23:45 CST, PC: saved-session banner,
+  // signed-in home with avatar and the personalised
+  // "Fresh for you" rail, Confirm opaque). The
+  // generic proof knows no Artist Alley marker: its
+  // signed nav is icon-only (avatar, heart, bookmark)
+  // and its session cookie name can fall outside the
+  // candidate gate. Proof mirrors §1037: a real
+  // (non-transport) cookie or Web Storage token plus
+  // a signed-only marker — "Fresh for you" (the guest
+  // home, verified live 2026-12-29, shows the
+  // marketing hero and "New on Artist Alley", never
+  // that rail), logout/settings/notifications hrefs,
+  // or the expected /@username — no guest prompt or
+  // password form. Guest public browse stays (§1154)
+  // and the session stays optional; nothing saves
+  // itself, only Okami's tap on the lit Confirm.
+  if (pageHost.endsWith('artistalley.org') || bareHost == 'artistalley.org') {
+    final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+    final bool loginPage =
+        path.contains('login') ||
+        path.contains('sign-in') ||
+        path.contains('signin') ||
+        path.contains('register') ||
+        html.contains('type="password"') ||
+        html.contains("type='password'");
+    final bool guestPrompt =
+        html.contains('sign in') ||
+        html.contains('log in') ||
+        html.contains('sign up') ||
+        html.contains('create account') ||
+        html.contains('iniciar sesión') ||
+        html.contains('registrarse');
+    final bool logoutMarker =
+        html.contains('logout') ||
+        html.contains('log out') ||
+        html.contains('sign out');
+    final String alleyUsername = (expectedUsername ?? '')
+        .trim()
+        .toLowerCase()
+        .replaceFirst(RegExp(r'^@'), '');
+    final bool signedMarker =
+        logoutMarker ||
+        html.contains('fresh for you') ||
+        html.contains('/settings') ||
+        html.contains('/notifications') ||
+        html.contains('/messages') ||
+        html.contains('/dashboard') ||
+        (alleyUsername.isNotEmpty && html.contains('/@$alleyUsername'));
+    final bool realCookie = cookies.entries.any((entry) {
+      final String name = entry.key.toLowerCase();
+      return entry.value.isNotEmpty &&
+          !name.startsWith('cf_') &&
+          !name.startsWith('__cf') &&
+          !name.startsWith('_ga') &&
+          !name.startsWith('_gid') &&
+          !name.contains('csrf') &&
+          !name.contains('xsrf') &&
+          !name.contains('consent') &&
+          !name.contains('cookie') &&
+          !name.contains('locale') &&
+          !name.contains('theme') &&
+          !name.contains('language');
+    });
+    final bool token = customHostWebStorageSessionEntries(
+      webStorage,
+    ).isNotEmpty;
+    // An alien popup page never proves this source.
+    if (pageHost.isNotEmpty && !pageHost.endsWith('artistalley.org')) {
+      return false;
+    }
+    if (loginPage || (guestPrompt && !logoutMarker)) return false;
+    return (realCookie || token) && signedMarker;
   }
   // §1037: MyHentaiGallery/MyMangaGallery false
   // negative (Okami 2026-12-25 20:27 CST: signed-in

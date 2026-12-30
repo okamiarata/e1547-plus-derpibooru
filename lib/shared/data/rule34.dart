@@ -70,9 +70,19 @@ const String rule34GuestExplanation =
 /// (JSON `{"apiKey":...,"userId":...}` under a generic key
 /// such as `preferences`) is emitted too — gating on the
 /// key name alone kept the check grey with the pair saved.
+/// §1178: lead with the rendered visible text, not the
+/// whole outerHTML. Account shows the saved pair as
+/// labelled text with each value wrapped in its own span,
+/// so in outerHTML a tag sits between label and value and
+/// the labelled-pair parse never matched; the heavy SPA
+/// outerHTML can also fail the desktop bridge outright,
+/// leaving a stale shell snapshot that raised the
+/// «Account did not load» banner over the loaded page with
+/// the pair on screen (Okami PC 2026-12-30). innerText
+/// carries the pair exactly as rendered and stays small.
 const String rule34CaptureProbeScript = r'''
 (() => {
-  const lines = [document.documentElement.outerHTML];
+  const lines = [document.body ? document.body.innerText : ''];
   const descriptor = (e) => [
     e.type, e.name, e.id, e.placeholder, e.title,
     e.getAttribute && e.getAttribute('aria-label'),
@@ -222,6 +232,12 @@ String rule34UserUrl(String username) =>
       // §527: pair nested as an escaped JSON string inside a
       // storage value (`{\"apiKey\":\"...\"}`).
       .replaceAll(r'\"', '"');
+  // §1178: the labelled pair as rendered wraps each value
+  // in its own span, so outerHTML puts a tag between label
+  // and value (`User Id:<span>123</span>`). Judge the
+  // tag-stripped text too, where label and value sit
+  // adjacent exactly as on screen.
+  final String stripped = text.replaceAll(RegExp(r'<[^>]+>'), ' ');
   final RegExpMatch? key =
       RegExp(r'api_key=([A-Za-z0-9_-]{8,})').firstMatch(text) ??
       RegExp(
@@ -230,15 +246,17 @@ String rule34UserUrl(String username) =>
       RegExp(
         r'api[_ ]?key\s*[:#]\s*"?([A-Za-z0-9_-]{8,})"?',
         caseSensitive: false,
-      ).firstMatch(text);
+      ).firstMatch(stripped);
   final RegExpMatch? user =
       RegExp(r'user_id=(\d+)').firstMatch(text) ??
       RegExp(r'"(?:userId|user_id)"\s*:\s*"?(\d+)"?').firstMatch(text) ??
       // §1148: Account may render the pair as labelled
       // text (User ID: 123 / API key: …) with no = or
       // JSON quotes; that on-screen pair lights Confirm.
-      RegExp(r'user[_ ]?id\s*[:#]\s*(\d+)', caseSensitive: false)
-          .firstMatch(text);
+      RegExp(
+        r'user[_ ]?id\s*[:#]\s*(\d+)',
+        caseSensitive: false,
+      ).firstMatch(stripped);
   if (key == null || user == null) return null;
   return (userId: user.group(1)!, apiKey: key.group(1)!);
 }

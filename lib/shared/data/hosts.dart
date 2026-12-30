@@ -33,6 +33,7 @@ const Set<String> faviconHosts = {
   'vercomicsporno.com',
   'vermangasporno.com',
   'nhentai.net',
+  'nyiff.net',
   'comix.ws',
   'comix.li',
   'comix.st',
@@ -259,6 +260,7 @@ const Set<String> knownNonBooruDomains = {
   'vercomicsporno.com',
   'vermangasporno.com',
   'nhentai.net',
+  'nyiff.net',
   'comix.ws',
   'comix.li',
   'comix.st',
@@ -472,6 +474,11 @@ bool _isDomainFamily(String input, List<String> domains) {
 
 bool isNhentaiHost(String input) => _isDomainFamily(input, ['nhentai.net']);
 
+/// §1188 Nyiff host (furry NSFW comic reader,
+/// Manga/Series only, guest-only: no sign-in, no
+/// API key, Bookmarks not likes).
+bool isNyiffHost(String input) => _isDomainFamily(input, ['nyiff.net']);
+
 /// §1049: the saved nhentai website session only
 /// travels to nhentai.net/www, never the t/i media
 /// CDNs or linked hosts.
@@ -526,6 +533,7 @@ bool isAdultMangaArchiveHost(String input) =>
     isVerComicsPornoHost(input) ||
     isVerMangaPornoHost(input) ||
     isNhentaiHost(input) ||
+    isNyiffHost(input) ||
     isHentaiDbHost(input) ||
     isHanimuHost(input) ||
     isTmoHentaiHost(input) ||
@@ -552,6 +560,7 @@ String mangaSourceDisplayName(String input) {
   if (isHanimuHost(input)) return 'Hanimu';
   if (isHentaiDbHost(input)) return 'HentaiDB';
   if (isNhentaiHost(input)) return 'nhentai';
+  if (isNyiffHost(input)) return 'Nyiff';
   if (isComixHost(input)) return 'Comix';
   if (isTmoHentaiHost(input)) return 'TMOHentai';
   if (isMyHentaiGalleryHost(input)) return 'MyHentaiGallery';
@@ -707,6 +716,19 @@ bool captureHostNavigationAllowed(String targetHost, Uri uri) {
     'ani.pm': ['anipm.pk', 'ani.nz', 'ani.vg'],
     'ani.nz': ['anipm.pk', 'ani.pm', 'ani.vg'],
     'ani.vg': ['anipm.pk', 'ani.pm', 'ani.nz'],
+    // §1183 (Okami 2026-12-30 09:31 CST: «en ych.art
+    // elegi la opcion de iniciar sesión con e621 pero
+    // se queda en blanco», PC): YCH.art offers e621 as
+    // a sign-in provider (its /login page shows the
+    // provider row under «OR», verified live guest).
+    // e621.net was in no auth list, so the guard
+    // refused that main-frame OAuth hop and the
+    // capture sat on the blank redirect shell with
+    // Confirm opaque — the §900 shape. Scoped to
+    // ych.art only: e621 is not a general popup
+    // destination for other captures, and ad hosts
+    // stay refused.
+    'ych.art': ['e621.net'],
   };
   for (final String alias in aliasFamilies[target] ?? const <String>[]) {
     if (host == alias || host.endsWith('.$alias')) return true;
@@ -792,7 +814,11 @@ String captureAdblockScript(String targetHost) {
       "'okta.com', 'keycloak.org', 'kurosearch.com',"
       "'rule34.xxx', 'exhentai.org', 'e-hentai.org',"
       "'pixiv.net', 'ani.pm', 'ani.nz', 'ani.vg',"
-      "'anipm.pk', 'yerf.org'];"
+      "'anipm.pk', 'yerf.org'"
+      // §1183: e621 only for the ych.art capture that
+      // offers it as sign-in provider; every other
+      // capture keeps refusing it as an alien click.
+      "${bare == 'ych.art' ? ", 'e621.net'" : ''}];"
       "const ok = (raw) => { try {"
       "const u = new URL(raw, location.href);"
       "if (u.protocol !== 'http:' && u.protocol !== 'https:')"
@@ -803,6 +829,13 @@ String captureAdblockScript(String targetHost) {
       "const nativeOpen = window.open;"
       "window.open = function(url, ...rest) {"
       "if (url && !ok(url)) return null;"
+      // §1183: an OAuth provider opened as a popup has
+      // no window to land in inside the embedded
+      // desktop capture — the click dies and the page
+      // stays blank. e621 for ych.art navigates the
+      // same frame instead, so the round-trip returns
+      // to ych.art where Confirm can light.
+      "${bare == 'ych.art' ? "try { const u = new URL(url, location.href); if (u.hostname.replace(/^www\\./, '') === 'e621.net') { location.href = u.href; return window; } } catch (e) {}" : ''}"
       "return nativeOpen.call(window, url, ...rest); };"
       "document.addEventListener('click', (e) => {"
       "const a = e.target && e.target.closest"
@@ -817,6 +850,90 @@ String captureAdblockScript(String targetHost) {
       "new MutationObserver(sweep).observe("
       "document.documentElement, {childList: true, subtree: true});"
       "return 'on'; })()";
+}
+
+/// §1184: scroll unlock for website-session captures
+/// (Okami 2026-12-30 09:55 CST, commissions.gg PC:
+/// «No me deja scrollear mas abajo para ver que hay
+/// debajo de donde dice OR»). The embedded sign-in
+/// viewport is shorter than a full browser window
+/// (instructions + Confirm bar share the page), and
+/// fixed-height login designs (`h-screen` +
+/// `overflow: hidden` on html/body or the root
+/// container) clip whatever falls below that height —
+/// the social buttons under «Or» — with no scrollbar
+/// and a dead wheel, because the page itself cannot
+/// scroll. Re-injected on each readiness poll beside
+/// the §1137 adblock: a page that already scrolls is
+/// left untouched; otherwise html/body and any large
+/// container clipping taller content get
+/// `overflow-y: auto`, so the wheel (PC) and drag
+/// (mobile) reach the clipped controls. Small
+/// truncations, carousels and captcha widgets are
+/// never touched (size floor), and nothing here
+/// proves or saves a session.
+const String captureScrollUnlockScript =
+    "(() => { try {"
+    "const root = document.scrollingElement ||"
+    " document.documentElement;"
+    "const vh = window.innerHeight || root.clientHeight;"
+    "const clipped = (el) => { const oy ="
+    " getComputedStyle(el).overflowY;"
+    " return oy === 'hidden' || oy === 'clip'; };"
+    "if (root.scrollHeight > vh + 4 && !clipped(root) &&"
+    " !(document.body && clipped(document.body)))"
+    " return 'page-scrolls';"
+    "let unlocked = 0;"
+    "const unlock = (el) => {"
+    " el.style.setProperty('overflow-y', 'auto', 'important');"
+    " el.style.setProperty('max-height', 'none', 'important');"
+    " unlocked++; };"
+    "for (const el of [document.documentElement, document.body]) {"
+    " if (!el) continue;"
+    " if (clipped(el)) unlock(el);"
+    " if (getComputedStyle(el).position === 'fixed')"
+    "  el.style.setProperty('position', 'static', 'important');"
+    "}"
+    "document.querySelectorAll('body *').forEach((el) => {"
+    " if (el.clientHeight < 200 || el.clientWidth < 200) return;"
+    " if (el.scrollHeight <= el.clientHeight + 8) return;"
+    " if (clipped(el)) unlock(el);"
+    "});"
+    "return 'unlocked:' + unlocked;"
+    "} catch (e) { return 'error'; } })()";
+
+/// §1166 amendment (Okami 2026-12-29 23:04 CST, Inkbunny PC
+/// «Invalid request. Did you login/logout after loading the
+/// previous page?»): capture harvests both the apex and its
+/// www twin, but seeding the stored session into BOTH twins
+/// plants duplicate session-cookie names in the jar. Next to
+/// the domain cookie the site itself sets, the browser can
+/// send two `sess` values and the server may judge the form
+/// token against the other one — the login POST then dies as
+/// Invalid request even though nothing was typed wrong.
+/// Seed only the twin the sign-in page itself lives on;
+/// distinct family hosts (Pixiv accounts/FANBOX/BOOTH, old
+/// Reddit) keep their own seed.
+List<String> captureSeedDomains({
+  required String signInUrl,
+  required Iterable<String> captureUrls,
+}) {
+  final String signInHost = Uri.tryParse(signInUrl)?.host.toLowerCase() ?? '';
+  final String signInBare = signInHost.startsWith('www.')
+      ? signInHost.substring(4)
+      : signInHost;
+  final List<String> domains = [];
+  for (final String url in captureUrls) {
+    final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    if (host.isEmpty || domains.contains(host)) continue;
+    final String bare = host.startsWith('www.') ? host.substring(4) : host;
+    // www/apex twin of the sign-in host: only the sign-in
+    // twin itself is seeded, never both.
+    if (bare == signInBare && host != signInHost) continue;
+    domains.add(host);
+  }
+  if (domains.isEmpty && signInHost.isNotEmpty) domains.add(signInHost);
+  return domains;
 }
 
 /// §845: whether [uri] is an external identity-provider
@@ -837,6 +954,14 @@ bool captureExternalAuthHost(String targetHost, Uri uri) {
   if (target.startsWith('www.')) target = target.substring(4);
   final String bareHost = host.startsWith('www.') ? host.substring(4) : host;
   if (bareHost == target || bareHost.endsWith('.$target')) return false;
+  // §1183: e621 is YCH.art's sign-in provider; its
+  // page is an external round-trip (mark it, never
+  // probe it for YCH.art session markers), scoped to
+  // that capture only.
+  if (target == 'ych.art' &&
+      (bareHost == 'e621.net' || bareHost.endsWith('.e621.net'))) {
+    return true;
+  }
   if (host == 'accounts.google.com' ||
       host == 'accounts.youtube.com' ||
       RegExp(r'^accounts\.google\.[a-z]{2,3}(\.[a-z]{2})?$').hasMatch(host)) {

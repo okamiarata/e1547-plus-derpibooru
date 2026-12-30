@@ -33,6 +33,8 @@ bool isUploadTargetListed(Identity identity) =>
     // §993/§1007: PanelPress archives only read.
     !isVerComicsPornoHost(identity.host) &&
     !isVerMangaPornoHost(identity.host) &&
+    // §1188: Nyiff only reads in the app.
+    !isNyiffHost(identity.host) &&
     // §995: Comix only reads in the app.
     !isComixHost(identity.host) &&
     // §1011: BatCave only reads in the app.

@@ -982,17 +982,26 @@ String _extensionOf(String url) {
     while (node != null && node.localName != 'a') {
       node = node.parent;
     }
+    // §1167: desktop top-nav avatar can carry an empty alt;
+    // the loggedin class itself only renders signed in, so
+    // fall back to the username from its /user/ link.
+    final String? alt = avatar.attributes['alt'];
     final ({String username, String displayUsername})? fromAvatar = _faUserLink(
       node,
-      displayName: avatar.attributes['alt'],
+      displayName: (alt == null || alt.trim().isEmpty)
+          ? RegExp(
+              r'/user/([^/]+)/?',
+            ).firstMatch(node?.attributes['href'] ?? '')?.group(1)
+          : alt,
     );
     if (fromAvatar != null) return fromAvatar;
   }
   final Element? looseLink = doc.querySelector(
     'div.mobile-navigation div.aligncenter h2 a',
   );
-  final ({String username, String displayUsername})? fromLoose =
-      _faUserLink(looseLink);
+  final ({String username, String displayUsername})? fromLoose = _faUserLink(
+    looseLink,
+  );
   if (fromLoose != null) return fromLoose;
   // §1157 (Okami 2026-12-29 13:44 CST, PC build §1150–§1156:
   // «Acabo de iniciar sesión en furaffinity y da error» — feed
@@ -1065,6 +1074,8 @@ bool furAffinityCapturePageProvesLogin(String html) {
   // vetoes any stale markup.
   bool editProfile = false;
   bool logIn = false;
+  bool strongNav = false;
+  bool userLink = false;
   for (final Element link in doc.querySelectorAll('a')) {
     final String href = link.attributes['href'] ?? '';
     final String text = link.text.trim().toLowerCase();
@@ -1072,7 +1083,18 @@ bool furAffinityCapturePageProvesLogin(String html) {
       editProfile = true;
     }
     if (href.contains('/login') && text.contains('log in')) logIn = true;
+    // §1167 (Okami 2026-12-29 23:27 CST, PC): /login/ served
+    // to a seeded active session shows the signed-in top
+    // nav above the Login form. Controls/logout links only
+    // render signed in; with a /user/ link they prove the
+    // session even though the form below says Log In. A
+    // guest login page has neither, so it never lights.
+    if (href.contains('/controls/') || href.contains('/logout')) {
+      strongNav = true;
+    }
+    if (RegExp(r'/user/[^/]+/?').hasMatch(href)) userLink = true;
   }
+  if (strongNav && userLink) return true;
   return editProfile && !logIn;
 }
 

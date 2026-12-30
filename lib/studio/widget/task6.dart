@@ -650,6 +650,7 @@ class _ResourcesPageState extends State<ResourcesPage> {
 
   Future<List<StudioResource>> _load() async {
     await ensureUsefulSeed372(_repository.database);
+    await ensureUsefulSeed1187(_repository.database);
     return _repository.allResources();
   }
 

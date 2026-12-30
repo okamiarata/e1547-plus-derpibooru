@@ -121,6 +121,23 @@ class UserClient {
 
   bool get _isNewgrounds => isNewgroundsHost(identity.host);
 
+  /// §1162 log enmienda: MyHentaiGallery/MyMangaGallery
+  /// have no e621-shaped user endpoint.
+  bool get _isMyGallery => isMyGalleryHost(identity.host);
+
+  /// §1165 log enmienda: VerComicsPorno/VerMangaPorno
+  /// are guest-only (§1042) with no e621-shaped user
+  /// endpoint either.
+  bool get _isVerGuest =>
+      isVerComicsPornoHost(identity.host) ||
+      isVerMangaPornoHost(identity.host) ||
+      // §1188: Nyiff guest-only, no user endpoint.
+      isNyiffHost(identity.host);
+
+  /// §1185 log amendment: Tumblr has no e621-shaped
+  /// user endpoint either.
+  bool get _isTumblr => isTumblrHost(identity.host);
+
   /// §321: whether this source has a verified real Follow
   /// (watch/follow on the source itself, distinct from the
   /// local Subscribe). Pixiv (website session), Bluesky (AT
@@ -1634,6 +1651,18 @@ class UserClient {
         'Use the username instead.',
       );
     }
+    if (_isMyGallery) {
+      throw UnsupportedError(
+        'MyGallery artists cannot be looked up by numeric '
+        'id. Use the username instead.',
+      );
+    }
+    if (_isVerGuest) {
+      throw UnsupportedError(
+        'VerComicsPorno/VerMangaPorno artists cannot be '
+        'looked up by numeric id. Use the username instead.',
+      );
+    }
     if (_isPhilomena) {
       return dio
           .get(
@@ -1780,6 +1809,7 @@ class UserClient {
         shop: shop,
         own: own,
         cancelToken: cancelToken,
+        seedCookies: boothSeedCookies(identity.headers),
       );
       if (user == null) {
         throw UnsupportedError(
@@ -2205,6 +2235,7 @@ class UserClient {
             page: 1,
             cancelToken: cancelToken,
             signedIn: hasCustomHostSession(identity.headers),
+            seedCookies: hiddenSeedCookies(identity.headers),
           ).catchError((Object e) {
             throw UnsupportedError(e is EhentaiException ? e.message : '$e');
           });
@@ -2777,6 +2808,64 @@ class UserClient {
       }
       return get(id: id, cancelToken: cancelToken);
     }
+    if (_isVerGuest) {
+      // §1165 log 2026-12-29 19:13 CST: own-profile
+      // lookup fell through to /users/<name>.json —
+      // 404 on VerComicsPorno, and the log carried no
+      // VerComicsPorno leg line at all. Guest-only
+      // (§1042): profile is the username itself, no
+      // fake avatar or stats, and no network hit.
+      final String username = name.trim().replaceFirst('@', '');
+      if (username.isEmpty) {
+        throw UnsupportedError(
+          'Could not load user on Ver guest source: no name.',
+        );
+      }
+      return User(
+        id: 0,
+        name: username,
+        avatarId: null,
+        about: null,
+        stats: null,
+      );
+    }
+    if (_isMyGallery) {
+      // §1162 log 2026-12-29 18:45 CST: own-profile
+      // lookup fell through to /users/<name>.json —
+      // 403 wall on MyHentaiGallery, 404 on
+      // MyMangaGallery. No such endpoint exists;
+      // profile is the username itself, no fake
+      // avatar or stats, and no wall hit.
+      final String username = name.trim().replaceFirst('@', '');
+      if (username.isEmpty) {
+        throw UnsupportedError('Could not load user on MyGallery: no name.');
+      }
+      return User(
+        id: 0,
+        name: username,
+        avatarId: null,
+        about: null,
+        stats: null,
+      );
+    }
+    if (_isTumblr) {
+      // §1185 log 2026-12-30 10:40 CST: own-profile
+      // lookup fell through to /users/<name>.json —
+      // 404 on Tumblr, twice. Profile is the blog
+      // name itself, no fake avatar or stats, and
+      // no invented-route network hit (§1162/§1165).
+      final String username = name.trim().replaceFirst('@', '');
+      if (username.isEmpty) {
+        throw UnsupportedError('Could not load user on Tumblr: no name.');
+      }
+      return User(
+        id: 0,
+        name: username,
+        avatarId: null,
+        about: null,
+        stats: null,
+      );
+    }
     return _get(name, cancelToken: cancelToken);
   }
 
@@ -3087,6 +3176,24 @@ class UserClient {
       throw UnsupportedError(
         'User lists are not available on Twitter / X: there is no '
         'user search endpoint in v1.',
+      );
+    }
+    if (_isMyGallery) {
+      throw UnsupportedError(
+        'User lists are not available on MyGallery: '
+        'there is no user search endpoint.',
+      );
+    }
+    if (_isVerGuest) {
+      throw UnsupportedError(
+        'User lists are not available on Ver guest sources: '
+        'there is no user search endpoint.',
+      );
+    }
+    if (_isTumblr) {
+      throw UnsupportedError(
+        'User lists are not available on Tumblr: '
+        'there is no user search endpoint.',
       );
     }
     return dio

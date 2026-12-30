@@ -81,6 +81,8 @@ class PoolClient {
 
   bool get _isNhentai => isNhentaiHost(identity.host);
 
+  bool get _isNyiff => isNyiffHost(identity.host);
+
   bool get _isTmoHentai => isTmoHentaiHost(identity.host);
 
   bool get _isComix => isComixHost(identity.host);
@@ -238,6 +240,9 @@ class PoolClient {
     }
     if (_isNhentai) {
       return _getNhentaiPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isNyiff) {
+      return _getNyiffPool(id: id, cancelToken: cancelToken);
     }
     if (_isTmoHentai) {
       return _getTmoHentaiPool(id: id, cancelToken: cancelToken);
@@ -416,6 +421,13 @@ class PoolClient {
     }
     if (_isNhentai) {
       return _pageNhentaiPools(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isNyiff) {
+      return _pageNyiffPools(
         page: page,
         query: query,
         cancelToken: cancelToken,
@@ -651,6 +663,7 @@ class PoolClient {
         _isVerComicsPorno ||
         _isVerMangaPorno ||
         _isNhentai ||
+        _isNyiff ||
         _isTmoHentai ||
         _isComix ||
         _isBatCave ||
@@ -1033,6 +1046,7 @@ class PoolClient {
         page: page ?? 1,
         cancelToken: cancelToken,
         signedIn: hasCustomHostSession(identity.headers),
+        seedCookies: hiddenSeedCookies(identity.headers),
       );
       return result.galleries
           .take(limit ?? result.galleries.length)
@@ -1781,6 +1795,55 @@ class PoolClient {
         for (final Post c in comics) _verComicsPornoPool(c, [c]),
       ];
     } on VerComicsPornoException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §1188 Nyiff pool: one comic, pages in order.
+  Pool _nyiffPool(Post comic, List<Post> pages) => Pool(
+    id: comic.id,
+    name: comic.description.split('\n').first,
+    createdAt: comic.createdAt,
+    updatedAt: comic.createdAt,
+    description: comic.sources.firstOrNull ?? '',
+    postIds: [for (final Post p in pages) p.id],
+    postCount: pages.length,
+    active: true,
+  );
+
+  Future<Pool> _getNyiffPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final detail = await nyiffDetail(
+        dio,
+        id,
+        cancelToken: cancelToken,
+        preferCache: true,
+      );
+      return _nyiffPool(detail.post, detail.pages);
+    } on NyiffException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Pool>> _pageNyiffPools({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final List<Post> comics = await nyiffSearch(
+        dio,
+        tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return [
+        for (final Post c in comics) _nyiffPool(c, [c]),
+      ];
+    } on NyiffException catch (e) {
       throw UnsupportedError(e.message);
     }
   }

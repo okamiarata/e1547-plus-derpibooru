@@ -35,6 +35,8 @@
 /// the mirror host.
 library;
 
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
@@ -1052,14 +1054,20 @@ Future<String> wildDreamHtmlGet(
           (key, value) => MapEntry(key, '$value'),
         ),
       );
+      // §1173: seed www only, same first-wins pair Dio
+      // sends; unseeded this leg was born guest on PC.
+      final Map<String, String> seed = signedIn
+          ? hiddenSeedCookies({'cookie': cookie})
+          : const {};
       final String html = await reader(
         host: wildDreamBaseUrl,
         url: url.toString(),
+        seedCookies: seed,
       );
       if (wildDreamHtmlLooksUsable(html)) {
         _logger.info(
           'WildDreamFeed leg=hidden outcome=ok '
-          'signed=$signedIn status=$lastStatus',
+          'signed=$signedIn status=$lastStatus seeded=${seed.length}',
         );
         return html;
       }
@@ -1119,6 +1127,85 @@ String wildDreamMergeSetCookie(String jar, List<String> setCookies) {
   return pairs.entries.map((e) => '${e.key}=${e.value}').join('; ');
 }
 
+/// §1173: first occurrence wins, same pair the seeded
+/// hidden leg sends (§1164) — duplicate host/domain
+/// twins in the stored jar must not let Dio and the
+/// hidden leg run different sessions.
+String wildDreamDedupeCookie(String cookie) {
+  final Map<String, String> pairs = {};
+  for (final String pair in cookie.split(';')) {
+    final int split = pair.indexOf('=');
+    if (split <= 0) continue;
+    final String name = pair.substring(0, split).trim();
+    final String value = pair.substring(split + 1).trim();
+    if (name.isNotEmpty && value.isNotEmpty) {
+      pairs.putIfAbsent(name, () => value);
+    }
+  }
+  return pairs.entries.map((e) => '${e.key}=${e.value}').join('; ');
+}
+
+/// §1173 hidden toggle script: standing on the artwork
+/// page (referer), read the favorite button state first
+/// when [desired] is known so a Dio leg that actually
+/// landed never double-toggles, then fetch the site's
+/// own ajax toggle with credentials. Only status and
+/// the short answer text leave the page.
+String wildDreamToggleHiddenScript({
+  required String url,
+  bool? desired,
+}) {
+  final String desiredJs = desired == null ? 'null' : '$desired';
+  return '''
+(function(){
+  var desired = $desiredJs;
+  if (desired !== null) {
+    var btn = document.querySelector('[id^="favbutton_"]');
+    if (btn) {
+      var oc = (btn.getAttribute('onclick') || '').toLowerCase();
+      var cls = (btn.className || '').toLowerCase();
+      var txt = (btn.textContent || '').toLowerCase();
+      var current = oc.indexOf('unfav') >= 0 ||
+        cls.indexOf('btn-success') >= 0 ||
+        txt.indexOf('favorited already') >= 0;
+      if (current === desired) {
+        post(JSON.stringify({status: 200, text: 'already'}));
+        return;
+      }
+    }
+  }
+  fetch(${jsonEncode(url)}, {
+    credentials: 'include',
+    headers: {'X-Requested-With': 'XMLHttpRequest', 'Accept': '*/*'}
+  }).then(function(r){
+    return r.text().then(function(t){
+      post(JSON.stringify({status: r.status, text: t.trim().slice(0, 40)}));
+    });
+  }).catch(function(e){
+    post(JSON.stringify({status: 0, text: 'fetch-error'}));
+  });
+})();
+''';
+}
+
+/// Outcome of the hidden toggle envelope: only the
+/// site's own `1` (or already-in-state) confirms.
+String wildDreamToggleHiddenOutcome(String envelope) {
+  try {
+    final Object? decoded = jsonDecode(envelope);
+    if (decoded is Map) {
+      final int status = (decoded['status'] as num?)?.toInt() ?? 0;
+      final String text = '${decoded['text'] ?? ''}'.trim();
+      if (status < 400 && text == 'already') return 'already';
+      if (status < 400 && text == '1') return 'ok';
+      return status > 0 ? 'failed-status-$status' : 'unconfirmed';
+    }
+  } on Object {
+    // fall through
+  }
+  return 'unconfirmed';
+}
+
 /// §1022 shared toggle leg for favorite/watch: full jar,
 /// then session-only jar, then — still walled — one visit
 /// to the page the toggle belongs to (referer, browser
@@ -1130,10 +1217,12 @@ Future<({int status, bool ok})> _wildDreamToggle(
   required String url,
   required int id,
   required String referer,
-  required String cookie,
+  required String cookieInput,
   required String leg,
+  bool? desired,
   CancelToken? cancelToken,
 }) async {
+  final String cookie = wildDreamDedupeCookie(cookieInput);
   final String stripped = wildDreamSessionOnlyCookie(cookie);
   final List<String> jars = [
     cookie,
@@ -1205,6 +1294,40 @@ Future<({int status, bool ok})> _wildDreamToggle(
       statusCode: e.response?.statusCode,
     );
   }
+  // §1173 (Okami, 2026-12-29 23:42 CST, PC): Dio
+  // toggle walled 403 even after warm visit; the like
+  // never had a hidden leg. Retry once inside the
+  // seeded hidden web session on www, like Itaku §1143.
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  if (runner == null) {
+    _logger.info('$leg leg=hidden outcome=no-runner status=$status');
+  } else {
+    try {
+      final Map<String, String> seed = hiddenSeedCookies({
+        'cookie': cookie,
+      });
+      final String envelope = await runner(
+        pageUrl: referer,
+        script: wildDreamToggleHiddenScript(url: url, desired: desired),
+        waitForLoad: true,
+        seedCookies: seed,
+      ).timeout(const Duration(seconds: 25));
+      final String outcome = wildDreamToggleHiddenOutcome(envelope);
+      _logger.info(
+        '$leg leg=hidden outcome=$outcome status=$status '
+        'seeded=${seed.length}',
+      );
+      if (outcome == 'ok' || outcome == 'already') {
+        return (status: 200, ok: true);
+      }
+    } on Object catch (error) {
+      _logger.info(
+        '$leg leg=hidden '
+        'outcome=${hiddenSessionFailureOutcome(error)} '
+        'status=$status',
+      );
+    }
+  }
   _logger.info('$leg leg outcome=unconfirmed status=$status');
   return (status: status, ok: false);
 }
@@ -1232,8 +1355,9 @@ Future<void> wildDreamSetFavorite(
     url: '$wildDreamBaseUrl/art/artwork/$action/artworkid/$id',
     id: id,
     referer: wildDreamPostUrl(id),
-    cookie: cookie,
+    cookieInput: cookie,
     leg: 'WildDreamLike',
+    desired: favorite,
     cancelToken: cancelToken,
   );
   if (result.ok) return;
@@ -1268,7 +1392,7 @@ Future<void> wildDreamSetWatch(
     referer: username == null
         ? '$wildDreamBaseUrl/'
         : wildDreamUserUrl(username),
-    cookie: cookie,
+    cookieInput: cookie,
     leg: 'WildDreamWatch',
     cancelToken: cancelToken,
   );

@@ -43,6 +43,9 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // Bookmarks.
     !isVerComicsPornoHost(host) &&
     !isVerMangaPornoHost(host) &&
+    // §1188: Nyiff guest-only, no favourite on the
+    // site; no heart, Bookmarks.
+    !isNyiffHost(host) &&
     // §1062: TMOHentai heart = the account Favorito
     // status toggle the detail itself serves
     // (Okami 2026-12-25 23:19 CST: «no muestra los
@@ -554,6 +557,13 @@ class FavoriteButton extends StatelessWidget {
                   '${client.identity.username ?? ''}|${post.id}',
                 ),
                 isLiked: liked,
+                // §1168: no count is shown, so the package's
+                // default 3px count padding must not shift
+                // the heart off-center in its circle; size
+                // follows the surrounding IconTheme (20 on
+                // tile bubbles, 24 in the detail FAB).
+                size: IconTheme.of(context).size ?? 24,
+                likeCountPadding: EdgeInsets.zero,
                 circleColor: const CircleColor(
                   start: Colors.pink,
                   end: Colors.red,
@@ -564,6 +574,7 @@ class FavoriteButton extends StatelessWidget {
                 ),
                 likeBuilder: (isLiked) => Icon(
                   isLiked ? Icons.favorite : Icons.favorite_border,
+                  size: IconTheme.of(context).size ?? 24,
                   color: isLiked
                       ? Colors.pinkAccent
                       : IconTheme.of(context).color,
@@ -572,7 +583,8 @@ class FavoriteButton extends StatelessWidget {
                   // §653: shared post+account state decides,
                   // never the button's internal animation state.
                   final bool isLiked = liked;
-                  if (isNewgroundsHost(client.identity.host)) {
+                  if (isNewgroundsHost(client.identity.host) ||
+                      isPhilomenaHost(client.identity.host)) {
                     if (!postFavoriteSessionReady(client)) {
                       messenger.showSnackBar(
                         SnackBar(

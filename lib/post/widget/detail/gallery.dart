@@ -102,6 +102,8 @@ bool postNeedsDetailFetch(Client? client, Post post) {
       // §1097: same for Hanimu manga — list rows
       // carry no tags; detail must load on open.
       (isHanimuHost(host) && isHanimuPartialPost(post)) ||
+      // §1188: same for Nyiff — list card no tags.
+      (isNyiffHost(host) && isNyiffPartialPost(post)) ||
       // DeviantArt list items carry no tags: the detail fetch
       // (oEmbed/metadata) fills them, so never render the seeded
       // list post.

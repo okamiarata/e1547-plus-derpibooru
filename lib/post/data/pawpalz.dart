@@ -541,10 +541,16 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
       candidates = collect();
     }
     const saved = ${jsonEncode(savedToken)};
-    if (saved && !candidates.includes(saved)) candidates.push(saved);
+    // §1170: the saved token is guaranteed a try.
+    // It used to be appended after the live scan and
+    // then cut by slice(0, 6), so six long junk
+    // strings in storage meant the one token Dio
+    // already trusted never ran in the hidden leg.
+    const ordered = [...candidates.slice(0, 6)];
+    if (saved && !ordered.includes(saved)) ordered.push(saved);
     let status = 0;
     let body = '';
-    for (const token of candidates.slice(0, 6)) {
+    for (const token of ordered) {
       try {
         // §1134 PC log: hidden leg status=200 empty,
         // then failed-timeout run-script 40s — a hung
@@ -569,7 +575,7 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
     }
     post(JSON.stringify({
       status: status,
-      hasToken: candidates.length > 0,
+      hasToken: ordered.length > 0,
       body: body,
     }));
     ''';
@@ -602,6 +608,35 @@ String pawpalzXDate(DateTime now) {
       'GMT$sign${two(absMinutes ~/ 60)}${two(absMinutes % 60)}';
 }
 
+/// §1170: duplicate cookie names (host + domain
+/// twins, §1164 pattern) collapse first-wins, the
+/// same pair the seeded hidden leg sends — Dio used
+/// to replay the jar verbatim, twins included, so
+/// the two legs could present different sessions.
+String? pawpalzDedupedCookie(Map<String, String>? headers) {
+  String? raw;
+  for (final MapEntry<String, String> entry
+      in (headers ?? const {}).entries) {
+    if (entry.key.toLowerCase() == 'cookie' &&
+        entry.value.trim().isNotEmpty) {
+      raw = entry.value.trim();
+    }
+  }
+  if (raw == null) return null;
+  final Map<String, String> jar = {};
+  for (final String pair in raw.split(';')) {
+    final int eq = pair.indexOf('=');
+    if (eq <= 0) continue;
+    final String name = pair.substring(0, eq).trim();
+    final String value = pair.substring(eq + 1).trim();
+    if (name.isNotEmpty && value.isNotEmpty) {
+      jar.putIfAbsent(name, () => value);
+    }
+  }
+  if (jar.isEmpty) return null;
+  return jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
+}
+
 Map<String, String> pawpalzApiHeaders(
   Map<String, String>? sessionHeaders, {
   DateTime? now,
@@ -610,15 +645,7 @@ Map<String, String> pawpalzApiHeaders(
   // §984: the saved website-session cookie rides
   // explicitly on every API call, not only as the Dio
   // base header a transport can regenerate away.
-  String? cookie;
-  if (sessionHeaders != null) {
-    for (final MapEntry<String, String> entry in sessionHeaders.entries) {
-      if (entry.key.toLowerCase() == 'cookie' &&
-          entry.value.trim().isNotEmpty) {
-        cookie = entry.value.trim();
-      }
-    }
-  }
+  final String? cookie = pawpalzDedupedCookie(sessionHeaders);
   return {
     'Accept': 'application/json, text/plain, */*',
     'Referer': 'https://www.pawpalz.us/',
@@ -671,11 +698,16 @@ String pawpalzLikeHiddenScript({
       }
       try { scan(document.cookie, 0); } catch(e) {}
       const saved = ${jsonEncode(savedToken)};
-      if (saved) found.push(saved);
+      // §1170: dedupe, bound the tries, and guarantee
+      // the saved token one of them (feed twin above);
+      // an unbounded scan could burn the whole leg.
+      const ordered = [...new Set(found)].slice(0, 6);
+      if (saved && !ordered.includes(saved)) ordered.push(saved);
       let lastStatus = 0;
-      for (const token of found) {
+      for (const token of ordered) {
         const res = await fetch(${jsonEncode(url)}, {
           method: '${like ? 'POST' : 'DELETE'}', credentials: 'include',
+          signal: AbortSignal.timeout(8000),
           headers: {'content-type':'application/json','x-xsrf-token':token},
           ${like ? 'body: ${jsonEncode(body)},' : ''}
         });
@@ -688,7 +720,7 @@ String pawpalzLikeHiddenScript({
           }
         } catch(e) {}
       }
-      post(JSON.stringify({outcome: found.length ? 'unconfirmed' : 'no-token', status:lastStatus, hasToken: found.length > 0}));
+      post(JSON.stringify({outcome: ordered.length ? 'unconfirmed' : 'no-token', status:lastStatus, hasToken: ordered.length > 0}));
     } catch(e) { post(JSON.stringify({outcome:'error',status:0,hasToken:false})); }
     ''';
 }

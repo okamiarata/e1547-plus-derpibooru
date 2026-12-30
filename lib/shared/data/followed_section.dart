@@ -226,6 +226,8 @@ bool sourceHasProfileSection(String host, {Map<String, String>? headers}) {
       !isHanimuHost(host) &&
       !isVerComicsPornoHost(host) &&
       !isVerMangaPornoHost(host) &&
+      // §1188: Nyiff guest-only, no profile.
+      !isNyiffHost(host) &&
       !isRedditHost(host);
 }
 
@@ -247,6 +249,8 @@ bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
   if (isVerComicsPornoHost(host) || isVerMangaPornoHost(host)) {
     return false;
   }
+  // §1188: Nyiff has no account favourites.
+  if (isNyiffHost(host)) return false;
   // §1097: Hanimu manga has no account favourite;
   // no Favourites section, Bookmarks lists.
   if (isHanimuHost(host)) return false;
@@ -278,6 +282,7 @@ bool sourceHasAudioVideoContent(String host, {Map<String, String>? headers}) {
       isNhentaiHost(host) ||
       isVerComicsPornoHost(host) ||
       isVerMangaPornoHost(host) ||
+      isNyiffHost(host) ||
       isTailspaceHost(host) ||
       isFanboxHost(host) ||
       isBoothHost(host) ||

@@ -585,10 +585,13 @@ class PostTileActions extends StatelessWidget {
             ],
             if (bookmark)
               bubble(
+                // §1168: same 20px glyph / 36px target as
+                // the heart bubble beside it, centered.
                 LocalBookmarkButton(
                   post: post,
                   host: exact.identity.host,
                   compact: true,
+                  size: 20,
                 ),
               ),
           ],

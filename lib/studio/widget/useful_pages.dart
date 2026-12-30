@@ -30,6 +30,7 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
 
   Future<List<UsefulPage>> _load() async {
     await ensureUsefulSeed372(_repository.database);
+    await ensureUsefulSeed1187(_repository.database);
     return _repository.all();
   }
 

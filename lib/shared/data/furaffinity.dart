@@ -69,6 +69,17 @@ String _normalizedHostName(String host) {
 /// session itself.
 const Set<String> furAffinitySessionCookieNames = {'a', 'b'};
 
+/// §1167 (Okami 2026-12-29 23:27 CST, PC): capture always
+/// opened /login/, so a seeded stored session rendered the
+/// signed-in top nav (avatar, counts, gear) above a Login
+/// form body, and Confirm stayed opaque over an active
+/// session. With a stored session open the seeded home,
+/// where the signed page proves the login and Confirm can
+/// re-save (Inkbunny §1166 twin); /login/ only when no
+/// session is stored.
+String furAffinityCaptureInitialPath({required bool hasStoredSession}) =>
+    hasStoredSession ? '/' : '/login/';
+
 /// Parses a `Cookie` header value (`name=value; name2=value2`) into
 /// a name -> value map. Malformed pairs are ignored.
 Map<String, String> _parseCookieHeader(String? header) {
@@ -494,8 +505,8 @@ class FurAffinitySignedOutException extends DioException {
     : super(
         message:
             'FurAffinity did not accept the saved session for this '
-      'page (it may be expired, or the browser check needs '
-      'refreshing). Connect the '
+            'page (it may be expired, or the browser check needs '
+            'refreshing). Connect the '
             'website session again: open this account, tap Edit, '
             'then "Website session", and sign in on the website '
             '(tick "Remember me").',

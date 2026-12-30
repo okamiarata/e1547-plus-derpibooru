@@ -60,7 +60,10 @@ class PostLoadingPage extends StatelessWidget {
                 // §1097: Hanimu list card is a partial;
                 // skeleton until detail replaces it.
                 (isHanimuHost(client.identity.host) &&
-                    isHanimuPartialPost(data)));
+                    isHanimuPartialPost(data)) ||
+                // §1188: Nyiff list card is a partial.
+                (isNyiffHost(client.identity.host) &&
+                    isNyiffPartialPost(data)));
         final Object? error = state.error;
         // Hard prohibited category (Okami, 2026-12-12): a
         // direct link is denied soberly, with no image and
@@ -193,7 +196,10 @@ class PostFullscreenLoadingPage extends StatelessWidget {
                 // §1097: Hanimu list card is a partial;
                 // skeleton until detail replaces it.
                 (isHanimuHost(client.identity.host) &&
-                    isHanimuPartialPost(data)));
+                    isHanimuPartialPost(data)) ||
+                // §1188: Nyiff list card is a partial.
+                (isNyiffHost(client.identity.host) &&
+                    isNyiffPartialPost(data)));
         if (data != null &&
             postIsProhibited(host: client.identity.host, post: data)) {
           return const Scaffold(

@@ -12,7 +12,8 @@ void main() {
     });
     test('desktop capture uses login page and own proof', () {
       final s = File('lib/identity/widget/desktop_session.dart').readAsStringSync();
-      expect(s, contains('inkbunnyLoginUrl'));
+      // §1166: login page via shared initial-url helper.
+      expect(s, contains('inkbunnyCaptureInitialUrl'));
       expect(s, contains('inkbunnyCaptureSessionReady('));
     });
   });

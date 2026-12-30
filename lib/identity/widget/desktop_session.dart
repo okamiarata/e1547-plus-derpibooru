@@ -116,23 +116,26 @@ class PhilomenaDesktopSessionCapturePage extends DesktopSessionCapturePage {
 /// with username + password. FurAffinity is login-only, so the
 /// session (`a` + `b` cookies) is the whole login.
 class FurAffinityDesktopSessionCapturePage extends DesktopSessionCapturePage {
-  const FurAffinityDesktopSessionCapturePage({
-    super.key,
-    required super.identity,
-  }) : super(
-         signInPath: '/login/',
-         sessionCookieNames: furAffinitySessionCookieNames,
-         instructions:
-             'Sign in with your username and password in the '
-             'sign-in page below (solve the bot '
-             'check if it appears) and tick "Remember me" so '
-             'the session lasts. When the Confirm button lights up, '
-             'tap it to save the session.',
-         notSignedInMessage:
-             'No website session found yet — sign in on the website '
-             'first (tick "Remember me"), then tap Confirm.',
-         saveSession: saveFurAffinityDesktopWebSession,
-       );
+  FurAffinityDesktopSessionCapturePage({super.key, required super.identity})
+    : super(
+        // §1167: seeded home when a session is stored, so
+        // Reconnect shows the signed page, not a Login form
+        // under a signed-in nav with Confirm opaque.
+        signInPath: furAffinityCaptureInitialPath(
+          hasStoredSession: hasStoredWebsiteSession(identity),
+        ),
+        sessionCookieNames: furAffinitySessionCookieNames,
+        instructions:
+            'Sign in with your username and password in the '
+            'sign-in page below (solve the bot '
+            'check if it appears) and tick "Remember me" so '
+            'the session lasts. When the Confirm button lights up, '
+            'tap it to save the session.',
+        notSignedInMessage:
+            'No website session found yet — sign in on the website '
+            'first (tick "Remember me"), then tap Confirm.',
+        saveSession: saveFurAffinityDesktopWebSession,
+      );
 }
 
 /// The desktop capture page for one Pixiv-family service:
@@ -236,20 +239,27 @@ class CustomHostDesktopSessionCapturePage extends DesktopSessionCapturePage {
   CustomHostDesktopSessionCapturePage({super.key, required super.identity})
     : super(
         // §278: declared login page of a JSON gallery with likes.
-        signInUrl: isInkbunnyHost(identity.host)
-            // §1160: same login page mobile capture opens;
-            // root left PC capture without Inkbunny proof.
-            ? inkbunnyLoginUrl
+        signInUrl: isEhentaiFamilyHost(identity.host)
+            // §1186: forum login like mobile, never the
+            // gallery index (generic '/' branch).
+            ? ehentaiCaptureInitialUrl()
+            : isInkbunnyHost(identity.host)
+            // §1160/§1166: login page with no stored
+            // session; seeded home when one is stored, so
+            // Reconnect shows the signed page, not Login.
+            ? inkbunnyCaptureInitialUrl(
+                hasStoredSession: hasStoredWebsiteSession(identity),
+              )
             : isItchHost(identity.host)
             // §1136: same login page mobile capture opens.
             ? itchLoginUrl
-            : (JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ??
-                      '')
+            : (JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ?? '')
                   .isNotEmpty
             ? JsonGallerySpecs.instance.forHost(identity.host)!.loginUrl
             : null,
         signInPath:
-            !isInkbunnyHost(identity.host) &&
+            !isEhentaiFamilyHost(identity.host) &&
+                !isInkbunnyHost(identity.host) &&
                 !isItchHost(identity.host) &&
                 (JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ??
                         '')
@@ -257,7 +267,15 @@ class CustomHostDesktopSessionCapturePage extends DesktopSessionCapturePage {
             ? '/'
             : null,
         sessionCookieNames: const {},
-        instructions: isFurTrackHost(identity.host)
+        instructions: isEhentaiFamilyHost(identity.host)
+            ? 'Sign in on the E-Hentai forum itself in the '
+                  'sign-in page that just opened (no password '
+                  'is entered in the app). ExHentai also needs '
+                  'an account approved for ExHentai access. '
+                  'When the Confirm button lights up, tap it '
+                  'to save the session. Nothing is saved '
+                  'automatically.'
+            : isFurTrackHost(identity.host)
             ? 'Tap the profile icon at the top right of '
                   'FurTrack and choose Log In. When the Confirm '
                   'button lights up, tap it to save the session. '
@@ -461,6 +479,11 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   // [redditCaptureNeedsOldReddit]).
   bool _redditOldRedirected = false;
 
+  // §1166 amendment: one fresh-login reload after
+  // Inkbunny's Invalid request token rejection; a second
+  // one surfaces the honest banner instead of looping.
+  bool _inkbunnyInvalidReloaded = false;
+
   String get _host => linkToDisplay(widget.identity.host);
 
   String get _signInUrl =>
@@ -470,28 +493,33 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   /// §1158: stored session cookies seeded into the embedded
   /// jar on open/Reconnect, scoped to the capture hosts.
   List<WebviewCookie> get _seedCookies {
-    final Map<String, String> stored =
-        storedWebsiteSessionCookies(widget.identity);
+    final Map<String, String> stored = storedWebsiteSessionCookies(
+      widget.identity,
+    );
     if (stored.isEmpty) return const [];
-    final Set<String> domains = {
-      for (final String url in captureUrlsForHost(widget.identity.host))
-        if (Uri.tryParse(url)?.host.isNotEmpty ?? false)
-          Uri.parse(url).host,
-    };
+    // §1166 amendment: seed only the sign-in twin, never
+    // www+apex duplicates of the same session cookie —
+    // duplicate `sess` values make Inkbunny judge the
+    // login token against the other cookie (Invalid
+    // request). Distinct family hosts keep their seed.
+    final List<String> domains = captureSeedDomains(
+      signInUrl: _signInUrl,
+      captureUrls: captureUrlsForHost(widget.identity.host),
+    );
     return [
       for (final String domain in domains)
         for (final MapEntry<String, String> e in stored.entries)
           if (!isCloudflareCookie(e.key))
-          WebviewCookie(
-            name: e.key,
-            value: e.value,
-            domain: domain,
-            path: '/',
-            expires: null,
-            secure: true,
-            httpOnly: false,
-            sessionOnly: false,
-          ),
+            WebviewCookie(
+              name: e.key,
+              value: e.value,
+              domain: domain,
+              path: '/',
+              expires: null,
+              secure: true,
+              httpOnly: false,
+              sessionOnly: false,
+            ),
     ];
   }
 
@@ -546,6 +574,27 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       return inkbunnyCaptureSessionReady(
         cookies: _cookies,
         pageHtml: html,
+        expectedUsername: widget.expectedUsername,
+      );
+    }
+    if (isWeasylHost(widget.identity.host)) {
+      // §1172: desktop used generic Custom Host proof, whose
+      // candidate-cookie gate Weasyl's session cookie name
+      // falls outside, so a signed-in page (Welcome/settings/
+      // log out) never lit Confirm on PC. Mobile twin proof.
+      return weasylCaptureSessionReady(
+        cookies: _cookies,
+        pageHtml: html,
+        expectedUsername: widget.expectedUsername,
+      );
+    }
+    if (isItchHost(widget.identity.host)) {
+      // §1172 audit: same twin — itch.io has its own mobile
+      // proof but desktop judged it by the generic gate.
+      return itchCaptureSessionReady(
+        cookies: _cookies,
+        pageHtml: html,
+        pageUrl: _pageUrl,
         expectedUsername: widget.expectedUsername,
       );
     }
@@ -667,11 +716,14 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       }
       // §1137: adblock in-page popunders (Pawchive
       // AliExpress) on every poll; login/captcha hosts
-      // stay allowed in the script itself.
+      // stay allowed in the script itself. §1184: same
+      // poll unlocks fixed-height login pages clipped
+      // by the embedded viewport (commissions.gg «Or»).
       try {
         await webview.evaluateJavaScript(
           captureAdblockScript(widget.identity.host),
         );
+        await webview.evaluateJavaScript(captureScrollUnlockScript);
       } on Object {
         // A failed injection proves nothing extra.
       }
@@ -696,6 +748,37 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       }
       pageHtml ??= await _readPageHtml(webview) ?? _pageHtml;
       if (!mounted) return;
+      // §1166 amendment: Inkbunny Invalid request means the
+      // login form token and the jar's session cookie no
+      // longer match; that page can never succeed. Reload
+      // a fresh login.php once (matching token+cookie
+      // pair), then banner honestly instead of looping.
+      if (isInkbunnyHost(widget.identity.host) &&
+          inkbunnyCaptureInvalidRequest(pageHtml: pageHtml, pageUrl: pageUrl)) {
+        Logger('SessionDetect').info(
+          'SessionDetect leg host=${widget.identity.host} '
+          'outcome=invalid-request '
+          'reloaded=$_inkbunnyInvalidReloaded '
+          'cookies=${(cookies.keys.toList()..sort()).join(',')} '
+          'stored=${hasStoredWebsiteSession(widget.identity) ? 'present' : 'absent'} '
+          'seeded=${_seedCookies.isNotEmpty}',
+        );
+        if (!_inkbunnyInvalidReloaded) {
+          _inkbunnyInvalidReloaded = true;
+          _pageHtml = null;
+          _pageUrl = inkbunnyLoginUrl;
+          await webview.launch(inkbunnyLoginUrl);
+          return;
+        }
+        if (_error == null && mounted) {
+          setState(
+            () => _error =
+                'Inkbunny rejected the login token again. '
+                'Tap Reload sign-in page and sign in on the '
+                'fresh page; nothing was saved.',
+          );
+        }
+      }
       if (isRedditHost(widget.identity.host) &&
           !_redditOldRedirected &&
           pageHtml != null &&
@@ -740,8 +823,19 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         Logger('SessionDetect').info(
           'SessionDetect leg host=${widget.identity.host} '
           'outcome=${_signedIn ? 'ready' : 'waiting'} '
-          'cookies=${cookies.keys.where((String n) => n == 'a' || n == 'b' || n == 'cf_clearance').join(',')} '
-          'pageProof=${pageHtml != null && isFurAffinityHost(widget.identity.host) ? furAffinityCapturePageProvesLogin(pageHtml) : pageHtml != null && isInkbunnyHost(widget.identity.host) ? inkbunnyCaptureSessionReady(cookies: cookies, pageHtml: pageHtml, expectedUsername: widget.expectedUsername) : '-'} '
+          'cookies=${(cookies.keys.toList()..sort()).join(',')} '
+          'pageProof=${pageHtml != null && isFurAffinityHost(widget.identity.host)
+              ? furAffinityCapturePageProvesLogin(pageHtml)
+              : pageHtml != null && isInkbunnyHost(widget.identity.host)
+              ? inkbunnyCaptureSessionReady(cookies: cookies, pageHtml: pageHtml, expectedUsername: widget.expectedUsername)
+              : pageHtml != null && isWeasylHost(widget.identity.host)
+              ? weasylCaptureSessionReady(cookies: cookies, pageHtml: pageHtml, expectedUsername: widget.expectedUsername)
+              : pageHtml != null && isItchHost(widget.identity.host)
+              ? itchCaptureSessionReady(cookies: cookies, pageHtml: pageHtml, pageUrl: pageUrl, expectedUsername: widget.expectedUsername)
+              : pageHtml != null && (widget.identity.host.toLowerCase().contains('artistalley.org') || isPawchiveHost(widget.identity.host))
+              // §1174/§1180: name the Artist Alley / Pawchive proof leg.
+              ? customHostCaptureSessionReady(cookies: cookies, pageHtml: pageHtml, pageUrl: pageUrl, expectedUsername: widget.expectedUsername, webStorage: _webStorage, host: widget.identity.host)
+              : '-'} '
           'pair=${isRule34Host(widget.identity.host) ? (rule34CaptureSessionReady(pageHtml: pageHtml, pageUrl: pageUrl) ? 'found' : 'missing') : '-'} '
           'stored=${hasStoredWebsiteSession(widget.identity) ? 'present' : 'absent'} '
           'seeded=${_seedCookies.isNotEmpty}',
@@ -762,7 +856,11 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       isFListHost(widget.identity.host) ||
       isTailspaceHost(widget.identity.host) ||
       isSoFurryHost(widget.identity.host) ||
-      isInkbunnyHost(widget.identity.host) ||
+      // §1166: Inkbunny out — its proof needs the hidden
+      // general-global_token input, which the visible-text
+      // probe never carries, so Confirm stayed opaque on a
+      // signed-in page (Okami 2026-12-29 22:57 CST). Mobile
+      // reads outerHTML for Inkbunny; desktop twin does too.
       isWeasylHost(widget.identity.host) ||
       isItchHost(widget.identity.host) ||
       isDanbooruUploadHost(widget.identity.host) ||
@@ -1293,6 +1391,14 @@ Future<bool> saveDesktopWebSession({
       isFListHost(identity.host) ||
       isTailspaceHost(identity.host) ||
       isWildDreamHost(identity.host) ||
+      // §1166: Inkbunny/Weasyl/Itch/Danbooru route through
+      // the custom saver with no session cookie names, so
+      // the fallthrough reported unsaved even though the
+      // jar above was written.
+      isInkbunnyHost(identity.host) ||
+      isWeasylHost(identity.host) ||
+      isItchHost(identity.host) ||
+      isDanbooruUploadHost(identity.host) ||
       isSoFurryHost(identity.host)) {
     return cookies.isNotEmpty || encodedStorage != null;
   }

@@ -243,7 +243,10 @@ CookieCapturePage furAffinityWebSessionCapturePage(
   final String host = linkToDisplay(identity.host);
   return CookieCapturePage(
     title: Text('Sign in on $host'),
-    initialUrl: '${normalizeHostUrl(identity.host)}/login/',
+    // §1167: seeded home with a stored session (desktop twin).
+    initialUrl:
+        '${normalizeHostUrl(identity.host)}'
+        '${furAffinityCaptureInitialPath(hasStoredSession: hasStoredWebsiteSession(identity))}',
     captureAllCookies: true,
     // Native browser agent: Cloudflare binds its clearance to the
     // agent it was solved under.
@@ -1245,7 +1248,7 @@ CookieCapturePage customHostWebSessionCapturePage(
   return CookieCapturePage(
     title: Text('Sign in on $sourceName'),
     initialUrl: ehentai
-        ? ehentaiLoginUrl
+        ? ehentaiCaptureInitialUrl()
         : loginUrl.isNotEmpty
         ? loginUrl
         : '$sourceBase/',
@@ -2131,7 +2134,10 @@ CookieCapturePage inkbunnyWebSessionCapturePage(
 ) {
   return CookieCapturePage(
     title: Text(context.tr('Sign in on Inkbunny')),
-    initialUrl: inkbunnyLoginUrl,
+    // §1166: seeded home when a session is stored.
+    initialUrl: inkbunnyCaptureInitialUrl(
+      hasStoredSession: hasStoredWebsiteSession(identity),
+    ),
     captureAllCookies: true,
     useDefaultUserAgent: true,
     sessionCookieNames: const {},

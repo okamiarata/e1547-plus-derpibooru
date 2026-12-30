@@ -31,7 +31,7 @@ void main() {
 
   test('§1098 storage auth envelope confirms favourite', () async {
     websitePageScriptRunner =
-        ({required pageUrl, required script, waitForLoad = false}) async =>
+        ({required pageUrl, required script, waitForLoad = false, seedCookies = const {}}) async =>
             jsonEncode({
               'status': 200,
               'body': jsonEncode({'favorited': true}),

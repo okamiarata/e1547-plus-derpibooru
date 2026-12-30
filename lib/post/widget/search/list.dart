@@ -1131,6 +1131,17 @@ String? _readablePostError(Object? error) => switch (error) {
   WildDreamException(:final message) => message,
   SoFurryException(:final message) => message,
   BoothException(:final message) => message,
+  // §1165: Manga guest/session exceptions name
+  // themselves in the banner, never the bare
+  // «Failed to load posts» (VerComicsPorno phone).
+  VerComicsPornoException(:final message) => message,
+  EhentaiException(:final message) => message,
+  MyGalleryException(:final message) => message,
+  NhentaiException(:final message) => message,
+  HentaiDbException(:final message) => message,
+  ComixException(:final message) => message,
+  BatCaveException(:final message) => message,
+  TmoHentaiException(:final message) => message,
   // §1147: a plain Bluesky failure (guest Home 403/429/
   // network) names itself with Retry/Sign in instead of
   // the bare «Failed to load posts» Okami saw on PC; the

@@ -249,6 +249,32 @@ WebviewCore::WebviewCore(const WebviewOptions& options, EventSink sink,
 
   // The proxy belongs to the shared web context, so it applies to every web view of the process.
   WebKitWebContext* context = webkit_web_context_get_default();
+  // §1182: Android's capture WebView keeps one persistent app-wide
+  // cookie jar, so a Google account signed in once is offered again
+  // on the next sign-in. WebKitGTK's default cookie manager keeps
+  // cookies in memory only until persistent storage is set, and each
+  // embedded sign-in runs in its own host process, so the Google
+  // session died with that process and the account chooser came back
+  // empty (Okami 2026-12-30, furych.com). Point the shared context
+  // at a persistent sqlite jar under the app data directory (the
+  // host inherits the app prgname) and accept third-party cookies,
+  // matching Android §681 for Google/Firebase auth handlers. Once
+  // per process; values never log.
+  static bool persistent_cookies_configured = false;
+  if (!persistent_cookies_configured) {
+    persistent_cookies_configured = true;
+    const gchar* prgname = g_get_prgname();
+    g_autofree gchar* dir = g_build_filename(
+        g_get_user_data_dir(), prgname != nullptr ? prgname : "fluffyhoofs",
+        "webkit", nullptr);
+    if (g_mkdir_with_parents(dir, 0700) == 0) {
+      g_autofree gchar* jar = g_build_filename(dir, "cookies.sqlite", nullptr);
+      WebKitCookieManager* cookies = webkit_web_context_get_cookie_manager(context);
+      webkit_cookie_manager_set_persistent_storage(
+          cookies, jar, WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+      webkit_cookie_manager_set_accept_policy(cookies, WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
+    }
+  }
   WebKitWebsiteDataManager* data_manager = webkit_web_context_get_website_data_manager(context);
   if (!options.proxy_url.empty()) {
     WebKitNetworkProxySettings* proxy =

@@ -318,7 +318,15 @@ bool ehentaiListingIsEmptyAnswer(String html) {
 
 bool ehentaiIsSadPanda(String html) {
   final String lower = html.toLowerCase();
-  return lower.contains('sad panda') || lower.trim().isEmpty;
+  // §1163: ExHentai answers an unapproved/guest session
+  // with the sad-panda IMAGE page (HTTP 200, no «sad
+  // panda» text, no gallery links) — that read as a
+  // listing «without galleries» on Android (Okami
+  // 2026-12-29 19:07 CST) and never took the hidden leg.
+  return lower.contains('sad panda') ||
+      lower.contains('sadpanda') ||
+      lower.contains('sad_panda') ||
+      lower.trim().isEmpty;
 }
 
 bool ehentaiIsChallenge(String html) {
@@ -746,11 +754,18 @@ bool ehentaiHtmlUsable(String html) =>
 /// with its own session; a foreign host is refused and
 /// no cookie ever crosses between E-Hentai and ExHentai.
 /// Null when there is no reader or the page is unusable.
-Future<String?> ehentaiHiddenDocument(String url) async {
+Future<String?> ehentaiHiddenDocument(
+  String url, {
+  Map<String, String> seedCookies = const {},
+}) async {
   if (!isEhentaiFamilyHost(url)) return null;
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   if (reader == null) return null;
-  final String html = await reader(host: ehentaiBaseUrl(url), url: url);
+  final String html = await reader(
+    host: ehentaiBaseUrl(url),
+    url: url,
+    seedCookies: seedCookies,
+  );
   return ehentaiHtmlUsable(html) ? html : null;
 }
 
@@ -775,6 +790,7 @@ Future<String> ehentaiHtmlGet(
   CancelToken? cancelToken,
   bool guest = false,
   bool signedIn = false,
+  Map<String, String> seedCookies = const {},
 }) async {
   final Response response;
   try {
@@ -831,10 +847,17 @@ Future<String> ehentaiHtmlGet(
         ),
       );
       try {
-        final String? hidden = await ehentaiHiddenDocument(full.toString());
+        final String? hidden = await ehentaiHiddenDocument(
+          full.toString(),
+          seedCookies: seedCookies,
+        );
         _logger.info(
           'EhentaiFeed leg=hidden '
-          'outcome=${hidden != null ? 'ok' : websiteDocumentReader == null ? 'no-reader' : 'unusable'} '
+          'outcome=${hidden != null
+              ? 'ok'
+              : websiteDocumentReader == null
+              ? 'no-reader'
+              : 'unusable'} '
           'signed=$signedIn status=$status '
           'host=${ehentaiDisplayName(url)}',
         );
@@ -977,9 +1000,10 @@ ehentaiListingPage(
   CancelToken? cancelToken,
   bool guest = false,
   bool signedIn = false,
+  Map<String, String> seedCookies = const {},
 }) async {
   final String base = ehentaiBaseUrl(host);
-  final String html = await ehentaiHtmlGet(
+  String html = await ehentaiHtmlGet(
     dio,
     '$base${query.path}',
     queryParameters: {
@@ -990,9 +1014,65 @@ ehentaiListingPage(
     cancelToken: cancelToken,
     guest: guest,
     signedIn: signedIn,
+    seedCookies: seedCookies,
   );
-  final int? nextCursor = ehentaiNextCursor(html);
-  final List<({int gid, String token})> refs = ehentaiListingRefs(html);
+  int? nextCursor = ehentaiNextCursor(html);
+  List<({int gid, String token})> refs = ehentaiListingRefs(html);
+  if (refs.isEmpty && !guest) {
+    // §1163 (Okami 2026-12-29 19:07 CST, Android
+    // ExHentai): HTTP 200 with no gallery links — wall,
+    // login or sad-panda image page — bypassed the §1149
+    // hidden leg, which only ran on 403/challenge/sad
+    // text, and died as «listing came back without
+    // galleries». A non-legit empty listing now reads
+    // the same page in the hidden web session, seeded
+    // with the stored session (§1161), before erroring.
+    // A legit empty answer (No hits search, empty
+    // Favorites/Watched) never takes it.
+    final bool legitEmptyPrecheck =
+        (ehentaiListingIsEmptyAnswer(html) && query.searchText.isNotEmpty) ||
+        (query.path != '/' && query.searchText.isEmpty);
+    if (!legitEmptyPrecheck) {
+      final Uri full = Uri.parse('$base${query.path}').replace(
+        queryParameters: {
+          if (cursor != null) 'next': '$cursor',
+          if (query.searchText.isNotEmpty) 'f_search': query.searchText,
+          if (query.searchText.isNotEmpty) 'f_apply': 'Apply Filter',
+        },
+      );
+      try {
+        final String? hidden = await ehentaiHiddenDocument(
+          full.toString(),
+          seedCookies: seedCookies,
+        );
+        final List<({int gid, String token})> hiddenRefs = hidden == null
+            ? const []
+            : ehentaiListingRefs(hidden);
+        _logger.info(
+          'EhentaiFeed leg=hidden '
+          'outcome=${hiddenRefs.isNotEmpty
+              ? 'ok-empty-listing'
+              : hidden == null
+              ? (websiteDocumentReader == null ? 'no-reader' : 'unusable')
+              : 'empty-listing'} '
+          'refs=${hiddenRefs.length} signed=$signedIn '
+          'host=${ehentaiDisplayName(host)}',
+        );
+        if (hidden != null && hiddenRefs.isNotEmpty) {
+          html = hidden;
+          refs = hiddenRefs;
+          nextCursor = ehentaiNextCursor(html);
+        }
+      } on Object catch (error) {
+        _logger.info(
+          'EhentaiFeed leg=hidden '
+          'outcome=${hiddenSessionFailureOutcome(error)} '
+          'refs=0 signed=$signedIn '
+          'host=${ehentaiDisplayName(host)}',
+        );
+      }
+    }
+  }
   for (final ref in refs) {
     registerEhentaiGallery(host, ref.gid, ref.token);
   }
@@ -1011,8 +1091,7 @@ ehentaiListingPage(
     // errors and the caller retries guest instead of
     // painting a false empty home.
     final bool legitEmpty =
-        (ehentaiListingIsEmptyAnswer(html) &&
-            query.searchText.isNotEmpty) ||
+        (ehentaiListingIsEmptyAnswer(html) && query.searchText.isNotEmpty) ||
         (query.path != '/' && query.searchText.isEmpty);
     if (!legitEmpty) {
       throw EhentaiException(

@@ -36,10 +36,9 @@ class PostDetailFab extends StatelessWidget {
       backgroundColor: Theme.of(context).cardColor,
       foregroundColor: Theme.of(context).iconTheme.color,
       onPressed: () {},
-      child: Padding(
-        padding: const EdgeInsets.only(left: 2),
-        child: FavoriteButton(post: post),
-      ),
+      // §1168: heart centers itself; the old left-2
+      // compensation for the count padding is gone.
+      child: FavoriteButton(post: post),
     );
   }
 }

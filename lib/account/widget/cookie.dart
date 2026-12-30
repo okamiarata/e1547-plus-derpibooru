@@ -171,6 +171,10 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // [redditCaptureNeedsOldReddit]). Once only — if old Reddit
   // still does not mint it, the check simply never lights.
   bool _redditOldRedirected = false;
+
+  // §1166 amendment: one fresh-login reload after
+  // Inkbunny's Invalid request token rejection.
+  bool _inkbunnyInvalidReloaded = false;
   bool _ehentaiExRedirected = false;
 
   // External identity-provider round-trip (Google sign-in):
@@ -345,14 +349,19 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     // challenge); values never log.
     final Identity? target = widget.targetIdentity;
     if (target != null) {
-      final Map<String, String> stored =
-          storedWebsiteSessionCookies(target);
+      final Map<String, String> stored = storedWebsiteSessionCookies(target);
+      // §1166 amendment: seed only the sign-in twin, never
+      // www+apex duplicates of the same session cookie
+      // (duplicate `sess` -> Inkbunny Invalid request).
       final List<Cookie> seed = [
-        for (final String url in captureUrlsForHost(_targetHost))
+        for (final String domain in captureSeedDomains(
+          signInUrl: widget.initialUrl ?? normalizeHostUrl(_targetHost),
+          captureUrls: captureUrlsForHost(_targetHost),
+        ))
           for (final MapEntry<String, String> e in stored.entries)
             if (!isCloudflareCookie(e.key))
               Cookie(e.key, e.value)
-                ..domain = Uri.parse(url).host
+                ..domain = domain
                 ..path = '/'
                 ..secure = true,
       ];
@@ -697,9 +706,11 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     _refreshingReadiness = true;
     try {
       // §1137: adblock in-page popunders (Pawchive
-      // AliExpress) on every poll.
+      // AliExpress) on every poll. §1184: scroll
+      // unlock for fixed-height login pages.
       try {
         await controller.runJavaScript(captureAdblockScript(_targetHost));
+        await controller.runJavaScript(captureScrollUnlockScript);
       } on Object {
         // A failed injection proves nothing extra.
       }
@@ -746,6 +757,32 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       } else {
         html = await _readCapturePageHtml(url);
         if (!mounted) return;
+      }
+
+      // §1166 amendment: Inkbunny Invalid request = login
+      // token no longer matches the jar session cookie;
+      // reload a fresh login.php once, then banner.
+      if (isInkbunnyHost(host) &&
+          inkbunnyCaptureInvalidRequest(pageHtml: html, pageUrl: url)) {
+        Logger('SessionDetect').info(
+          'SessionDetect leg host=$host '
+          'outcome=invalid-request '
+          'reloaded=$_inkbunnyInvalidReloaded '
+          'cookies=${(byName.keys.toList()..sort()).join(',')}',
+        );
+        if (!_inkbunnyInvalidReloaded) {
+          _inkbunnyInvalidReloaded = true;
+          await controller.loadRequest(Uri.parse(inkbunnyLoginUrl));
+          return;
+        }
+        if (mounted && _loadError == null) {
+          setState(
+            () => _loadError =
+                'Inkbunny rejected the login token again. '
+                'Reload the sign-in page and sign in on the '
+                'fresh page; nothing was saved.',
+          );
+        }
       }
 
       if (isPixivHost(host) || isBoothHost(host) || isFanboxHost(host)) {

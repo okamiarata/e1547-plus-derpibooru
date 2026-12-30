@@ -169,12 +169,14 @@ class PhilomenaWebExecutor {
     String script, {
     Duration timeout = const Duration(seconds: 30),
     Map<String, String> seedCookies = const {},
+    Map<String, String> seedWebStorage = const {},
   }) => _queue.run(
     () => _navigateAndRun(
       url,
       script,
       timeout: timeout,
       seedCookies: seedCookies,
+      seedWebStorage: seedWebStorage,
     ),
   );
 
@@ -183,6 +185,7 @@ class PhilomenaWebExecutor {
     String script, {
     Duration timeout = const Duration(seconds: 30),
     Map<String, String> seedCookies = const {},
+    Map<String, String> seedWebStorage = const {},
   }) async {
     if (!philomenaWebViewSupported || philomenaDesktopWebView) {
       throw UnsupportedError(
@@ -211,7 +214,17 @@ class PhilomenaWebExecutor {
     if (seedCookies.isNotEmpty) {
       final String host = Uri.tryParse(url)?.host ?? '';
       try {
+        // §1164: expire the domain-variant twin
+        // (.host) of every seeded name first — a
+        // stale duplicate from capture shadowed the
+        // seeded host cookie and the server read the
+        // dead session (nhentai like, §1098 pair).
         await WebviewCookieManager().setCookies([
+          for (final String name in seedCookies.keys)
+            Cookie(name, '')
+              ..domain = '.$host'
+              ..path = '/'
+              ..expires = DateTime.fromMillisecondsSinceEpoch(0),
           for (final MapEntry<String, String> e
               in seedCookies.entries)
             Cookie(e.key, e.value)
@@ -225,6 +238,17 @@ class PhilomenaWebExecutor {
     try {
       await controller.loadRequest(Uri.parse(url));
       await _waitReady(timeout: timeout);
+      // §1181: storage-lived sessions (Sheezy) — seed
+      // local/session storage, then reload so page
+      // scripts boot signed-in.
+      final String storageJs = hiddenSeedWebStorageJs(seedWebStorage);
+      if (storageJs.isNotEmpty) {
+        _ready = false;
+        _readyWaiter = _newReadyWaiter();
+        await controller.runJavaScript(storageJs);
+        await controller.reload();
+        await _waitReady(timeout: timeout);
+      }
       await controller.runJavaScript('$hiddenWebSessionSilenceJs\n$script');
       return await pending.future.timeout(timeout);
     } finally {

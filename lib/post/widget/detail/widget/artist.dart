@@ -180,7 +180,9 @@ class ArtistDisplay extends StatelessWidget {
                     ? uploaderSearchTag(host, artistHandleFor(post, host: host))
                     // §1050: nhentai artist subscribes as
                     // artist:<tag>, never the plain name.
-                    : (isNhentaiHost(host) || isHanimuHost(host)) &&
+                    : (isNhentaiHost(host) ||
+                              isHanimuHost(host) ||
+                              isNyiffHost(host)) &&
                           filterArtists(post.tags['artist'] ?? []).isNotEmpty
                     ? 'artist:${filterArtists(post.tags['artist'] ?? []).first}'
                     : (isBooruArtistTagHost(host) || !byHandle) &&
@@ -241,7 +243,9 @@ class ArtistDisplay extends StatelessWidget {
                               // page; the artist row opens
                               // artist:<tag> search, never
                               // UserLoadingPage(0).
-                              : (isNhentaiHost(host) || isHanimuHost(host)) &&
+                              : (isNhentaiHost(host) ||
+                                        isHanimuHost(host) ||
+                                        isNyiffHost(host)) &&
                                     filterArtists(
                                       post.tags['artist'] ?? [],
                                     ).isNotEmpty
@@ -278,7 +282,8 @@ class ArtistDisplay extends StatelessWidget {
                                       : byHandle ||
                                             isPixiv ||
                                             isNhentaiHost(host) ||
-                                            isHanimuHost(host)
+                                            isHanimuHost(host) ||
+                                            isNyiffHost(host)
                                       ? artistHandleFor(post, host: host)
                                       : post.uploaderId.toString()),
                               maxLines: 1,
@@ -614,7 +619,8 @@ class _ArtistNameState extends State<ArtistName> {
             TagGesture(
               // §1050: nhentai artist tap = artist:<tag>.
               // §1097: Hanimu artist tap likewise (q=).
-              tag: isNhentaiHost(host) || isHanimuHost(host)
+              tag:
+                  isNhentaiHost(host) || isHanimuHost(host) || isNyiffHost(host)
                   ? 'artist:$artist'
                   : artist,
               child: Padding(

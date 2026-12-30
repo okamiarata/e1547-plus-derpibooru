@@ -832,6 +832,126 @@ class NewgroundsVoteForm {
   }
 }
 
+/// §1179 (Okami 2026-12-30 09:11 CST: «En newgrounds
+/// no se actualizan los favoritos al dar like»): the
+/// heart is the 5-star vote (§938), but Favorites
+/// reads the site's separate fave list, so a liked
+/// work never appeared there. When the work page
+/// itself serves a favourite form, submit that form
+/// as-is after the 5-star vote — never a guessed
+/// fave route. No form served: the caller logs
+/// `leg=fave outcome=no-form` and the app-side
+/// Favorites merge of known 5-star votes covers the
+/// list until a HAR of faving one work lands.
+class NewgroundsFavoriteForm {
+  const NewgroundsFavoriteForm({
+    required this.action,
+    required this.method,
+    required this.fields,
+    required this.alreadyFavorited,
+    this.csrfToken,
+  });
+
+  final String action;
+  final String method;
+  final Map<String, String> fields;
+
+  /// The served form is the remove/unfavourite form:
+  /// the work is already in the account favourites.
+  final bool alreadyFavorited;
+  final String? csrfToken;
+}
+
+NewgroundsFavoriteForm? newgroundsFavoriteFormFromPageHtml(
+  String html, {
+  required String pageUrl,
+}) {
+  for (final RegExpMatch formMatch in RegExp(
+    r'<form\b([^>]*)>(.*?)</form>',
+    dotAll: true,
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final String formAttrs = formMatch.group(1) ?? '';
+    final String body = formMatch.group(2) ?? '';
+    // The vote form is never the favourite form.
+    if (body.contains('vote-input') ||
+        body.contains('star-bar') ||
+        body.contains('star-blam')) {
+      continue;
+    }
+    final String haystack = '$formAttrs $body'.toLowerCase();
+    final bool favoriteShaped = RegExp(
+      r'favou?rite|\bfave\b|fav[-_]btn|add[-_]fav',
+    ).hasMatch(haystack);
+    if (!favoriteShaped) continue;
+    final bool already = RegExp(
+      r'unfavou?rite|remove from favou?rites|favou?rited',
+    ).hasMatch(haystack);
+    final Map<String, String> fields = {};
+    for (final RegExpMatch m in RegExp(
+      r'<input\b[^>]*>',
+      caseSensitive: false,
+    ).allMatches(body)) {
+      final Map<String, String> input = _ngAttrs(m.group(0)!);
+      final String name = input['name'] ?? '';
+      final String type = (input['type'] ?? '').toLowerCase();
+      if (name.isEmpty) continue;
+      if (type == 'hidden' ||
+          type == 'text' ||
+          type == '' ||
+          ((type == 'checkbox' || type == 'radio') &&
+              input.containsKey('checked'))) {
+        fields[name] = input['value'] ?? '';
+      }
+    }
+    // A submit button's name/value rides along when the
+    // form serves one, like a browser submit.
+    for (final RegExpMatch m in RegExp(
+      r'<(?:button|input)\b[^>]*>',
+      caseSensitive: false,
+    ).allMatches(body)) {
+      final Map<String, String> a = _ngAttrs(m.group(0)!);
+      final String type = (a['type'] ?? '').toLowerCase();
+      final String name = a['name'] ?? '';
+      if (name.isNotEmpty &&
+          (type == 'submit' || type == 'image') &&
+          !fields.containsKey(name)) {
+        fields[name] = a['value'] ?? '';
+      }
+    }
+    final Map<String, String> attrs = _ngAttrs(formAttrs);
+    final String rawAction =
+        attrs['action'] ?? attrs['data-action'] ?? attrs['data-url'] ?? '';
+    String? csrf =
+        fields['_token'] ??
+        fields['csrf_token'] ??
+        fields['authenticity_token'];
+    if (csrf == null || csrf.isEmpty) {
+      for (final RegExpMatch m in RegExp(
+        r'<meta\b[^>]*>',
+        caseSensitive: false,
+      ).allMatches(html)) {
+        final Map<String, String> a = _ngAttrs(m.group(0)!);
+        if ((a['name'] ?? '').toLowerCase() == 'csrf-token' &&
+            (a['content'] ?? '').isNotEmpty) {
+          csrf = a['content'];
+          break;
+        }
+      }
+    }
+    return NewgroundsFavoriteForm(
+      action: rawAction.isEmpty
+          ? pageUrl
+          : Uri.parse(pageUrl).resolve(rawAction).toString(),
+      method: (attrs['method'] ?? 'post').toUpperCase(),
+      fields: fields,
+      alreadyFavorited: already,
+      csrfToken: (csrf == null || csrf.isEmpty) ? null : csrf,
+    );
+  }
+  return null;
+}
+
 Map<String, String> _ngAttrs(String tag) {
   final Map<String, String> attrs = {};
   for (final RegExpMatch m in RegExp(

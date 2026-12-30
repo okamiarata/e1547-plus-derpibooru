@@ -225,6 +225,9 @@ Dio createDefaultDio(
             // agent otherwise.
             : isVerComicsPornoHost(identity.host) ||
                   isVerMangaPornoHost(identity.host) ||
+                  // §1188: Nyiff guest HTML reads under
+                  // a browser agent, no session to mint.
+                  isNyiffHost(identity.host) ||
                   // §1049: nhentai session minted under
                   // the captured browser agent; guest
                   // worked, signed Search Failed under
@@ -331,6 +334,9 @@ Dio createDefaultDio(
       // it scores, manual session cookie verbatim.
       isVerComicsPornoHost(identity.host) ||
       isVerMangaPornoHost(identity.host) ||
+      // §1188: Nyiff guest HTML, dart:io like the
+      // other HTML sources, no cookie ever.
+      isNyiffHost(identity.host) ||
       // §1044: HentaiDB guest HTML/API behind
       // Cloudflare; dart:io like the other scored
       // HTML sources, no cookie ever (guest only).

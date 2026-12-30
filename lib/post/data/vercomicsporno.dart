@@ -689,12 +689,20 @@ bool _looksLikeWall(String html) {
       lower.contains('attention required');
 }
 
+/// §1165 (Okami 2026-12-29 19:13 CST, phone build
+/// §1157–§1161: «Vercomicsporno da error», bare
+/// «Failed to load posts / Try again»): a solved
+/// Cloudflare page still carries the challenge
+/// script (`cf-challenge`), so marker-only wall
+/// detection rejected the real listing the hidden
+/// guest browser had just read (§106 pattern).
+/// Real PanelPress content wins over wall markers;
+/// og:title alone still needs a non-wall page.
 bool verGuestHtmlUsable(String html) =>
     html.isNotEmpty &&
-    !_looksLikeWall(html) &&
     (html.contains('pp-card') ||
         html.contains('pp-comic-content') ||
-        html.contains('og:title'));
+        (!_looksLikeWall(html) && html.contains('og:title')));
 
 /// §1150 (Okami 2026-12-28 21:13 CST, phone: «No carga
 /// vercomicsporno», bare «Failed to load posts»): the
@@ -778,7 +786,9 @@ Future<String> _fetchHtml(
   }
   final String html = response.data?.toString() ?? '';
   final int status = response.statusCode ?? 0;
-  if (status >= 400 || _looksLikeWall(html)) {
+  // §1165: wall markers beside real cards are the
+  // lingering challenge script, not a wall.
+  if (status >= 400 || (_looksLikeWall(html) && !verGuestHtmlUsable(html))) {
     site.logger.info(
       '${site.name} leg=dio outcome=${_looksLikeWall(html) ? 'wall' : 'error'} '
       'status=$status cards=${'pp-card'.allMatches(html).length}',
@@ -864,7 +874,27 @@ Future<List<Post>> _search(
     _listUrl(site, tags, page),
     cancelToken: cancelToken,
   );
-  final List<Post> posts = _parseList(site, html);
+  List<Post> posts = _parseList(site, html);
+  // §1165: a 200 Home with no parseable cards is a
+  // wall/markup drift, not an empty archive (the
+  // §1163 ExHentai empty-listing pattern). Read the
+  // same page in the hidden guest browser once;
+  // a searched/tag page may legitimately be empty.
+  if (posts.isEmpty && tags.trim().isEmpty && page == 1) {
+    final String? hidden = await verGuestHiddenDocument(
+      site,
+      _listUrl(site, tags, page),
+    ).catchError((Object _) => null);
+    site.logger.info(
+      '${site.name} leg=hidden outcome='
+      '${hidden == null ? 'empty-listing-unusable' : 'empty-listing'} '
+      'cards=${hidden == null ? 0 : 'pp-card'.allMatches(hidden).length}',
+    );
+    if (hidden != null) posts = _parseList(site, hidden);
+    if (posts.isEmpty) {
+      throw VerComicsPornoException(verGuestError(site.name, null));
+    }
+  }
   site.logger.info(
     '${site.name} leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
     'page=$page posts=${posts.length} '

@@ -622,6 +622,21 @@ String? tumblrSessionCookie(Map<String, String>? headers) {
   for (final MapEntry<String, String> entry
       in (headers ?? const <String, String>{}).entries) {
     if (entry.key.toLowerCase() == 'cookie' && entry.value.trim().isNotEmpty) {
+      // §1185/§1164: first occurrence wins — a stale
+      // host/domain duplicate later in the jar must
+      // not shadow the fresh pair Dio/hidden send.
+      final Map<String, String> jar = {};
+      for (final String pair in entry.value.split(';')) {
+        final int i = pair.indexOf('=');
+        if (i <= 0) continue;
+        jar.putIfAbsent(
+          pair.substring(0, i).trim(),
+          () => pair.substring(i + 1).trim(),
+        );
+      }
+      if (jar.isNotEmpty) {
+        return jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
+      }
       return entry.value;
     }
   }

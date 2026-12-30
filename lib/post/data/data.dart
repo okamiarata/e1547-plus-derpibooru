@@ -49,6 +49,7 @@ export 'tumblr.dart';
 export 'vercomicsporno.dart';
 export 'hentaidb.dart';
 export 'nhentai.dart';
+export 'nyiff.dart';
 export 'comix.dart';
 export 'tmohentai.dart';
 export 'batcave.dart';

@@ -86,6 +86,8 @@ class PostSelectionAppBar extends StatelessWidget with AppBarBuilderWidget {
           InkResponse(
             onTap: () {},
             child: LikeButton(
+              // §1168: no count, no 3px count padding shift.
+              likeCountPadding: EdgeInsets.zero,
               isLiked:
                   data.selections.isNotEmpty &&
                   data.selections.every((post) => post.isFavorited),

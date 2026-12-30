@@ -58,6 +58,20 @@ String ehentaiDisplayName(String host) =>
 const String ehentaiLoginUrl =
     'https://forums.e-hentai.org/index.php?act=Login';
 
+/// §1186 (Okami 2026-12-30 10:59 CST: «En ehentai me
+/// lleva al index de ehentai en vez de a la pagina de
+/// login», PC): capture always opens the forum login,
+/// stored session or not — never the gallery index.
+/// Desktop fell into the generic Custom Host branch
+/// (`signInPath: '/'`) while mobile opened this URL, so
+/// Reconnect landed on the Front Page with Confirm lit
+/// from the seeded session and no login in sight. The
+/// forum page itself proves the login (Logged in as /
+/// Log out) and Confirm stays opaque on the login form;
+/// saving is manual, leaving without Confirm keeps the
+/// stored session.
+String ehentaiCaptureInitialUrl() => ehentaiLoginUrl;
+
 String ehentaiGalleryUrl(String host, int gid, String token) =>
     '${ehentaiBaseUrl(host)}/g/$gid/$token/';
 

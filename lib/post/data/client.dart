@@ -9,6 +9,7 @@ import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/foundation.dart';
@@ -24,7 +25,11 @@ typedef FurAffinityWebReadDocument =
 /// Test hook for the hidden-WebView FurAffinity fav toggle:
 /// navigates the website helper to [favUrl] on [host].
 typedef FurAffinityWebToggleFavorite =
-    Future<void> Function({required String host, required String favUrl, Map<String, String> seedCookies});
+    Future<void> Function({
+      required String host,
+      required String favUrl,
+      Map<String, String> seedCookies,
+    });
 
 class PostClient {
   PostClient({
@@ -317,6 +322,9 @@ class PostClient {
 
   /// §994 nhentai adult doujinshi/manga archive.
   bool get _isNhentai => isNhentaiHost(identity.host);
+
+  /// §1188 Nyiff furry comic reader (guest only).
+  bool get _isNyiff => isNyiffHost(identity.host);
 
   /// §997 TMOHentai manga adult Spanish.
   bool get _isTmoHentai => isTmoHentaiHost(identity.host);
@@ -857,6 +865,15 @@ class PostClient {
         '$action is not supported on VerMangaPorno: '
         'reads only in the app. Use local bookmarks, '
         'or do it on the site.',
+      );
+    }
+  }
+
+  void _throwIfNyiff(String action) {
+    if (_isNyiff) {
+      throw UnsupportedError(
+        '$action is not supported on Nyiff: guest '
+        'reads only in the app. Use local bookmarks.',
       );
     }
   }
@@ -2014,15 +2031,30 @@ class PostClient {
     required String method,
     Map<String, dynamic>? data,
   }) async {
-    if (philomenaDesktopWebView) {
-      await PhilomenaDesktopWebExecutor.write(
-        host: identity.host,
-        path: '/images/$id/$action',
-        method: method,
-        body: data,
-        seedCookies: hiddenSeedCookies(identity.headers),
+    // §1177: Furbooru like failed generic; log leg.
+    final seed = hiddenSeedCookies(identity.headers);
+    try {
+      if (philomenaDesktopWebView) {
+        await PhilomenaDesktopWebExecutor.write(
+          host: identity.host,
+          path: '/images/$id/$action',
+          method: method,
+          body: data,
+          seedCookies: seed,
+        );
+        Logger('PhilomenaLike').info(
+          'PhilomenaLike leg=hidden outcome=ok action=$action '
+          'method=$method seeded=${seed.length}',
+        );
+        return;
+      }
+    } on Object catch (e) {
+      Logger('PhilomenaLike').info(
+        'PhilomenaLike leg=hidden outcome=failed action=$action '
+        'method=$method seeded=${seed.length} '
+        'error=${e.runtimeType}',
       );
-      return;
+      rethrow;
     }
     await PhilomenaWebExecutor.write(
       path: '/images/$id/$action',
@@ -2070,6 +2102,13 @@ class PostClient {
     }
     if (_isNhentai) {
       final Post post = await _getNhentai(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
+    if (_isNyiff) {
+      final Post post = await _getNyiff(id, cancelToken: cancelToken);
       if (postIsProhibited(host: identity.host, post: post)) {
         throw UnsupportedError(prohibitedContentMessage);
       }
@@ -2631,6 +2670,7 @@ class PostClient {
         _isVerComicsPorno ||
         _isVerMangaPorno ||
         _isNhentai ||
+        _isNyiff ||
         _isTmoHentai ||
         _isComix ||
         _isBatCave ||
@@ -2716,6 +2756,9 @@ class PostClient {
     }
     if (_isNhentai) {
       return _searchNhentai(page: page, query: query, cancelToken: cancelToken);
+    }
+    if (_isNyiff) {
+      return _searchNyiff(page: page, query: query, cancelToken: cancelToken);
     }
     if (_isHentaiDb) {
       return _searchHentaiDb(
@@ -3105,6 +3148,8 @@ class PostClient {
     bool rawQuery = false,
     bool guest = false,
     bool keepCookie = false,
+    bool omitFilter = false,
+    int animatedFallbackStage = -1,
     CancelToken? cancelToken,
   }) async {
     final String tags = query?['tags'] ?? '';
@@ -3143,7 +3188,8 @@ class PostClient {
             // already dropped them from `q`.
             ...philomenaSortFromQuery(tags),
             if (!guest) ..._philomenaAuth,
-            if (_philomenaFilterId != null) 'filter_id': _philomenaFilterId,
+            if (!omitFilter && _philomenaFilterId != null)
+              'filter_id': _philomenaFilterId,
           }.toQuery(),
           options: guest && !keepCookie
               ? Options(extra: {danbooruGuestRetryExtra: true})
@@ -3161,14 +3207,25 @@ class PostClient {
           'page': page ?? 1,
           'posts': posts.length,
           'total': data['total'],
+          'animated': q.contains('animated:'),
+          'filter': !omitFilter && _philomenaFilterId != null,
+          'fallback': animatedFallbackStage,
         });
+        // §1176 (Okami, 2026-12-30 00:02 CST): Furbooru
+        // Video «No posts» con cuenta. El reintento guest
+        // solo corría con API key; una sesión web guardada
+        // sin key (cookie) también puede vaciar la página
+        // firmada donde el listado público carga.
+        final bool signedPhilomena =
+            _philomenaAuth.isNotEmpty ||
+            hasPhilomenaWebSession(identity.headers);
         // §1017 (Okami, 2026-12-25 16:56 CST): Tantabus
         // did not load while e621 did. A stale saved key
         // or website-session cookie can answer an empty
         // page where the public listing loads; one guest
         // retry without key/cookie, a non-empty guest
         // page wins, session untouched, never worse.
-        if (posts.isEmpty && !guest && _philomenaAuth.isNotEmpty) {
+        if (posts.isEmpty && !guest && signedPhilomena) {
           final List<Post> guestPosts = await _searchPhilomena(
             page: page,
             limit: limit,
@@ -3178,6 +3235,51 @@ class PostClient {
             cancelToken: cancelToken,
           );
           if (guestPosts.isNotEmpty) return guestPosts;
+        }
+        // §1176 log amendment: the exported log shows
+        // Furbooru empty signed AND guest (total 0 both),
+        // stored web session absent — so a stale session
+        // was not it. Two shared fallbacks, guest only,
+        // session untouched, non-empty page wins, never
+        // worse: first the same query without the fixed
+        // Everything filter_id (site default filter), then
+        // for the Video chip the other real field forms
+        // (mime_type/original_format) in case the
+        // `animated` boolean is not indexed on that host.
+        if (posts.isEmpty &&
+            guest &&
+            !omitFilter &&
+            _philomenaFilterId != null) {
+          final List<Post> unfiltered = await _searchPhilomena(
+            page: page,
+            limit: limit,
+            query: query,
+            rawQuery: rawQuery,
+            guest: true,
+            omitFilter: true,
+            animatedFallbackStage: animatedFallbackStage,
+            cancelToken: cancelToken,
+          );
+          if (unfiltered.isNotEmpty) return unfiltered;
+        }
+        if (posts.isEmpty && guest && omitFilter && !rawQuery) {
+          final int nextStage = animatedFallbackStage + 1;
+          final String? fallbackTags = philomenaAnimatedFallbackTags(
+            tags,
+            nextStage,
+          );
+          if (fallbackTags != null) {
+            final List<Post> fallbackPosts = await _searchPhilomena(
+              page: page,
+              limit: limit,
+              query: {...?query, 'tags': fallbackTags},
+              guest: true,
+              omitFilter: true,
+              animatedFallbackStage: nextStage,
+              cancelToken: cancelToken,
+            );
+            if (fallbackPosts.isNotEmpty) return fallbackPosts;
+          }
         }
         // §454: artist uploads — `uploader:<name>` empty
         // (artist never uploaded here) falls back to the
@@ -3215,7 +3317,8 @@ class PostClient {
         // a non-empty page wins, session untouched,
         // never worse.
         if (!guest &&
-            _philomenaAuth.isNotEmpty &&
+            (_philomenaAuth.isNotEmpty ||
+                hasPhilomenaWebSession(identity.headers)) &&
             error is DioException &&
             !CancelToken.isCancel(error) &&
             philomenaGuestRetryOnError(status)) {
@@ -3439,6 +3542,28 @@ class PostClient {
       final List<Post> resolved = [
         for (final int id in ids)
           if (nhentaiKnownPost(id) case final Post post) post,
+      ];
+      resolved.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
+      return resolved.isEmpty ? found : resolved;
+    }
+    if (_isNyiff) {
+      final List<Post> found = [];
+      for (final int id in ids) {
+        final Post? known = nyiffKnownPost(id);
+        if (known != null && known.relationships.children.isNotEmpty) {
+          found.add(known);
+          continue;
+        }
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      final List<Post> resolved = [
+        for (final int id in ids)
+          if (nyiffKnownPost(id) case final Post post) post,
       ];
       resolved.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
       return resolved.isEmpty ? found : resolved;
@@ -4103,6 +4228,7 @@ class PostClient {
     _throwIfVerComicsPorno('Editing posts');
     _throwIfVerMangaPorno('Editing posts');
     _throwIfNhentai('Editing posts');
+    _throwIfNyiff('Editing posts');
     _throwIfTmoHentai('Editing posts');
     _throwIfHentaiDb('Editing posts');
     _throwIfMyGallery('Editing posts');
@@ -4144,6 +4270,7 @@ class PostClient {
     _throwIfVerComicsPorno('Voting');
     _throwIfVerMangaPorno('Voting');
     _throwIfNhentai('Voting');
+    _throwIfNyiff('Voting');
     _throwIfTmoHentai('Voting');
     _throwIfHentaiDb('Voting');
     _throwIfMyGallery('Voting');
@@ -4790,6 +4917,7 @@ class PostClient {
     _throwIfToonkotsu('Adding server-side favorites');
     _throwIfVerComicsPorno('Adding server-side favorites');
     _throwIfVerMangaPorno('Adding server-side favorites');
+    _throwIfNyiff('Adding server-side favorites');
     if (_isNhentai) return _nhentaiSetFavorite(postId, favorite: true);
     if (_isTmoHentai) return _tmoHentaiSetFavorite(postId, favorite: true);
     _throwIfHentaiDb('Adding server-side favorites');
@@ -4895,6 +5023,7 @@ class PostClient {
     _throwIfToonkotsu('Removing server-side favorites');
     _throwIfVerComicsPorno('Removing server-side favorites');
     _throwIfVerMangaPorno('Removing server-side favorites');
+    _throwIfNyiff('Removing server-side favorites');
     if (_isNhentai) return _nhentaiSetFavorite(postId, favorite: false);
     if (_isTmoHentai) return _tmoHentaiSetFavorite(postId, favorite: false);
     _throwIfHentaiDb('Removing server-side favorites');
@@ -8514,6 +8643,56 @@ class PostClient {
     }
   }
 
+  Future<List<Post>> _searchNyiff({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    // pool:<id> lists that comic's pages.
+    final RegExpMatch? pool = RegExp(r'pool:(\d+)').firstMatch(tags);
+    if (pool != null) {
+      if ((page ?? 1) > 1) return const [];
+      final Post comic = await _getNyiff(
+        int.parse(pool.group(1)!),
+        cancelToken: cancelToken,
+      );
+      return [
+        comic,
+        for (final int child in comic.relationships.children)
+          if (nyiffKnownPost(child) case final Post p) p,
+      ];
+    }
+    try {
+      return await nyiffSearch(
+        dio,
+        tags: tags,
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+    } on NyiffException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<Post> _getNyiff(int id, {CancelToken? cancelToken}) async {
+    final Post? known = nyiffKnownPost(id);
+    if (known != null && known.relationships.parentId != null) {
+      return known;
+    }
+    // The comic id is the site id (/y/<id>), so a
+    // page id and a cold comic id both resolve.
+    final int comicId = nyiffComicIdForPage(id) ?? id;
+    try {
+      final detail = await nyiffDetail(dio, comicId, cancelToken: cancelToken);
+      return id == detail.post.id
+          ? detail.post
+          : (nyiffKnownPost(id) ?? detail.post);
+    } on NyiffException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
   Future<List<Post>> _searchVerComicsPorno({
     int? page,
     QueryMap? query,
@@ -10874,13 +11053,21 @@ class PostClient {
         seedCookies: hiddenSeedCookies(identity.headers),
       ).timeout(const Duration(seconds: 25));
       Object? decoded;
-      try { decoded = jsonDecode(envelope); } on Object { decoded = null; }
+      try {
+        decoded = jsonDecode(envelope);
+      } on Object {
+        decoded = null;
+      }
       final String outcome = decoded is Map ? '${decoded['outcome']}' : 'error';
       final Object? status = decoded is Map ? decoded['status'] : 0;
-      logger.info('TumblrLike leg=hidden outcome=$outcome status=$status like=$like');
+      logger.info(
+        'TumblrLike leg=hidden outcome=$outcome status=$status like=$like',
+      );
       return outcome == 'ok';
     } on Object catch (e) {
-      logger.info('TumblrLike leg=hidden outcome=${hiddenSessionFailureOutcome(e)} like=$like');
+      logger.info(
+        'TumblrLike leg=hidden outcome=${hiddenSessionFailureOutcome(e)} like=$like',
+      );
       return false;
     }
   }
@@ -11047,12 +11234,31 @@ class PostClient {
           final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
           if (fetcher != null) {
             leg = 'hidden';
+            final Map<String, String> seed = hiddenSeedCookies(
+              identity.headers,
+            );
+            final Map<String, String> storage = customHostWebStorageRawEntries(
+              identity.headers,
+            );
             try {
+              // §1185 (Okami 2026-12-30 10:39 CST PC:
+              // «tumblr sigue fallando»): §1161 seeded
+              // the hidden like leg, never this feed
+              // fetcher — it was born guest on PC, so
+              // Dio 401/empty fell to a signed-out XHR.
+              // §1185 log amendment (2026-12-30 10:40
+              // CST): SessionDetect ready with cookies=
+              // empty, stored=present — the saved
+              // Tumblr session lives in Web Storage,
+              // so cookie seeding alone seeded nothing
+              // and both legs stayed 401/unsupported.
               final String text = await fetcher(
                 pageUrl: 'https://www.tumblr.com/dashboard',
                 url: fullUrl.startsWith('http')
                     ? fullUrl
                     : 'https://www.tumblr.com$fullUrl',
+                seedCookies: seed,
+                seedWebStorage: storage,
               ).timeout(const Duration(seconds: 25));
               final ({List<Post> posts, String? nextHref}) hidden =
                   tumblrPostsFromApiJson(jsonDecode(text));
@@ -11063,7 +11269,8 @@ class PostClient {
               Logger('TumblrFeed').info(
                 'TumblrFeed leg=hidden '
                 'outcome=${hiddenSessionFailureOutcome(e)} '
-                'route=${route.path} page=$pageNumber',
+                'route=${route.path} page=$pageNumber '
+                'seeded=${seed.length} storage=${storage.length}',
               );
             }
           }
@@ -11082,7 +11289,8 @@ class PostClient {
             '${parsed.posts.isEmpty ? 'empty' : 'ok'} '
             'route=${route.path} page=$pageNumber '
             'posts=${parsed.posts.length} '
-            'cookie=${sessionCookie != null ? 'present' : 'none'}',
+            'cookie=${sessionCookie != null ? 'present' : 'none'} '
+            'seeded=${hiddenSeedCookies(identity.headers).length}',
           );
           if (parsed.posts.isNotEmpty || pageNumber > 1) {
             return parsed.posts;
@@ -11190,8 +11398,21 @@ class PostClient {
       final String url = Uri.parse(
         '$pawpalzApiBase/$path',
       ).replace(queryParameters: query).toString();
+      // §1170 (Okami 2026-12-29 23:34 CST: «pawpalz
+      // sigue sin funcionar» PC): §1161 seeded the
+      // hidden LIKE leg, but this hidden READ leg was
+      // never seeded — on PC it was born guest, its
+      // storage/cookie scan found no live token, and
+      // the feed died «no devolvió publicaciones
+      // legibles» although the saved session exists.
+      // Seed it like every other leg, and wait for
+      // the page load so the SPA has written its
+      // storage token before the scan.
+      final Map<String, String> seed = hiddenSeedCookies(identity.headers);
       final String envelope = await runner(
         pageUrl: 'https://www.pawpalz.us/',
+        waitForLoad: true,
+        seedCookies: seed,
         script: pawpalzHiddenScript(
           url: url,
           savedToken: pawpalzXsrfTokenFromHeaders(identity.headers) ?? '',
@@ -11208,8 +11429,15 @@ class PostClient {
         hasToken = decoded['hasToken'] == true;
         final Object? body = decoded['body'];
         if (body is String && body.isNotEmpty) {
-          final Object? parsed = jsonDecode(body);
-          hiddenData = parsed is Map ? parsed['data'] : null;
+          // §1170: a wall/login HTML body must read as
+          // empty with its status logged, not throw
+          // the leg into outcome=error with no status.
+          try {
+            final Object? parsed = jsonDecode(body);
+            hiddenData = parsed is Map ? parsed['data'] : null;
+          } on Object {
+            hiddenData = null;
+          }
         }
       }
       final bool hiddenEmpty =
@@ -11220,7 +11448,8 @@ class PostClient {
         'PawPalzFeed leg=hidden outcome='
         '${hiddenEmpty ? 'empty' : 'ok'} path=$path '
         'status=$hiddenStatus dioStatus=$dioStatus '
-        'token=${hasToken ? 'present' : 'none'}',
+        'token=${hasToken ? 'present' : 'none'} '
+        'seeded=${seed.length}',
       );
       if (!hiddenEmpty) return hiddenData;
     } on Object catch (e) {
@@ -11330,7 +11559,14 @@ class PostClient {
           url,
           options: Options(
             responseType: ResponseType.plain,
-            headers: {'Accept': 'text/html,application/xhtml+xml'},
+            headers: {
+              'Accept': 'text/html,application/xhtml+xml',
+              // §1170: explicit deduped session cookie
+              // (§984 belt) — the page fallback relied
+              // on the Dio base header alone.
+              if (pawpalzDedupedCookie(identity.headers) != null)
+                'Cookie': pawpalzDedupedCookie(identity.headers)!,
+            },
           ),
           cancelToken: cancelToken,
         );
@@ -11385,13 +11621,21 @@ class PostClient {
         seedCookies: hiddenSeedCookies(identity.headers),
       ).timeout(const Duration(seconds: 25));
       Object? decoded;
-      try { decoded = jsonDecode(envelope); } on Object { decoded = null; }
+      try {
+        decoded = jsonDecode(envelope);
+      } on Object {
+        decoded = null;
+      }
       final String outcome = decoded is Map ? '${decoded['outcome']}' : 'error';
       final Object? status = decoded is Map ? decoded['status'] : 0;
-      logger.info('PawPalzLike leg=hidden outcome=$outcome status=$status like=$like');
+      logger.info(
+        'PawPalzLike leg=hidden outcome=$outcome status=$status like=$like',
+      );
       return outcome == 'ok';
     } on Object catch (e) {
-      logger.info('PawPalzLike leg=hidden outcome=${hiddenSessionFailureOutcome(e)} like=$like');
+      logger.info(
+        'PawPalzLike leg=hidden outcome=${hiddenSessionFailureOutcome(e)} like=$like',
+      );
       return false;
     }
   }
@@ -11738,6 +11982,46 @@ class PostClient {
             'session. Sign in and try again.',
           );
         }
+        // §1179 (Okami 2026-12-30 09:11 CST: «En
+        // newgrounds no se actualizan los favoritos al
+        // dar like»): the heart is the 5-star vote
+        // (§938) while this list reads the site's
+        // separate fave list (art only), so a liked
+        // movie/audio/game — or any work the site fave
+        // form did not cover — never appeared here.
+        // Merge the account's known 5-star votes this
+        // session (voted first, deduped by link) over
+        // the site favourites; the type chip still
+        // filters via typed(). No local like: every
+        // merged post is a real account vote, and the
+        // heart write also submits the page's own
+        // favourite form when it serves one.
+        List<Post> mergeVotedFive(List<Post> site) {
+          if (pageNumber > 1) return site;
+          final Set<String> seen = {
+            for (final Post post in site)
+              if (post.sources.isNotEmpty) post.sources.first,
+          };
+          final List<Post> voted = [];
+          for (final MapEntry<String, double> entry
+              in _newgroundsVotes.entries) {
+            if (entry.value != 5 || seen.contains(entry.key)) continue;
+            for (final Post post in _newgroundsPosts.values) {
+              if (post.sources.isNotEmpty && post.sources.first == entry.key) {
+                voted.add(post.copyWith(isFavorited: true));
+                break;
+              }
+            }
+          }
+          _newgroundsVoteLogger.info('NewgroundsVote leg', {
+            'leg': 'favourites',
+            'outcome': 'merged',
+            'site': site.length,
+            'voted5': voted.length,
+          });
+          return [...voted, ...site];
+        }
+
         // §816 (HAR newgrounds-my-favourite-art): the
         // account's own favourites live at
         // <user>.newgrounds.com/favorites/art; the
@@ -11746,18 +12030,30 @@ class PostClient {
         final String? username = identity.username?.trim();
         if (username != null && username.isNotEmpty) {
           if (pageNumber > 1) return const [];
-          return typed(
-            newgroundsPostsFromSocialHtml(
-              await fetchHtml(
-                'https://${username.toLowerCase()}.newgrounds.com'
-                '/favorites/art',
+          try {
+            return typed(
+              mergeVotedFive(
+                newgroundsPostsFromSocialHtml(
+                  await fetchHtml(
+                    'https://${username.toLowerCase()}.newgrounds.com'
+                    '/favorites/art',
+                  ),
+                  section: 'art',
+                ),
               ),
-              section: 'art',
-            ),
-          );
+            );
+          } on Object {
+            final List<Post> votedOnly = mergeVotedFive(const []);
+            if (votedOnly.isEmpty) rethrow;
+            return typed(votedOnly);
+          }
         }
-        return feedChain(
-          'https://www.newgrounds.com/social/feeds/show/favorite-artists',
+        return typed(
+          mergeVotedFive(
+            await feedChain(
+              'https://www.newgrounds.com/social/feeds/show/favorite-artists',
+            ),
+          ),
         );
       }
       // §874 Home/Hot, combined or one existing
@@ -12066,7 +12362,14 @@ class PostClient {
   /// Null form = guest/bot wall/layout change; the
   /// caller names that honestly instead of guessing a
   /// vote route the served listing HARs never showed.
-  Future<({String link, NewgroundsVoteForm? form, String? cookie})>
+  Future<
+    ({
+      String link,
+      NewgroundsVoteForm? form,
+      NewgroundsFavoriteForm? favoriteForm,
+      String? cookie,
+    })
+  >
   _newgroundsVoteForm(Post post, {CancelToken? cancelToken}) async {
     final String link = post.sources.isEmpty ? '' : post.sources.first;
     if (link.isEmpty) {
@@ -12112,6 +12415,12 @@ class PostClient {
         response.data.toString(),
         pageUrl: link,
       ),
+      // §1179: the same page fetch discovers the
+      // favourite form the page serves, if any.
+      favoriteForm: newgroundsFavoriteFormFromPageHtml(
+        response.data.toString(),
+        pageUrl: link,
+      ),
       cookie: jar.isEmpty
           ? cookie
           : jar.entries.map((e) => '${e.key}=${e.value}').join('; '),
@@ -12130,8 +12439,7 @@ class PostClient {
     if (known != null) return known;
     if (!newgroundsHasSessionCookie(identity.headers)) return null;
     try {
-      final ({String link, NewgroundsVoteForm? form, String? cookie}) found =
-          await _newgroundsVoteForm(post, cancelToken: cancelToken);
+      final found = await _newgroundsVoteForm(post, cancelToken: cancelToken);
       final double? current = found.form?.currentStars;
       _newgroundsVoteLogger.info('NewgroundsVote leg', {
         'leg': 'state',
@@ -12180,8 +12488,7 @@ class PostClient {
         'working; bookmarks stay local.',
       );
     }
-    final ({String link, NewgroundsVoteForm? form, String? cookie}) found =
-        await _newgroundsVoteForm(post, cancelToken: cancelToken);
+    final found = await _newgroundsVoteForm(post, cancelToken: cancelToken);
     final NewgroundsVoteForm? form = found.form;
     if (form == null) {
       _newgroundsVoteLogger.info('NewgroundsVote leg', {
@@ -12252,8 +12559,7 @@ class PostClient {
         'stars': stars,
         'csrf': activeForm.csrfToken == null ? 'none' : 'present',
       });
-      final ({String link, NewgroundsVoteForm? form, String? cookie}) fresh =
-          await _newgroundsVoteForm(post, cancelToken: cancelToken);
+      final fresh = await _newgroundsVoteForm(post, cancelToken: cancelToken);
       final Map<String, String>? freshFields = fresh.form?.fieldsFor(stars);
       if (fresh.form == null || freshFields == null) break;
       activeForm = fresh.form!;
@@ -12284,12 +12590,119 @@ class PostClient {
       );
     }
     _newgroundsVotes[found.link] = stars;
+    // §1179: remember the voted card so Favorites can
+    // merge it even when it was opened from detail.
+    _newgroundsPosts[post.id] = post.copyWith(isFavorited: stars == 5);
     PostFavoriteState.instance.set(
       host: identity.host,
       username: identity.username,
       postId: post.id,
       liked: stars == 5,
     );
+    // §1179: a 5-star heart also favourites on the
+    // account when the work page served a favourite
+    // form, so Favorites (the site fave list) really
+    // updates; best-effort after the vote landed —
+    // a missing/refused fave form is logged, never
+    // reported as a failed vote, and the Favorites
+    // merge of known 5-star votes covers the list.
+    if (stars == 5) {
+      await _newgroundsSubmitFavoriteForm(
+        found.favoriteForm,
+        link: found.link,
+        cookie: activeCookie,
+        cancelToken: cancelToken,
+      );
+    }
+    _invalidateFavoritesQueries();
+  }
+
+  /// §1179: submit the favourite form the work page
+  /// served (never a guessed route), with the same
+  /// page-rotated cookies/CSRF shape as the vote.
+  Future<void> _newgroundsSubmitFavoriteForm(
+    NewgroundsFavoriteForm? form, {
+    required String link,
+    required String? cookie,
+    CancelToken? cancelToken,
+  }) async {
+    if (form == null) {
+      _newgroundsVoteLogger.info('NewgroundsVote leg', {
+        'leg': 'fave',
+        'outcome': 'no-form',
+      });
+      return;
+    }
+    if (form.alreadyFavorited) {
+      _newgroundsVoteLogger.info('NewgroundsVote leg', {
+        'leg': 'fave',
+        'outcome': 'already',
+      });
+      return;
+    }
+    try {
+      final Options options = Options(
+        responseType: ResponseType.plain,
+        contentType: Headers.formUrlEncodedContentType,
+        headers: {
+          'Accept': 'text/html,application/xhtml+xml,application/json',
+          'Referer': link,
+          'Origin': Uri.parse(link).origin,
+          'X-Requested-With': 'XMLHttpRequest',
+          if (form.csrfToken != null) 'X-CSRF-TOKEN': form.csrfToken,
+          if (cookie != null) HttpHeaders.cookieHeader: cookie,
+        },
+        validateStatus: (status) => status != null && status < 500,
+      );
+      final Response response = form.method == 'GET'
+          ? await dio.get(
+              form.action,
+              queryParameters: form.fields,
+              options: options,
+              cancelToken: cancelToken,
+            )
+          : await dio.post(
+              form.action,
+              data: form.fields,
+              options: options,
+              cancelToken: cancelToken,
+            );
+      final int status = response.statusCode ?? 0;
+      _newgroundsVoteLogger.info('NewgroundsVote leg', {
+        'leg': 'fave',
+        'outcome': status >= 400 ? 'http-$status' : 'ok',
+        'status': status,
+      });
+    } on Object catch (e) {
+      if (e is DioException && CancelToken.isCancel(e)) rethrow;
+      _newgroundsVoteLogger.info('NewgroundsVote leg', {
+        'leg': 'fave',
+        'outcome': 'network',
+        if (e is DioException && e.response?.statusCode != null)
+          'status': e.response!.statusCode,
+      });
+    }
+  }
+
+  /// §1179: a favourite/vote write must refresh the
+  /// Favorites list instead of serving the stored
+  /// page (query storage is a day): invalidate the
+  /// favorites query and any fav: search page for
+  /// this exact account. Guarded for test Dios with
+  /// no query identity/cache.
+  void _invalidateFavoritesQueries() {
+    final cache = dio.queryCache;
+    if (cache == null || dio.queryIdentity == null) return;
+    final List<Object> key = dio.identityQueryKey('posts');
+    unawaited(cache.invalidateKey([...key, 'favorites']));
+    for (final String nsfw in const ['nsfw-on', 'nsfw-off']) {
+      unawaited(
+        cache.invalidateKey([
+          ...key,
+          nsfw,
+        ], where: (params) => (params['tags'] ?? '').contains('fav:')),
+      );
+    }
   }
 
   /// §874: Newgrounds Comics for the Pools page
@@ -13032,6 +13445,7 @@ class PostClient {
           dio,
           page: pageNumber,
           cancelToken: cancelToken,
+          seedCookies: boothSeedCookies(identity.headers),
         ),
         BoothQueryKind.history =>
           pageNumber > 1
@@ -13083,6 +13497,7 @@ class PostClient {
       final String? document = await boothHiddenDocument(
         url,
         status: e.statusCode,
+        seedCookies: boothSeedCookies(identity.headers),
       );
       if (document != null) {
         boothAgeGate = isBoothAgeGateHtml(document);
@@ -13675,6 +14090,44 @@ class PostClient {
     if (pageNumber > 1 && cursor == null && seen.isNotEmpty) {
       return const [];
     }
+    // §1169 (Okami 2026-12-29 23:32 CST, PC: «Despues
+    // de reconectar sesion en itaku ya no cargan
+    // imagenes al hacer scroll»): reconnect builds a
+    // fresh client, so cursor/seen are empty while the
+    // grid still asks for page N>1. That returned page
+    // 1 again; duplicates never grow the grid and
+    // scroll stops triggering. Rebuild the cursor by
+    // replaying the earlier pages (ids marked seen,
+    // rows discarded) before serving page N.
+    if (pageNumber > 1 && cursor == null && seen.isEmpty) {
+      for (int replay = 1; replay < pageNumber; replay++) {
+        final ItakuSearchPage earlier;
+        try {
+          earlier = await itakuSearchPage(
+            dio,
+            translated,
+            cursor: cursor,
+            limit: perPage,
+            cancelToken: cancelToken,
+          );
+        } on ItakuException catch (e) {
+          throw UnsupportedError(e.message);
+        }
+        seen.addAll(earlier.posts.map((post) => post.id));
+        cursor = earlier.nextCursor;
+        if (cursor == null) break;
+      }
+      Logger('ItakuFeed').info('ItakuFeed leg', {
+        'outcome': 'cursor-rebuilt',
+        'page': pageNumber,
+        'seen': seen.length,
+        'hasCursor': cursor != null,
+      });
+      if (cursor == null && seen.isNotEmpty) {
+        _itakuCursors[key] = null;
+        return const [];
+      }
+    }
     final List<Post> collected = [];
     for (
       int attempt = 0;
@@ -13714,6 +14167,12 @@ class PostClient {
       if (cursor == null) break;
     }
     _itakuCursors[key] = cursor;
+    Logger('ItakuFeed').info('ItakuFeed leg', {
+      'outcome': 'ok',
+      'page': pageNumber,
+      'posts': collected.length,
+      'hasCursor': cursor != null,
+    });
     return collected.take(perPage).toList();
   }
 
@@ -14648,6 +15107,9 @@ class PostClient {
           cancelToken: cancelToken,
           guest: guest,
           signedIn: hasCustomHostSession(identity.headers),
+          // §1163: seed the hidden listing leg with the
+          // stored session, like the §1161 like legs.
+          seedCookies: guest ? const {} : hiddenSeedCookies(identity.headers),
         );
         if (result.rawEmpty ||
             result.nextCursor == null ||
@@ -15989,19 +16451,46 @@ class PostClient {
       }
     }
     if (post == null) {
-      final String html = await customHostHtmlGet(
-        dio,
-        source,
-        url,
-        identityHeaders: identity.headers,
-        cancelToken: cancelToken,
-      );
+      String? html;
+      try {
+        html = await customHostHtmlGet(
+          dio,
+          source,
+          url,
+          identityHeaders: identity.headers,
+          cancelToken: cancelToken,
+        );
+      } on Object {
+        // §1181: Sheezy detail gets the same seeded
+        // hidden leg as its feed; other hosts keep
+        // their honest Dio error.
+        if (source.id != CustomHostSourceId.sheezy) rethrow;
+        html = await sheezyHiddenDocument(
+          url,
+          identityHeaders: identity.headers,
+        );
+        if (html == null) rethrow;
+      }
       post = customHostPostFromDetailHtml(
         source,
         html,
         url: url,
         listPost: _customHostPosts[id],
       );
+      if (post == null && source.id == CustomHostSourceId.sheezy) {
+        final String? hidden = await sheezyHiddenDocument(
+          url,
+          identityHeaders: identity.headers,
+        );
+        if (hidden != null) {
+          post = customHostPostFromDetailHtml(
+            source,
+            hidden,
+            url: url,
+            listPost: _customHostPosts[id],
+          );
+        }
+      }
     }
     if (post == null) {
       throw CustomHostException(
@@ -16433,7 +16922,10 @@ class PostClient {
         if (parsed.isEmpty) {
           String? hidden;
           try {
-            hidden = await artistAlleyHiddenDocument(plan.url);
+            hidden = await artistAlleyHiddenDocument(
+              plan.url,
+              identityHeaders: identity.headers,
+            );
           } on Object catch (e) {
             Logger('ArtistAlley').info(
               'ArtistAlley leg=hidden '
@@ -16457,10 +16949,7 @@ class PostClient {
           );
           if (parsed.isEmpty) {
             throw CustomHostException(
-              artistAlleyBrowseError(
-                dioStatus,
-                signedIn: artistAlleySignedIn,
-              ),
+              artistAlleyBrowseError(dioStatus, signedIn: artistAlleySignedIn),
               statusCode: dioStatus,
             );
           }
@@ -16558,6 +17047,72 @@ class PostClient {
       final String? next = customHostNextPageUrl(source, html, pageUrl: url);
       hasNext = parsed.isNotEmpty && next != null && next != url;
       nextCursor = next;
+    } else if (source.id == CustomHostSourceId.sheezy) {
+      // §1181: one honest page, but a Dio shell/wall or
+      // zero cards signed-in falls back to the hidden
+      // browser seeded with the saved session, own host
+      // only; never guest-walled copy for a signed-in
+      // read and never a bare empty grid.
+      if (pageNumber > 1) return [];
+      int? dioStatus;
+      try {
+        final String html = await get(plan.url);
+        parsed = customHostListPageFromHtml(
+          source,
+          html,
+          pageUrl: plan.url,
+          artistHint: plan.artist,
+        );
+      } on CustomHostException catch (e) {
+        dioStatus = e.statusCode;
+        parsed = const [];
+      }
+      Logger('Sheezy').info(
+        'Sheezy leg=dio outcome=${parsed.isEmpty ? 'empty' : 'ok'} '
+        'status=$dioStatus cards=${parsed.length}',
+      );
+      if (parsed.isEmpty) {
+        String? hidden;
+        try {
+          hidden = await sheezyHiddenDocument(
+            plan.url,
+            identityHeaders: identity.headers,
+          );
+        } on Object catch (e) {
+          Logger('Sheezy').info(
+            'Sheezy leg=hidden '
+            'outcome=${hiddenSessionFailureOutcome(e)} '
+            'status=$dioStatus cards=0 '
+            'seeded=${hiddenSeedCookies(identity.headers).length} '
+            'storage=${customHostWebStorageRawEntries(identity.headers).length}',
+          );
+        }
+        if (hidden != null) {
+          parsed = customHostListPageFromHtml(
+            source,
+            hidden,
+            pageUrl: plan.url,
+            artistHint: plan.artist,
+          );
+        }
+        Logger('Sheezy').info(
+          'Sheezy leg=hidden '
+          'outcome=${hidden == null ? (websiteDocumentReader == null ? 'no-reader' : 'unusable') : 'ok'} '
+          'status=$dioStatus cards=${parsed.length} '
+          'seeded=${hiddenSeedCookies(identity.headers).length} '
+          'storage=${customHostWebStorageRawEntries(identity.headers).length}',
+        );
+        if (parsed.isEmpty &&
+            plan.localTerms.isEmpty &&
+            plan.artist == null &&
+            plan.rating == null) {
+          throw CustomHostException(
+            sheezyBrowseError(dioStatus),
+            statusCode: dioStatus,
+          );
+        }
+      }
+      hasNext = false;
     } else {
       // One honest page (Commiss.io/FurTrack have no
       // verified cursor).

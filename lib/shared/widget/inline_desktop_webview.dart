@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
+import 'package:e1547/shared/data/philomena.dart'
+    show philomenaDesktopWebView2UserDataFolder;
 import 'package:e1547/logs/logs.dart' show Logger;
 import 'package:flutter/material.dart';
 import 'package:telosnex_inappwebview/telosnex_inappwebview.dart' as inline;
@@ -237,7 +239,9 @@ class InlineDesktopWebViewController {
       final inline.CookieManager manager = inline.CookieManager.instance();
       for (final WebviewCookie c in cookies) {
         await manager.setCookie(
-          url: inline.WebUri('https://${c.domain.replaceFirst(RegExp(r'^\.'), '')}/'),
+          url: inline.WebUri(
+            'https://${c.domain.replaceFirst(RegExp(r'^\.'), '')}/',
+          ),
           name: c.name,
           value: c.value,
           domain: c.domain,
@@ -296,6 +300,15 @@ class InlineDesktopWebView extends StatefulWidget {
 class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
   Webview? _window;
   wk.WebkitWaylandController? _embedded;
+  // §1182: one shared persistent WebView2 profile (the same
+  // folder the desktop helper windows use), so a Google
+  // account signed in once is offered again, like Android's
+  // app-wide jar. Without an explicit environment the inline
+  // surface used WebView2's default profile next to the
+  // executable, which an installed app may not even write.
+  static Future<inline.WebViewEnvironment?>? _windowsEnvironment;
+  inline.WebViewEnvironment? _environment;
+  bool _environmentReady = !Platform.isWindows;
   StreamSubscription<WebviewLoadError>? _errors;
   String? _failure;
 
@@ -307,6 +320,23 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
   void initState() {
     super.initState();
     if (Platform.isLinux) unawaited(_openLinux());
+    if (Platform.isWindows) unawaited(_openWindowsEnvironment());
+  }
+
+  Future<void> _openWindowsEnvironment() async {
+    _windowsEnvironment ??= () async {
+      try {
+        return await inline.WebViewEnvironment.create(
+          settings: inline.WebViewEnvironmentSettings(
+            userDataFolder: await philomenaDesktopWebView2UserDataFolder(),
+          ),
+        );
+      } on Object {
+        return null; // Default profile still signs in.
+      }
+    }();
+    _environment = await _windowsEnvironment;
+    if (mounted) setState(() => _environmentReady = true);
   }
 
   /// §1095: Linux sign-in opens embedded in the app window
@@ -550,16 +580,31 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
         ),
       );
     }
+    if (!_environmentReady) {
+      return const Center(child: CircularProgressIndicator());
+    }
     return inline.InAppWebView(
+      webViewEnvironment: _environment,
+      // §1166 amendment: with a seed, do not load the
+      // sign-in page first and overwrite its session
+      // cookie afterwards — a login form minted under the
+      // pre-seed cookie dies as Invalid request (Inkbunny
+      // token). Start blank, seed, then load once.
       initialUrlRequest: inline.URLRequest(
-        url: inline.WebUri(widget.initialUrl),
+        url: inline.WebUri(
+          widget.initialCookies.isEmpty ? widget.initialUrl : 'about:blank',
+        ),
       ),
       initialSettings: inline.InAppWebViewSettings(
         useShouldOverrideUrlLoading: true,
+        // §1182: never incognito — the profile above is the
+        // persistent jar Google's account chooser reads.
+        incognito: false,
       ),
       onWebViewCreated: (controller) async {
         widget.controller._attach(controller, widget.initialUrl);
-        if (await widget.controller.seedCookies(widget.initialCookies)) {
+        if (widget.initialCookies.isNotEmpty) {
+          await widget.controller.seedCookies(widget.initialCookies);
           await widget.controller.launch(widget.initialUrl);
         }
         widget.onCreated?.call();

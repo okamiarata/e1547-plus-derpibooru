@@ -1244,7 +1244,6 @@ Future<String> artistAlleyBrowsePost(
   return run;
 }
 
-
 /// §1154 (Okami 2026-12-29 12:55 CST, PC Gallery
 /// artistalley.org Anonymous «No posts»): the public
 /// browse loads guest in a browser (verified live
@@ -1266,7 +1265,10 @@ bool artistAlleyGuestHtmlUsable(String html) {
       lower.contains('/browse') && lower.contains('all art');
 }
 
-Future<String?> artistAlleyHiddenDocument(String url) async {
+Future<String?> artistAlleyHiddenDocument(
+  String url, {
+  Map<String, String>? identityHeaders,
+}) async {
   final Uri? uri = Uri.tryParse(url);
   if (uri == null || uri.host.toLowerCase() != 'artistalley.org') {
     return null;
@@ -1276,9 +1278,70 @@ Future<String?> artistAlleyHiddenDocument(String url) async {
   final String html = await reader(
     host: 'https://artistalley.org',
     url: url,
+    // §1181 sibling audit: signed-in browse seeds the
+    // saved session like every other hidden read leg.
+    seedCookies: hiddenSeedCookies(identityHeaders),
   );
   return artistAlleyGuestHtmlUsable(html) ? html : null;
 }
+
+/// §1181 (Okami 2026-12-30 09:20 CST, PC Gallery
+/// Sheezy.Art account «no readable listings… Guest
+/// reading may be walled» after sign-in): Sheezy is
+/// web-session-only (§681) but its feed fell into the
+/// generic one-page Custom Host branch with no hidden
+/// read leg, so a Dio shell/wall the replayed jar no
+/// longer passes was final even though the embedded
+/// sign-in page loads signed-in. Last leg: read the
+/// same page in the hidden browser seeded with the
+/// saved session (§1161 pattern), own host only; a
+/// wall/login page never counts as listings.
+bool sheezyHtmlUsable(String html) {
+  final String lower = html.toLowerCase();
+  if (html.trim().isEmpty ||
+      lower.contains('just a moment') ||
+      lower.contains('cf-challenge') ||
+      lower.contains('checking your browser')) {
+    return false;
+  }
+  if ((lower.contains('sign in to sheezy') ||
+          lower.contains('/login?return=')) &&
+      !lower.contains('/gallery/')) {
+    return false;
+  }
+  return lower.contains('/gallery/') || lower.contains('sheezy.art');
+}
+
+Future<String?> sheezyHiddenDocument(
+  String url, {
+  Map<String, String>? identityHeaders,
+}) async {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || uri.host.toLowerCase() != 'sheezy.art') {
+    return null;
+  }
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  final String html = await reader(
+    host: 'https://sheezy.art',
+    url: url,
+    seedCookies: hiddenSeedCookies(identityHeaders),
+    // §1181 log: capture ready with only cf_clearance
+    // in the jar — Sheezy's session lives in Web
+    // Storage, so cookie seeding alone ran guest.
+    seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
+  );
+  return sheezyHtmlUsable(html) ? html : null;
+}
+
+/// §1181 honest Sheezy error: signed-in names the saved
+/// session as kept, never deleted, and never calls the
+/// signed-in read guest-walled.
+String sheezyBrowseError(int? status) =>
+    'Sheezy.Art no cargó con tu sesión'
+    '${status == null ? '' : ' (respondió $status)'}'
+    '. Tu sesión guardada no se borró; toca Try again '
+    'o reconecta la website session en Edit account.';
 
 /// §1154 honest browse error, guest and signed-in alike
 /// (Okami 2026-12-29 13:00 CST: «Tampoco carga al
@@ -1286,18 +1349,17 @@ Future<String?> artistAlleyHiddenDocument(String url) async {
 /// No posts and never forced Sign in; signed-in names
 /// the saved session as kept, never deleted, and asks
 /// to reconnect the website session in Edit account.
-String artistAlleyBrowseError(int? status, {required bool signedIn}) =>
-    signedIn
-        ? 'Artist Alley no cargó con tu sesión'
-              '${status == null ? '' : ' (respondió $status)'}'
-              '. Tu sesión guardada no se borró; toca Try '
-              'again o reconecta la website session en '
-              'Edit account.'
-        : 'Artist Alley no cargó como guest'
-              '${status == null ? '' : ' (respondió $status)'}'
-              '. Su browse es público sin iniciar sesión; '
-              'toca Try again o conecta la website session '
-              'opcional en Edit account.';
+String artistAlleyBrowseError(int? status, {required bool signedIn}) => signedIn
+    ? 'Artist Alley no cargó con tu sesión'
+          '${status == null ? '' : ' (respondió $status)'}'
+          '. Tu sesión guardada no se borró; toca Try '
+          'again o reconecta la website session en '
+          'Edit account.'
+    : 'Artist Alley no cargó como guest'
+          '${status == null ? '' : ' (respondió $status)'}'
+          '. Su browse es público sin iniciar sesión; '
+          'toca Try again o conecta la website session '
+          'opcional en Edit account.';
 
 String artistAlleyGuestError(int? status) =>
     artistAlleyBrowseError(status, signedIn: false);

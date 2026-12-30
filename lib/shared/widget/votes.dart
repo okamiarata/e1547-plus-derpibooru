@@ -60,6 +60,8 @@ class VoteDisplay extends StatelessWidget {
         InkResponse(
           onTap: onUpvote != null ? () {} : null,
           child: LikeButton(
+            // §1168: no count, no 3px count padding shift.
+            likeCountPadding: EdgeInsets.zero,
             isLiked: isUpvoted,
             circleColor: const CircleColor(
               start: Colors.orange,
@@ -94,6 +96,8 @@ class VoteDisplay extends StatelessWidget {
         InkResponse(
           onTap: onDownvote != null ? () {} : null,
           child: LikeButton(
+            // §1168: no count, no 3px count padding shift.
+            likeCountPadding: EdgeInsets.zero,
             isLiked: isDownvoted,
             circleColor: const CircleColor(
               start: Colors.blue,

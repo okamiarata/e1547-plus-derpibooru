@@ -264,23 +264,57 @@ bool hasWeasylSession(Map<String, String>? headers) {
 /// Manual-save proof: a non-transport cookie plus a page that
 /// proves the login (logout link or the account's own
 /// following/favorites links). Cookie alone never lights it.
+///
+/// §1172 (Okami 2026-12-29 23:41 CST, PC): signed-in home
+/// (Welcome / settings / log out) never lit Confirm. Desktop
+/// routed Weasyl through the generic Custom Host proof (§1135
+/// sisters), whose candidate-cookie gate its session cookie
+/// name falls outside, and this own proof only knew the
+/// `/logout` href mobile outerHTML carries — the desktop
+/// visible-text probe carries «log out» text and hrefs, and
+/// Weasyl's own sign-out href spelling. Both spellings and
+/// the Welcome+settings nav count here; guest nav offers
+/// Log in / Register and none of them, so guest never lights.
 bool weasylCaptureSessionReady({
   required Map<String, String> cookies,
   required String? pageHtml,
   String? expectedUsername,
 }) {
-  final bool hasCookie = cookies.entries.any(
-    (entry) =>
-        entry.value.isNotEmpty &&
-        !entry.key.toLowerCase().contains('csrf') &&
-        !entry.key.toLowerCase().startsWith('cf_'),
-  );
+  final bool hasCookie = cookies.entries.any((entry) {
+    final String name = entry.key.toLowerCase();
+    return entry.value.isNotEmpty &&
+        !name.contains('csrf') &&
+        !name.contains('xsrf') &&
+        !name.startsWith('cf_') &&
+        !name.startsWith('__cf') &&
+        !name.startsWith('_ga') &&
+        !name.startsWith('_gid') &&
+        !name.contains('preference') &&
+        !name.contains('rating') &&
+        !name.contains('consent') &&
+        !name.contains('locale') &&
+        !name.contains('theme') &&
+        !name.contains('language');
+  });
   if (!hasCookie || pageHtml == null) return false;
-  if (pageHtml.contains('/logout')) return true;
-  final String user = (expectedUsername ?? '').trim();
+  final String html = pageHtml.toLowerCase();
+  if (html.contains('type="password"') ||
+      html.contains("type='password'")) {
+    return false;
+  }
+  final bool logoutMarker =
+      html.contains('/logout') ||
+      html.contains('/signout') ||
+      html.contains('/sign-out') ||
+      html.contains('log out');
+  final bool welcomeNav =
+      html.contains('welcome') &&
+      (html.contains('settings') || html.contains('/control'));
+  if (logoutMarker || welcomeNav) return true;
+  final String user = (expectedUsername ?? '').trim().toLowerCase();
   return user.isNotEmpty &&
-      (pageHtml.contains('/following/$user') ||
-          pageHtml.contains('/favorites/$user'));
+      (html.contains('/following/$user') ||
+          html.contains('/favorites/$user'));
 }
 
 const String weasylLoginUrl = 'https://www.weasyl.com/';

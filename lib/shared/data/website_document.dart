@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 /// Registry for reading a page through the app's hidden WebView
 /// (a real browser) when plain HTTP is walled off (403/bot
@@ -13,9 +14,25 @@ typedef WebsiteDocumentReader =
       required String host,
       required String url,
       Map<String, String> seedCookies,
+      // §1181 log amendment: some sessions live in Web
+      // Storage, not cookies (Sheezy: capture ready with
+      // only cf_clearance in the jar), so a cookie-seeded
+      // hidden leg still ran guest. Seed storage too.
+      Map<String, String> seedWebStorage,
     });
 
 WebsiteDocumentReader? websiteDocumentReader;
+
+/// §1181: document-created script seeding saved Web
+/// Storage entries before page scripts read them.
+/// Values never log; callers log the count only.
+String hiddenSeedWebStorageJs(Map<String, String> entries) {
+  if (entries.isEmpty) return '';
+  final String encoded = jsonEncode(entries);
+  return 'try{var e=$encoded;'
+      'for(var k in e){try{localStorage.setItem(k,e[k]);}catch(_){}'
+      'try{sessionStorage.setItem(k,e[k]);}catch(_){}}}catch(_){}';
+}
 
 /// Fetches [url] as JSON from inside the hidden WebView,
 /// standing on [pageUrl] first (§304 FANBOX): some signed
@@ -38,6 +55,11 @@ typedef WebsiteJsonFetcher =
       // was bot-checked exactly like plain HTTP).
       Map<String, String> headers,
       Map<String, String> seedCookies,
+      // §1185 log amendment: Tumblr capture ready
+      // with an empty cookie jar — its session can
+      // live in Web Storage (Sheezy §1181 shape), so
+      // a cookie-only seeded fetcher still ran guest.
+      Map<String, String> seedWebStorage,
     });
 
 WebsiteJsonFetcher? websiteJsonFetcher;
@@ -261,7 +283,14 @@ Map<String, String> hiddenSeedCookies(Map<String, String>? headers) {
     if (i <= 0) continue;
     final String name = pair.substring(0, i).trim();
     final String value = pair.substring(i + 1).trim();
-    if (name.isNotEmpty && value.isNotEmpty) out[name] = value;
+    // §1164: first occurrence wins, same pair Dio
+    // sends (§1098 nhentai) — last-wins seeded the
+    // stale host/domain duplicate into the hidden
+    // session while Dio sent the fresh one, so the
+    // hidden like leg ran a dead session.
+    if (name.isNotEmpty && value.isNotEmpty) {
+      out.putIfAbsent(name, () => value);
+    }
   }
   return out;
 }

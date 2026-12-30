@@ -20,6 +20,14 @@ import 'package:html/parser.dart' show parse;
 
 final _logger = Logger('Booth');
 
+/// §1175: BOOTH's own seed for hidden legs — only the
+/// plaza/BOOTH session (+ adult confirmation) from the
+/// family jar, never Pixiv/FANBOX cookies (§1138).
+Map<String, String> boothSeedCookies(Map<String, String>? headers) =>
+    hiddenSeedCookies({
+      'cookie': ?pixivFamilyCookieHeader(headers, 'accounts.booth.pm'),
+    });
+
 class BoothException implements Exception {
   const BoothException(this.message, {this.statusCode});
   final String message;
@@ -988,6 +996,7 @@ Future<User?> boothShopUser(
   bool own = false,
   CancelToken? cancelToken,
   Duration budget = boothSignedInBudget,
+  Map<String, String> seedCookies = const {},
 }) async {
   // One total deadline shared by Dio and the WebView
   // fallback (§132): the profile skeleton sat loading on
@@ -1021,6 +1030,7 @@ Future<User?> boothShopUser(
       final String html = await reader(
         host: '$shop.booth.pm',
         url: boothShopItemsUrl(shop),
+        seedCookies: seedCookies,
       ).timeout(remaining());
       final User? user = boothUserFromShopHtml(html, shop: shop);
       if (user != null) return user;
@@ -1228,6 +1238,7 @@ Future<String?> boothHiddenDocument(
   String url, {
   int? status,
   Duration timeout = const Duration(seconds: 30),
+  Map<String, String> seedCookies = const {},
 }) async {
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   final String? host = Uri.tryParse(url)?.host;
@@ -1239,17 +1250,21 @@ Future<String?> boothHiddenDocument(
     return null;
   }
   try {
-    final String document = await reader(host: host, url: url).timeout(timeout);
+    final String document = await reader(
+      host: host,
+      url: url,
+      seedCookies: seedCookies,
+    ).timeout(timeout);
     _logger.info(
       'BoothFeed leg=hidden outcome=ok '
-      'status=$status host=$host',
+      'status=$status host=$host seeded=${seedCookies.length}',
     );
     return document;
   } on Object catch (error) {
     _logger.info(
       'BoothFeed leg=hidden '
       'outcome=${hiddenSessionFailureOutcome(error)} '
-      'status=$status host=$host',
+      'status=$status host=$host seeded=${seedCookies.length}',
     );
     return null;
   }
@@ -1282,6 +1297,7 @@ Future<List<Post>> boothWishListPosts(
   required int page,
   CancelToken? cancelToken,
   Duration budget = boothSignedInBudget,
+  Map<String, String> seedCookies = const {},
 }) async {
   const String wishListsUrl = 'https://accounts.booth.pm/wish_lists';
   final Stopwatch clock = Stopwatch()..start();
@@ -1311,13 +1327,31 @@ Future<List<Post>> boothWishListPosts(
       csrfToken: boothCsrfToken(html),
       timeout: jsonPhase,
     ).timeout(jsonPhase);
-    return boothPostsFromItemListJson(json, favorited: true);
+    final List<Post> posts = boothPostsFromItemListJson(
+      json,
+      favorited: true,
+    );
+    if (posts.isNotEmpty) return posts;
+    // §1175 (Okami, 2026-12-29 23:48 CST, PC): Favorites
+    // said the wish list was empty with the BOOTH session
+    // saved. An empty Dio answer is not proof: a guest/
+    // walled JSON reads empty too, and the hidden leg
+    // never received the §1161 seed, so on PC it was born
+    // guest. Fall through to the seeded hidden leg; only
+    // its empty answer is a legitimate empty wish list.
+    _logger.info(
+      'BoothFeed leg=dio outcome=empty-favorites '
+      'page=$page seeded=${seedCookies.length}',
+    );
   } on BoothException catch (e) {
     dioError = e;
   } on TimeoutException {
     dioError = _boothTimeoutException('Favorites');
   }
-  if (cancelToken?.isCancelled ?? false) throw dioError;
+  if (cancelToken?.isCancelled ?? false) {
+    throw dioError ??
+        const BoothException('BOOTH Favorites was cancelled.');
+  }
   // Dio 401 even with the saved session (phone
   // 2026-12-12, after the §72 CSRF shape): read the wish
   // list in the hidden WebView, whose cookie store holds
@@ -1329,17 +1363,28 @@ Future<List<Post>> boothWishListPosts(
   final List<Post>? posts = await _boothWishListWebView(
     page,
     timeout: remaining(),
+    seedCookies: seedCookies,
   );
   if (posts != null) return posts;
   if (remaining() == Duration.zero) {
     throw _boothTimeoutException('Favorites');
   }
-  throw dioError;
+  if (dioError != null) throw dioError;
+  // Dio empty and hidden unusable: honest empty only
+  // when no BOOTH session is saved to prove otherwise.
+  if (seedCookies.isEmpty) return const [];
+  throw const BoothException(
+    'BOOTH did not return your wish list with the saved '
+    'BOOTH website session; it was not deleted. '
+    'Reconnect it (its own link in Edit account), then '
+    'try again.',
+  );
 }
 
 Future<List<Post>?> _boothWishListWebView(
   int page, {
   required Duration timeout,
+  Map<String, String> seedCookies = const {},
 }) async {
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   if (reader == null || timeout <= Duration.zero) return null;
@@ -1347,11 +1392,21 @@ Future<List<Post>?> _boothWishListWebView(
     final String document = await reader(
       host: 'accounts.booth.pm',
       url: 'https://accounts.booth.pm/wish_list_name_items.json?page=$page',
+      seedCookies: seedCookies,
     ).timeout(timeout);
     final Object? json = boothJsonFromDocument(document);
+    _logger.info(
+      'BoothFeed leg=hidden outcome=${json == null ? 'unusable' : 'ok'} '
+      'favorites=true page=$page seeded=${seedCookies.length}',
+    );
     if (json == null) return null;
     return boothPostsFromItemListJson(json, favorited: true);
-  } on Object {
+  } on Object catch (error) {
+    _logger.info(
+      'BoothFeed leg=hidden '
+      'outcome=${hiddenSessionFailureOutcome(error)} '
+      'favorites=true page=$page seeded=${seedCookies.length}',
+    );
     return null;
   }
 }

@@ -216,13 +216,30 @@ String nhentaiDedupeCookie(String cookie) {
   return kept.join('; ');
 }
 
-Options? _nhentaiFavoriteOptions(String? cookie) {
+/// §1164: cookie names present in the saved jar,
+/// for the like log — names only, never values, so
+/// a 401 leg names whether session/csrf/clearance
+/// even travelled.
+String nhentaiCookieNames(String? cookie) {
+  final Set<String> names = {};
+  for (final String part in (cookie ?? '').split(';')) {
+    final String name = part.split('=').first.trim().toLowerCase();
+    if (name.isNotEmpty) names.add(name);
+  }
+  return names.join(',');
+}
+
+Options? _nhentaiFavoriteOptions(String? cookie, {int? galleryId}) {
   if (cookie == null) return null;
   cookie = nhentaiDedupeCookie(cookie);
   final Map<String, String> headers = {
     'Cookie': cookie,
     'Origin': nhentaiBaseUrl,
-    'Referer': '$nhentaiBaseUrl/',
+    // §1164: HAR write stands on the gallery page;
+    // root Referer was not the site XHR shape.
+    'Referer': galleryId == null
+        ? '$nhentaiBaseUrl/'
+        : '$nhentaiBaseUrl/g/$galleryId/',
     'X-Requested-With': 'XMLHttpRequest',
   };
   for (final String part in cookie.split(';')) {
@@ -1126,11 +1143,15 @@ String nhentaiFavoriteHiddenScript({
           try {
             for (let i = 0; i < store.length; i++) {
               const key = store.key(i) || '';
-              if (!/token|auth|jwt|session/i.test(key)) continue;
+              // §1164: JWT-shaped values count under
+              // any key name; plain values only under
+              // token-like keys.
+              const tokenKey = /token|auth|jwt|session/i.test(key);
               const value = store.getItem(key) || '';
               const match = value.match(/[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}/) ||
-                (value.length >= 20 && value.length <= 4096 &&
-                 !/\\s/.test(value) ? [value] : null);
+                (tokenKey && value.length >= 20 &&
+                 value.length <= 4096 && !/\\s/.test(value)
+                  ? [value] : null);
               if (match && !candidates.includes(match[0])) {
                 candidates.push(match[0]);
               }
@@ -1206,12 +1227,12 @@ Future<void> nhentaiSetFavorite(
         ? await dio.post<dynamic>(
             '$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite',
             cancelToken: cancelToken,
-            options: _nhentaiFavoriteOptions(cookie),
+            options: _nhentaiFavoriteOptions(cookie, galleryId: galleryId),
           )
         : await dio.delete<dynamic>(
             '$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite',
             cancelToken: cancelToken,
-            options: _nhentaiFavoriteOptions(cookie),
+            options: _nhentaiFavoriteOptions(cookie, galleryId: galleryId),
           );
     // §1087: the answer may arrive as a JSON string
     // (content-type dependent); parse it instead of
@@ -1226,7 +1247,8 @@ Future<void> nhentaiSetFavorite(
     }
     final bool? state = data is Map ? data['favorited'] as bool? : null;
     _logger.info(
-      'NhentaiLike leg outcome=${state == favorite ? 'ok' : 'unconfirmed'}',
+      'NhentaiLike leg outcome=${state == favorite ? 'ok' : 'unconfirmed'} '
+      'cookies=${nhentaiCookieNames(cookie)}',
     );
     if (state == favorite) return;
     failure = const NhentaiException(
@@ -1236,7 +1258,8 @@ Future<void> nhentaiSetFavorite(
   } on DioException catch (e) {
     if (CancelToken.isCancel(e)) rethrow;
     _logger.info(
-      'NhentaiLike leg outcome=error status=${e.response?.statusCode}',
+      'NhentaiLike leg outcome=error status=${e.response?.statusCode} '
+      'cookies=${nhentaiCookieNames(cookie)}',
     );
     failure = (e.response?.statusCode == 401 || e.response?.statusCode == 403)
         ? const NhentaiException(
@@ -1313,7 +1336,8 @@ Future<void> nhentaiSetFavorite(
       _logger.info(
         'NhentaiLike leg=hidden '
         'outcome=${state == favorite ? 'ok' : 'unconfirmed'} '
-        'status=$status auth=$auth',
+        'status=$status auth=$auth '
+        'seeded=${hiddenSeedCookies({'cookie': ?cookie}).length}',
       );
       if (state == favorite) return;
     } on Object {

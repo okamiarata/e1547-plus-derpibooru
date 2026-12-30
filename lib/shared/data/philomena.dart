@@ -692,6 +692,38 @@ String philomenaAnimatedTags(String? tags, {required bool? animated}) {
   return [...kept, if (animated != null) 'animated:$animated'].join(' ');
 }
 
+/// §1176 log amendment (2026-12-30): Furbooru answered
+/// total 0 signed AND guest, so neither session nor the
+/// guest retry was the whole story. When `animated:true`
+/// itself comes back empty, the other real Philomena
+/// field forms for the same Video chip are tried in
+/// order (search-syntax fields, never invented tags):
+/// WebM first, then GIF. Returns null when [tags] is not
+/// an animated query or [stage] is past the last form.
+String? philomenaAnimatedFallbackTags(String tags, int stage) {
+  const List<String> forms = [
+    'mime_type:video/webm',
+    'original_format:gif',
+    'mime_type:video/mp4',
+    // §1177: plain animated tag, last resort.
+    'animated',
+  ];
+  if (stage < 0 || stage >= forms.length) return null;
+  final List<String> tokens = tags
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .toList();
+  if (!tokens.any((token) => token.toLowerCase() == 'animated:true')) {
+    return null;
+  }
+  return tokens
+      .map(
+        (token) =>
+            token.toLowerCase() == 'animated:true' ? forms[stage] : token,
+      )
+      .join(' ');
+}
+
 /// Optional Philomena content-filter id sent with every request,
 /// per host.
 ///

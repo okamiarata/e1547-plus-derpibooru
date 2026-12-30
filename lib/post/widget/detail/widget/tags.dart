@@ -189,6 +189,10 @@ class _TagDisplayState extends State<TagDisplay> {
                         }.contains(tag)
                       ? 'service:$tag'
                       : 'tag:${tag.replaceAll(' ', '_')}'
+                : isNyiffHost(host)
+                // §1188: every category lives under
+                // /tag/<tag> on the site.
+                ? nyiffTagSearchTag(entry.key, tag)
                 : isVerComicsPornoHost(host) || isVerMangaPornoHost(host)
                 // §1151: tap searches the site tag/artist
                 // page, never the bare title word.

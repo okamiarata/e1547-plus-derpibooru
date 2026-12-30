@@ -347,6 +347,7 @@ class PhilomenaDesktopWebExecutor {
     Duration timeout = const Duration(seconds: 30),
     bool waitForLoad = true,
     Map<String, String> seedCookies = const {},
+    Map<String, String> seedWebStorage = const {},
   }) => _queueFor(host).run(
     () => _navigateAndRun(
       host: host,
@@ -356,6 +357,7 @@ class PhilomenaDesktopWebExecutor {
       timeout: timeout,
       waitForLoad: waitForLoad,
       seedCookies: seedCookies,
+      seedWebStorage: seedWebStorage,
     ),
   );
 
@@ -374,6 +376,7 @@ class PhilomenaDesktopWebExecutor {
     String? readyScript,
     required Duration timeout,
     required Map<String, String> seedCookies,
+    Map<String, String> seedWebStorage = const {},
   }) async {
     final Stopwatch watch = Stopwatch()..start();
     final wk.WebkitWebview view = await wk.WebkitWindow.create(
@@ -392,6 +395,12 @@ class PhilomenaDesktopWebExecutor {
         'window.desktopWebview={postMessage:function(c,v){'
         'window.webkit.messageHandlers.msgToNative.postMessage(v);}};',
       );
+      // §1181: storage-lived sessions (Sheezy) seed
+      // before page scripts read localStorage.
+      final String storageJs = hiddenSeedWebStorageJs(seedWebStorage);
+      if (storageJs.isNotEmpty) {
+        view.addScriptToExecuteOnDocumentCreated(storageJs);
+      }
       await view.setCookies([
         for (final MapEntry<String, String> e in seedCookies.entries)
           wk.WebkitCookie(
@@ -463,8 +472,10 @@ class PhilomenaDesktopWebExecutor {
     Duration timeout = const Duration(seconds: 30),
     bool waitForLoad = true,
     Map<String, String> seedCookies = const {},
+    Map<String, String> seedWebStorage = const {},
   }) async {
-    if (Platform.isLinux && seedCookies.isNotEmpty) {
+    if (Platform.isLinux &&
+        (seedCookies.isNotEmpty || seedWebStorage.isNotEmpty)) {
       return _navigateAndRunHeadless(
         host: hiddenSessionHostKey(host),
         url: url,
@@ -472,9 +483,10 @@ class PhilomenaDesktopWebExecutor {
         readyScript: readyScript,
         timeout: timeout,
         seedCookies: seedCookies,
+        seedWebStorage: seedWebStorage,
       );
     }
-    if (seedCookies.isNotEmpty) {
+    if (seedCookies.isNotEmpty || seedWebStorage.isNotEmpty) {
       // Windows: desktop_webview_window has no cookie
       // API; log honestly, Dio leg carries the session.
       _logger.info('Hidden web session leg', {

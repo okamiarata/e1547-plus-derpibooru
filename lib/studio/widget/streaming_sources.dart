@@ -2788,8 +2788,10 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
     _checking = true;
     try {
       // §1137: adblock in-page popunders on every poll.
+      // §1184: scroll unlock, fixed-height login pages.
       try {
         await _controller.runJavaScript(captureAdblockScript(widget.url));
+        await _controller.runJavaScript(captureScrollUnlockScript);
       } on Object {
         // A failed injection proves nothing extra.
       }
@@ -3271,8 +3273,10 @@ class _StreamingDesktopWebSessionPageState
         return;
       }
       // §1137: adblock in-page popunders on every poll.
+      // §1184: scroll unlock, fixed-height login pages.
       try {
         await webview.evaluateJavaScript(captureAdblockScript(widget.url));
+        await webview.evaluateJavaScript(captureScrollUnlockScript);
       } on Object {
         // A failed injection proves nothing extra.
       }

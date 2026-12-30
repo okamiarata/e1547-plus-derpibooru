@@ -782,14 +782,46 @@ bool inkbunnyCaptureSessionReady({
       !pageHtml.contains('general-global_token')) {
     return false;
   }
-  final String user = (expectedUsername ?? '').trim();
+  final String user = (expectedUsername ?? '').trim().toLowerCase();
+  // §1166: probe hrefs are absolute and the stored username's
+  // case need not match the site's; compare lowercased.
+  final String html = pageHtml.toLowerCase();
   return user.isEmpty ||
-      pageHtml.contains('/$user"') ||
-      pageHtml.contains("/$user'") ||
-      pageHtml.contains('inkbunny.net/$user');
+      html.contains('/$user"') ||
+      html.contains("/$user'") ||
+      html.contains('inkbunny.net/$user');
 }
 
 const String inkbunnyLoginUrl = 'https://inkbunny.net/login.php';
+
+/// §1166 amendment (Okami 2026-12-29 23:03 CST, PC:
+/// «Y no se quedo guardada la sesion»): reopening capture
+/// always landed on the guest Login form. With a stored
+/// session the seeded jar (§1158) must open the signed
+/// home, where the unread link + page token prove the
+/// login and Confirm can light to re-save; login.php is
+/// only for no stored session. Nothing was saved in the
+/// reported attempt because Confirm never lit (§1166
+/// base), so the per-attempt jar was discarded on leave
+/// and no already-saved banner showed.
+String inkbunnyCaptureInitialUrl({required bool hasStoredSession}) =>
+    hasStoredSession ? inkbunnyBaseUrl : inkbunnyLoginUrl;
+
+/// §1166 amendment: Inkbunny rejected the login POST
+/// because the form token no longer matched the session
+/// cookie in the jar («Invalid request. Did you
+/// login/logout after loading the previous page?»,
+/// destination /login_process.php). The page is a dead
+/// end — its token can never succeed — so capture reloads
+/// a fresh login.php once, minting a matching token+cookie
+/// pair, instead of leaving Okami on the error.
+bool inkbunnyCaptureInvalidRequest({String? pageHtml, String? pageUrl}) {
+  final String html = (pageHtml ?? '').toLowerCase();
+  if (!html.contains('invalid request')) return false;
+  return html.contains('login/logout after loading') ||
+      html.contains('login_process.php') ||
+      (pageUrl ?? '').contains('login_process.php');
+}
 
 /// Page token (`general-global_token` hidden input, §335
 /// HAR). Memory only: never logged or persisted.

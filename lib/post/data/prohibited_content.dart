@@ -343,7 +343,14 @@ bool prohibitedSignals({
     return false;
   }
   final List<String> tagList = tags.toList();
+  // §1188: Nyiff's age vocabulary includes `young`
+  // and compounds (`adult_on_young`); token-exact,
+  // this host only, so downloads/bookmarks block
+  // it too, not only the Nyiff client.
+  final bool nyiffYoung =
+      isNyiffHost(host) && tagList.any((tag) => _tokens(tag).contains('young'));
   final bool minor =
+      nyiffYoung ||
       tagList.any((tag) => hasMinorSignal(tag)) ||
       hasMinorSignal(description, prose: true);
   if (!minor) return false;

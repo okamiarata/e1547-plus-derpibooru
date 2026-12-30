@@ -1893,12 +1893,38 @@ bool tailspaceHtmlUsable(String html) {
 /// §1152: read [url] inside the embedded web session (live
 /// cookies, real browser agent), like e-hentai §1149.
 /// Tailspace host only; null when no reader/unusable.
-Future<String?> tailspaceHiddenDocument(String url) async {
+Future<String?> tailspaceHiddenDocument(String url, {String? cookie}) async {
   if (!isTailspaceHost(Uri.tryParse(url)?.host ?? '')) return null;
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   if (reader == null) return null;
-  final String html = await reader(host: tailspaceBaseUrl, url: url);
+  // §1171: seed the saved session like every other hidden
+  // reading leg (§1161/§1170); unseeded it was born guest
+  // on PC and could not prove the signed-in page.
+  final String html = await reader(
+    host: tailspaceBaseUrl,
+    url: url,
+    seedCookies: hiddenSeedCookies({'cookie': ?cookie}),
+  );
   return tailspaceHtmlUsable(html) ? html : null;
+}
+
+/// §1171: listing routes whose 404 with a saved session is
+/// the wall/session family, never a missing comic/artist:
+/// Home, browse, artist gallery and liked landings. Comic
+/// (`/c/…`) and post (`/artist/…/post/…`) detail 404s stay
+/// honest missing-work errors.
+bool tailspaceListingPath(String path) {
+  final List<String> segments = Uri.tryParse(path)?.pathSegments ?? const [];
+  if (segments.isEmpty) return true;
+  if (segments.length == 1 &&
+      (segments[0] == 'browse' || segments[0] == 'browse-posts')) {
+    return true;
+  }
+  if (segments.length == 2 && segments[0] == 'artist') return true;
+  if (segments.length >= 3 && segments[0] == 'user' && segments[2] == 'liked') {
+    return true;
+  }
+  return false;
 }
 
 /// §1152: walled error readable enough to survive
@@ -1910,18 +1936,31 @@ String tailspaceWalledError(int status, {required bool signedIn}) =>
     '${signedIn ? 'Your saved website session was not deleted; reconnect' : 'Reconnect'} '
     'the website session in Edit account and try again.';
 
-bool _tailspaceSignedIn(Dio dio, String? cookie) =>
-    (cookie?.isNotEmpty ?? false) ||
-    '${dio.options.headers['Cookie'] ?? dio.options.headers['cookie'] ?? ''}'
-        .isNotEmpty;
+String? _tailspaceCookie(Dio dio, String? cookie) {
+  if (cookie?.isNotEmpty ?? false) return cookie;
+  final String fromDio =
+      '${dio.options.headers['Cookie'] ?? dio.options.headers['cookie'] ?? ''}';
+  return fromDio.isEmpty ? null : fromDio;
+}
 
-Future<String?> _tailspaceHiddenLeg(String url, int status) async {
+bool _tailspaceSignedIn(Dio dio, String? cookie) =>
+    _tailspaceCookie(dio, cookie) != null;
+
+Future<String?> _tailspaceHiddenLeg(
+  String url,
+  int status, {
+  String? cookie,
+}) async {
   try {
-    final String? hidden = await tailspaceHiddenDocument(url);
+    final String? hidden = await tailspaceHiddenDocument(url, cookie: cookie);
     _logger.info(
       'Tailspace leg=hidden '
-      'outcome=${hidden != null ? 'ok' : websiteDocumentReader == null ? 'no-reader' : 'unusable'} '
-      'status=$status',
+      'outcome=${hidden != null
+          ? 'ok'
+          : websiteDocumentReader == null
+          ? 'no-reader'
+          : 'unusable'} '
+      'status=$status seeded=${hiddenSeedCookies({'cookie': ?cookie}).length}',
     );
     return hidden;
   } on Object catch (error) {
@@ -1947,6 +1986,12 @@ Future<String> tailspaceHtmlGet(
       'Tailspace API paths are not used by this adapter.',
     );
   }
+  // §1171 log enmienda (2026-12-29 23:39 CST): la sesión
+  // guardada viaja por el scoping de Dio, no por el
+  // parámetro cookie (Home/browse no lo pasan), así que la
+  // siembra de la pierna oculta quedaba en cero. La cookie
+  // efectiva sale de Dio cuando el parámetro no viene.
+  final String? effectiveCookie = _tailspaceCookie(dio, cookie);
   final Response response;
   try {
     response = await dio.get(
@@ -1964,10 +2009,29 @@ Future<String> tailspaceHtmlGet(
   } on DioException catch (e) {
     final int? status = e.response?.statusCode;
     if (status == 401 || status == 403) {
-      final String? hidden = await _tailspaceHiddenLeg(url, status!);
+      final String? hidden = await _tailspaceHiddenLeg(
+        url,
+        status!,
+        cookie: _tailspaceCookie(dio, cookie),
+      );
       if (hidden != null) return hidden;
       throw TailspaceException(
-        tailspaceWalledError(status, signedIn: _tailspaceSignedIn(dio, cookie)),
+        tailspaceWalledError(status, signedIn: _tailspaceSignedIn(dio, effectiveCookie)),
+        statusCode: status,
+      );
+    }
+    if (status == 404 && tailspaceListingPath(Uri.tryParse(url)?.path ?? '')) {
+      // §1171: signed-in Home answered 404 (Okami PC
+      // 2026-12-29) and died as missing comic/artist
+      // without trying the live session.
+      final String? hidden = await _tailspaceHiddenLeg(
+        url,
+        status!,
+        cookie: _tailspaceCookie(dio, cookie),
+      );
+      if (hidden != null) return hidden;
+      throw TailspaceException(
+        tailspaceWalledError(status, signedIn: _tailspaceSignedIn(dio, effectiveCookie)),
         statusCode: status,
       );
     }
@@ -1981,10 +2045,26 @@ Future<String> tailspaceHtmlGet(
   if (status == 401 || status == 403) {
     // §1152: Dio jar replay walled after PC sign-in; the
     // embedded profile may still hold the live session.
-    final String? hidden = await _tailspaceHiddenLeg(url, status);
+    final String? hidden = await _tailspaceHiddenLeg(
+      url,
+      status,
+      cookie: _tailspaceCookie(dio, cookie),
+    );
     if (hidden != null) return hidden;
     throw TailspaceException(
-      tailspaceWalledError(status, signedIn: _tailspaceSignedIn(dio, cookie)),
+      tailspaceWalledError(status, signedIn: _tailspaceSignedIn(dio, effectiveCookie)),
+      statusCode: status,
+    );
+  }
+  if (status == 404 && tailspaceListingPath(Uri.tryParse(url)?.path ?? '')) {
+    final String? hidden = await _tailspaceHiddenLeg(
+      url,
+      status,
+      cookie: _tailspaceCookie(dio, cookie),
+    );
+    if (hidden != null) return hidden;
+    throw TailspaceException(
+      tailspaceWalledError(status, signedIn: _tailspaceSignedIn(dio, effectiveCookie)),
       statusCode: status,
     );
   }

@@ -149,6 +149,13 @@ extension PostQuerying on PostClient {
                   !isHentaiDbPartialPost(existing)
               ? existing
               : incoming
+        // §1188: a Nyiff list card (no tags) must
+        // never overwrite the detail already cached.
+        : isNyiffHost(identity.host)
+        ? (existing, incoming) =>
+              isNyiffPartialPost(incoming) && !isNyiffPartialPost(existing)
+              ? existing
+              : incoming
         // §1097: a Hanimu list card must never
         // overwrite the detail already cached.
         : isHanimuHost(identity.host)
@@ -223,6 +230,9 @@ extension PostQuerying on PostClient {
       // artist; detail fetches on open, never the
       // seeded card (Okami: «No aparecen los tags»).
       isNhentaiHost(identity.host) ||
+      // §1188: Nyiff list cards carry no tags;
+      // detail fetches on open, never the card.
+      isNyiffHost(identity.host) ||
       // §1072: HentaiDB manga list cards carry no
       // tags/description/pages; detail fetches on open.
       isHentaiDbHost(identity.host) ||
@@ -528,6 +538,20 @@ extension PostQuerying on PostClient {
         await addFavorite(postId);
       } else {
         await removeFavorite(postId);
+      }
+      // §1179 (Okami 2026-12-30 09:11 CST, Newgrounds
+      // Favorites not updating after a like): the
+      // Favorites page is a stored paged query (a day
+      // of storage), so a successful like/unlike must
+      // invalidate it — and any fav: search page —
+      // instead of serving the pre-like list. Shared
+      // by every source whose heart syncs.
+      queryCache.invalidateKey([...queryKey, 'favorites']);
+      for (final String nsfw in const ['nsfw-on', 'nsfw-off']) {
+        queryCache.invalidateKey([
+          ...queryKey,
+          nsfw,
+        ], where: (params) => (params['tags'] ?? '').contains('fav:'));
       }
     } on Object {
       // The server may have saved it and only the answer

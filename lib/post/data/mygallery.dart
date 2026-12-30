@@ -519,6 +519,54 @@ bool _looksLikeWall(String html) {
       lower.contains('checking your browser');
 }
 
+/// §1162 (Okami 2026-12-29 18:43 CST, Android build
+/// §1157–§1161): MyHentaiGallery Home died on the Dio
+/// Cloudflare wall with only Retry/Sign in — this
+/// family never had the hidden-session read leg its
+/// sisters got (§1144/§1145/§1149/§1150/§1152), so a
+/// clearance the replayed jar no longer passes was
+/// final even though the embedded profile can solve
+/// the challenge. A hidden answer only counts as a
+/// real page, never the wall itself.
+bool myGalleryHtmlUsable(String html) =>
+    html.trim().isNotEmpty && !_looksLikeWall(html);
+
+Future<String?> myGalleryHiddenDocument(String host, String url) async {
+  final config = myGalleryConfig(host);
+  if (!url.startsWith(config.base)) return null;
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  final String html = await reader(host: config.base, url: url);
+  return myGalleryHtmlUsable(html) ? html : null;
+}
+
+String myGalleryWalledError(String host, {int? status}) =>
+    '${myGalleryConfig(host).name} respondió con '
+    'comprobación de Cloudflare'
+    '${status == null ? '' : ' (HTTP $status)'}. '
+    'Tu sesión guardada no se borró; reconecta la '
+    'sesión web en Editar cuenta y confirma con la '
+    'palomita, luego reintenta.';
+
+Future<String?> _hiddenLeg(String host, String url) async {
+  try {
+    final String? hidden = await myGalleryHiddenDocument(host, url);
+    _logger.info(
+      'MyGallery leg=hidden '
+      'outcome=${hidden != null ? 'ok' : websiteDocumentReader == null ? 'no-reader' : 'unusable'} '
+      'host=${myGalleryConfig(host).name}',
+    );
+    return hidden;
+  } on Object catch (error) {
+    _logger.info(
+      'MyGallery leg=hidden '
+      'outcome=${hiddenSessionFailureOutcome(error)} '
+      'host=${myGalleryConfig(host).name}',
+    );
+    return null;
+  }
+}
+
 Future<String> _fetchHtml(
   Dio dio,
   String host,
@@ -542,13 +590,9 @@ Future<String> _fetchHtml(
     );
     final String html = response.data?.toString() ?? '';
     if (_looksLikeWall(html)) {
-      _logger.info('MyGallery leg outcome=wall');
-      throw MyGalleryException(
-        '${config.name} respondió con comprobación de '
-        'Cloudflare. Reconecta la sesión web en Editar '
-        'cuenta y confirma con la palomita, luego '
-        'reintenta.',
-      );
+      final String? hidden = await _hiddenLeg(host, url);
+      if (hidden != null) return hidden;
+      throw MyGalleryException(myGalleryWalledError(host));
     }
     return html;
   } on DioException catch (e) {
@@ -556,11 +600,10 @@ Future<String> _fetchHtml(
       'MyGallery leg outcome=error status=${e.response?.statusCode}',
     );
     if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
+      final String? hidden = await _hiddenLeg(host, url);
+      if (hidden != null) return hidden;
       throw MyGalleryException(
-        '${config.name} respondió con comprobación de '
-        'Cloudflare. Reconecta la sesión web en Editar '
-        'cuenta y confirma con la palomita, luego '
-        'reintenta.',
+        myGalleryWalledError(host, status: e.response?.statusCode),
       );
     }
     rethrow;
