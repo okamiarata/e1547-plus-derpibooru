@@ -1893,7 +1893,11 @@ bool tailspaceHtmlUsable(String html) {
 /// §1152: read [url] inside the embedded web session (live
 /// cookies, real browser agent), like e-hentai §1149.
 /// Tailspace host only; null when no reader/unusable.
-Future<String?> tailspaceHiddenDocument(String url, {String? cookie}) async {
+Future<String?> tailspaceHiddenDocument(
+  String url, {
+  String? cookie,
+  Map<String, String>? sessionHeaders,
+}) async {
   if (!isTailspaceHost(Uri.tryParse(url)?.host ?? '')) return null;
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   if (reader == null) return null;
@@ -1904,6 +1908,11 @@ Future<String?> tailspaceHiddenDocument(String url, {String? cookie}) async {
     host: tailspaceBaseUrl,
     url: url,
     seedCookies: hiddenSeedCookies({'cookie': ?cookie}),
+    // §1194: Tailspace still 404'd on PC after §1171
+    // cookie seeding — its session can live in Web
+    // Storage (Sheezy §1181 shape), so a cookie-only
+    // seeded hidden leg still ran guest.
+    seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
   );
   return tailspaceHtmlUsable(html) ? html : null;
 }
@@ -1950,9 +1959,14 @@ Future<String?> _tailspaceHiddenLeg(
   String url,
   int status, {
   String? cookie,
+  Map<String, String>? sessionHeaders,
 }) async {
   try {
-    final String? hidden = await tailspaceHiddenDocument(url, cookie: cookie);
+    final String? hidden = await tailspaceHiddenDocument(
+      url,
+      cookie: cookie,
+      sessionHeaders: sessionHeaders,
+    );
     _logger.info(
       'Tailspace leg=hidden '
       'outcome=${hidden != null
@@ -1960,13 +1974,16 @@ Future<String?> _tailspaceHiddenLeg(
           : websiteDocumentReader == null
           ? 'no-reader'
           : 'unusable'} '
-      'status=$status seeded=${hiddenSeedCookies({'cookie': ?cookie}).length}',
+      'status=$status seeded=${hiddenSeedCookies({'cookie': ?cookie}).length} '
+      'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
     );
     return hidden;
   } on Object catch (error) {
     _logger.info(
       'Tailspace leg=hidden '
-      'outcome=${hiddenSessionFailureOutcome(error)} status=$status',
+      'outcome=${hiddenSessionFailureOutcome(error)} status=$status '
+      'seeded=${hiddenSeedCookies({'cookie': ?cookie}).length} '
+      'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
     );
     return null;
   }
@@ -1980,6 +1997,7 @@ Future<String> tailspaceHtmlGet(
   Map<String, dynamic>? queryParameters,
   CancelToken? cancelToken,
   String? cookie,
+  Map<String, String>? sessionHeaders,
 }) async {
   if (Uri.tryParse(url)?.path.startsWith('/api/') ?? false) {
     throw const TailspaceException(
@@ -2013,6 +2031,7 @@ Future<String> tailspaceHtmlGet(
         url,
         status!,
         cookie: _tailspaceCookie(dio, cookie),
+        sessionHeaders: sessionHeaders,
       );
       if (hidden != null) return hidden;
       throw TailspaceException(
@@ -2028,6 +2047,7 @@ Future<String> tailspaceHtmlGet(
         url,
         status!,
         cookie: _tailspaceCookie(dio, cookie),
+        sessionHeaders: sessionHeaders,
       );
       if (hidden != null) return hidden;
       throw TailspaceException(
@@ -2049,6 +2069,7 @@ Future<String> tailspaceHtmlGet(
       url,
       status,
       cookie: _tailspaceCookie(dio, cookie),
+      sessionHeaders: sessionHeaders,
     );
     if (hidden != null) return hidden;
     throw TailspaceException(
@@ -2061,6 +2082,7 @@ Future<String> tailspaceHtmlGet(
       url,
       status,
       cookie: _tailspaceCookie(dio, cookie),
+      sessionHeaders: sessionHeaders,
     );
     if (hidden != null) return hidden;
     throw TailspaceException(
@@ -2107,6 +2129,7 @@ Future<String?> fetchTailspaceDetailDataText(
   String url, {
   CancelToken? cancelToken,
   String? cookie,
+  Map<String, String>? sessionHeaders,
 }) async {
   try {
     final Uri uri = Uri.parse(url);
@@ -2118,6 +2141,7 @@ Future<String?> fetchTailspaceDetailDataText(
       dataUrl,
       cancelToken: cancelToken,
       cookie: cookie,
+      sessionHeaders: sessionHeaders,
     );
   } on Object {
     return null;
@@ -2137,18 +2161,21 @@ Future<List<Post>> fetchTailspaceComicPosts(
   Post? listPost,
   CancelToken? cancelToken,
   String? cookie,
+  Map<String, String>? sessionHeaders,
 }) async {
   final String html = await tailspaceHtmlGet(
     dio,
     url,
     cancelToken: cancelToken,
     cookie: cookie,
+    sessionHeaders: sessionHeaders,
   );
   final String? dataText = await fetchTailspaceDetailDataText(
     dio,
     url,
     cancelToken: cancelToken,
     cookie: cookie,
+    sessionHeaders: sessionHeaders,
   );
   return tailspaceComicPostsFromDetailHtml(
     html,
@@ -2162,6 +2189,7 @@ Future<Post?> fetchTailspacePostByLink(
   String link, {
   CancelToken? cancelToken,
   String? cookie,
+  Map<String, String>? sessionHeaders,
 }) async {
   final TailspaceLink? parsed = parseTailspaceLink(link);
   if (parsed == null) return null;
@@ -2171,12 +2199,14 @@ Future<Post?> fetchTailspacePostByLink(
       parsed.url,
       cancelToken: cancelToken,
       cookie: cookie,
+      sessionHeaders: sessionHeaders,
     );
     final String? dataText = await fetchTailspaceDetailDataText(
       dio,
       parsed.url,
       cancelToken: cancelToken,
       cookie: cookie,
+      sessionHeaders: sessionHeaders,
     );
     return tailspacePostDetailFromHtml(
       html,
@@ -2191,6 +2221,7 @@ Future<Post?> fetchTailspacePostByLink(
     parsed.url,
     cancelToken: cancelToken,
     cookie: cookie,
+    sessionHeaders: sessionHeaders,
   );
   final String? pageHash = tailspaceComicPageHash(link);
   if (pageHash == null) return posts.first;

@@ -7350,17 +7350,43 @@ class MultimediaGalleryModeBar extends StatelessWidget {
       child: Chip(
         labelPadding: EdgeInsets.zero,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        // §1205: selected fill is the accent; label and
+        // icons take the readable foreground on it, never
+        // the default that can match the fill.
+        labelStyle: selected
+            ? TextStyle(
+                color: onAccentColor(
+                  Theme.of(context).colorScheme.primaryContainer,
+                ),
+              )
+            : null,
         label: Row(
           // §466: full-width top row, content centered.
           mainAxisSize: MainAxisSize.max,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 18),
+            Icon(
+              icon,
+              size: 18,
+              color: selected
+                  ? onAccentColor(
+                      Theme.of(context).colorScheme.primaryContainer,
+                    )
+                  : null,
+            ),
             const SizedBox(width: 6),
             Flexible(
               child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
-            const Icon(Icons.arrow_drop_down, size: 18),
+            Icon(
+              Icons.arrow_drop_down,
+              size: 18,
+              color: selected
+                  ? onAccentColor(
+                      Theme.of(context).colorScheme.primaryContainer,
+                    )
+                  : null,
+            ),
           ],
         ),
         backgroundColor: selected

@@ -33,15 +33,22 @@ void main() {
   test('§1064 heart hidden session leg POST/DELETE confirmed', () async {
     final List<String> pages = [];
     final List<String> scripts = [];
-    websitePageScriptRunner = ({required pageUrl, required script}) async {
-      pages.add(pageUrl);
-      scripts.add(script);
-      final bool adding = script.contains('"POST"');
-      return jsonEncode({
-        'status': 200,
-        'body': jsonEncode({'favorited': adding, 'num_favorites': 1918}),
-      });
-    };
+    websitePageScriptRunner =
+        ({
+          required pageUrl,
+          required script,
+          waitForLoad = false,
+          seedCookies = const {},
+          seedWebStorage = const {},
+        }) async {
+          pages.add(pageUrl);
+          scripts.add(script);
+          final bool adding = script.contains('"POST"');
+          return jsonEncode({
+            'status': 200,
+            'body': jsonEncode({'favorited': adding, 'num_favorites': 1918}),
+          });
+        };
     await nhentaiSetFavorite(
       _walledDio(),
       638033,
@@ -71,10 +78,17 @@ void main() {
 
   test('§1064 guest never reaches hidden leg, wall stays honest', () async {
     int calls = 0;
-    websitePageScriptRunner = ({required pageUrl, required script}) async {
-      calls++;
-      return '<html>Sign in</html>';
-    };
+    websitePageScriptRunner =
+        ({
+          required pageUrl,
+          required script,
+          waitForLoad = false,
+          seedCookies = const {},
+          seedWebStorage = const {},
+        }) async {
+          calls++;
+          return '<html>Sign in</html>';
+        };
     await expectLater(
       nhentaiSetFavorite(
         _walledDio(),
@@ -97,7 +111,8 @@ void main() {
       ),
       throwsA(isA<NhentaiException>()),
     );
-    expect(calls, 1);
+    // §1087 warm retry: non-JSON envelope retries once.
+    expect(calls, 2);
   });
 
   test('§1064 prohibited never favourited, leg wired', () async {
@@ -115,13 +130,20 @@ void main() {
       'upload_date': 0,
     });
     int calls = 0;
-    websitePageScriptRunner = ({required pageUrl, required script}) async {
-      calls++;
-      return jsonEncode({
-        'status': 200,
-        'body': jsonEncode({'favorited': true}),
-      });
-    };
+    websitePageScriptRunner =
+        ({
+          required pageUrl,
+          required script,
+          waitForLoad = false,
+          seedCookies = const {},
+          seedWebStorage = const {},
+        }) async {
+          calls++;
+          return jsonEncode({
+            'status': 200,
+            'body': jsonEncode({'favorited': true}),
+          });
+        };
     await expectLater(
       nhentaiSetFavorite(
         _walledDio(),

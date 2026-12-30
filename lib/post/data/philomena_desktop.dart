@@ -43,6 +43,67 @@ import 'package:webkit_webview/webkit_webview.dart' as wk;
 /// writes then fail with the session message below. On a real
 /// machine (residential IP, real display) the challenge is expected
 /// to complete, but that is only proven by testing on one.
+
+/// §1216: Philomena write script. Readiness was only the CSRF
+/// meta, which a guest page also carries, so a hidden page
+/// that loaded signed-out (stale anonymous session seeded,
+/// §1216) fired the fave as guest and died generic. Wait
+/// bounded for CSRF + a signed-in marker (profile/logout
+/// link) or a settled guest page (login link), report
+/// 'guest' honestly, and retry once on 401/403/419 with a
+/// fresh CSRF read from a same-origin fetch of the root.
+String philomenaWriteScript({
+  required String path,
+  required String method,
+  Map<String, dynamic>? body,
+  required String channelName,
+}) {
+  final String bodyJs = body == null ? 'undefined' : jsonEncode(body);
+  return """
+      (async () => {
+        const post = (value) => window.desktopWebview?.postMessage('$channelName', value);
+        const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content;
+        const signedIn = () => !!document.querySelector(
+          'a[href^="/profiles/"], a[href="/sessions"], form[action="/sessions"]');
+        const guest = () => !!document.querySelector(
+          'a[href="/sessions/new"], a[href^="/registrations"]');
+        for (let i = 0; i < 24; i++) {
+          if (csrf() && (signedIn() || (guest() && document.readyState === 'complete'))) break;
+          await new Promise(r => setTimeout(r, 500));
+        }
+        if (!csrf()) { post('no-csrf'); return; }
+        if (!signedIn() && guest()) { post('guest'); return; }
+        const attempt = async (token) => fetch('$path', {
+          method: '$method',
+          redirect: 'manual',
+          headers: {
+            'x-csrf-token': token,
+            'x-requested-with': 'xmlhttprequest',
+            'content-type': 'application/json',
+          },
+          body: $bodyJs,
+        });
+        try {
+          let res = await attempt(csrf());
+          if ([401, 403, 419].includes(res.status)) {
+            const page = await fetch('/', {credentials: 'same-origin'});
+            const html = await page.text();
+            const fresh = new DOMParser().parseFromString(html, 'text/html')
+              .querySelector('meta[name="csrf-token"]')?.content;
+            if (fresh && fresh !== csrf()) res = await attempt(fresh);
+          }
+          if (res.type === 'opaqueredirect' || res.status === 0) {
+            post('redirected');
+          } else {
+            post('status:' + res.status);
+          }
+        } catch (e) {
+          post('error:' + e);
+        }
+      })();
+    """;
+}
+
 class PhilomenaDesktopWebExecutor {
   // Concurrent operations queue instead of failing, like the
   // mobile executor: rejecting the second one surfaced the
@@ -379,6 +440,13 @@ class PhilomenaDesktopWebExecutor {
     Map<String, String> seedWebStorage = const {},
   }) async {
     final Stopwatch watch = Stopwatch()..start();
+    // §1194 log amendment (Okami 2026-12-30 12:12 CST):
+    // Tailspace hidden leg seeded=true died failed-other
+    // in ~120 ms, SessionDetect ready — before any page
+    // read, with no stage named. Track stage + accepted
+    // seed count so the next log names the dying step.
+    String stage = 'create';
+    int seededCookies = 0;
     final wk.WebkitWebview view = await wk.WebkitWindow.create(
       configuration: const wk.WebkitConfiguration(
         title: 'FluffyHoofs website helper',
@@ -401,8 +469,8 @@ class PhilomenaDesktopWebExecutor {
       if (storageJs.isNotEmpty) {
         view.addScriptToExecuteOnDocumentCreated(storageJs);
       }
-      await view.setCookies([
-        for (final MapEntry<String, String> e in seedCookies.entries)
+      stage = 'seed-cookies';
+      wk.WebkitCookie seedCookie(MapEntry<String, String> e) =>
           wk.WebkitCookie(
             name: e.key,
             value: e.value,
@@ -412,14 +480,44 @@ class PhilomenaDesktopWebExecutor {
             secure: true,
             httpOnly: false,
             sessionOnly: false,
-          ),
-      ]);
+          );
+      try {
+        await view.setCookies([
+          for (final MapEntry<String, String> e in seedCookies.entries)
+            seedCookie(e),
+        ]);
+        seededCookies = seedCookies.length;
+      } on Object catch (_) {
+        // §1194: one rejected analytics/tracker cookie in
+        // the saved jar must not kill the whole leg
+        // before launch — seed one by one, skipping the
+        // rejected, so the session cookie still lands.
+        for (final MapEntry<String, String> e in seedCookies.entries) {
+          try {
+            await view.setCookies([seedCookie(e)]);
+            seededCookies++;
+          } on Object catch (_) {}
+        }
+      }
+      stage = 'launch';
       view.launch(url);
       // Readiness: poll probe like _waitForCsrf.
-      final String probe =
+      // §1191 log amendment (Okami 2026-12-30 11:52
+      // CST log): Itaku hidden like seeded=true yet
+      // burned the full 40 s twice, SessionDetect
+      // ready. The CF-only probe answers YES on the
+      // blank/loading document, so the script ran
+      // before navigation committed and its fetch
+      // context died with the redirect — post never
+      // arrived. Require a committed document first,
+      // like _waitForCsrf's waitForLoad=false guard.
+      final String baseProbe =
           readyScript ??
           "document.querySelector('meta[name=\"csrf-token\"]') "
               "? 'YES' : 'NO'";
+      final String probe =
+          "document.readyState === 'loading' ? 'NO' : ($baseProbe)";
+      stage = 'readiness';
       bool ready = false;
       for (var i = 0; i < 60 && !ready; i++) {
         try {
@@ -427,9 +525,7 @@ class PhilomenaDesktopWebExecutor {
           ready = r == 'YES' || r == '"YES"';
         } on Object catch (_) {}
         if (!ready) {
-          await Future<void>.delayed(
-            const Duration(milliseconds: 500),
-          );
+          await Future<void>.delayed(const Duration(milliseconds: 500));
         }
       }
       if (!ready) {
@@ -438,15 +534,24 @@ class PhilomenaDesktopWebExecutor {
           'the bot check did not complete.',
         );
       }
-      await view.evaluateJavaScript(
-        '$hiddenWebSessionSilenceJs\n$script',
-      );
+      stage = 'run-script';
+      try {
+        await view.evaluateJavaScript(
+          '$hiddenWebSessionSilenceJs\n$script',
+        );
+      } on Object catch (error) {
+        // §1216: async script Promise result throws
+        // Unsupported result type; bridge answer is
+        // still coming — await it below.
+        if (!isAsyncScriptResultError(error)) rethrow;
+      }
       final String result = await pending.future.timeout(timeout);
       _logger.info('Hidden web session leg', {
         'host': host,
         'ms': watch.elapsedMilliseconds,
         'outcome': 'ok',
         'seeded': true,
+        'seededCookies': seededCookies,
         'engine': 'webkit-headless',
       });
       return result;
@@ -456,6 +561,9 @@ class PhilomenaDesktopWebExecutor {
         'ms': watch.elapsedMilliseconds,
         'outcome': hiddenSessionFailureOutcome(error),
         'seeded': true,
+        'seededCookies': seededCookies,
+        'stage': stage,
+        'detail': hiddenSessionJsErrorDetail(error),
         'engine': 'webkit-headless',
       });
       rethrow;
@@ -748,8 +856,7 @@ class PhilomenaDesktopWebExecutor {
           '$hiddenWebSessionSilenceJs\n$script',
         );
       } on PlatformException catch (e) {
-        if (e.code == 'javascript_error' &&
-            (e.message ?? '').contains('Unsupported result type')) {
+        if (isAsyncScriptResultError(e)) {
           _logger.debug(
             'evaluateJavaScript threw for the async script result; '
             'waiting for the bridge answer instead',
@@ -785,8 +892,7 @@ class PhilomenaDesktopWebExecutor {
               '$hiddenWebSessionSilenceJs\n$script',
             );
           } on PlatformException catch (retry) {
-            if (retry.code != 'javascript_error' ||
-                !(retry.message ?? '').contains('Unsupported result type')) {
+            if (!isAsyncScriptResultError(retry)) {
               rethrow;
             }
           }
@@ -810,7 +916,11 @@ class PhilomenaDesktopWebExecutor {
       List<({String text, String href})> users,
     })
   >
-  readTagPage({required String host, required String slug, Map<String, String> seedCookies = const {}}) async {
+  readTagPage({
+    required String host,
+    required String slug,
+    Map<String, String> seedCookies = const {},
+  }) async {
     final String script =
         '''
       (async () => {
@@ -902,42 +1012,25 @@ class PhilomenaDesktopWebExecutor {
     required String method,
     Map<String, dynamic>? body,
     Map<String, String> seedCookies = const {},
+    Map<String, String> seedWebStorage = const {},
   }) async {
-    final String script =
-        '''
-      (async () => {
-        const post = (value) => window.desktopWebview?.postMessage('$channelName', value);
-        const token = document.querySelector('meta[name="csrf-token"]')?.content;
-        if (!token) { post('no-csrf'); return; }
-        try {
-          const res = await fetch('$path', {
-            method: '$method',
-            redirect: 'manual',
-            headers: {
-              'x-csrf-token': token,
-              'x-requested-with': 'xmlhttprequest',
-              'content-type': 'application/json',
-            },
-            body: ${body == null ? 'undefined' : jsonEncode(body)},
-          });
-          if (res.type === 'opaqueredirect' || res.status === 0) {
-            post('redirected');
-          } else {
-            post('status:' + res.status);
-          }
-        } catch (e) {
-          post('error:' + e);
-        }
-      })();
-    ''';
+    final String script = philomenaWriteScript(
+      path: path,
+      method: method,
+      body: body,
+      channelName: channelName,
+    );
     String result;
     try {
-      result = seedCookies.isNotEmpty && Platform.isLinux
+      result =
+          (seedCookies.isNotEmpty || seedWebStorage.isNotEmpty) &&
+              Platform.isLinux
           ? await navigateAndRun(
               host: host,
               url: normalizeHostUrl(host),
               script: script,
               seedCookies: seedCookies,
+              seedWebStorage: seedWebStorage,
             )
           : await run(host: host, script: script);
     } on TimeoutException {
@@ -947,7 +1040,7 @@ class PhilomenaDesktopWebExecutor {
       );
     }
     _logger.debug('Website write answered', {'result': result});
-    if (result == 'no-csrf' || result == 'redirected') {
+    if (result == 'no-csrf' || result == 'redirected' || result == 'guest') {
       throw UnsupportedError(
         'Your website session has expired. '
         'Connect the website session: open this account, tap Edit, '

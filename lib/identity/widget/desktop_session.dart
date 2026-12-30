@@ -10,6 +10,34 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
+/// §1200: the embedded Linux plugin reports EVERY frame's
+/// navigation (§1109), so the controller's reported URL can
+/// be a subframe's — Kurosearch Account loads a Firebase
+/// auth iframe, whose `*.firebaseapp.com` URL overwrote the
+/// reported URL, the poll judged the capture as sitting on
+/// an external auth page and returned before probing, and
+/// Confirm stayed opaque with the complete pair visible on
+/// screen (Okami PC 2026-12-30, build §1162–§1189; §1178's
+/// innerText probe never even ran). The page's own
+/// `location.href` is the main frame and wins whenever it
+/// reads as a web URL; the reported URL is only the
+/// fallback when the bridge cannot read it yet.
+String? desktopCapturePageUrl({
+  required String? reportedUrl,
+  required String? locationHref,
+}) {
+  final String? href = locationHref?.trim();
+  if (href != null && href.isNotEmpty) {
+    final Uri? uri = Uri.tryParse(href);
+    if (uri != null &&
+        (uri.scheme == 'https' || uri.scheme == 'http') &&
+        uri.host.isNotEmpty) {
+      return href;
+    }
+  }
+  return reportedUrl;
+}
+
 /// Saves cookies captured from a desktop sign-in page into an
 /// identity's headers.
 typedef DesktopSessionSaver =
@@ -699,7 +727,12 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     if (!webview.isReady || _done || _refreshing) return;
     _refreshing = true;
     try {
-      String? pageUrl = webview.url ?? _pageUrl;
+      // §1200: judge the main frame's real URL, never a
+      // subframe report (see desktopCapturePageUrl).
+      String? pageUrl = desktopCapturePageUrl(
+        reportedUrl: webview.url ?? _pageUrl,
+        locationHref: await _readLocationHref(webview),
+      );
       // §845: on the provider's own page (Google
       // «Redirigiendo», account chooser…) there is
       // nothing to prove and probing it only overwrites
@@ -746,7 +779,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
           _webStorage = probe.webStorage;
         }
       }
-      pageHtml ??= await _readPageHtml(webview) ?? _pageHtml;
+      pageHtml ??= await _readPageHtml(webview, pageUrl: pageUrl) ?? _pageHtml;
       if (!mounted) return;
       // §1166 amendment: Inkbunny Invalid request means the
       // login form token and the jar's session cookie no
@@ -832,8 +865,8 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
               ? weasylCaptureSessionReady(cookies: cookies, pageHtml: pageHtml, expectedUsername: widget.expectedUsername)
               : pageHtml != null && isItchHost(widget.identity.host)
               ? itchCaptureSessionReady(cookies: cookies, pageHtml: pageHtml, pageUrl: pageUrl, expectedUsername: widget.expectedUsername)
-              : pageHtml != null && (widget.identity.host.toLowerCase().contains('artistalley.org') || isPawchiveHost(widget.identity.host))
-              // §1174/§1180: name the Artist Alley / Pawchive proof leg.
+              : pageHtml != null && (widget.identity.host.toLowerCase().contains('artistalley.org') || isPawchiveHost(widget.identity.host) || widget.identity.host.toLowerCase().contains('vgen.co'))
+              // §1174/§1180/§1220: name the Artist Alley / Pawchive / VGen proof leg.
               ? customHostCaptureSessionReady(cookies: cookies, pageHtml: pageHtml, pageUrl: pageUrl, expectedUsername: widget.expectedUsername, webStorage: _webStorage, host: widget.identity.host)
               : '-'} '
           'pair=${isRule34Host(widget.identity.host) ? (rule34CaptureSessionReady(pageHtml: pageHtml, pageUrl: pageUrl) ? 'found' : 'missing') : '-'} '
@@ -924,14 +957,34 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     }
   }
 
-  Future<String?> _readPageHtml(InlineDesktopWebViewController webview) async {
+  /// §1200: the main frame's own URL (see
+  /// desktopCapturePageUrl); null when the bridge cannot
+  /// read it yet, so the reported URL stays the fallback.
+  Future<String?> _readLocationHref(
+    InlineDesktopWebViewController webview,
+  ) async {
+    try {
+      final Object? result = await webview.evaluateJavaScript('location.href');
+      final String? href = decodeJavaScriptString(result)?.trim();
+      return href == null || href.isEmpty ? null : href;
+    } on Object catch (_) {
+      return null;
+    }
+  }
+
+  Future<String?> _readPageHtml(
+    InlineDesktopWebViewController webview, {
+    String? pageUrl,
+  }) async {
     try {
       // Pixiv family: same small marker probe as mobile —
       // outerHTML serializes the FANBOX isLoggedIn meta
       // marker with &quot; quotes.
       if (isRule34Host(widget.identity.host)) {
         // §686/§687: probe only Kurosearch pages.
-        final Uri? uri = Uri.tryParse(_pageUrl ?? '');
+        // §1200: judge this poll's real main-frame URL,
+        // not the previous poll's snapshot.
+        final Uri? uri = Uri.tryParse(pageUrl ?? _pageUrl ?? '');
         if (uri != null && !isRule34CapturePageUrl(uri)) return null;
         // §254: same credential probe as mobile.
         final Object? probe = await webview.evaluateJavaScript(
@@ -1126,6 +1179,15 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                                 backgroundColor: Theme.of(
                                   context,
                                 ).colorScheme.primaryContainer,
+                                // §1205: never the default
+                                // primary foreground on the
+                                // primary fill — gold on gold
+                                // hid the selected label.
+                                foregroundColor: onAccentColor(
+                                  Theme.of(
+                                    context,
+                                  ).colorScheme.primaryContainer,
+                                ),
                               )
                             : null,
                         child: Text(label),

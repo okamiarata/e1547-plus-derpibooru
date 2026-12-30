@@ -263,7 +263,7 @@ void main() {
       );
       final PostClient client = postClient(
         dio,
-        readDocument: ({required host, required url}) async {
+        readDocument: ({required host, required url, seedCookies = const {}}) async {
           expect(url, contains('/view/49338772'));
           return viewHtml(favorited: true);
         },

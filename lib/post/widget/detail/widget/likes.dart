@@ -51,11 +51,19 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // (Okami 2026-12-25 23:19 CST: «no muestra los
     // corazones»); guest taps get the sign-in hint,
     // tile bubble is session-only. Read-only manga
-    // siblings HentaiDB/Comix/BatCave (§1054) stay
-    // heartless: Bookmarks.
+    // sibling HentaiDB (§1054) stays heartless:
+    // Bookmarks.
+    // §1214 enmienda: BatCave heart = the favourite
+    // toggle the comic page itself serves, clicked
+    // in the seeded hidden page (Okami 2026-12-30:
+    // «no tiene likes»); guest taps get the sign-in
+    // hint, tile bubble is session-only.
+    // §1213: Comix heart = the site's library toggle
+    // in the seeded hidden detail page (Okami
+    // 2026-12-30: «En comix tampoco sirve el like y
+    // favoritos»); guest taps get the sign-in hint,
+    // tile bubble is session-only.
     !isHentaiDbHost(host) &&
-    !isComixHost(host) &&
-    !isBatCaveHost(host) &&
     // §1097: Hanimu manga has no account
     // favourite/like (HAR); no heart, Bookmarks.
     !isHanimuHost(host) &&
@@ -67,13 +75,11 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // 2026-12-20 14:30 CST). No local like either (§800):
     // Bookmarks is the way to keep one.
     !isHanimeHost(host) &&
-    // §1028: Picarto artwork has no verified account
-    // like route; the heart fell through to Danbooru
-    // /favorites.json and could only fail («Failed to
-    // add Post #… to favorites», Okami 2026-12-25
-    // 20:08 CST). No local like: Bookmarks. A HAR of
-    // liking artwork on the site would reopen it.
-    !isPicartoHost(host) &&
+    // §1204 HAR (Okami 2026-12-30): Picarto artwork
+    // heart = likeArtwork toggle on the account,
+    // confirmed by the site; guest taps get the
+    // sign-in hint, tile bubble is session-only.
+    // Supersedes §1028 (no route was verified then).
     // §938: Newgrounds heart = 5-star vote on the
     // account (Okami 2026-12-23 20:14 CST), submitted
     // through the form the work page serves; the
@@ -138,9 +144,25 @@ bool postFavoriteSessionReady(Client client) {
   // §1062: TMOHentai Favorito rides the website
   // session, which may carry no username.
   if (isTmoHentaiHost(host)) return hasCustomHostSession(headers);
+  // §1213: Comix library heart rides the website
+  // session, which may carry no username.
+  if (isComixHost(host)) return hasCustomHostSession(headers);
+  // §1214 enmienda: BatCave favourite rides the
+  // website session, which may carry no username.
+  if (isBatCaveHost(host)) return hasCustomHostSession(headers);
   // §938: Newgrounds vote rides the website session,
   // which may carry no username.
   if (isNewgroundsHost(host)) return newgroundsHasSessionCookie(headers);
+  // §1204: Picarto like rides the website session,
+  // which may carry no username.
+  if (isPicartoHost(host)) return hasPicartoSession(headers);
+  // §1198: BOOTH heart rides its website session,
+  // which may live in Web Storage and carry no
+  // username; check before the username gate.
+  if (isBoothHost(host)) {
+    return hasPixivFamilySession(headers, host) ||
+        hasCustomHostSession(headers);
+  }
   if ((identity.username?.trim().isEmpty ?? true)) return false;
   if (isSoFurryHost(host)) return hasSoFurryWebsiteSession(headers);
   if (isTailspaceHost(host) || isEhentaiFamilyHost(host)) {
@@ -149,7 +171,6 @@ bool postFavoriteSessionReady(Client client) {
   if (isWildDreamHost(host)) return hasWildDreamSession(headers);
   if (isBlueskyHost(host)) return blueskySessionFromHeaders(headers) != null;
   if (isPixivHost(host)) return hasPixivSession(headers);
-  if (isBoothHost(host)) return hasPixivFamilySession(headers, host);
   if (isFurAffinityHost(host)) return hasFurAffinitySession(headers);
   if (isDeviantArtHost(host)) return hasDeviantArtSession(headers);
   if (isItakuHost(host)) return hasItakuSession(headers);

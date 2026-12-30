@@ -65,15 +65,20 @@ void main() {
             'results': [_row(3), _row(4)],
             'links': {'next': null},
           },
-          _ => {'results': [], 'links': {'next': null}},
+          _ => {
+            'results': [],
+            'links': {'next': null},
+          },
         };
       });
-    final first = await itakuSearchPage(dio, itakuSearchQuery(''));
+    // §1192: All is a composite images+text merge; pin
+    // the single-leg cursor chain on the Image chip.
+    final first = await itakuSearchPage(dio, itakuSearchQuery('type:image'));
     expect(first.posts.map((p) => p.id), [1, 2]);
     expect(first.nextCursor, 'c2');
     final second = await itakuSearchPage(
       dio,
-      itakuSearchQuery(''),
+      itakuSearchQuery('type:image'),
       cursor: first.nextCursor,
     );
     expect(second.posts.map((p) => p.id), [3, 4]);

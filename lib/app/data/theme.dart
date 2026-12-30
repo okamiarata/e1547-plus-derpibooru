@@ -690,10 +690,7 @@ extension M2ThemeData on ThemeData {
   /// Foreground that stays readable on [accent]: dark text on
   /// light accents (the default yellow), light text on dark
   /// ones (Narinder red).
-  static Color _onAccent(Color accent) =>
-      ThemeData.estimateBrightnessForColor(accent) == Brightness.light
-      ? Colors.black
-      : Colors.white;
+  static Color _onAccent(Color accent) => onAccentColor(accent);
 }
 
 class AndroidStretchScrollBehaviour extends ScrollBehavior {

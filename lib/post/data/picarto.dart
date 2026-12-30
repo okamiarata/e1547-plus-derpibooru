@@ -8,7 +8,12 @@
 /// honestly instead of the generic Failed load.
 library;
 
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
 
 bool isPicartoHost(String input) {
   String name = input.trim().toLowerCase();
@@ -166,6 +171,300 @@ String picartoSearchWords(String tags) => [
 /// channel {name,avatar}, category (Adult/Creative),
 /// tags, title/description. Guest-readable in the HARs
 /// (no cookie/auth headers were present).
+/// §1204 HARs (Okami 2026-12-30, values redacted):
+/// artwork like/repost and channel follow are GraphQL
+/// mutations on ptvintern.picarto.tv/ptvapi —
+/// `likeArtwork(input:{artwork_id})` toggling, answering
+/// status success + data JSON {likes, liked};
+/// `shareArtwork(input:{artwork_id})` toggling, data
+/// {shares, post}; `updatefollowChannel(input:{follow,
+/// channel_id})` with the desired state, status success.
+/// The HARs carry no Cookie/Authorization (sanitized);
+/// ptvintern authenticates with the Bearer from Web
+/// Storage (§899), so the saved website session rides
+/// exactly like the Streaming reference — Picarto
+/// session handling itself is untouched.
+class PicartoArtworkRef {
+  const PicartoArtworkRef({
+    required this.artworkId,
+    required this.channelName,
+    this.channelId,
+  });
+
+  final String artworkId;
+  final String channelName;
+  final int? channelId;
+}
+
+/// Real artwork/channel ids by app post id: the Post id
+/// is an FNV hash, so the HAR mutations need the row's
+/// own id preserved from the listing that served it.
+final Map<int, PicartoArtworkRef> _picartoArtworkRefs = {};
+final Map<String, int> _picartoChannelIds = {};
+
+PicartoArtworkRef? picartoArtworkRefForPostId(int postId) =>
+    _picartoArtworkRefs[postId];
+
+int? picartoKnownChannelId(String channelName) =>
+    _picartoChannelIds[channelName.trim().toLowerCase()];
+
+bool hasPicartoSession(Map<String, String>? headers) =>
+    hasCustomHostSession(headers);
+
+/// §1204: saved-session headers for ptvintern only —
+/// Bearer lifted from Web Storage / the §899 pseudo-
+/// cookie (never sent as a cookie), real cookies beside
+/// it, lang/Origin/Referer as the HARs carry them.
+Map<String, String> picartoGalleryApiHeaders(Map<String, String>? headers) {
+  String? bearer = customHostBearerToken(headers);
+  final List<String> cookies = [];
+  for (final String part in (customHostCookieHeader(headers) ?? '').split(
+    ';',
+  )) {
+    final String trimmed = part.trim();
+    if (trimmed.startsWith('__fluffy_bearer=')) {
+      bearer ??= trimmed.substring('__fluffy_bearer='.length).trim();
+    } else if (trimmed.contains('=')) {
+      cookies.add(trimmed);
+    }
+  }
+  return {
+    'Accept': 'application/json',
+    'Content-Type': 'application/json',
+    'Origin': 'https://picarto.tv',
+    'Referer': 'https://picarto.tv/',
+    'lang': 'es',
+    if (cookies.isNotEmpty) 'Cookie': cookies.join('; '),
+    if (bearer != null && bearer.isNotEmpty) 'Authorization': 'Bearer $bearer',
+  };
+}
+
+Map<String, Object?> picartoLikeMutation(String artworkId) => {
+  'query':
+      'mutation (\$input: LikeArtworkInput!) { '
+      'likeArtwork(input: \$input) { status message '
+      'errors data __typename } }',
+  'variables': {
+    'input': {'artwork_id': artworkId},
+  },
+};
+
+Map<String, Object?> picartoShareMutation(String artworkId) => {
+  'query':
+      'mutation (\$input: ShareArtworkInput!) { '
+      'shareArtwork(input: \$input) { status message '
+      'errors data __typename } }',
+  'variables': {
+    'input': {'artwork_id': artworkId},
+  },
+};
+
+Map<String, Object?> picartoFollowMutation(
+  int channelId, {
+  required bool follow,
+}) => {
+  'operationName': 'UpdatefollowChannel',
+  'query':
+      r'mutation UpdatefollowChannel($channelId: Int!, '
+      r'$follow: Boolean!) { updatefollowChannel(input: '
+      r'{follow: $follow, channel_id: $channelId}) '
+      '{ message status __typename } }',
+  'variables': {'channelId': channelId, 'follow': follow},
+};
+
+/// One GraphQL toggle answer: status plus the inner
+/// data JSON ({likes, liked} / {shares, post}).
+({String? status, bool? active, int? count}) picartoToggleResult(
+  Object? body,
+  String field,
+) {
+  Object? decoded = body;
+  if (decoded is String) {
+    try {
+      decoded = jsonDecode(decoded);
+    } on Object {
+      decoded = null;
+    }
+  }
+  final Map<String, dynamic> root = _map(decoded);
+  final Map<String, dynamic> node = _map(_map(root['data'])[field]);
+  Object? inner = node['data'];
+  if (inner is String) {
+    try {
+      inner = jsonDecode(inner);
+    } on Object {
+      inner = null;
+    }
+  }
+  final Map<String, dynamic> data = _map(inner);
+  final Object? active = data['liked'] ?? data['post'];
+  final Object? count = data['likes'] ?? data['shares'];
+  return (
+    status: _string(node['status']),
+    active: active is bool ? active : null,
+    count: count is num ? count.round() : null,
+  );
+}
+
+final Logger _picartoLogger = Logger('PicartoGallery');
+
+Future<({bool active, int? count})> _picartoArtworkToggle(
+  Dio dio, {
+  required String leg,
+  required String field,
+  required Map<String, Object?> payload,
+  required Map<String, String>? headers,
+  required bool? want,
+}) async {
+  if (!hasPicartoSession(headers)) {
+    throw UnsupportedError(
+      'Picarto $leg needs your signed-in web session '
+      '(Edit account). Bookmarks stay local.',
+    );
+  }
+  final Response response = await dio.post(
+    'https://ptvintern.picarto.tv/ptvapi',
+    data: payload,
+    options: Options(
+      headers: picartoGalleryApiHeaders(headers),
+      validateStatus: (status) => status != null && status < 500,
+    ),
+  );
+  final result = picartoToggleResult(response.data, field);
+  final int status = response.statusCode ?? 0;
+  _picartoLogger.info('Picarto leg', {
+    'leg': leg,
+    'outcome': status >= 400
+        ? 'http-$status'
+        : result.status == 'success' && result.active != null
+        ? 'ok'
+        : 'unconfirmed',
+    'status': status,
+    'active': result.active,
+    'seeded': picartoGalleryApiHeaders(headers).containsKey('Cookie'),
+    'bearer': picartoGalleryApiHeaders(headers).containsKey('Authorization'),
+  });
+  if (status >= 400 ||
+      result.status != 'success' ||
+      result.active == null ||
+      (want != null && result.active != want)) {
+    throw UnsupportedError(
+      'Picarto did not confirm the $leg (HTTP $status). '
+      'Reconnect the web session in Edit account and '
+      'try again, or do it on Picarto.',
+    );
+  }
+  return (active: result.active!, count: result.count);
+}
+
+/// §1204 heart: the mutation toggles, so when the
+/// desired state is already the confirmed state the
+/// client checks its cache and no second toggle fires.
+Future<({bool active, int? count})> picartoSetArtworkLike(
+  Dio dio, {
+  required PicartoArtworkRef ref,
+  required bool like,
+  required Map<String, String>? headers,
+}) => _picartoArtworkToggle(
+  dio,
+  leg: 'like',
+  field: 'likeArtwork',
+  payload: picartoLikeMutation(ref.artworkId),
+  headers: headers,
+  want: like,
+);
+
+/// §1204 repost/share toggle; returns the landed state.
+Future<({bool active, int? count})> picartoToggleArtworkRepost(
+  Dio dio, {
+  required PicartoArtworkRef ref,
+  required Map<String, String>? headers,
+}) => _picartoArtworkToggle(
+  dio,
+  leg: 'repost',
+  field: 'shareArtwork',
+  payload: picartoShareMutation(ref.artworkId),
+  headers: headers,
+  want: null,
+);
+
+/// §1204 channel follow with the desired state.
+Future<void> picartoSetChannelFollow(
+  Dio dio, {
+  required int channelId,
+  required bool follow,
+  required Map<String, String>? headers,
+}) async {
+  if (!hasPicartoSession(headers)) {
+    throw UnsupportedError(
+      'Picarto Follow needs your signed-in web session '
+      '(Edit account). Subscribe stays local.',
+    );
+  }
+  final Response response = await dio.post(
+    'https://ptvintern.picarto.tv/ptvapi',
+    data: picartoFollowMutation(channelId, follow: follow),
+    options: Options(
+      headers: picartoGalleryApiHeaders(headers),
+      validateStatus: (status) => status != null && status < 500,
+    ),
+  );
+  final result = picartoToggleResult(response.data, 'updatefollowChannel');
+  final int status = response.statusCode ?? 0;
+  _picartoLogger.info('Picarto leg', {
+    'leg': 'follow',
+    'outcome': status >= 400
+        ? 'http-$status'
+        : result.status == 'success'
+        ? 'ok'
+        : 'unconfirmed',
+    'status': status,
+    'follow': follow,
+  });
+  if (status >= 400 || result.status != 'success') {
+    throw UnsupportedError(
+      'Picarto did not confirm the Follow change '
+      '(HTTP $status). Reconnect the web session in '
+      'Edit account and try again, or follow on Picarto.',
+    );
+  }
+}
+
+/// §1204: channel numeric id for [channelName] — the
+/// artwork row's own id when known, else the proven
+/// channel-detail route (§899, guest-readable).
+Future<int?> picartoChannelIdForName(
+  Dio dio,
+  String channelName, {
+  Map<String, String>? headers,
+}) async {
+  final int? known = picartoKnownChannelId(channelName);
+  if (known != null) return known;
+  final Response response = await dio.get(
+    'https://ptvintern.picarto.tv/api/channel/detail/'
+    '${Uri.encodeComponent(channelName.trim())}',
+    options: Options(
+      headers: picartoGalleryApiHeaders(headers),
+      validateStatus: (status) => status != null && status < 500,
+    ),
+  );
+  Object? body = response.data;
+  if (body is String) {
+    try {
+      body = jsonDecode(body);
+    } on Object {
+      body = null;
+    }
+  }
+  final Map<String, dynamic> channel = _map(_map(body)['channel']);
+  final Object? id = channel['id'];
+  final int? parsed = id is num ? id.round() : int.tryParse('$id');
+  if (parsed != null) {
+    _picartoChannelIds[channelName.trim().toLowerCase()] = parsed;
+  }
+  return parsed;
+}
+
 Post? picartoPostFromArtwork(Map<String, dynamic> row) {
   final Map<String, dynamic> image = _map(row['default_image']);
   final Map<String, dynamic> thumb = _map(row['thumbnail_image']);
@@ -180,8 +479,26 @@ Post? picartoPostFromArtwork(Map<String, dynamic> row) {
       : 'jpg';
   int dim(Object? v, int fallback) =>
       v is num ? v.round() : int.tryParse('$v') ?? fallback;
+  final int postId = _fnv('picarto/artwork/${row['id'] ?? name}');
+  // §1204: preserve the real ids the HAR mutations need.
+  final String? artworkId =
+      _string(row['id']) ?? (row['id'] is num ? '${row['id']}' : null);
+  final Object? rawChannelId = channel['id'];
+  final int? channelId = rawChannelId is num
+      ? rawChannelId.round()
+      : int.tryParse('$rawChannelId');
+  if (artworkId != null) {
+    _picartoArtworkRefs[postId] = PicartoArtworkRef(
+      artworkId: artworkId,
+      channelName: channelName,
+      channelId: channelId,
+    );
+  }
+  if (channelId != null) {
+    _picartoChannelIds[channelName.toLowerCase()] = channelId;
+  }
   return Post(
-    id: _fnv('picarto/artwork/${row['id'] ?? name}'),
+    id: postId,
     file: 'https://images.picarto.tv/gallery/$name',
     sample: 'https://images.picarto.tv/gallery/$name',
     preview: _string(thumb['name']) == null
@@ -213,8 +530,8 @@ Post? picartoPostFromArtwork(Map<String, dynamic> row) {
     vote: null,
     isDeleted: false,
     rating: category == 'adult' ? Rating.e : Rating.q,
-    favCount: 0,
-    isFavorited: false,
+    favCount: dim(row['likes'] ?? row['likes_count'], 0),
+    isFavorited: row['liked'] == true || row['is_liked'] == true,
     commentCount: 0,
     description: [
       title,

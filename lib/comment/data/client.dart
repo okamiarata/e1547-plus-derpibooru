@@ -451,6 +451,14 @@ class CommentClient {
           body: {
             'comment': {'body': content},
           },
+          // §1216 sister: comment write seeded like the
+          // fave leg, never born guest on Linux.
+          seedCookies: philomenaWriteSeedCookies(
+            hiddenSeedCookies(identity.headers),
+          ),
+          seedWebStorage: customHostWebStorageRawEntries(
+            identity.headers,
+          ),
         );
       } else {
         await PhilomenaWebExecutor.write(

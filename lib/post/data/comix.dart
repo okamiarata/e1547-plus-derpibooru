@@ -2,8 +2,14 @@
 /// hay que meter nhentai y comix»). Manga/manhwa/manhua
 /// reader, Manga/Series only. Guest reads, optional
 /// website session for the account library, no API key
-/// invented, no local like (Bookmarks/Status local;
-/// library sync only with the saved session, HAR first).
+/// invented, no local like. §1213 (Okami 2026-12-30
+/// 13:36 CST PC: «En comix tampoco sirve el like y
+/// favoritos»): the heart is the site's own library/
+/// bookmark toggle clicked inside the seeded hidden
+/// detail page (its client signs), Favorites reads the
+/// account library the site's own nav links to; the
+/// §1010 HARs covered reading/genres, never the
+/// library toggle, so no route is guessed here.
 ///
 /// The site's `/api/v1` is signed (`1k4.*` token) and
 /// chapters/pages answer encrypted (`x-enc`); the
@@ -783,7 +789,10 @@ List<Post> parseComixReader(
       continue;
     }
     final String stem = lower
-        .split('?').first.split('#').first
+        .split('?')
+        .first
+        .split('#')
+        .first
         .replaceAll(RegExp(r'@\d+(?=\.)'), '')
         .replaceAll(RegExp(r'-\d+x\d+(?=\.)'), '');
     if (!stems.add(stem)) continue;
@@ -1246,12 +1255,211 @@ String comixGenreScript(String genre) => comixDomCardsScript()
           'var deadline',
     );
 
+/// §1213: stand on the site home signed in, follow
+/// the library/bookmarks/favourites link its own nav
+/// serves (never a guessed route), then read the
+/// rendered title cards. Login wall is named, an
+/// empty library is honest empty.
+String comixLibraryScript() => r"""
+(function(){
+  var deadline = Date.now() + 22000;
+  var clicked = false;
+  var read = function(){
+    var seen = {}, cards = [];
+    document.querySelectorAll('a[href*="/title/"]').forEach(function(a){
+      var href = a.href || a.getAttribute('href') || '';
+      if (!/\/title\/[a-z0-9]+-[^\/?#]+\/?(\?[^#]*)?$/.test(href)) return;
+      if (seen[href]) return;
+      var img = a.querySelector('img');
+      var cover = img ? (img.currentSrc || img.src || img.getAttribute('data-src') || '') : '';
+      if (!cover) return;
+      seen[href] = true;
+      cards.push({href: href, cover: cover,
+        title: (a.getAttribute('title') || (img && img.alt) || a.textContent || '').trim()});
+    });
+    return cards;
+  };
+  var poll = function(){
+    if (!clicked) {
+      var link = null;
+      document.querySelectorAll('a[href]').forEach(function(a){
+        if (link) return;
+        var href = (a.getAttribute('href') || '').toLowerCase();
+        var text = (a.textContent || '').trim().toLowerCase();
+        if (/\/(library|bookmarks?|favorites?|favourites?|following|collection)/.test(href) ||
+            /^(library|bookmarks?|favorites?|favourites?|following|my library)$/.test(text)) link = a;
+      });
+      if (link) { clicked = true; link.click(); }
+      else if (Date.now() > deadline) {
+        post(JSON.stringify({outcome: 'no-link', cards: []})); return;
+      }
+      setTimeout(poll, 700); return;
+    }
+    var cards = read();
+    var body = (document.body && document.body.innerText || '').toLowerCase();
+    var login = /sign in|log in|login/.test(body) &&
+      !!document.querySelector('input[type="password"]');
+    if (cards.length) {
+      post(JSON.stringify({outcome: 'ok', cards: cards})); return;
+    }
+    if (Date.now() > deadline) {
+      post(JSON.stringify({outcome: login ? 'login' : 'empty', cards: []}));
+      return;
+    }
+    setTimeout(poll, 700);
+  };
+  poll();
+})();
+""";
+
+/// §1213: click the library/bookmark/follow toggle
+/// the detail page itself serves and confirm the
+/// state flip in its own label; no signed API route
+/// is forged. Already in the desired state is ok.
+String comixToggleScript({required bool favorite}) =>
+    """
+(function(){
+  var want = ${favorite ? 'true' : 'false'};
+  var deadline = Date.now() + 22000;
+  var find = function(){
+    var found = null;
+    document.querySelectorAll('button,a,[role="button"]').forEach(function(el){
+      if (found) return;
+      var label = ((el.getAttribute('aria-label') || '') + ' ' +
+        (el.getAttribute('title') || '') + ' ' +
+        (el.textContent || '')).trim().toLowerCase();
+      if (!/bookmark|library|follow|favorite|favourite/.test(label)) return;
+      if (/chapter|read|share|report/.test(label)) return;
+      found = {el: el, label: label};
+    });
+    return found;
+  };
+  var active = function(label){
+    return /remove|unfollow|bookmarked|in library|following|favorited|favourited/.test(label);
+  };
+  var clicked = false;
+  var poll = function(){
+    var hit = find();
+    if (!hit) {
+      if (Date.now() > deadline) {
+        post(JSON.stringify({outcome: 'no-toggle'})); return;
+      }
+      setTimeout(poll, 700); return;
+    }
+    var now = active(hit.label);
+    if (now === want) {
+      post(JSON.stringify({outcome: clicked ? 'ok' : 'already', active: now}));
+      return;
+    }
+    if (!clicked) { clicked = true; hit.el.click(); }
+    if (Date.now() > deadline) {
+      post(JSON.stringify({outcome: 'unconfirmed', active: now})); return;
+    }
+    setTimeout(poll, 700);
+  };
+  poll();
+})();
+""";
+
+/// §1213: heart write through the seeded hidden
+/// detail page. Throws honestly naming the library
+/// toggle HAR (a flow the §1010 captures never
+/// covered) when the page serves no toggle.
+Future<void> comixSetFavorite(
+  ComixRef ref, {
+  required bool favorite,
+  Map<String, String>? sessionHeaders,
+}) async {
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  final int seeded = hiddenSeedCookies(sessionHeaders).length;
+  final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
+  if (runner == null) {
+    throw const ComixException(
+      'Comix likes need the in-app website session. '
+      'Reconnect it in Edit account and retry.',
+    );
+  }
+  final String text = await runner(
+    pageUrl: ref.url,
+    script: comixToggleScript(favorite: favorite),
+    seedCookies: hiddenSeedCookies(sessionHeaders),
+    seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+  ).timeout(const Duration(seconds: 30));
+  final Object? decoded = jsonDecode(text);
+  final String outcome = decoded is Map
+      ? '${decoded['outcome'] ?? 'error'}'
+      : 'error';
+  _logger.info(
+    'ComixLike leg=hidden outcome=$outcome '
+    'favorite=$favorite seeded=$seeded storage=$storage',
+  );
+  if (outcome == 'ok' || outcome == 'already') return;
+  throw ComixException(
+    outcome == 'no-toggle'
+        ? 'Comix did not serve its library/bookmark '
+              'toggle on that title page; a sanitized HAR '
+              'of adding it to your library would unlock '
+              'the like. Your saved session was not deleted.'
+        : 'Comix did not confirm the library change; '
+              'reconnect the website session in Edit '
+              'account and retry. Your saved session was '
+              'not deleted.',
+  );
+}
+
 Future<List<Post>> comixSearch(
   Dio dio, {
   String tags = '',
   int page = 1,
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
+  // §1213: account library (Favorites). The hidden
+  // page follows the site's own library nav link
+  // seeded with the saved session; never the generic
+  // route, never a guessed library URL.
+  if (tags.trim() == 'fav:me') {
+    if (page > 1) return const [];
+    final WebsitePageScriptRunner? favRunner = websitePageScriptRunner;
+    if (favRunner == null) {
+      throw const ComixException(
+        'Comix favorites need the in-app website '
+        'session. Reconnect it in Edit account.',
+      );
+    }
+    final int seeded = hiddenSeedCookies(sessionHeaders).length;
+    final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
+    final String text = await favRunner(
+      pageUrl: '$comixBaseUrl/',
+      script: comixLibraryScript(),
+      seedCookies: hiddenSeedCookies(sessionHeaders),
+      seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+    ).timeout(const Duration(seconds: 30));
+    final Object? decoded = jsonDecode(text);
+    final String outcome = decoded is Map
+        ? '${decoded['outcome'] ?? 'error'}'
+        : 'error';
+    final List<Post> posts = decoded is Map
+        ? [
+            for (final Post post in parseComixDomCards(decoded['cards']))
+              post.copyWith(isFavorited: true),
+          ]
+        : const [];
+    _logger.info(
+      'Comix leg leg=hidden outcome=$outcome '
+      'favorites=true posts=${posts.length} '
+      'seeded=$seeded storage=$storage',
+    );
+    if (outcome == 'login' || outcome == 'no-link') {
+      throw const ComixException(
+        'Comix did not open your library with the '
+        'saved session; reconnect the website session '
+        'in Edit account and confirm with the '
+        'checkmark. Your saved session was not deleted.',
+      );
+    }
+    return posts;
+  }
   final String url = comixListUrl(tags, page);
   // §1031: genre survives page 2+ (was page 1 only, so
   // paging a category dropped its filter).
@@ -1270,6 +1478,8 @@ Future<List<Post>> comixSearch(
       final String text = await runner(
         pageUrl: url,
         script: comixApiListScript(comixApiListUrl(tags, page)),
+        seedCookies: hiddenSeedCookies(sessionHeaders),
+        seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
       ).timeout(const Duration(seconds: 25));
       final Object? decoded = jsonDecode(text);
       int status = 0;
@@ -1302,6 +1512,8 @@ Future<List<Post>> comixSearch(
         script: genre == null || genreId != null
             ? comixDomCardsScript()
             : comixGenreScript(genre),
+        seedCookies: hiddenSeedCookies(sessionHeaders),
+        seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
       ).timeout(const Duration(seconds: 25));
       final List<Post> posts = parseComixDomCards(jsonDecode(text));
       _logger.info(
@@ -1354,6 +1566,7 @@ Future<({Post post, List<Post> chapters})> comixDetail(
   Dio dio,
   ComixRef ref, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   final String html = await _fetchHtml(dio, ref.url, cancelToken: cancelToken);
   var detail = parseComixDetail(html, ref);
@@ -1368,6 +1581,8 @@ Future<({Post post, List<Post> chapters})> comixDetail(
       final String text = await runner(
         pageUrl: ref.url,
         script: comixDomChaptersScript(),
+        seedCookies: hiddenSeedCookies(sessionHeaders),
+        seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
       ).timeout(const Duration(seconds: 38));
       final List<Post> chapters = mergeComixChapters(
         detail,
@@ -1403,6 +1618,7 @@ Future<List<Post>> comixReaderPages(
   required String chapter,
   Rating rating = Rating.q,
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   final String url = '${ref.url}/$chapter';
   final WebsitePageScriptRunner? runner = websitePageScriptRunner;
@@ -1411,6 +1627,8 @@ Future<List<Post>> comixReaderPages(
       final String text = await runner(
         pageUrl: url,
         script: comixDomReaderScript(),
+        seedCookies: hiddenSeedCookies(sessionHeaders),
+        seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
       ).timeout(const Duration(seconds: 55));
       final Object? decoded = jsonDecode(text);
       if (decoded is List && decoded.isNotEmpty) {

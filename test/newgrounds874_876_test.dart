@@ -48,7 +48,7 @@ void main() {
     expect(
       byKey['art']!.url(hot: false, page: 1),
       'https://www.newgrounds.com/art/browse?type=all&'
-      'interval=all&genre=0&artist-type=approved&sort=date',
+      'interval=all&genre=0&artist-type=approved&sort=date&suitabilities=etma',
     );
     expect(byKey['art']!.url(hot: true, page: 2), contains('/art/popular?'));
     expect(byKey['art']!.url(hot: true, page: 2), contains('offset=28'));

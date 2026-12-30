@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:e1547/files/files.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/shared/data/media_headers.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:path/path.dart';
@@ -40,7 +41,22 @@ CacheManager createFileCache({
   );
 }
 
+/// §1211 enmienda por log (Okami 2026-12-30 13:29
+/// CST): el log enviado era anterior a la captura
+/// Nyiff y no traía ninguna línea Nyiff, así que la
+/// causa de las portadas warning quedó sin prueba en
+/// log. Un fallo de media Nyiff ahora deja línea
+/// propia (host/status/tipo, sin URL ni valores)
+/// para que el próximo log sí distinga muro de
+/// transporte de otra cosa.
+bool nyiffMediaLogHost(String host) {
+  final String lower = host.toLowerCase();
+  return lower == 'nyiff.net' || lower.endsWith('.nyiff.net');
+}
+
 class _MediaRefererInterceptor extends Interceptor {
+  static final Logger _nyiffLogger = Logger('NyiffMedia');
+
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     final Map<String, String>? headers = mediaHttpHeaders(
@@ -52,6 +68,20 @@ class _MediaRefererInterceptor extends Interceptor {
       }
     }
     handler.next(options);
+  }
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    final String host = err.requestOptions.uri.host;
+    if (nyiffMediaLogHost(host)) {
+      _nyiffLogger.warn('NyiffMedia leg', {
+        'outcome': 'error',
+        'host': host.toLowerCase(),
+        'status': err.response?.statusCode,
+        'error_type': err.type.name,
+      });
+    }
+    handler.next(err);
   }
 }
 

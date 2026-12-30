@@ -290,7 +290,7 @@ class _StoriesPageState extends State<StoriesPage> {
               title: Text(context.tr('Import a fanfic')),
               subtitle: Text(
                 context.tr(
-                  'Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions or FSE link',
+                  'Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions, FSE or Linpx link',
                 ),
               ),
             ),

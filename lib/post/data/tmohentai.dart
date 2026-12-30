@@ -104,6 +104,30 @@
 /// route), and confirms by the answered `active`.
 /// No local like; guest gets the sign-in hint and
 /// Bookmarks. Loli/shota block unchanged.
+/// §1212 (Okami 2026-12-30 13:31 CST, PC Manga build
+/// §1162–§1189, Anonymous Home «Failed to load posts»
+/// Cloudflare: «tmohentai no funciona en guest»): the
+/// read leg was Dio-only, so a Cloudflare wall on the
+/// guest Home was final and the error told a guest to
+/// reconnect a session that was never saved — the
+/// MyGallery §1162 / VerComicsPorno §1165 shape in
+/// this source, which never got their hidden read
+/// leg. A wall/403/503 now falls to the hidden
+/// browser reading the same page (guest as-is, saved
+/// session seeded cookies + Web Storage when one
+/// exists, §1181 shape); only a real page counts,
+/// never the wall itself. Loli/shota block unchanged.
+/// §1212 enmienda (Okami 2026-12-30 13:33 CST, PC
+/// Manga Favorites signed in «Failed to load posts»
+/// Try again: «Y con sesion no carga favoritos»):
+/// favorites() had no TMOHentai branch, so Favorites
+/// fell to generic e621 `/favorites.json` (Weasyl
+/// §1195 / nhentai §1210 twin). Account favourites
+/// are the site's own `/favoritos` page (§1041 nav
+/// «Mis favoritos»), read Dio-first and, when Dio
+/// lands on the login page, through the hidden leg
+/// seeded cookies + Web Storage. Loli/shota block
+/// unchanged; guest gets the sign-in hint.
 library;
 
 import 'dart:convert';
@@ -986,11 +1010,115 @@ bool _looksLikeWall(String html) {
       lower.contains('attention required');
 }
 
+/// §1212: a hidden answer counts only as a real
+/// TMOHentai page, never the wall itself; real
+/// `/library/` cards win lingering wall markers
+/// beside them (§1165 shape).
+bool tmoHentaiHtmlUsable(String html) {
+  if (html.trim().isEmpty) return false;
+  if (html.contains('/library/')) return true;
+  final String lower = html.toLowerCase();
+  return !_looksLikeWall(html) &&
+      (lower.contains('tmohentai') || lower.contains('og:title'));
+}
+
+/// §1212: read [url] in the hidden browser (real
+/// browser agent; guest as-is, saved session seeded
+/// cookies + Web Storage when one exists). Own host
+/// only; null when no reader/unusable.
+Future<String?> tmoHentaiHiddenDocument(
+  String url, {
+  Map<String, String>? sessionHeaders,
+}) async {
+  if (!isTmoHentaiHost(Uri.tryParse(url)?.host ?? '')) return null;
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  final String html = await reader(
+    host: tmoHentaiBaseUrl,
+    url: url,
+    seedCookies: hiddenSeedCookies(sessionHeaders),
+    seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+  );
+  return tmoHentaiHtmlUsable(html) ? html : null;
+}
+
+Future<String?> _hiddenLeg(
+  String url,
+  int? status, {
+  Map<String, String>? sessionHeaders,
+}) async {
+  final int seeded = hiddenSeedCookies(sessionHeaders).length;
+  final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
+  try {
+    final String? hidden = await tmoHentaiHiddenDocument(
+      url,
+      sessionHeaders: sessionHeaders,
+    );
+    _logger.info(
+      'TmoHentai leg=hidden '
+      'outcome=${hidden != null
+          ? 'ok'
+          : websiteDocumentReader == null
+          ? 'no-reader'
+          : 'unusable'} '
+      'status=$status seeded=$seeded storage=$storage',
+    );
+    return hidden;
+  } on Object catch (error) {
+    _logger.info(
+      'TmoHentai leg=hidden '
+      'outcome=${hiddenSessionFailureOutcome(error)} '
+      'status=$status seeded=$seeded storage=$storage',
+    );
+    return null;
+  }
+}
+
+/// §1212 guest-honest wall error: a guest is never
+/// told to reconnect a session never saved; a saved
+/// session is never deleted over one wall.
+String tmoHentaiWalledError({required bool hasSession}) => hasSession
+    ? 'TMOHentai respondió con comprobación de '
+          'Cloudflare. Tu sesión guardada no se borró; '
+          'reconecta la sesión web en Editar cuenta y '
+          'confirma con la palomita, luego reintenta. '
+          'Si sigue, hace falta un HAR sanitizado de '
+          'Home.'
+    : 'TMOHentai no cargó como guest: respondió con '
+          'comprobación de Cloudflare y la lectura '
+          'guest tampoco pasó. Toca Retry; iniciar '
+          'sesión web en Editar cuenta también puede '
+          'ayudar. Si sigue, hace falta un HAR '
+          'sanitizado de Home.';
+
+/// §1212 enmienda: login form with no work cards —
+/// an account page answering guest, never an empty
+/// favourites list.
+bool tmoHentaiLooksLikeLogin(String html) {
+  if (html.contains('/library/')) return false;
+  final String lower = html.toLowerCase();
+  return lower.contains('type="password"') || lower.contains("type='password'");
+}
+
 Future<String> _fetchHtml(
   Dio dio,
   String url, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
+  final bool hasSession =
+      hiddenSeedCookies(sessionHeaders).isNotEmpty ||
+      customHostWebStorageRawEntries(sessionHeaders).isNotEmpty;
+  Future<String> hiddenOrThrow(int? status) async {
+    final String? hidden = await _hiddenLeg(
+      url,
+      status,
+      sessionHeaders: sessionHeaders,
+    );
+    if (hidden != null) return hidden;
+    throw TmoHentaiException(tmoHentaiWalledError(hasSession: hasSession));
+  }
+
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
       url,
@@ -998,29 +1126,44 @@ Future<String> _fetchHtml(
       cancelToken: cancelToken,
     );
     final String html = response.data?.toString() ?? '';
-    if (_looksLikeWall(html)) {
-      _logger.info('TmoHentai leg outcome=wall');
-      throw const TmoHentaiException(
-        'TMOHentai respondió con comprobación de '
-        'Cloudflare. Reconecta la sesión web en Editar '
-        'cuenta y confirma con la palomita, luego '
-        'reintenta. Si sigue, hace falta un HAR '
-        'sanitizado de Home.',
+    if (tmoHentaiLooksLikeLogin(html)) {
+      // §1212 enmienda: account page answered with the
+      // login form (saved cookie not live on Dio);
+      // the seeded hidden leg may still hold it.
+      _logger.info('TmoHentai leg outcome=login');
+      final String? hidden = await _hiddenLeg(
+        url,
+        response.statusCode,
+        sessionHeaders: sessionHeaders,
       );
+      if (hidden != null && !tmoHentaiLooksLikeLogin(hidden)) {
+        return hidden;
+      }
+      throw TmoHentaiException(
+        hasSession
+            ? 'TMOHentai pidió iniciar sesión otra vez '
+                  'con tu sesión guardada, que no se '
+                  'borró. Reconecta la sesión web en '
+                  'Editar cuenta, confirma con la '
+                  'palomita y reintenta.'
+            : 'Los favoritos de TMOHentai necesitan '
+                  'iniciar sesión web en Editar cuenta '
+                  'y confirmar con la palomita. Sin '
+                  'sesión usa Bookmarks.',
+      );
+    }
+    if (_looksLikeWall(html) && !tmoHentaiHtmlUsable(html)) {
+      _logger.info('TmoHentai leg outcome=wall');
+      return await hiddenOrThrow(response.statusCode);
     }
     return html;
   } on DioException catch (e) {
+    if (CancelToken.isCancel(e)) rethrow;
     _logger.info(
       'TmoHentai leg outcome=error status=${e.response?.statusCode}',
     );
     if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
-      throw const TmoHentaiException(
-        'TMOHentai respondió con comprobación de '
-        'Cloudflare. Reconecta la sesión web en Editar '
-        'cuenta y confirma con la palomita, luego '
-        'reintenta. Si sigue, hace falta un HAR '
-        'sanitizado de Home.',
-      );
+      return hiddenOrThrow(e.response?.statusCode);
     }
     rethrow;
   }
@@ -1031,6 +1174,12 @@ Future<String> _fetchHtml(
 /// = WordPress search. `order:score` has no verified
 /// Hot route, so it stays Home order, never faked.
 String tmoHentaiListUrl(String tags, int page) {
+  // §1212 enmienda: account favourites page.
+  if (RegExp(
+    r'(^|\s)fav(ou?rite[sd]?)?(:|\s|$)',
+  ).hasMatch(tags.trim().toLowerCase())) {
+    return '$tmoHentaiBaseUrl/favoritos';
+  }
   final List<String> words = tags
       .trim()
       .split(RegExp(r'\s+'))
@@ -1108,6 +1257,7 @@ _enrichTaglessCards(
   Dio dio,
   List<Post> posts, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   final Stopwatch watch = Stopwatch()..start();
   final List<Post?> result = List<Post?>.of(posts);
@@ -1133,7 +1283,7 @@ _enrichTaglessCards(
       artist: _artistTag(meta),
       uploader: meta.uploaderName,
       description: synopsis,
-    );
+    ).copyWith(isFavorited: card.isFavorited);
     if (_prohibited(merged)) {
       _prohibitedSlugs.add(slug);
       result[i] = null;
@@ -1180,6 +1330,7 @@ _enrichTaglessCards(
           dio,
           '$tmoHentaiBaseUrl/$slug',
           cancelToken: cancelToken,
+          sessionHeaders: sessionHeaders,
         );
         final Post meta = parseTmoHentaiDetail(html, slug, metaOnly: true).post;
         _detailMetaBySlug[slug] = meta;
@@ -1210,6 +1361,7 @@ Future<List<Post>> tmoHentaiSearch(
   String tags = '',
   int page = 1,
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   if (tmoHentaiQueryProhibited(tags)) {
     _logger.info('TmoHentai leg outcome=blocked page=$page posts=0');
@@ -1226,7 +1378,12 @@ Future<List<Post>> tmoHentaiSearch(
     }
     url = next;
   }
-  final String html = await _fetchHtml(dio, url, cancelToken: cancelToken);
+  final String html = await _fetchHtml(
+    dio,
+    url,
+    cancelToken: cancelToken,
+    sessionHeaders: sessionHeaders,
+  );
   final List<Post> listed = parseTmoHentaiList(html);
   final String? next = parseTmoHentaiNextPageUrl(html, url);
   if (next != null) {
@@ -1234,10 +1391,14 @@ Future<List<Post>> tmoHentaiSearch(
   } else {
     _nextPageByKey.remove('$tags|${page + 1}');
   }
+  final bool accountFavorites = url.contains('/favoritos');
   final enriched = await _enrichTaglessCards(
     dio,
-    listed,
+    accountFavorites
+        ? [for (final Post p in listed) p.copyWith(isFavorited: true)]
+        : listed,
     cancelToken: cancelToken,
+    sessionHeaders: sessionHeaders,
   );
   final List<Post> posts = enriched.posts;
   _logger.info(
@@ -1246,7 +1407,8 @@ Future<List<Post>> tmoHentaiSearch(
     'next=${next == null ? 'none' : 'present'} '
     'tagged=${posts.where((p) => p.allTags.isNotEmpty).length} '
     'enriched=${enriched.enriched} blocked=${enriched.blocked} '
-    'unknown=${enriched.unknown} enrichMs=${enriched.ms}',
+    'unknown=${enriched.unknown} enrichMs=${enriched.ms} '
+    'favorites=$accountFavorites',
   );
   return posts;
 }
@@ -1262,6 +1424,7 @@ Future<({Post post, List<Post> pages})> tmoHentaiDetail(
   String slug, {
   CancelToken? cancelToken,
   bool preferCache = false,
+  Map<String, String>? sessionHeaders,
 }) async {
   final Stopwatch watch = Stopwatch()..start();
   if (_prohibitedSlugs.contains(slug)) {
@@ -1281,6 +1444,7 @@ Future<({Post post, List<Post> pages})> tmoHentaiDetail(
       slug,
       cancelToken: cancelToken,
       watch: watch,
+      sessionHeaders: sessionHeaders,
     );
   } on Object {
     // §1061: a wall/timeout on refetch never fails
@@ -1301,11 +1465,13 @@ Future<({Post post, List<Post> pages})> _tmoHentaiDetailFresh(
   String slug, {
   CancelToken? cancelToken,
   required Stopwatch watch,
+  Map<String, String>? sessionHeaders,
 }) async {
   final String html = await _fetchHtml(
     dio,
     '$tmoHentaiBaseUrl/$slug',
     cancelToken: cancelToken,
+    sessionHeaders: sessionHeaders,
   );
   final detail = parseTmoHentaiDetail(html, slug);
   _detailMetaBySlug[slug] = detail.post;
@@ -1326,6 +1492,7 @@ Future<({Post post, List<Post> pages})> _tmoHentaiDetailFresh(
         dio,
         '$tmoHentaiBaseUrl/view_uploads/${detail.uploads.first}',
         cancelToken: cancelToken,
+        sessionHeaders: sessionHeaders,
       );
       final List<Post> readerPages = parseTmoHentaiReaderPages(
         readerHtml,
@@ -1459,12 +1626,14 @@ List<TmoHentaiCategory> parseTmoHentaiTagCategories(String html) {
 Future<List<TmoHentaiCategory>> tmoHentaiCategories(
   Dio dio, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   try {
     final String html = await _fetchHtml(
       dio,
       '$tmoHentaiBaseUrl/tags',
       cancelToken: cancelToken,
+      sessionHeaders: sessionHeaders,
     );
     final List<TmoHentaiCategory> tags = parseTmoHentaiTagCategories(html);
     _logger.info('TmoHentai leg outcome=categories tags=${tags.length}');

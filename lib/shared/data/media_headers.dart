@@ -409,6 +409,17 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // §1036 failure. Referer + browser UA below, both
     // faces; guest only, no cookie ever rides here.
     fallback = 'https://hentaidb.xyz/';
+  } else if (host == 'nyiff.net' || host.endsWith('.nyiff.net')) {
+    // §1211 (Okami 2026-12-30 13:28 CST): Nyiff Manga
+    // Home titles/authors loaded, every cover a warning
+    // tile. §1188 reads the guest listing HTML with a
+    // browser agent over dart:io; the covers/pages on
+    // the same host (/content/<id>/t/<n>.webp thumbs,
+    // /content/<id>/<n>.webp pages) were then requested
+    // bare and walled the same way — the HentaiDB §1106
+    // / VerComicsPorno §1036 failure. Referer + browser
+    // UA below; guest-only, no cookie ever rides here.
+    fallback = 'https://nyiff.net/';
   } else if (host == 'rule34.xxx' || host.endsWith('.rule34.xxx')) {
     // §1148 (Okami 2026-12-28 12:32 CST): Kurosearch PC
     // Home posts/authors loaded, every cover a warning
@@ -500,6 +511,7 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
         fallback == 'https://vercomicsporno.com/' ||
         fallback == 'https://vermangasporno.com/' ||
         fallback == 'https://hentaidb.xyz/' ||
+        fallback == 'https://nyiff.net/' ||
         fallback == 'https://kurosearch.com/' ||
         fallback == 'https://www.fanbox.cc/' ||
         (fallback?.startsWith('https://e-hentai.org/') ?? false) ||

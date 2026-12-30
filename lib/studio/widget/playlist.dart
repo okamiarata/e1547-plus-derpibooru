@@ -7,6 +7,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/data/file_listing.dart';
@@ -2196,13 +2197,30 @@ final ValueNotifier<bool> playbackExpanded = ValueNotifier<bool>(false)
 /// page is alive to carry them. A flag with no owner
 /// left self-heals back to the collapsed bar.
 class _ExpandedSurface {
-  _ExpandedSurface(this.token, {required this.isPage});
+  _ExpandedSurface(
+    this.token, {
+    required this.isPage,
+    this.isDetailMarker = false,
+  });
 
   final Object token;
 
   /// The §935 expanded page carries minimize + X in
   /// its title bar; the detail marker does not.
   final bool isPage;
+
+  /// §1221: detail-fullscreen marker (not the §935
+  /// expanded page itself), even when it carries a
+  /// title bar and therefore counts as [isPage] for
+  /// button ownership.
+  final bool isDetailMarker;
+
+  /// §1221: set when the expanded page enrolls over
+  /// this marker — its didPopNext must not reclaim
+  /// the expanded bar layout the user just closed
+  /// (title/flechita/X gone, black controls-only bar
+  /// over the detail, Anikoto 2026-12-30 14:09 CST).
+  bool suppressedAfterEnroll = false;
   VoidCallback? minimize;
 
   /// §1124 (Okami 2026-12-28 00:59 CST phone,
@@ -2239,16 +2257,56 @@ class _ExpandedSurface {
   /// a bar only follows owners of its own.
   NavigatorState? navigator;
 
-  bool get isCurrent => route == null || route!.isCurrent;
+  /// §1221 (Okami 2026-12-30 14:09 CST PC, Anikoto):
+  /// «El reproductor sigue bugeandose despues de
+  /// cerrar la flechita, al momento de cerrarla
+  /// desaparece el titulo, la flecha y la x, y deja
+  /// de sincronizarse el video con la barra, el
+  /// fallo siempre es al cerrar el reproductor con
+  /// la flechita». Enrolling must be final for this
+  /// owner: a minimized surface is dead and no
+  /// didPopNext/post-frame re-register may resurrect
+  /// it into the expanded layout (black bar, controls
+  /// + timeline, no title/flechita/X) over the
+  /// detail. A marker underneath that was only
+  /// covered is not dead and still reclaims honestly.
+  bool dead = false;
 
+  bool get isCurrent => !dead && (route == null || route!.isCurrent);
+
+  /// §1221: a bar with its own navigator follows
+  /// only owners of that exact navigator — an owner
+  /// with no navigator recorded (claimed in another
+  /// tab/panel, or stranded before its dependencies
+  /// ran) no longer counts for every PC bar. The
+  /// claim on expand and both surfaces' dependencies
+  /// record the navigator, so a live owner here
+  /// always carries it.
   bool isCurrentIn(NavigatorState? barNavigator) =>
-      isCurrent &&
-      (barNavigator == null ||
-          navigator == null ||
-          identical(navigator, barNavigator));
+      isCurrent && (barNavigator == null || identical(navigator, barNavigator));
 }
 
 final List<_ExpandedSurface> _expandedSurfaces = [];
+
+/// §1221: detail markers alive even while covered
+/// (unregistered) under the expanded page, so enroll
+/// can suppress their didPopNext reclaim.
+final Set<_ExpandedSurface> _detailMarkerSurfaces = {};
+
+/// §1221: the 14:09 log proved only the integrated
+/// open (Anikoto stream, resolve/open ms) — no line
+/// named expand/enroll or who owned the bar layout
+/// after. Owner counts only, never titles/URLs.
+void _logPlaybackExpand(String action, _ExpandedSurface? surface) {
+  Logger('PlaybackExpand').info(
+    'PlaybackExpand leg action=$action '
+    'page=${surface?.isPage ?? false} '
+    'marker=${surface?.isDetailMarker ?? false} '
+    'owners=${_expandedSurfaces.length} '
+    'current=${_expandedSurfaces.where((e) => e.isCurrent).length} '
+    'flag=${playbackExpanded.value}',
+  );
+}
 
 bool _expandedPageAliveIn(NavigatorState? navigator) => _expandedSurfaces.any(
   (surface) => surface.isPage && surface.isCurrentIn(navigator),
@@ -2312,11 +2370,14 @@ void _setPlaybackExpanded(bool value) {
 }
 
 void _registerExpandedSurface(_ExpandedSurface surface) {
+  // §1221: a minimized owner never comes back.
+  if (surface.dead) return;
   if (!_expandedSurfaces.contains(surface)) {
     _expandedSurfaces.add(surface);
   }
   _bumpExpandedSurfacesVersion();
   _setPlaybackExpanded(true);
+  _logPlaybackExpand('register', surface);
 }
 
 void _unregisterExpandedSurface(_ExpandedSurface surface) {
@@ -2336,6 +2397,28 @@ void _unregisterExpandedSurface(_ExpandedSurface surface) {
       }
     });
   }
+  _logPlaybackExpand('unregister', surface);
+}
+
+/// §1221: enroll is final — mark the owner dead,
+/// unregister it, prune any other dead owner, and
+/// restore the collapsed bar synchronously when no
+/// current owner remains. Also pulse the integrated
+/// player registry after the frame so the bar
+/// re-resolves the sounding player the expanded
+/// stage just released instead of keeping the
+/// released instance's frozen clock (desync).
+void _retireExpandedSurface(_ExpandedSurface surface) {
+  surface.dead = true;
+  _unregisterExpandedSurface(surface);
+  _expandedSurfaces.removeWhere((owner) => owner.dead);
+  if (!_expandedSurfaces.any((owner) => owner.isCurrent)) {
+    playbackExpanded.value = false;
+  }
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    notifyIntegratedPlayersChanged();
+  });
+  _logPlaybackExpand('retire', surface);
 }
 
 /// §1058: flechita in the bar while expanded — pop
@@ -2394,6 +2477,7 @@ class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker>
   late final _ExpandedSurface _surface = _ExpandedSurface(
     Object(),
     isPage: widget.carriesTitleBar,
+    isDetailMarker: true,
   );
 
   // §1103 (Okami 2026-12-27 02:23 CST PC Hanimu:
@@ -2428,20 +2512,23 @@ class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker>
   @override
   void didPopNext() {
     _covered = false;
-    if (mounted) _registerExpandedSurface(_surface);
+    // §1221: enroll already chose the collapsed bar;
+    // uncovering must not reclaim expanded layout.
+    if (mounted && !_surface.suppressedAfterEnroll) {
+      _registerExpandedSurface(_surface);
+    }
   }
 
   @override
   void initState() {
     super.initState();
+    _detailMarkerSurfaces.add(_surface);
     _surface.minimize = () {
-      _unregisterExpandedSurface(_surface);
-      // §1124: enroll is an event, not dispose —
+      // §1124/§1221: enroll is an event, not dispose —
       // restore the collapsed bar (title + flechita
-      // + X) synchronously, never next frame.
-      if (!_expandedSurfaces.any((surface) => surface.isCurrent)) {
-        playbackExpanded.value = false;
-      }
+      // + X) synchronously, never next frame, and
+      // this owner never resurrects.
+      _retireExpandedSurface(_surface);
       if (mounted) Navigator.of(context).maybePop();
     };
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2451,6 +2538,7 @@ class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker>
 
   @override
   void dispose() {
+    _detailMarkerSurfaces.remove(_surface);
     _unregisterExpandedSurface(_surface);
     super.dispose();
   }
@@ -2730,17 +2818,24 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
   }
 
   void _minimize() {
-    // §1058: unregister first so the bar restores
-    // title + flechita + X during the slide back;
-    // a marker still alive keeps expanded honestly.
-    _unregisterExpandedSurface(widget.surface);
-    // §1124: enroll restores title + flechita + X
-    // in the bar synchronously during the slide
-    // back; the post-frame heal alone left the
-    // expanded layout stranded over the detail.
-    if (!_expandedSurfaces.any((surface) => surface.isCurrent)) {
-      playbackExpanded.value = false;
+    // §1058/§1124/§1221: retire first so the bar
+    // restores title + flechita + X during the slide
+    // back, synchronously; a marker still alive
+    // underneath keeps expanded honestly, this page
+    // never resurrects, and the bar re-resolves the
+    // sounding player after the stage releases it.
+    // §1221 log amendment: suppress detail markers in
+    // this navigator before the pop uncovers them —
+    // didPopNext reclaim stranded the black expanded
+    // bar (no title/flechita/X) over the detail.
+    for (final _ExpandedSurface marker in _detailMarkerSurfaces) {
+      if (identical(marker.navigator, widget.surface.navigator) ||
+          marker.navigator == null) {
+        marker.suppressedAfterEnroll = true;
+      }
     }
+    _logPlaybackExpand('minimize', widget.surface);
+    _retireExpandedSurface(widget.surface);
     _menuHide.release();
     // §626: this page was pushed by expand; pop it
     // directly (maybePop can be vetoed by scopes in
@@ -4538,6 +4633,12 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                 removeRight: true,
                                 removeBottom: true,
                                 child: VideoBar(
+                                  // §1221: fresh state per
+                                  // sounding player instance —
+                                  // after enroll the bar never
+                                  // keeps the released player's
+                                  // frozen position/playing.
+                                  key: ObjectKey(integratedPlayerForUrl(key)!),
                                   player: integratedPlayerForUrl(key)!,
                                   showFullscreen: false,
                                   foregroundColor: expanded
@@ -4595,6 +4696,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                 removeRight: true,
                                 removeBottom: true,
                                 child: VideoBar(
+                                  key: ObjectKey(player),
                                   player: player!,
                                   showFullscreen: false,
                                   foregroundColor: expanded

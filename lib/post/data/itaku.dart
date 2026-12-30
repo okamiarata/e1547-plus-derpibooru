@@ -8,6 +8,8 @@
 /// switch; nothing is written to any account.
 library;
 
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
@@ -314,6 +316,7 @@ class ItakuSearchQuery {
     this.ordering = '-date_added',
     this.textPosts = false,
     this.byFollowing = false,
+    this.maturityRatings = const ['SFW', 'Questionable', 'NSFW'],
   });
 
   final List<String> requiredTags;
@@ -341,7 +344,96 @@ class ItakuSearchQuery {
   /// §333 Post Updates: only artists followed on Itaku
   /// (`by_following=true`, HAR 2026-12-14).
   final bool byFollowing;
+
+  /// §1192: maturity sent server-side. With the app NSFW
+  /// switch off the client narrows this to SFW+Questionable
+  /// (the site's own Newest shape) instead of fetching the
+  /// newest NSFW page and dropping it locally, which left
+  /// older SFW rows posing as the newest.
+  final List<String> maturityRatings;
+
+  ItakuSearchQuery withMaturityRatings(List<String> ratings) =>
+      ItakuSearchQuery(
+        requiredTags: requiredTags,
+        negativeTags: negativeTags,
+        optionalTags: optionalTags,
+        username: username,
+        postId: postId,
+        poolId: poolId,
+        favUsername: favUsername,
+        rating: rating,
+        contentType: contentType,
+        ordering: ordering,
+        textPosts: textPosts,
+        byFollowing: byFollowing,
+        maturityRatings: ratings,
+      );
+
+  /// §1192 enmienda (Okami 2026-12-30 11:57 CST, All):
+  /// All is images+videos+text posts; only the images
+  /// endpoint ran, so reading posts never appeared.
+  bool get allTypes =>
+      (contentType == null || contentType == 'all') &&
+      !textPosts &&
+      favUsername == null &&
+      poolId == null &&
+      postId == null;
+
+  ItakuSearchQuery asTextPosts() => ItakuSearchQuery(
+    requiredTags: requiredTags,
+    negativeTags: negativeTags,
+    optionalTags: optionalTags,
+    username: username,
+    postId: postId,
+    poolId: poolId,
+    favUsername: favUsername,
+    rating: rating,
+    contentType: 'reading',
+    ordering: ordering,
+    textPosts: true,
+    byFollowing: byFollowing,
+    maturityRatings: maturityRatings,
+  );
 }
+
+/// §1192 (Okami 2026-12-30 11:55 CST, PC build
+/// §1162–§1189: «la home de itaku realmente no esta
+/// mostrando lo nuevo», app Video grid vs site Images
+/// Newest): the Home query drifted from the site's own
+/// Newest shape — `date_range` empty instead of
+/// `All time`, no explicit `by_following=false`/`text`,
+/// `is_video` absent on All, and every maturity fetched
+/// then filtered locally. Send the site shape verbatim;
+/// ordering stays `-date_added` (Newest), never score.
+Map<String, Object?> itakuImagesQueryParams(
+  ItakuSearchQuery query, {
+  required int pageSize,
+  String? cursor,
+  int? ownerId,
+  int? starsOf,
+}) => {
+  'by_following': query.byFollowing ? 'true' : 'false',
+  'date_range': 'All time',
+  'maturity_rating': query.maturityRatings,
+  'ordering': starsOf != null ? '-like_date' : query.ordering,
+  'is_video': switch (query.contentType) {
+    'video' => 'true',
+    'image' => 'false',
+    _ => '',
+  },
+  'text': '',
+  'visibility': const ['PUBLIC', 'PROFILE_ONLY'],
+  'page': '1',
+  'page_size': '$pageSize',
+  if (query.byFollowing) 'use_blacklist': 'true',
+  if (cursor != null) 'cursor': cursor,
+  if (query.requiredTags.isNotEmpty) 'required_tags': query.requiredTags,
+  if (query.negativeTags.isNotEmpty) 'negative_tags': query.negativeTags,
+  if (query.optionalTags.isNotEmpty) 'optional_tags': query.optionalTags,
+  if (ownerId != null) 'owner': ownerId,
+  if (starsOf != null) 'stars_of': starsOf,
+  if (query.poolId != null) 'sections': query.poolId,
+};
 
 /// Translates the Gallery tag box to Itaku's public search.
 ///
@@ -433,6 +525,83 @@ String? _nextCursor(Object? data) {
   return Uri.tryParse(next)?.queryParameters['cursor'];
 }
 
+/// §1192 enmienda: composite All cursor (images leg +
+/// text leg), opaque to callers; null leg = exhausted.
+/// §1192 orden (Okami 2026-12-30 11:58 CST: «Esa imagen
+/// que aparece primero si esta en newest pero no es la
+/// mas nueva»): each leg fetches a full page and the
+/// merged overflow rides in the cursor as pending, so
+/// splitting the page between legs can never push the
+/// newest rows out of page 1 or lose them on page 2.
+String? itakuAllCursor(
+  String? images,
+  String? text, {
+  List<Post> pending = const [],
+}) => images == null && text == null && pending.isEmpty
+    ? null
+    : 'all:${base64Url.encode(utf8.encode(jsonEncode([
+        images,
+        text,
+        [for (final Post post in pending) post.toJson()],
+      ])))}';
+
+({String? images, String? text, bool composite, List<Post> pending})
+itakuDecodeAllCursor(String? cursor) {
+  if (cursor == null || !cursor.startsWith('all:')) {
+    return (images: cursor, text: null, composite: false, pending: const []);
+  }
+  try {
+    final Object? decoded = jsonDecode(
+      utf8.decode(base64Url.decode(cursor.substring(4))),
+    );
+    if (decoded is List && decoded.length >= 2) {
+      final List<Post> pending = [];
+      if (decoded.length >= 3 && decoded[2] is List) {
+        for (final Object? row in decoded[2] as List) {
+          try {
+            pending.add(Post.fromJson(row));
+          } on Object {
+            // A stale pending row never breaks the feed.
+          }
+        }
+      }
+      return (
+        images: decoded[0]?.toString(),
+        text: decoded[1]?.toString(),
+        composite: true,
+        pending: pending,
+      );
+    }
+  } on Object {
+    // Fall through to a fresh first page.
+  }
+  return (images: null, text: null, composite: false, pending: const []);
+}
+
+/// §1192 enmienda: merge All legs newest-first, deduped;
+/// a text post whose cover image is already an image row
+/// does not paint twice.
+List<Post> itakuMergeAllPosts(List<Post> images, List<Post> text) {
+  final Set<int> imageIds = {for (final Post post in images) post.id};
+  final Set<int> seen = {};
+  final List<Post> merged = [
+    for (final Post post in [...images, ...text])
+      if (seen.add(post.id) &&
+          !(post.id < 0 && post.relationships.children.any(imageIds.contains)))
+        post,
+  ];
+  merged.sort((a, b) {
+    final int byDate = b.createdAt.compareTo(a.createdAt);
+    if (byDate != 0) return byDate;
+    final int byUpdated = (b.updatedAt ?? b.createdAt).compareTo(
+      a.updatedAt ?? a.createdAt,
+    );
+    if (byUpdated != 0) return byUpdated;
+    return b.id.abs().compareTo(a.id.abs());
+  });
+  return merged;
+}
+
 /// One search page. [cursor] pages an existing result set
 /// (the API's own `links.next` cursor, never a guessed
 /// page number). Image rows are enriched through detail
@@ -444,19 +613,94 @@ Future<ItakuSearchPage> itakuSearchPage(
   String? cursor,
   int limit = 30,
   CancelToken? cancelToken,
+}) => _itakuSearchPage(
+  dio,
+  query,
+  cursor: cursor,
+  limit: limit,
+  cancelToken: cancelToken,
+  allowMerge: true,
+);
+
+Future<ItakuSearchPage> _itakuSearchPage(
+  Dio dio,
+  ItakuSearchQuery query, {
+  String? cursor,
+  int limit = 30,
+  CancelToken? cancelToken,
+  required bool allowMerge,
 }) async {
+  if (allowMerge && query.allTypes) {
+    final legs = itakuDecodeAllCursor(cursor);
+    final int pageSize = limit.clamp(1, 30);
+    final bool imagesDone = legs.composite && legs.images == null;
+    final bool textDone = legs.composite && legs.text == null;
+    // §1192 orden: pending overflow alone can fill the
+    // page; serve it newest-first without fetching, so
+    // page 2 continues exactly where page 1 stopped.
+    if (legs.pending.length >= pageSize) {
+      final List<Post> sorted = itakuMergeAllPosts(legs.pending, const []);
+      return (
+        posts: sorted.take(pageSize).toList(),
+        nextCursor: itakuAllCursor(
+          legs.images,
+          legs.text,
+          pending: sorted.skip(pageSize).toList(),
+        ),
+      );
+    }
+    // Full page per leg, never half: half-pages pushed
+    // newest images/text out of page 1 (first row was in
+    // Newest, just not the newest).
+    final List<ItakuSearchPage?> pages = await Future.wait([
+      if (imagesDone)
+        Future<ItakuSearchPage?>.value()
+      else
+        _itakuSearchPage(
+          dio,
+          query,
+          cursor: legs.images,
+          limit: pageSize,
+          cancelToken: cancelToken,
+          allowMerge: false,
+        ),
+      if (textDone)
+        Future<ItakuSearchPage?>.value()
+      else
+        _itakuSearchPage(
+          dio,
+          query.asTextPosts(),
+          cursor: legs.text,
+          limit: pageSize,
+          cancelToken: cancelToken,
+          allowMerge: false,
+        ),
+    ]);
+    final List<Post> merged = itakuMergeAllPosts([
+      ...legs.pending,
+      ...?pages[0]?.posts,
+    ], pages[1]?.posts ?? const []);
+    return (
+      posts: merged.take(pageSize).toList(),
+      nextCursor: itakuAllCursor(
+        imagesDone ? null : pages[0]?.nextCursor,
+        textDone ? null : pages[1]?.nextCursor,
+        pending: merged.skip(pageSize).toList(),
+      ),
+    );
+  }
   final int pageSize = limit.clamp(1, 30);
   if (query.textPosts) {
     final Object? data = await itakuApi(
       dio,
       '/api/posts/',
       query: {
-        'date_range': '',
-        'maturity_rating': const ['SFW', 'Questionable', 'NSFW'],
+        'by_following': query.byFollowing ? 'true' : 'false',
+        'date_range': 'All time',
+        'maturity_rating': query.maturityRatings,
         'ordering': query.ordering,
         'page': '1',
         'page_size': '$pageSize',
-        if (query.byFollowing) 'by_following': 'true',
         if (query.byFollowing) 'use_blacklist': 'true',
         if (cursor != null) 'cursor': cursor,
         if (query.requiredTags.isNotEmpty) 'required_tags': query.requiredTags,
@@ -504,25 +748,13 @@ Future<ItakuSearchPage> itakuSearchPage(
     starsOf != null
         ? '/api/galleries/images/user_starred_imgs/'
         : '/api/galleries/images/',
-    query: {
-      'date_range': '',
-      'maturity_rating': const ['SFW', 'Questionable', 'NSFW'],
-      'ordering': starsOf != null ? '-like_date' : query.ordering,
-      'page': '1',
-      'page_size': '$pageSize',
-      'visibility': const ['PUBLIC', 'PROFILE_ONLY'],
-      if (query.byFollowing) 'by_following': 'true',
-      if (query.byFollowing) 'use_blacklist': 'true',
-      if (cursor != null) 'cursor': cursor,
-      if (query.requiredTags.isNotEmpty) 'required_tags': query.requiredTags,
-      if (query.negativeTags.isNotEmpty) 'negative_tags': query.negativeTags,
-      if (query.optionalTags.isNotEmpty) 'optional_tags': query.optionalTags,
-      if (ownerId != null) 'owner': ownerId,
-      if (starsOf != null) 'stars_of': starsOf,
-      if (query.poolId != null) 'sections': query.poolId,
-      if (query.contentType == 'video') 'is_video': 'true',
-      if (query.contentType == 'image') 'is_video': 'false',
-    },
+    query: itakuImagesQueryParams(
+      query,
+      pageSize: pageSize,
+      cursor: cursor,
+      ownerId: ownerId,
+      starsOf: starsOf,
+    ),
     cancelToken: cancelToken,
   );
   // §1159 (Okami 2026-12-29 13:51 CST, PC: «Y tarda
@@ -533,16 +765,14 @@ Future<ItakuSearchPage> itakuSearchPage(
   // rows directly; detail only incomplete rows, in
   // wider parallel chunks with a per-row timeout and
   // the row itself as fallback, never blocking grid.
-  final List<Map<String, dynamic>> rows =
-      _maps(_map(data)['results']);
+  final List<Map<String, dynamic>> rows = _maps(_map(data)['results']);
   bool complete(Post? post) =>
       post != null &&
       (post.tags['general']?.length ?? 0) > 1 &&
       (post.uploaderName?.isNotEmpty ?? false) &&
       (post.preview?.isNotEmpty ?? false);
   final List<Post?> painted = [
-    for (final Map<String, dynamic> row in rows)
-      itakuPostFromImage(row),
+    for (final Map<String, dynamic> row in rows) itakuPostFromImage(row),
   ];
   final List<int> missing = [
     for (int i = 0; i < rows.length; i++)

@@ -185,6 +185,30 @@ const List<CustomHostSource> customHostGallerySources = [
   ),
 ];
 
+/// §1219 (Okami 2026-12-30): Commiss.io and FurTrack are
+/// retired for now — FurTrack makes no sense until its API
+/// access exists. They are no longer offered anywhere (no
+/// Add tile, no Dev Tools tester entry, no new account), but
+/// the registry entry, adapter and session machinery stay so
+/// identities, bookmarks, downloads and works the user
+/// already saved keep resolving; nothing user-owned is
+/// deleted. Removing an id from this set brings it back.
+const Set<CustomHostSourceId> retiredCustomHostIds = {
+  CustomHostSourceId.commissIo,
+  CustomHostSourceId.furTrack,
+};
+
+/// Custom Hosts the app may offer for adding (§1219).
+List<CustomHostSource> get offeredCustomHostGallerySources =>
+    customHostGallerySources
+        .where((source) => !retiredCustomHostIds.contains(source.id))
+        .toList(growable: false);
+
+bool isRetiredCustomHostHost(String input) {
+  final CustomHostSource? source = customHostGallerySourceForHost(input);
+  return source != null && retiredCustomHostIds.contains(source.id);
+}
+
 class CustomHostException implements Exception {
   const CustomHostException(this.message, {this.statusCode});
 
@@ -2309,6 +2333,81 @@ bool customHostCaptureSessionReady({
     ).isNotEmpty;
     // An alien popup page never proves this source.
     if (pageHost.isNotEmpty && !pageHost.endsWith('artistalley.org')) {
+      return false;
+    }
+    if (loginPage || (guestPrompt && !logoutMarker)) return false;
+    return (realCookie || token) && signedMarker;
+  }
+  // §1220: VGen false negative (Okami 2026-12-30
+  // 14:03 CST, PC: signed-in home with avatar, bell
+  // and basket, «Not signed in yet», Confirm opaque).
+  // The generic proof knows no VGen marker: its signed
+  // nav is icon-only (avatar/bell/basket, labels in
+  // aria) and its session cookie name can fall outside
+  // the candidate gate. Proof mirrors §1174: a real
+  // (non-transport) cookie or Web Storage token plus a
+  // signed marker — logout/dashboard/settings hrefs,
+  // the expected /username, or the notifications +
+  // messages + baskets label trio together — and no
+  // guest prompt or password form. Guest DOMs can
+  // carry those labels hidden, but the visible Log in
+  // / Sign up prompt vetoes them (§728 intact);
+  // nothing saves itself, only Okami's tap.
+  if (pageHost.endsWith('vgen.co') || bareHost == 'vgen.co') {
+    final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+    final bool loginPage =
+        path.contains('login') ||
+        path.contains('sign-in') ||
+        path.contains('signin') ||
+        path.contains('register') ||
+        html.contains('type="password"') ||
+        html.contains("type='password'");
+    final bool guestPrompt =
+        html.contains('sign in') ||
+        html.contains('log in') ||
+        html.contains('sign up') ||
+        html.contains('create account') ||
+        html.contains('iniciar sesión') ||
+        html.contains('registrarse');
+    final bool logoutMarker =
+        html.contains('logout') ||
+        html.contains('log out') ||
+        html.contains('sign out');
+    final String vgenUsername = (expectedUsername ?? '')
+        .trim()
+        .toLowerCase()
+        .replaceFirst(RegExp(r'^@'), '');
+    final bool signedMarker =
+        logoutMarker ||
+        html.contains('/dashboard') ||
+        html.contains('/settings') ||
+        html.contains('/notifications') ||
+        html.contains('/messages') ||
+        (html.contains('notifications') &&
+            html.contains('messages') &&
+            html.contains('baskets')) ||
+        (vgenUsername.isNotEmpty && html.contains('/$vgenUsername'));
+    final bool realCookie = cookies.entries.any((entry) {
+      final String name = entry.key.toLowerCase();
+      return entry.value.isNotEmpty &&
+          !name.startsWith('cf_') &&
+          !name.startsWith('__cf') &&
+          !name.startsWith('_ga') &&
+          !name.startsWith('_gid') &&
+          !name.contains('csrf') &&
+          !name.contains('xsrf') &&
+          !name.contains('consent') &&
+          !name.contains('cookie') &&
+          !name.contains('locale') &&
+          !name.contains('theme') &&
+          !name.contains('language') &&
+          !name.contains('currency');
+    });
+    final bool token = customHostWebStorageSessionEntries(
+      webStorage,
+    ).isNotEmpty;
+    // An alien popup page never proves this source.
+    if (pageHost.isNotEmpty && !pageHost.endsWith('vgen.co')) {
       return false;
     }
     if (loginPage || (guestPrompt && !logoutMarker)) return false;

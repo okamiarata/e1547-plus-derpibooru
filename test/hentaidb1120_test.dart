@@ -87,8 +87,15 @@ void main() {
     expect(fake.requests.single.uri.path, '/api/r34');
     expect(fake.requests.single.uri.queryParameters['o'], '60');
     expect(page.map((e) => e.title), ['Page Two Clip', 'No Cover Clip']);
-    expect(page.first.thumbnailUrl, 'https://hentaidb.xyz/cm/x9/cover.webp');
-    expect(page.last.thumbnailUrl, 'https://hentaidb.xyz/cm/y1/cover.webp');
+    // §1209: grid thumbnail is the /i/320/ form.
+    expect(
+      page.first.thumbnailUrl,
+      'https://hentaidb.xyz/i/320/cm/x9/cover.webp',
+    );
+    expect(
+      page.last.thumbnailUrl,
+      'https://hentaidb.xyz/i/320/cm/y1/cover.webp',
+    );
     // Guest only: no cookie rides the listing request.
     expect(
       fake.requests.single.headers.keys.map((k) => k.toLowerCase()),

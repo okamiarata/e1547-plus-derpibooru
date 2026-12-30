@@ -418,6 +418,25 @@ bool hasPhilomenaWebSession(Map<String, String>? headers) {
 
 /// The stored Philomena website session cookies for [headers], or an
 /// empty map when there is no session.
+/// §1216 (Okami 2026-12-30 13:46 CST): seed for a Philomena
+/// website write. The API mints a fresh anonymous
+/// `_philomena_key` on every search and the refresh fold can
+/// store it over the signed one; seeding that stale anonymous
+/// session beside `user_remember_me` makes the hidden page
+/// load guest and the fave dies. When remember-me is present,
+/// drop `_philomena_key` so the site mints a signed session
+/// from remember-me itself. Without remember-me the stored
+/// session cookie is the whole login and stays.
+Map<String, String> philomenaWriteSeedCookies(
+  Map<String, String> seed,
+) {
+  if (!seed.containsKey('user_remember_me')) return seed;
+  return {
+    for (final MapEntry<String, String> e in seed.entries)
+      if (e.key != '_philomena_key') e.key: e.value,
+  };
+}
+
 Map<String, String> philomenaSessionCookies(Map<String, String>? headers) {
   final Map<String, String> cookies = parseCookieHeader(
     _storedCookieHeader(headers),

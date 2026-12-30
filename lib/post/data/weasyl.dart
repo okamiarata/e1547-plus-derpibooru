@@ -6,8 +6,11 @@
 library;
 
 import 'package:dio/dio.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+
+final _logger = Logger('Weasyl');
 
 int _int(Object? value) =>
     value is num ? value.round() : int.tryParse('${value ?? ''}') ?? 0;
@@ -399,6 +402,270 @@ List<WeasylFollow> weasylFollowingHtml(String html, {String? exclude}) {
 /// 2026-12-14): submission ids from the thumbnail grid,
 /// enriched through the API by the caller like web search.
 List<int> weasylFavoritesHtml(String html) => weasylSearchHtml(html).ids;
+
+/// §1195 (Okami 2026-12-30 12:15 CST, PC build
+/// §1162–§1189): «No cargan los favoritos de weasyl» —
+/// Favorites showed Failed to load posts. The favorites
+/// HTML leg existed (§330, only reachable as
+/// `user:fav:<name>`), but `favorites()` had no Weasyl
+/// branch, so the Favorites screen fell through to the
+/// generic e621 `/favorites.json` route on weasyl.com,
+/// and a plain `fav:<name>` search threw «no favorites
+/// list in its official API». A favorites page is usable
+/// only as itself: submission ids, or an honest empty
+/// favorites page — never a login form or bot wall.
+bool weasylFavoritesHtmlUsable(String html) {
+  final String lower = html.toLowerCase();
+  if (html.trim().isEmpty ||
+      lower.contains('just a moment') ||
+      lower.contains('verify you are human') ||
+      lower.contains('type="password"') ||
+      lower.contains("type='password'")) {
+    return false;
+  }
+  if (weasylFavoritesHtml(html).isNotEmpty) return true;
+  // Honest empty: the favorites page itself, no login nav.
+  return lower.contains('favorite') &&
+      !lower.contains('/signin') &&
+      !lower.contains('log in');
+}
+
+/// §1195 read a Weasyl page in the hidden web session
+/// seeded with the saved cookies + Web Storage, own host
+/// only. Null when no reader or the page is a wall/login.
+Future<String?> weasylHiddenDocument(
+  String url, {
+  Map<String, String>? identityHeaders,
+  bool Function(String html)? usable,
+}) async {
+  if (!isWeasylHost(Uri.tryParse(url)?.host ?? '')) return null;
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  try {
+    final String document = await reader(
+      host: weasylBaseUrl,
+      url: url,
+      seedCookies: hiddenSeedCookies(identityHeaders),
+      seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
+    );
+    final String lower = document.toLowerCase();
+    final bool wall =
+        document.trim().isEmpty ||
+        lower.contains('just a moment') ||
+        lower.contains('verify you are human') ||
+        lower.contains('type="password"') ||
+        lower.contains("type='password'");
+    if (wall) return null;
+    return usable == null || usable(document) ? document : null;
+  } on Object {
+    return null;
+  }
+}
+
+/// §1195 one page of [username]'s favorites: Dio HTML
+/// first (the saved website cookie rides only to
+/// weasyl.com, §330), and when Dio answers a wall/login
+/// page or an error status, the same page in the hidden
+/// web session seeded with the saved cookies + Web
+/// Storage (§1181 shape — a cookie-only seeded leg can
+/// still run guest on PC). Ids enrich through the
+/// official API like web search; a deleted/unavailable
+/// favorite never breaks the page. The saved session is
+/// never deleted on failure.
+Future<WeasylSearchPage> weasylFavorites(
+  Dio dio,
+  String username, {
+  int? nextId,
+  String? apiKey,
+  Map<String, String>? identityHeaders,
+  CancelToken? cancelToken,
+}) async {
+  final String url =
+      '$weasylBaseUrl/favorites/${Uri.encodeComponent(username)}'
+      '${nextId != null ? '?nextid=$nextId' : ''}';
+  String? html;
+  int status = 0;
+  try {
+    final Response<Object?> response = await dio.request<Object?>(
+      url,
+      options: Options(
+        method: 'GET',
+        headers: const {'Accept': 'text/html'},
+        validateStatus: (_) => true,
+        responseType: ResponseType.plain,
+      ),
+      cancelToken: cancelToken,
+    );
+    status = response.statusCode ?? 0;
+    final String body = '${response.data ?? ''}';
+    if (status == 200 && weasylFavoritesHtmlUsable(body)) {
+      html = body;
+    }
+    _logger.info(
+      'Weasyl leg=dio outcome=${html != null ? 'ok' : 'unusable'} '
+      'status=$status fav=true ids=${weasylFavoritesHtml(body).length}',
+    );
+  } on DioException catch (error) {
+    if (CancelToken.isCancel(error)) rethrow;
+    status = error.response?.statusCode ?? 0;
+    _logger.info('Weasyl leg=dio outcome=error status=$status fav=true');
+  }
+  if (html == null) {
+    final WebsiteDocumentReader? reader = websiteDocumentReader;
+    final Map<String, String> seed = hiddenSeedCookies(identityHeaders);
+    final Map<String, String> storage = customHostWebStorageRawEntries(
+      identityHeaders,
+    );
+    final String? hidden = await weasylHiddenDocument(
+      url,
+      identityHeaders: identityHeaders,
+      usable: weasylFavoritesHtmlUsable,
+    );
+    _logger.info(
+      'Weasyl leg=hidden '
+      'outcome=${hidden != null
+          ? 'ok'
+          : reader == null
+          ? 'no-reader'
+          : 'unusable'} '
+      'status=$status fav=true seeded=${seed.length} '
+      'storage=${storage.length} '
+      'ids=${hidden == null ? 0 : weasylFavoritesHtml(hidden).length}',
+    );
+    html = hidden;
+  }
+  if (html == null) {
+    final bool signedIn = hasWeasylSession(identityHeaders);
+    throw WeasylException(
+      'Weasyl favorites could not answer'
+      '${status == 0 ? '' : ' ($status)'}. '
+      '${signedIn ? 'Your saved website session was not '
+                'deleted; reconnect' : 'Reconnect'} '
+      'the website session in Edit account and try again.',
+    );
+  }
+  final ({List<int> ids, int? nextId}) parsed = weasylSearchHtml(html);
+  final List<Post> posts = [];
+  for (final int id in parsed.ids) {
+    try {
+      posts.add(
+        (await weasylSubmission(
+          dio,
+          id,
+          apiKey: apiKey,
+          cancelToken: cancelToken,
+        )).copyWith(isFavorited: true),
+      );
+    } on WeasylException {
+      continue;
+    }
+  }
+  return (posts: posts, nextId: parsed.nextId);
+}
+
+/// §1196 (Okami 2026-12-30 12:19 CST, PC build
+/// §1162–§1189): «Home y Hot dan lo mismo» — the query
+/// parser accepted `order:` and dropped it, so Hot fell
+/// through to the same frontpage as Home. Weasyl's own
+/// popular page is `/popular` (site route); Hot reads it
+/// like Favorites reads its page: Dio HTML first, hidden
+/// seeded session behind a wall, ids enriched through
+/// the official API, paged by the page's own nextid.
+bool weasylOrderIsHot(String token) => switch (token.toLowerCase()) {
+  'order:score' || 'order:hot' || 'order:favcount' || 'order:rank' => true,
+  _ => false,
+};
+
+bool weasylPopularHtmlUsable(String html) {
+  final String lower = html.toLowerCase();
+  if (html.trim().isEmpty ||
+      lower.contains('just a moment') ||
+      lower.contains('verify you are human') ||
+      lower.contains('type="password"') ||
+      lower.contains("type='password'")) {
+    return false;
+  }
+  return weasylSearchHtml(html).ids.isNotEmpty;
+}
+
+Future<WeasylSearchPage> weasylPopular(
+  Dio dio, {
+  int? nextId,
+  String? apiKey,
+  Map<String, String>? identityHeaders,
+  CancelToken? cancelToken,
+}) async {
+  final String url =
+      '$weasylBaseUrl/popular${nextId != null ? '?nextid=$nextId' : ''}';
+  String? html;
+  int status = 0;
+  try {
+    final Response<Object?> response = await dio.request<Object?>(
+      url,
+      options: Options(
+        method: 'GET',
+        headers: const {'Accept': 'text/html'},
+        validateStatus: (_) => true,
+        responseType: ResponseType.plain,
+      ),
+      cancelToken: cancelToken,
+    );
+    status = response.statusCode ?? 0;
+    final String body = '${response.data ?? ''}';
+    if (status == 200 && weasylPopularHtmlUsable(body)) html = body;
+    _logger.info(
+      'Weasyl leg=dio outcome=${html != null ? 'ok' : 'unusable'} '
+      'status=$status hot=true ids=${weasylSearchHtml(body).ids.length}',
+    );
+  } on DioException catch (error) {
+    if (CancelToken.isCancel(error)) rethrow;
+    status = error.response?.statusCode ?? 0;
+    _logger.info('Weasyl leg=dio outcome=error status=$status hot=true');
+  }
+  if (html == null) {
+    final Map<String, String> seed = hiddenSeedCookies(identityHeaders);
+    final Map<String, String> storage = customHostWebStorageRawEntries(
+      identityHeaders,
+    );
+    final String? hidden = await weasylHiddenDocument(
+      url,
+      identityHeaders: identityHeaders,
+      usable: weasylPopularHtmlUsable,
+    );
+    _logger.info(
+      'Weasyl leg=hidden outcome=${hidden != null ? 'ok' : 'unusable'} '
+      'status=$status hot=true seeded=${seed.length} '
+      'storage=${storage.length} '
+      'ids=${hidden == null ? 0 : weasylSearchHtml(hidden).ids.length}',
+    );
+    html = hidden;
+  }
+  if (html == null) {
+    throw WeasylException(
+      'Weasyl popular could not answer'
+      '${status == 0 ? '' : ' ($status)'}. Your saved website '
+      'session was not deleted; reconnect it in Edit account '
+      'and try again.',
+    );
+  }
+  final ({List<int> ids, int? nextId}) parsed = weasylSearchHtml(html);
+  final List<Post> posts = [];
+  for (final int id in parsed.ids) {
+    try {
+      posts.add(
+        await weasylSubmission(
+          dio,
+          id,
+          apiKey: apiKey,
+          cancelToken: cancelToken,
+        ),
+      );
+    } on WeasylException {
+      continue;
+    }
+  }
+  return (posts: posts, nextId: parsed.nextId);
+}
 
 /// §341 Weasyl has no followed-artists updates feed
 /// (Okami 2026-12-14), so Post Updates aggregates the

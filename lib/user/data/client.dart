@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/user/user.dart';
@@ -121,6 +123,8 @@ class UserClient {
 
   bool get _isNewgrounds => isNewgroundsHost(identity.host);
 
+  bool get _isPicarto => isPicartoHost(identity.host);
+
   /// §1162 log enmienda: MyHentaiGallery/MyMangaGallery
   /// have no e621-shaped user endpoint.
   bool get _isMyGallery => isMyGalleryHost(identity.host);
@@ -160,6 +164,12 @@ class UserClient {
       _isWildDream ||
       // §871 Pawchive favourite-creator write (HAR).
       _isPawchive ||
+      // §1201 Newgrounds fan/follow form the artist
+      // profile itself serves (never a guessed route).
+      _isNewgrounds ||
+      // §1204 Picarto channel follow HAR
+      // (updatefollowChannel with desired state).
+      _isPicarto ||
       // §354: only when the Dev Tools spec declared a
       // follow endpoint (never faked without one).
       (jsonGallerySpecForHost(identity.host)?.hasFollow ?? false);
@@ -191,6 +201,8 @@ class UserClient {
     }
     if (_isWildDream) return hasWildDreamSession(identity.headers);
     if (_isPawchive) return hasPawchiveSession(identity.headers);
+    if (_isNewgrounds) return newgroundsHasSessionCookie(identity.headers);
+    if (_isPicarto) return hasPicartoSession(identity.headers);
     final JsonGallerySpec? jsonSpec = jsonGallerySpecForHost(identity.host);
     if (jsonSpec != null && jsonSpec.hasFollow) {
       return jsonGallerySignedIn(jsonSpec, identity.headers);
@@ -224,7 +236,9 @@ class UserClient {
       } on DioException catch (e) {
         if (e is FurAffinityChallengeException) rethrow;
         if (isCloudflareChallenge(e.response) ||
-            e.response?.statusCode == 403) {
+            e.response?.statusCode == 403 ||
+            e.response?.statusCode == 400 ||
+            e.response?.statusCode == 503) {
           throw FurAffinityChallengeException(
             requestOptions: e.requestOptions,
             response: e.response,
@@ -242,6 +256,8 @@ class UserClient {
         html = await FurAffinityWebExecutor.readDocument(
           host: identity.host,
           url: '$_furAffinityBase$path',
+          // §1190: seeded like every other hidden leg.
+          seedCookies: hiddenSeedCookies(identity.headers),
         );
       } on Object {
         throw failure;
@@ -802,6 +818,61 @@ class UserClient {
     }
   }
 
+  static final Logger _newgroundsFollowLogger = Logger('NewgroundsFollow');
+
+  String _newgroundsUsername(String name) => name
+      .trim()
+      .replaceFirst('@', '')
+      .replaceAll('.newgrounds.com', '')
+      .toLowerCase();
+
+  /// §1201: fetch the artist profile with the saved
+  /// website session and discover the follow/fan form
+  /// it serves; page-rotated cookies ride to the submit
+  /// like the vote (§975), values never logged.
+  Future<({String link, NewgroundsFollowForm? form, String? cookie})>
+  _newgroundsFollowForm(String name) async {
+    final String username = _newgroundsUsername(name);
+    final String link = 'https://$username.newgrounds.com/';
+    final String? cookie = customHostCookieHeader(identity.headers);
+    final Response response = await dio.get(
+      link,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {
+          'Accept': 'text/html,application/xhtml+xml',
+          'Referer': link,
+          if (cookie != null) HttpHeaders.cookieHeader: cookie,
+        },
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+    final Map<String, String> jar = {};
+    void addPair(String pair) {
+      final int split = pair.indexOf('=');
+      if (split <= 0) return;
+      jar[pair.substring(0, split).trim()] = pair.substring(split + 1).trim();
+    }
+
+    for (final String pair in (cookie ?? '').split(';')) {
+      addPair(pair);
+    }
+    for (final String setCookie
+        in response.headers[HttpHeaders.setCookieHeader] ?? const <String>[]) {
+      addPair(setCookie.split(';').first);
+    }
+    return (
+      link: link,
+      form: newgroundsFollowFormFromPageHtml(
+        response.data.toString(),
+        pageUrl: link,
+      ),
+      cookie: jar.isEmpty
+          ? cookie
+          : jar.entries.map((e) => '${e.key}=${e.value}').join('; '),
+    );
+  }
+
   /// Current real-follow state, or null when unknown (guest /
   /// session missing). Throws only on a real read failure.
   Future<bool?> artistFollowState(User user) async {
@@ -910,6 +981,16 @@ class UserClient {
         baseUrl: _furAffinityBase,
       )?.watching;
     }
+    if (_isNewgrounds) {
+      if (!newgroundsHasSessionCookie(identity.headers)) return null;
+      final found = await _newgroundsFollowForm(user.name);
+      return found.form?.alreadyFollowing;
+    }
+    // §1204 Picarto: the HAR proves the write with the
+    // desired state, no per-channel state read; unknown,
+    // never faked (Pawchive §871 shape). The button
+    // starts at Follow and the write lands the state.
+    if (_isPicarto) return null;
     // §871 Pawchive: favourite state per creator is not
     // in the HARs (only the write); unknown, never faked.
     // The button starts at Follow and the write is the
@@ -930,6 +1011,156 @@ class UserClient {
     final JsonGallerySpec? jsonSpec = jsonGallerySpecForHost(identity.host);
     if (jsonSpec != null && jsonSpec.hasFollow) {
       await _jsonGallerySetFollow(jsonSpec, user, follow: follow);
+      return;
+    }
+    if (_isPicarto) {
+      if (!hasPicartoSession(identity.headers)) {
+        throw UnsupportedError(
+          'Picarto Follow needs your signed-in web '
+          'session (Edit account). Subscribe stays local.',
+        );
+      }
+      final int? channelId = await picartoChannelIdForName(
+        dio,
+        user.name,
+        headers: identity.headers,
+      );
+      if (channelId == null) {
+        throw UnsupportedError(
+          'Picarto did not name that channel. Reconnect '
+          'the web session in Edit account, or follow '
+          'on Picarto.',
+        );
+      }
+      await picartoSetChannelFollow(
+        dio,
+        channelId: channelId,
+        follow: follow,
+        headers: identity.headers,
+      );
+      return;
+    }
+    if (_isNewgrounds) {
+      if (!newgroundsHasSessionCookie(identity.headers)) {
+        throw UnsupportedError(
+          'Newgrounds Follow needs your signed-in web '
+          'session (Edit account). Subscribe stays local.',
+        );
+      }
+      var found = await _newgroundsFollowForm(user.name);
+      if (found.form == null) {
+        _newgroundsFollowLogger.info('NewgroundsFollow leg', {
+          'leg': 'follow',
+          'outcome': 'no-form',
+          'follow': follow,
+        });
+        throw UnsupportedError(
+          'Newgrounds did not serve a Follow button for '
+          'this artist with your session (bot check or '
+          'layout change). Reconnect the web session, or '
+          'follow on Newgrounds; a sanitized HAR of '
+          'following one artist is what unblocks this.',
+        );
+      }
+      if (found.form!.alreadyFollowing == follow) {
+        _newgroundsFollowLogger.info('NewgroundsFollow leg', {
+          'leg': 'follow',
+          'outcome': 'already',
+          'follow': follow,
+        });
+        return;
+      }
+      late Response response;
+      for (int attempt = 0; attempt < 2; attempt++) {
+        final NewgroundsFollowForm form = found.form!;
+        final Options options = Options(
+          responseType: ResponseType.plain,
+          contentType: Headers.formUrlEncodedContentType,
+          headers: {
+            'Accept': 'text/html,application/xhtml+xml,application/json',
+            'Referer': found.link,
+            'Origin': Uri.parse(found.link).origin,
+            'X-Requested-With': 'XMLHttpRequest',
+            if (form.csrfToken != null) 'X-CSRF-TOKEN': form.csrfToken,
+            if (found.cookie != null) HttpHeaders.cookieHeader: found.cookie,
+          },
+          validateStatus: (status) => status != null && status < 500,
+        );
+        // §1201 HAR: follow is POST and unfollow DELETE
+        // on /favorites/users/<id>/follow, no body; the
+        // desired state picks the verb so a misread
+        // initial state still lands correctly.
+        final bool harRoute = form.action.contains('/favorites/users/');
+        final String verb = harRoute
+            ? (follow ? 'POST' : 'DELETE')
+            : form.method;
+        response = verb == 'GET'
+            ? await dio.get(
+                form.action,
+                queryParameters: form.fields,
+                options: options,
+              )
+            : verb == 'DELETE'
+            ? await dio.delete(form.action, options: options)
+            : await dio.post(
+                form.action,
+                data: harRoute ? null : form.fields,
+                options: options,
+              );
+        if (response.statusCode != 419 || attempt == 1) break;
+        _newgroundsFollowLogger.info('NewgroundsFollow leg', {
+          'leg': 'follow',
+          'outcome': 'http-419-retry',
+          'follow': follow,
+        });
+        found = await _newgroundsFollowForm(user.name);
+        if (found.form == null || found.form!.alreadyFollowing == follow) {
+          return;
+        }
+      }
+      final int status = response.statusCode ?? 0;
+      final String body = response.data.toString().toLowerCase();
+      final bool challenged =
+          body.contains('just a moment') ||
+          body.contains('attention required') ||
+          (body.contains('sign in') && body.contains('password'));
+      _newgroundsFollowLogger.info('NewgroundsFollow leg', {
+        'leg': 'follow',
+        'outcome': status >= 400
+            ? 'http-$status'
+            : challenged
+            ? 'challenge-page'
+            : 'ok',
+        'follow': follow,
+        'status': status,
+      });
+      if (status >= 400 || challenged) {
+        throw UnsupportedError(
+          'Newgrounds refused the Follow change '
+          '(HTTP $status). Reconnect the web session '
+          'and try again, or follow on Newgrounds.',
+        );
+      }
+      // §1201 HAR: JSON {active, fave_type:"follow"}
+      // confirms the landed state; a mismatch is an
+      // honest failure, never a faked success.
+      Object? decoded;
+      try {
+        decoded = jsonDecode(response.data.toString());
+      } on Object {
+        // Non-JSON success page from the generic form
+        // shape; status already judged above.
+        decoded = null;
+      }
+      if (decoded is Map &&
+          decoded['fave_type'] == 'follow' &&
+          decoded['active'] is bool &&
+          decoded['active'] != follow) {
+        throw UnsupportedError(
+          'Newgrounds answered but did not confirm '
+          'the Follow state; check it on the website.',
+        );
+      }
       return;
     }
     if (_isPixiv) {
@@ -2729,7 +2960,9 @@ class UserClient {
         } on DioException catch (e) {
           if (e is FurAffinityChallengeException) rethrow;
           if (isCloudflareChallenge(e.response) ||
-              e.response?.statusCode == 403) {
+              e.response?.statusCode == 403 ||
+              e.response?.statusCode == 400 ||
+              e.response?.statusCode == 503) {
             throw FurAffinityChallengeException(
               requestOptions: e.requestOptions,
               response: e.response,
@@ -2749,6 +2982,8 @@ class UserClient {
             url: Uri.parse(
               normalizeHostUrl(identity.host),
             ).resolve('/user/$name/').toString(),
+            // §1190: seeded like every other hidden leg.
+            seedCookies: hiddenSeedCookies(identity.headers),
           );
         } on Object {
           throw failure;

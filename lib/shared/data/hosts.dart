@@ -852,25 +852,29 @@ String captureAdblockScript(String targetHost) {
       "return 'on'; })()";
 }
 
-/// §1184: scroll unlock for website-session captures
-/// (Okami 2026-12-30 09:55 CST, commissions.gg PC:
-/// «No me deja scrollear mas abajo para ver que hay
-/// debajo de donde dice OR»). The embedded sign-in
-/// viewport is shorter than a full browser window
-/// (instructions + Confirm bar share the page), and
-/// fixed-height login designs (`h-screen` +
-/// `overflow: hidden` on html/body or the root
-/// container) clip whatever falls below that height —
-/// the social buttons under «Or» — with no scrollbar
-/// and a dead wheel, because the page itself cannot
-/// scroll. Re-injected on each readiness poll beside
-/// the §1137 adblock: a page that already scrolls is
-/// left untouched; otherwise html/body and any large
-/// container clipping taller content get
-/// `overflow-y: auto`, so the wheel (PC) and drag
-/// (mobile) reach the clipped controls. Small
-/// truncations, carousels and captcha widgets are
-/// never touched (size floor), and nothing here
+/// §1184 + §1199: scroll unlock for website-session
+/// captures (Okami 2026-12-30 09:55 CST, commissions.gg
+/// PC: «No me deja scrollear mas abajo para ver que hay
+/// debajo de donde dice OR»; still cut in build
+/// §1162–§1189, reported 12:41 CST). The embedded
+/// sign-in viewport is shorter than a full browser
+/// window (instructions + Confirm bar share the page),
+/// and fixed-height login designs (`h-screen` +
+/// `overflow: hidden`) clip whatever falls below that
+/// height — the social buttons under «Or».
+/// §1184 returned early when the page itself scrolled
+/// a little, but an inner full-height container can
+/// still clip the form while the root scrolls, and a
+/// flex column can report scrollHeight == clientHeight
+/// while descendants render below its bottom edge.
+/// §1199 never returns early: html/body and any large
+/// clipped container whose content (scrollHeight or a
+/// descendant's rect) extends past its bottom get
+/// `overflow-y: auto`; a viewport-height container
+/// also gets `height: auto` so it grows to its content
+/// and the page scrolls to the clipped controls.
+/// Small truncations, carousels and captcha widgets
+/// are never touched (size floor), and nothing here
 /// proves or saves a session.
 const String captureScrollUnlockScript =
     "(() => { try {"
@@ -880,13 +884,12 @@ const String captureScrollUnlockScript =
     "const clipped = (el) => { const oy ="
     " getComputedStyle(el).overflowY;"
     " return oy === 'hidden' || oy === 'clip'; };"
-    "if (root.scrollHeight > vh + 4 && !clipped(root) &&"
-    " !(document.body && clipped(document.body)))"
-    " return 'page-scrolls';"
     "let unlocked = 0;"
     "const unlock = (el) => {"
     " el.style.setProperty('overflow-y', 'auto', 'important');"
     " el.style.setProperty('max-height', 'none', 'important');"
+    " if (el.clientHeight >= vh * 0.9)"
+    "  el.style.setProperty('height', 'auto', 'important');"
     " unlocked++; };"
     "for (const el of [document.documentElement, document.body]) {"
     " if (!el) continue;"
@@ -896,9 +899,17 @@ const String captureScrollUnlockScript =
     "}"
     "document.querySelectorAll('body *').forEach((el) => {"
     " if (el.clientHeight < 200 || el.clientWidth < 200) return;"
-    " if (el.scrollHeight <= el.clientHeight + 8) return;"
-    " if (clipped(el)) unlock(el);"
+    " if (!clipped(el)) return;"
+    " let past = el.scrollHeight > el.clientHeight + 8;"
+    " if (!past) { const bottom ="
+    "  el.getBoundingClientRect().bottom;"
+    "  for (const kid of el.querySelectorAll('*')) {"
+    "   if (kid.getBoundingClientRect().bottom > bottom + 8)"
+    "    { past = true; break; } } }"
+    " if (past || el.clientHeight >= vh - 4) unlock(el);"
     "});"
+    "if (!unlocked && root.scrollHeight > vh + 4)"
+    " return 'page-scrolls';"
     "return 'unlocked:' + unlocked;"
     "} catch (e) { return 'error'; } })()";
 

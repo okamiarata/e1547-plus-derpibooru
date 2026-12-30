@@ -89,7 +89,7 @@ String? _imgUrl(Element img, String base) {
   for (final String attr in ['data-src', 'data-lazy-src', 'src']) {
     final String? value = img.attributes[attr]?.trim();
     if (value != null && value.isNotEmpty && !value.startsWith('data:')) {
-      return Uri.parse(base).resolve(value).toString();
+      return Uri.parse(base).resolve(value.replaceAll(' ', '%20')).toString();
     }
   }
   return null;
@@ -531,12 +531,27 @@ bool _looksLikeWall(String html) {
 bool myGalleryHtmlUsable(String html) =>
     html.trim().isNotEmpty && !_looksLikeWall(html);
 
-Future<String?> myGalleryHiddenDocument(String host, String url) async {
+Future<String?> myGalleryHiddenDocument(
+  String host,
+  String url, {
+  Map<String, String>? sessionHeaders,
+}) async {
   final config = myGalleryConfig(host);
   if (!url.startsWith(config.base)) return null;
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   if (reader == null) return null;
-  final String html = await reader(host: config.base, url: url);
+  // §1215 (Okami 2026-12-30 13:40 CST, PC Manga:
+  // «myhentaigallery no funciona el like»): the
+  // §1162 hidden read leg ran unseeded, so on PC
+  // it could solve the wall as guest while the
+  // signed-in surfaces (like/Favorites) died.
+  // Seed cookies + Web Storage like §1181.
+  final String html = await reader(
+    host: config.base,
+    url: url,
+    seedCookies: hiddenSeedCookies(sessionHeaders),
+    seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+  );
   return myGalleryHtmlUsable(html) ? html : null;
 }
 
@@ -548,13 +563,27 @@ String myGalleryWalledError(String host, {int? status}) =>
     'sesión web en Editar cuenta y confirma con la '
     'palomita, luego reintenta.';
 
-Future<String?> _hiddenLeg(String host, String url) async {
+Future<String?> _hiddenLeg(
+  String host,
+  String url, {
+  Map<String, String>? sessionHeaders,
+}) async {
   try {
-    final String? hidden = await myGalleryHiddenDocument(host, url);
+    final String? hidden = await myGalleryHiddenDocument(
+      host,
+      url,
+      sessionHeaders: sessionHeaders,
+    );
     _logger.info(
       'MyGallery leg=hidden '
-      'outcome=${hidden != null ? 'ok' : websiteDocumentReader == null ? 'no-reader' : 'unusable'} '
-      'host=${myGalleryConfig(host).name}',
+      'outcome=${hidden != null
+          ? 'ok'
+          : websiteDocumentReader == null
+          ? 'no-reader'
+          : 'unusable'} '
+      'host=${myGalleryConfig(host).name} '
+      'seeded=${hiddenSeedCookies(sessionHeaders).length} '
+      'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
     );
     return hidden;
   } on Object catch (error) {
@@ -572,6 +601,7 @@ Future<String> _fetchHtml(
   String host,
   String url, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   final config = myGalleryConfig(host);
   try {
@@ -590,7 +620,11 @@ Future<String> _fetchHtml(
     );
     final String html = response.data?.toString() ?? '';
     if (_looksLikeWall(html)) {
-      final String? hidden = await _hiddenLeg(host, url);
+      final String? hidden = await _hiddenLeg(
+        host,
+        url,
+        sessionHeaders: sessionHeaders,
+      );
       if (hidden != null) return hidden;
       throw MyGalleryException(myGalleryWalledError(host));
     }
@@ -600,7 +634,11 @@ Future<String> _fetchHtml(
       'MyGallery leg outcome=error status=${e.response?.statusCode}',
     );
     if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
-      final String? hidden = await _hiddenLeg(host, url);
+      final String? hidden = await _hiddenLeg(
+        host,
+        url,
+        sessionHeaders: sessionHeaders,
+      );
       if (hidden != null) return hidden;
       throw MyGalleryException(
         myGalleryWalledError(host, status: e.response?.statusCode),
@@ -679,6 +717,7 @@ Future<List<({int id, String name})>> myGalleryCategories(
   Dio dio,
   String host, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   final config = myGalleryConfig(host);
   final List<({int id, String name})>? cached = _categoriesCache[config.base];
@@ -688,6 +727,7 @@ Future<List<({int id, String name})>> myGalleryCategories(
     host,
     '${config.base}/tag/category',
     cancelToken: cancelToken,
+    sessionHeaders: sessionHeaders,
   );
   final List<({int id, String name})> categories = parseMyGalleryCategories(
     html,
@@ -877,6 +917,7 @@ Future<int?> _myGalleryResolveTagId(
   String host,
   String term, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   if (isProhibitedTag(term)) return null;
   try {
@@ -908,6 +949,7 @@ Future<int?> _myGalleryResolveTagId(
       dio,
       host,
       cancelToken: cancelToken,
+      sessionHeaders: sessionHeaders,
     )) {
       final String name = category.name.toLowerCase();
       if (name == term || name.split('|').map((s) => s.trim()).contains(term)) {
@@ -926,7 +968,62 @@ Future<List<Post>> myGallerySearch(
   String tags = '',
   int page = 1,
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
+  // §1215: account favourites. No favourites route
+  // was ever HAR-proven for this family and
+  // `fav:me` used to fall through to Home; follow
+  // the favourites link the site's own nav serves
+  // in the seeded hidden page, never a guessed
+  // URL and never the generic route.
+  if (tags.trim() == 'fav:me') {
+    if (page > 1) return const [];
+    final config = myGalleryConfig(host);
+    final WebsitePageScriptRunner? favRunner = websitePageScriptRunner;
+    if (favRunner == null) {
+      throw MyGalleryException(
+        'Los favoritos de ${config.name} necesitan '
+        'la sesión web en la app. Reconéctala en '
+        'Editar cuenta y reintenta.',
+      );
+    }
+    final int seeded = hiddenSeedCookies(sessionHeaders).length;
+    final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
+    final String text = await favRunner(
+      pageUrl: '${config.base}/',
+      script: myGalleryFavoritesScript(config.prefix),
+      seedCookies: hiddenSeedCookies(sessionHeaders),
+      seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+    ).timeout(const Duration(seconds: 30));
+    final Object? decoded = jsonDecode(text);
+    final String outcome = decoded is Map
+        ? '${decoded['outcome'] ?? 'error'}'
+        : 'error';
+    final String favHtml = decoded is Map ? '${decoded['html'] ?? ''}' : '';
+    final List<Post> posts = [
+      for (final Post post in parseMyGalleryList(favHtml, host))
+        post.copyWith(isFavorited: true),
+    ];
+    _logger.info(
+      'MyGallery leg leg=hidden outcome=$outcome '
+      'favorites=true posts=${posts.length} '
+      'seeded=$seeded storage=$storage',
+    );
+    if (outcome == 'ok' || outcome == 'empty') return posts;
+    throw MyGalleryException(
+      outcome == 'no-link'
+          ? '${config.name} no sirvió un enlace de '
+                'favoritos en su navegación; un HAR '
+                'sanitizado de abrir tus favoritos '
+                'los desbloquearía. Tu sesión '
+                'guardada no se borró.'
+          : 'Los favoritos de ${config.name} '
+                'necesitan una sesión web viva; '
+                'reconéctala en Editar cuenta y '
+                'confirma con la palomita. Tu '
+                'sesión guardada no se borró.',
+    );
+  }
   if (myGalleryQueryProhibited(tags)) {
     _logger.info('MyGallery leg outcome=blocked page=$page posts=0');
     return const [];
@@ -949,6 +1046,7 @@ Future<List<Post>> myGallerySearch(
         host,
         term,
         cancelToken: cancelToken,
+        sessionHeaders: sessionHeaders,
       );
       if (id == null) {
         _logger.info(
@@ -970,6 +1068,7 @@ Future<List<Post>> myGallerySearch(
     host,
     url,
     cancelToken: cancelToken,
+    sessionHeaders: sessionHeaders,
   );
   final List<Post> posts = parseMyGalleryList(html, host);
   _logger.info(
@@ -985,6 +1084,7 @@ Future<({Post post, List<Post> pages})> myGalleryDetail(
   String host,
   int workId, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   final config = myGalleryConfig(host);
   final String html = await _fetchHtml(
@@ -992,6 +1092,7 @@ Future<({Post post, List<Post> pages})> myGalleryDetail(
     host,
     '${config.base}/${config.prefix}/$workId',
     cancelToken: cancelToken,
+    sessionHeaders: sessionHeaders,
   );
   final detail = parseMyGalleryDetail(html, host, workId);
   if (_prohibited(host, detail.post)) {
@@ -1010,6 +1111,7 @@ Future<Post> myGalleryRandom(
   Dio dio,
   String host, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   final config = myGalleryConfig(host);
   final String html = await _fetchHtml(
@@ -1017,6 +1119,7 @@ Future<Post> myGalleryRandom(
     host,
     '${config.base}/gallery/random',
     cancelToken: cancelToken,
+    sessionHeaders: sessionHeaders,
   );
   // The redirected body is the work detail; its
   // canonical/og url names the work id.
@@ -1048,6 +1151,101 @@ Future<Post> myGalleryRandom(
   return detail.post;
 }
 
+/// §1215: follow the favourites link the site's
+/// own navigation serves (never a guessed route),
+/// then hand back the rendered page for the Dart
+/// card parser. Login wall is named, an empty
+/// list is honest empty.
+String myGalleryFavoritesScript(String prefix) =>
+    '''
+(function(){
+  var deadline = Date.now() + 22000;
+  var clicked = false;
+  var poll = function(){
+    if (!clicked) {
+      var link = null;
+      document.querySelectorAll('a[href]').forEach(function(a){
+        if (link) return;
+        var href = (a.getAttribute('href') || '').toLowerCase();
+        var text = (a.textContent || '').trim().toLowerCase();
+        if (/\\/(favorites?|favourites?|bookmarks?)\\b/.test(href) ||
+            /^(my )?(favorites?|favourites?|bookmarks?)\$/.test(text)) link = a;
+      });
+      if (link) { clicked = true; link.click(); }
+      else if (Date.now() > deadline) {
+        post(JSON.stringify({outcome: 'no-link', html: ''})); return;
+      }
+      setTimeout(poll, 700); return;
+    }
+    var html = document.documentElement ? document.documentElement.outerHTML : '';
+    var cards = new RegExp('/$prefix/[0-9]+').test(html);
+    var body = (document.body && document.body.innerText || '').toLowerCase();
+    var login = /sign in|log in|login/.test(body) &&
+      !!document.querySelector('input[type="password"]');
+    if (cards) {
+      post(JSON.stringify({outcome: 'ok', html: html})); return;
+    }
+    if (Date.now() > deadline) {
+      post(JSON.stringify({outcome: login ? 'login' : 'empty', html: html}));
+      return;
+    }
+    setTimeout(poll, 700);
+  };
+  poll();
+})();
+''';
+
+/// §1215: hidden like leg. The HAR endpoint
+/// toggles and answers the new state; run it
+/// same-origin in the seeded page (the Dio leg
+/// dies on the PC wall/clearance), toggling a
+/// second time when the first lands opposite, so
+/// the wanted state is what confirms. Bounded by
+/// AbortController; no value leaves the page.
+String myGalleryLikeScript(int workId, {required bool favorite}) =>
+    '''
+(function(){
+  var want = '${favorite ? '1' : '0'}';
+  var toggle = function(){
+    var ctrl = new AbortController();
+    var timer = setTimeout(function(){ ctrl.abort(); }, 12000);
+    return fetch('/modify/favorite/$workId?gallery_id=$workId', {
+      credentials: 'include',
+      headers: {'X-Requested-With': 'XMLHttpRequest',
+        'Accept': 'application/json, text/plain, */*'},
+      signal: ctrl.signal
+    }).then(function(r){
+      clearTimeout(timer);
+      return r.text().then(function(t){
+        var status = null;
+        try { status = String(JSON.parse(t).status); } catch (e) {}
+        return {http: r.status, status: status};
+      });
+    }).catch(function(e){
+      clearTimeout(timer);
+      return {http: 0, status: null,
+        error: (e && e.name === 'AbortError') ? 'timeout' : 'fetch'};
+    });
+  };
+  toggle().then(function(first){
+    if (first.status === want) {
+      post(JSON.stringify({outcome: 'ok', http: first.http}));
+      return;
+    }
+    if (first.status !== '0' && first.status !== '1') {
+      post(JSON.stringify({outcome: first.error || 'unconfirmed',
+        http: first.http}));
+      return;
+    }
+    return toggle().then(function(second){
+      post(JSON.stringify({
+        outcome: second.status === want ? 'ok' : 'unconfirmed',
+        http: second.http}));
+    });
+  });
+})();
+''';
+
 /// Heart = account favourite toggle (HAR). The
 /// endpoint toggles and answers the new state, so
 /// setting an already-set state toggles twice and
@@ -1059,6 +1257,7 @@ Future<void> myGallerySetFavorite(
   required bool favorite,
   required bool hasSession,
   String? cookie,
+  Map<String, String>? sessionHeaders,
 }) async {
   final config = myGalleryConfig(host);
   if (!hasSession) {
@@ -1096,27 +1295,63 @@ Future<void> myGallerySetFavorite(
     return json?['status']?.toString();
   }
 
+  final String wanted = favorite ? '1' : '0';
   String? status;
   try {
     status = await toggle();
+    if (status != null && status != wanted) {
+      status = await toggle();
+    }
   } on DioException catch (e) {
+    // §1215: Dio-only like died on PC («Failed to
+    // add Post … to favorites») — the wall/clearance
+    // the replayed jar no longer passes. Fall to
+    // the seeded hidden leg instead of rethrowing.
     _logger.info(
       'MyGalleryLike leg=dio outcome=error '
       'status=${e.response?.statusCode}',
     );
-    rethrow;
-  }
-  final String wanted = favorite ? '1' : '0';
-  if (status != null && status != wanted) {
-    status = await toggle();
+    status = null;
   }
   _logger.info(
-    'MyGalleryLike leg outcome=${status == wanted ? 'ok' : 'unconfirmed'}',
+    'MyGalleryLike leg=dio '
+    'outcome=${status == wanted ? 'ok' : 'unconfirmed'}',
   );
-  if (status != wanted) {
-    throw MyGalleryException(
-      '${config.name} no confirmó el favorito. '
-      'Reconecta la sesión web y reintenta.',
-    );
+  if (status == wanted) return;
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  final int seeded = hiddenSeedCookies(sessionHeaders).length;
+  final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
+  if (runner != null) {
+    try {
+      final String text = await runner(
+        pageUrl: '${config.base}/${config.prefix}/$workId',
+        script: myGalleryLikeScript(workId, favorite: favorite),
+        seedCookies: hiddenSeedCookies(sessionHeaders),
+        seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+      ).timeout(const Duration(seconds: 30));
+      final Object? decoded = jsonDecode(text);
+      final String outcome = decoded is Map
+          ? '${decoded['outcome'] ?? 'error'}'
+          : 'error';
+      final Object? http = decoded is Map ? decoded['http'] : null;
+      _logger.info(
+        'MyGalleryLike leg=hidden outcome=$outcome '
+        'favorite=$favorite http=$http '
+        'seeded=$seeded storage=$storage',
+      );
+      if (outcome == 'ok') return;
+    } on Object catch (error) {
+      _logger.info(
+        'MyGalleryLike leg=hidden '
+        'outcome=${hiddenSessionFailureOutcome(error)} '
+        'favorite=$favorite seeded=$seeded storage=$storage',
+      );
+    }
   }
+  throw MyGalleryException(
+    '${config.name} no confirmó el favorito. '
+    'Reconecta la sesión web en Editar cuenta y '
+    'confirma con la palomita, luego reintenta. '
+    'Tu sesión guardada no se borró.',
+  );
 }

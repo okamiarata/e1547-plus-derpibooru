@@ -277,13 +277,20 @@ class IdentityStatusBadge extends StatelessWidget {
 /// Label shown next to the source favicon on desktop/wide
 /// layouts: source name (preset name, or the host for a custom
 /// source) and username, `Anonymous` when there is none.
+/// §1209 (Okami 2026-12-30 13:18 CST, HentaiDB Manga header
+/// «Anonymous» with no sign-in anywhere): a guest-only source
+/// really has no sign-in on the site (§1038), so say that in
+/// the header instead of a bare Anonymous that reads like a
+/// missing login option.
 String identitySwitcherLabel(Identity identity) {
   final String source =
       sourcePresetForHost(identity.host)?.name ?? linkToDisplay(identity.host);
   final String? username = identity.username?.trim();
-  final String user = username == null || username.isEmpty
-      ? 'Anonymous'
-      : username;
+  final String user = username != null && username.isNotEmpty
+      ? username
+      : sourceGuestOnly(identity.host)
+      ? 'Guest (no sign-in)'
+      : 'Anonymous';
   return '$source · $user';
 }
 
@@ -374,7 +381,17 @@ class _IdentitySwitcherButtonState extends State<IdentitySwitcherButton> {
                           ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 240),
                             child: Text(
-                              label,
+                              // §1209: translate the guest suffix;
+                              // source/username stay as-is.
+                              label
+                                  .replaceAll(
+                                    'Guest (no sign-in)',
+                                    context.tr('Guest (no sign-in)'),
+                                  )
+                                  .replaceAll(
+                                    'Anonymous',
+                                    context.tr('Anonymous'),
+                                  ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -618,7 +635,7 @@ Future<void> showAddSourceSheet(BuildContext context) {
           // §660: NSFW Custom Hosts (E-Hentai/ExHentai) hide
           // silently while NSFW is off, like NSFW presets —
           // no sign, no tile.
-          for (final CustomHostSource source in customHostGallerySources.where(
+          for (final CustomHostSource source in offeredCustomHostGallerySources.where(
             (source) =>
                 source.id != CustomHostSourceId.sheezy &&
                 (!mangaMode || isDualGalleryMangaSource(source.baseUrl)) &&

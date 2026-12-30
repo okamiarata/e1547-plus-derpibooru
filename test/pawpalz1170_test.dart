@@ -33,7 +33,7 @@ void main() {
       savedToken: 'saved-token',
     );
     expect(like, contains('ordered.push(saved)'));
-    expect(like, contains('AbortSignal.timeout(8000)'));
+    expect(like, contains('AbortController')); // §1193
   });
 
   test('§1170 cookie twins collapse first-wins', () {

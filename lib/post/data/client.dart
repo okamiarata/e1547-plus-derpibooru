@@ -20,7 +20,11 @@ import 'package:path_provider/path_provider.dart';
 /// Test hook for the hidden-WebView FurAffinity document read:
 /// returns the page HTML for [url] on [host].
 typedef FurAffinityWebReadDocument =
-    Future<String> Function({required String host, required String url});
+    Future<String> Function({
+      required String host,
+      required String url,
+      Map<String, String> seedCookies,
+    });
 
 /// Test hook for the hidden-WebView FurAffinity fav toggle:
 /// navigates the website helper to [favUrl] on [host].
@@ -370,6 +374,9 @@ class PostClient {
   /// like IWIFTP: Home, search, feed and Pools are
   /// different clients over the same cards.
   static final Map<int, Post> _newgroundsPosts = {};
+  // §1204 Picarto artwork rows by app id, so the heart
+  // knows the confirmed liked state before toggling.
+  static final Map<int, Post> _picartoPosts = {};
   static final Logger _newgroundsLogger = Logger('NewgroundsMedia');
   static final Logger _newgroundsVoteLogger = Logger('NewgroundsVote');
 
@@ -810,13 +817,57 @@ class PostClient {
   void _throwIfPicarto(String action) {
     if (_isPicarto) {
       throw UnsupportedError(
-        '$action is not supported on Picarto artwork: '
-        'no account like route is verified (the HARs '
-        'served prove reads/following only), and the '
-        'heart fell through to the Danbooru route. Use '
-        'local bookmarks, or like it on Picarto.',
+        '$action is not supported on Picarto artwork. '
+        'Use local bookmarks, or do it on Picarto.',
       );
     }
+  }
+
+  /// §1204 HAR: heart = likeArtwork toggle on the
+  /// account, confirmed by {likes, liked}; never a
+  /// local like. The mutation toggles, so an already-
+  /// confirmed state is success without firing it.
+  Future<void> _picartoSetLike(int postId, {required bool like}) async {
+    final PicartoArtworkRef? ref = picartoArtworkRefForPostId(postId);
+    if (ref == null) {
+      throw UnsupportedError(
+        'That Picarto artwork is not loaded yet. Open '
+        'it from a Gallery search first.',
+      );
+    }
+    if (_picartoPosts[postId]?.isFavorited == like) return;
+    final result = await picartoSetArtworkLike(
+      dio,
+      ref: ref,
+      like: like,
+      headers: identity.headers,
+    );
+    final Post? cached = _picartoPosts[postId];
+    if (cached != null) {
+      _picartoPosts[postId] = cached.copyWith(
+        isFavorited: result.active,
+        favCount: result.count ?? cached.favCount,
+      );
+    }
+  }
+
+  /// §1204 HAR: repost = shareArtwork toggle on the
+  /// account, confirmed by {shares, post}. Returns the
+  /// landed state for the menu snack.
+  Future<bool> picartoToggleRepost(Post post) async {
+    final PicartoArtworkRef? ref = picartoArtworkRefForPostId(post.id);
+    if (ref == null) {
+      throw UnsupportedError(
+        'That Picarto artwork is not loaded yet. Open '
+        'it from a Gallery search first.',
+      );
+    }
+    final result = await picartoToggleArtworkRepost(
+      dio,
+      ref: ref,
+      headers: identity.headers,
+    );
+    return result.active;
   }
 
   void _throwIfNewgrounds(String action) {
@@ -1268,16 +1319,26 @@ class PostClient {
     try {
       return await viaDio();
     } on DioException catch (failure) {
+      // §1190 log amendment: Dio also died 503 on
+      // /browse/ and 400 on /user/ while SessionDetect
+      // was ready — those never reached the hidden leg.
+      // A 400/503 read falls to the seeded hidden
+      // browser like a challenge/signed-out read.
+      final int? failureStatus = failure.response?.statusCode;
       if (failure is! FurAffinityChallengeException &&
-          failure is! FurAffinitySignedOutException) {
+          failure is! FurAffinitySignedOutException &&
+          failureStatus != 400 &&
+          failureStatus != 503) {
         rethrow;
       }
       Logger('FurAffinity').info('FurAffinity leg', {
         'leg': 'dio',
         'outcome': failure is FurAffinityChallengeException
             ? 'challenge'
-            : 'signed-out',
-        'status': failure.response?.statusCode,
+            : failure is FurAffinitySignedOutException
+            ? 'signed-out'
+            : 'http-$failureStatus',
+        'status': failureStatus,
         'stored': hasFurAffinitySession(identity.headers)
             ? 'present'
             : 'absent',
@@ -1289,6 +1350,11 @@ class PostClient {
                 FurAffinityWebExecutor.readDocument)(
               host: identity.host,
               url: _faAbsoluteUrl(path, queryParameters),
+              // §1190: the hidden leg never received the §1161
+              // seeding — it was born guest on PC, so a Dio
+              // challenge/signed-out read died again in the
+              // hidden browser even right after Reconnect.
+              seedCookies: hiddenSeedCookies(identity.headers),
             );
       } on Object {
         // The helper could not run (not mounted, busy, no desktop
@@ -1301,17 +1367,37 @@ class PostClient {
       // user). A parse failure here surfaces as-is — a challenge
       // page from the WebView is still a challenge, and a login
       // form is still "not signed in".
-      Logger('FurAffinity').info('FurAffinity leg', {
-        'leg': 'hidden',
-        'outcome': 'read',
-        'status': 200,
-      });
       final Response synthetic = Response(
         requestOptions: RequestOptions(path: path),
         statusCode: 200,
         data: html,
       );
-      return parse(html, synthetic);
+      // §1190 log amendment: 'read' logged before parse
+      // hid that the hidden page itself parsed
+      // signed-out. Log the parse outcome, seeded count
+      // only, never values.
+      try {
+        final Document doc = parse(html, synthetic);
+        Logger('FurAffinity').info('FurAffinity leg', {
+          'leg': 'hidden',
+          'outcome': 'ok',
+          'status': 200,
+          'seeded': hiddenSeedCookies(identity.headers).length,
+        });
+        return doc;
+      } on DioException catch (hiddenFailure) {
+        Logger('FurAffinity').info('FurAffinity leg', {
+          'leg': 'hidden',
+          'outcome': hiddenFailure is FurAffinityChallengeException
+              ? 'challenge'
+              : hiddenFailure is FurAffinitySignedOutException
+              ? 'signed-out'
+              : 'failed',
+          'status': hiddenFailure.response?.statusCode,
+          'seeded': hiddenSeedCookies(identity.headers).length,
+        });
+        rethrow;
+      }
     }
   }
 
@@ -2032,7 +2118,12 @@ class PostClient {
     Map<String, dynamic>? data,
   }) async {
     // §1177: Furbooru like failed generic; log leg.
-    final seed = hiddenSeedCookies(identity.headers);
+    // §1216: drop stale anonymous _philomena_key beside
+    // remember-me; seed storage too (family §1181).
+    final seed = philomenaWriteSeedCookies(
+      hiddenSeedCookies(identity.headers),
+    );
+    final storage = customHostWebStorageRawEntries(identity.headers);
     try {
       if (philomenaDesktopWebView) {
         await PhilomenaDesktopWebExecutor.write(
@@ -2041,10 +2132,12 @@ class PostClient {
           method: method,
           body: data,
           seedCookies: seed,
+          seedWebStorage: storage,
         );
         Logger('PhilomenaLike').info(
           'PhilomenaLike leg=hidden outcome=ok action=$action '
-          'method=$method seeded=${seed.length}',
+          'method=$method seeded=${seed.length} '
+          'storage=${storage.length}',
         );
         return;
       }
@@ -2052,7 +2145,8 @@ class PostClient {
       Logger('PhilomenaLike').info(
         'PhilomenaLike leg=hidden outcome=failed action=$action '
         'method=$method seeded=${seed.length} '
-        'error=${e.runtimeType}',
+        'error=${e.runtimeType} '
+        'detail=${hiddenSessionJsErrorDetail(e)}',
       );
       rethrow;
     }
@@ -4598,6 +4692,130 @@ class PostClient {
         cancelToken: cancelToken,
       ).then(_filterTwitter);
     }
+    if (_isNhentai) {
+      // §1210 (Okami 2026-12-30 13:23 CST PC build
+      // §1162–§1189: «nhentai no deja dar like ni carga
+      // favoritos», Favorites 403 refused sign-in):
+      // no nhentai branch here meant Favorites fell
+      // through to generic e621 `/favorites.json` on
+      // nhentai.net (Weasyl §1195 twin). Account
+      // favourites are the HAR fav:me route (§1014).
+      return _searchNhentai(
+        page: page,
+        query: {'tags': 'fav:me'},
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isTmoHentai) {
+      // §1212 enmienda (Okami 2026-12-30 13:33 CST
+      // PC Favorites signed in Failed/Try again:
+      // «Y con sesion no carga favoritos»): no
+      // TMOHentai branch meant generic e621
+      // `/favorites.json`. Account favourites are
+      // `/favoritos`, seeded hidden leg behind Dio.
+      if (!hasCustomHostSession(identity.headers)) {
+        throw const TmoHentaiException(
+          'Los favoritos de TMOHentai necesitan '
+          'iniciar sesión web en Editar cuenta y '
+          'confirmar con la palomita. Sin sesión '
+          'usa Bookmarks.',
+        );
+      }
+      return _searchTmoHentai(
+        page: page,
+        query: {'tags': 'fav:me'},
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isComix) {
+      // §1213 (Okami 2026-12-30 13:36 CST PC Manga
+      // Favorites Failed, Home no hearts: «En comix
+      // tampoco sirve el like y favoritos»): no Comix
+      // branch meant generic e621 `/favorites.json`
+      // (Weasyl §1195 twin) and the heart was excluded
+      // as read-only. Favorites are the account
+      // library, read in the seeded hidden page.
+      if (!hasCustomHostSession(identity.headers)) {
+        throw const ComixException(
+          'Los favoritos de Comix necesitan iniciar '
+          'sesión web en Editar cuenta y confirmar '
+          'con la palomita. Sin sesión usa Bookmarks.',
+        );
+      }
+      return _searchComix(
+        page: page,
+        query: {'tags': 'fav:me'},
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isBatCave) {
+      // §1214 enmienda (Okami 2026-12-30 13:39 CST
+      // PC Manga signed in, no hearts: «Con sesion
+      // si carga pero no tiene likes y no sirven
+      // los favoritos»): no BatCave branch meant
+      // generic e621 `/favorites.json` (Weasyl
+      // §1195 twin). Favorites follow the site's
+      // own favourites nav link in the seeded
+      // hidden page.
+      if (!hasCustomHostSession(identity.headers)) {
+        throw const BatCaveException(
+          'Los favoritos de BatCave necesitan '
+          'iniciar sesión web en Editar cuenta y '
+          'confirmar con la palomita. Sin sesión '
+          'usa Bookmarks.',
+        );
+      }
+      return _searchBatCave(
+        page: page,
+        query: {'tags': 'fav:me'},
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isMyGallery) {
+      // §1215 (Okami 2026-12-30 13:40 CST PC Manga:
+      // «myhentaigallery no funciona el like»): no
+      // MyGallery branch here meant Favorites fell
+      // through to the generic route (Weasyl §1195
+      // twin) and `fav:me` searched Home. Favorites
+      // follow the site's own favourites nav link
+      // in the seeded hidden page.
+      if (!hasCustomHostSession(identity.headers)) {
+        throw MyGalleryException(
+          'Los favoritos de '
+          '${myGalleryConfig(identity.host).name} '
+          'necesitan iniciar sesión web en Editar '
+          'cuenta y confirmar con la palomita. Sin '
+          'sesión usa Bookmarks.',
+        );
+      }
+      return _searchMyGallery(
+        page: page,
+        query: {'tags': 'fav:me'},
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isWeasyl) {
+      // §1195: no Weasyl branch here meant Favorites fell
+      // through to the generic e621 `/favorites.json` on
+      // weasyl.com (Okami PC 2026-12-30: «No cargan los
+      // favoritos de weasyl»). Favorites are the account's
+      // `/favorites/<user>` page (§330), read Dio-first
+      // with the hidden seeded leg behind it.
+      final String? username = identity.username;
+      if (username == null || username.isEmpty) {
+        throw const WeasylException(
+          'Weasyl favorites need sign-in: connect the '
+          'website session in Edit account, or open '
+          'fav:<username> for any user.',
+        );
+      }
+      return _searchWeasyl(
+        page: page,
+        limit: limit,
+        query: {'tags': 'fav:$username'},
+        cancelToken: cancelToken,
+      );
+    }
     if (_isPhilomena) {
       // Philomena's server-side favorites are the `my:faves` search,
       // which only works with an API key (anonymous it is a 400).
@@ -4838,20 +5056,36 @@ class PostClient {
       logger.info('ItakuLike leg=hidden outcome=no-runner like=$like');
       return false;
     }
+    // §1191: seed Web Storage too — cookie-only seeding
+    // (§1161) still ran guest when the SPA token lives
+    // in storage, so the like kept refusing on PC.
+    final Map<String, String> seed = hiddenSeedCookies(identity.headers);
+    final Map<String, String> storage = customHostWebStorageRawEntries(
+      identity.headers,
+    );
     try {
       final String envelope = await runner(
-        pageUrl: itakuImageUrl(postId),
+        // §1191 log amendment: stand on the origin
+        // root like Favorites, not the heavy image
+        // SPA page whose navigation killed the
+        // hidden script context (40 s timeouts).
+        pageUrl: itakuBaseUrl,
         script: itakuLikeHiddenScript(postId: postId, like: like),
         waitForLoad: true,
-        seedCookies: hiddenSeedCookies(identity.headers),
+        seedCookies: seed,
+        seedWebStorage: storage,
       ).timeout(const Duration(seconds: 25));
       final String outcome = itakuLikeHiddenOutcome(envelope);
-      logger.info('ItakuLike leg=hidden outcome=$outcome like=$like');
+      logger.info(
+        'ItakuLike leg=hidden outcome=$outcome like=$like '
+        'seeded=${seed.length} storage=${storage.length}',
+      );
       return outcome == 'ok' || outcome == 'already';
     } on Object catch (e) {
       logger.info(
         'ItakuLike leg=hidden '
-        'outcome=${hiddenSessionFailureOutcome(e)} like=$like',
+        'outcome=${hiddenSessionFailureOutcome(e)} like=$like '
+        'seeded=${seed.length} storage=${storage.length}',
       );
       return false;
     }
@@ -4892,7 +5126,7 @@ class PostClient {
     }
     _throwIfTwitter('Adding server-side favorites');
     _throwIfHanime('Adding server-side favorites');
-    _throwIfPicarto('Adding server-side favorites');
+    if (_isPicarto) return _picartoSetLike(postId, like: true);
     // §938: the Newgrounds heart is a 5-star vote on
     // the account (Okami 2026-12-23 20:14 CST), never
     // a local like and not the separate site fave.
@@ -4922,9 +5156,9 @@ class PostClient {
     if (_isTmoHentai) return _tmoHentaiSetFavorite(postId, favorite: true);
     _throwIfHentaiDb('Adding server-side favorites');
     if (_isMyGallery) return _myGallerySetFavorite(postId, favorite: true);
-    _throwIfBatCave('Adding server-side favorites');
+    if (_isBatCave) return _batCaveSetFavorite(postId, favorite: true);
     _throwIfHanimu('Adding server-side favorites');
-    _throwIfComix('Adding server-side favorites');
+    if (_isComix) return _comixSetFavorite(postId, favorite: true);
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
     if (_isRule34) {
@@ -5003,16 +5237,19 @@ class PostClient {
     }
     _throwIfTwitter('Removing server-side favorites');
     _throwIfHanime('Removing server-side favorites');
-    _throwIfPicarto('Removing server-side favorites');
+    if (_isPicarto) return _picartoSetLike(postId, like: false);
     if (_isNewgrounds) {
-      // §938: no invented un-vote. The vote can be
-      // changed with the stars in the detail; removing
-      // it is not a thing the site form offers.
-      throw UnsupportedError(
-        'Newgrounds votes cannot be removed, only '
-        'changed: use the stars in the detail to change '
-        'your rating. The heart is a 5-star vote.',
-      );
+      // §1203 HAR: unlike is DELETE on the favourite
+      // route; the star vote itself is only changed
+      // with the stars, never un-voted.
+      final Post? post = _newgroundsPosts[postId];
+      if (post == null) {
+        throw UnsupportedError(
+          'That Newgrounds post is not loaded yet. Open '
+          'it from a Gallery search first.',
+        );
+      }
+      return newgroundsSetFavorite(post, favorite: false);
     }
     _throwIfYerf('Removing server-side favorites');
     _throwIfYerfVcl('Removing server-side favorites');
@@ -5030,9 +5267,9 @@ class PostClient {
     if (_isMyGallery) {
       return _myGallerySetFavorite(postId, favorite: false);
     }
-    _throwIfBatCave('Removing server-side favorites');
+    if (_isBatCave) return _batCaveSetFavorite(postId, favorite: false);
     _throwIfHanimu('Removing server-side favorites');
-    _throwIfComix('Removing server-side favorites');
+    if (_isComix) return _comixSetFavorite(postId, favorite: false);
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
     _throwIfItch('Removing server-side favorites');
@@ -8546,6 +8783,7 @@ class PostClient {
           hasSession: _nhentaiHasSession,
           cancelToken: cancelToken,
           cookie: nhentaiSessionCookie(identity.headers),
+          sessionHeaders: identity.headers,
         );
       } on NhentaiException catch (e) {
         throw UnsupportedError(e.message);
@@ -8596,6 +8834,7 @@ class PostClient {
         galleryId,
         cancelToken: cancelToken,
         cookie: nhentaiSessionCookie(identity.headers),
+        sessionHeaders: identity.headers,
       );
       return id == detail.post.id
           ? detail.post
@@ -8637,6 +8876,7 @@ class PostClient {
         favorite: favorite,
         hasSession: _nhentaiHasSession,
         cookie: nhentaiSessionCookie(identity.headers),
+        sessionHeaders: identity.headers,
       );
     } on NhentaiException catch (e) {
       throw UnsupportedError(e.message);
@@ -8890,6 +9130,9 @@ class PostClient {
         tags: tags,
         page: page ?? 1,
         cancelToken: cancelToken,
+        // §1212: saved session seeds the hidden read
+        // leg; guest runs it as-is.
+        sessionHeaders: identity.headers,
       );
     } on TmoHentaiException catch (e) {
       throw UnsupportedError(e.message);
@@ -8910,7 +9153,12 @@ class PostClient {
       );
     }
     try {
-      final detail = await tmoHentaiDetail(dio, slug, cancelToken: cancelToken);
+      final detail = await tmoHentaiDetail(
+        dio,
+        slug,
+        cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
+      );
       return id == detail.post.id
           ? detail.post
           : (tmoHentaiKnownPost(id) ?? detail.post);
@@ -8945,6 +9193,7 @@ class PostClient {
         tags: tags,
         page: page ?? 1,
         cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
       );
     } on MyGalleryException catch (e) {
       throw UnsupportedError(e.message);
@@ -8971,6 +9220,7 @@ class PostClient {
         identity.host,
         ref.workId,
         cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
       );
       return id == detail.post.id
           ? detail.post
@@ -9029,6 +9279,7 @@ class PostClient {
             (identity.username?.trim().isNotEmpty ?? false) &&
             identity.username?.trim().toLowerCase() != 'anonymous',
         cookie: cookie,
+        sessionHeaders: identity.headers,
       );
     } on MyGalleryException catch (e) {
       throw UnsupportedError(e.message);
@@ -9037,12 +9288,16 @@ class PostClient {
 
   /// §1008 categories for the Manga Categories page.
   Future<List<({int id, String name})>> myGalleryCategoryList() =>
-      myGalleryCategories(dio, identity.host);
+      myGalleryCategories(dio, identity.host, sessionHeaders: identity.headers);
 
   /// §1008 random work (`/gallery/random`, HAR).
   Future<Post> myGalleryRandomClient() async {
     try {
-      return await myGalleryRandom(dio, identity.host);
+      return await myGalleryRandom(
+        dio,
+        identity.host,
+        sessionHeaders: identity.headers,
+      );
     } on MyGalleryException catch (e) {
       throw UnsupportedError(e.message);
     }
@@ -9050,14 +9305,44 @@ class PostClient {
 
   /// §1035 TMOHentai types + live `/tags` index.
   Future<List<TmoHentaiCategory>> tmoHentaiCategoryList() =>
-      tmoHentaiCategories(dio);
+      tmoHentaiCategories(dio, sessionHeaders: identity.headers);
 
   Future<List<({String name, String query})>> batCaveCategoryList() async {
     try {
-      return await batCaveCharacters(dio);
+      return await batCaveCharacters(dio, sessionHeaders: identity.headers);
     } on BatCaveException catch (e) {
       throw UnsupportedError(e.message);
     }
+  }
+
+  /// §1214 enmienda: BatCave heart = the favourite
+  /// toggle the comic page itself serves, clicked
+  /// in the seeded hidden page.
+  Future<void> _batCaveSetFavorite(int postId, {required bool favorite}) async {
+    if (!hasCustomHostSession(identity.headers)) {
+      throw const BatCaveException(
+        'BatCave likes need sign-in: connect the '
+        'website session in Edit account and confirm '
+        'with the checkmark. Guest browsing keeps '
+        'Bookmarks.',
+      );
+    }
+    final String? key = batCaveKeyForId(postId);
+    final RegExpMatch? comic = key == null
+        ? null
+        : RegExp(r'^comic:(\d+)-(.+)$').firstMatch(key);
+    if (comic == null) {
+      throw const BatCaveException(
+        'That BatCave comic is not loaded yet. Open '
+        'it from Manga search or Home first.',
+      );
+    }
+    await batCaveSetFavorite(
+      int.parse(comic.group(1)!),
+      comic.group(2)!,
+      favorite: favorite,
+      sessionHeaders: identity.headers,
+    );
   }
 
   Future<List<Post>> _searchBatCave({
@@ -9085,6 +9370,7 @@ class PostClient {
         tags: tags,
         page: page ?? 1,
         cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
       );
     } on BatCaveException catch (e) {
       throw UnsupportedError(e.message);
@@ -9108,6 +9394,7 @@ class PostClient {
           int.parse(chapter.group(1)!),
           int.parse(chapter.group(2)!),
           cancelToken: cancelToken,
+          sessionHeaders: identity.headers,
         );
         return resolved.post;
       } on BatCaveException catch (e) {
@@ -9131,6 +9418,7 @@ class PostClient {
         int.parse(comic.group(1)!),
         comic.group(2)!,
         cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
       );
       return detail.post;
     } on BatCaveException catch (e) {
@@ -9247,6 +9535,30 @@ class PostClient {
     }
   }
 
+  /// §1213: Comix heart = the site's library toggle
+  /// in the seeded hidden detail page.
+  Future<void> _comixSetFavorite(int postId, {required bool favorite}) async {
+    if (!hasCustomHostSession(identity.headers)) {
+      throw const ComixException(
+        'Comix likes need sign-in: connect the website '
+        'session in Edit account and confirm with the '
+        'checkmark. Guest browsing keeps Bookmarks.',
+      );
+    }
+    final ComixRef? ref = comixRefForId(postId);
+    if (ref == null) {
+      throw const ComixException(
+        'That Comix title is not loaded yet. Open it '
+        'from Manga search or Home first.',
+      );
+    }
+    await comixSetFavorite(
+      ref,
+      favorite: favorite,
+      sessionHeaders: identity.headers,
+    );
+  }
+
   Future<List<Post>> _searchComix({
     int? page,
     QueryMap? query,
@@ -9268,6 +9580,7 @@ class PostClient {
             chapter: chapter,
             rating: comixKnownPost(poolId)?.rating ?? Rating.q,
             cancelToken: cancelToken,
+            sessionHeaders: identity.headers,
           );
         } on ComixException catch (e) {
           throw UnsupportedError(e.message);
@@ -9287,6 +9600,7 @@ class PostClient {
         tags: tags,
         page: page ?? 1,
         cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
       );
     } on ComixException catch (e) {
       throw UnsupportedError(e.message);
@@ -9307,7 +9621,12 @@ class PostClient {
       );
     }
     try {
-      final detail = await comixDetail(dio, ref, cancelToken: cancelToken);
+      final detail = await comixDetail(
+        dio,
+        ref,
+        cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
+      );
       return id == detail.post.id
           ? detail.post
           : (comixKnownPost(id) ?? detail.post);
@@ -10952,11 +11271,20 @@ class PostClient {
         queryParameters: params,
         options: Options(
           responseType: ResponseType.json,
-          headers: {'Accept': 'application/json'},
+          // §1204: with a saved session the artwork read
+          // rides it (Bearer/cookie to ptvintern only)
+          // so liked state can come back; guest stays
+          // exactly the public read it was.
+          headers: hasPicartoSession(identity.headers)
+              ? picartoGalleryApiHeaders(identity.headers)
+              : {'Accept': 'application/json'},
         ),
         cancelToken: cancelToken,
       );
       final List<Post> posts = picartoPostsFromArtwork(response.data);
+      for (final Post post in posts) {
+        _picartoPosts[post.id] = post;
+      }
       if (posts.isNotEmpty || pageNumber > 1) return posts;
       // Honest fallback: channel videos when artwork is empty.
       if (channel != null) {
@@ -11051,6 +11379,7 @@ class PostClient {
         ),
         waitForLoad: true,
         seedCookies: hiddenSeedCookies(identity.headers),
+        seedWebStorage: customHostWebStorageRawEntries(identity.headers),
       ).timeout(const Duration(seconds: 25));
       Object? decoded;
       try {
@@ -11241,18 +11570,62 @@ class PostClient {
               identity.headers,
             );
             try {
-              // §1185 (Okami 2026-12-30 10:39 CST PC:
-              // «tumblr sigue fallando»): §1161 seeded
-              // the hidden like leg, never this feed
-              // fetcher — it was born guest on PC, so
-              // Dio 401/empty fell to a signed-out XHR.
-              // §1185 log amendment (2026-12-30 10:40
-              // CST): SessionDetect ready with cookies=
-              // empty, stored=present — the saved
-              // Tumblr session lives in Web Storage,
-              // so cookie seeding alone seeded nothing
-              // and both legs stayed 401/unsupported.
-              final String text = await fetcher(
+              // §1208 (Okami 2026-12-30 13:12 CST PC:
+              // «Tumblr no carga con sesion»): the
+              // generic fetcher sends no x-csrf; run
+              // the feed as a page script like the
+              // §978 like, csrf scanned in page.
+              final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+              String? text;
+              if (runner != null) {
+                // §1208 log amendment (Okami 2026-12-30
+                // 13:12 CST log): SessionDetect ready,
+                // Dio timeline 401 cookie present, and
+                // the hidden leg died failed-other in
+                // ~112 ms seeded=23 storage=9 — before
+                // any page read, the Tailspace §1194
+                // signature. That shared headless fix
+                // (per-cookie seeding, stage log) now
+                // covers this leg, but a runner throw
+                // must not kill the whole feed: fall
+                // through to the fetcher leg below.
+                try {
+                  final String envelope = await runner(
+                    pageUrl: 'https://www.tumblr.com/dashboard',
+                    script: tumblrFeedHiddenScript(
+                      fullUrl.startsWith('http')
+                          ? fullUrl
+                          : 'https://www.tumblr.com$fullUrl',
+                    ),
+                    waitForLoad: true,
+                    seedCookies: seed,
+                    seedWebStorage: storage,
+                  ).timeout(const Duration(seconds: 25));
+                  final Object? decoded = jsonDecode(envelope);
+                  if (decoded is Map) {
+                    Logger('TumblrFeed').info(
+                      'TumblrFeed leg=hidden '
+                      'outcome=${decoded['outcome']} '
+                      'status=${decoded['status']} '
+                      'csrf=${decoded['csrf']} '
+                      'seeded=${seed.length} '
+                      'storage=${storage.length}',
+                    );
+                    if (decoded['outcome'] == 'ok') {
+                      text = '${decoded['body']}';
+                    }
+                  }
+                } on Object catch (e) {
+                  Logger('TumblrFeed').info(
+                    'TumblrFeed leg=hidden '
+                    'outcome=${hiddenSessionFailureOutcome(e)} '
+                    'stage=runner route=${route.path} '
+                    'page=$pageNumber seeded=${seed.length} '
+                    'storage=${storage.length}',
+                  );
+                }
+              }
+              text ??= await fetcher(
                 pageUrl: 'https://www.tumblr.com/dashboard',
                 url: fullUrl.startsWith('http')
                     ? fullUrl
@@ -11261,7 +11634,7 @@ class PostClient {
                 seedWebStorage: storage,
               ).timeout(const Duration(seconds: 25));
               final ({List<Post> posts, String? nextHref}) hidden =
-                  tumblrPostsFromApiJson(jsonDecode(text));
+                  tumblrPostsFromApiJson(jsonDecode(text!));
               if (hidden.posts.isNotEmpty || parsed == null) {
                 parsed = hidden;
               }
@@ -11409,10 +11782,21 @@ class PostClient {
       // the page load so the SPA has written its
       // storage token before the scan.
       final Map<String, String> seed = hiddenSeedCookies(identity.headers);
+      // §1193 (Okami 2026-12-30 12:06 CST: «Pawpalz aun
+      // no carga» PC, build §1162–§1189): §1170 seeded
+      // cookies only, but the PawPalz token lives in
+      // Web Storage (HAR x-xsrf-token, no Cookie), so
+      // the hidden leg still ran guest on PC — the
+      // Sheezy §1181 / Tumblr §1185 / Itaku §1191 shape.
+      // Seed storage too, feed and like.
+      final Map<String, String> storage = customHostWebStorageRawEntries(
+        identity.headers,
+      );
       final String envelope = await runner(
         pageUrl: 'https://www.pawpalz.us/',
         waitForLoad: true,
         seedCookies: seed,
+        seedWebStorage: storage,
         script: pawpalzHiddenScript(
           url: url,
           savedToken: pawpalzXsrfTokenFromHeaders(identity.headers) ?? '',
@@ -11449,7 +11833,7 @@ class PostClient {
         '${hiddenEmpty ? 'empty' : 'ok'} path=$path '
         'status=$hiddenStatus dioStatus=$dioStatus '
         'token=${hasToken ? 'present' : 'none'} '
-        'seeded=${seed.length}',
+        'seeded=${seed.length} storage=${storage.length}',
       );
       if (!hiddenEmpty) return hiddenData;
     } on Object catch (e) {
@@ -11619,6 +12003,7 @@ class PostClient {
         ),
         waitForLoad: true,
         seedCookies: hiddenSeedCookies(identity.headers),
+        seedWebStorage: customHostWebStorageRawEntries(identity.headers),
       ).timeout(const Duration(seconds: 25));
       Object? decoded;
       try {
@@ -11859,7 +12244,11 @@ class PostClient {
           () async {
             try {
               final String body = await fetchHtml(
-                section.url(hot: hot, page: pageNumber),
+                section.url(
+                  hot: hot,
+                  page: pageNumber,
+                  nsfwHidden: nsfwHiddenSwitch.value,
+                ),
               );
               return newgroundsPostsFromSocialHtml(
                 unwrapListing(body),
@@ -11931,6 +12320,9 @@ class PostClient {
                 final String body = await fetchHtml(
                   'https://www.newgrounds.com/search/conduct/'
                   '${entry.conduct}?terms=$q&sort=$sort'
+                  // §1202: same E/T/M/A filter as the
+                  // listings, or search hid Adult too.
+                  '&suitabilities=${newgroundsSuitabilities(nsfwHidden: nsfwHiddenSwitch.value)}'
                   '&page=$pageNumber&inner=1',
                 );
                 return newgroundsPostsFromSocialHtml(
@@ -12367,6 +12759,7 @@ class PostClient {
       String link,
       NewgroundsVoteForm? form,
       NewgroundsFavoriteForm? favoriteForm,
+      NewgroundsPlaylistTarget? playlistTarget,
       String? cookie,
     })
   >
@@ -12420,6 +12813,9 @@ class PostClient {
       favoriteForm: newgroundsFavoriteFormFromPageHtml(
         response.data.toString(),
         pageUrl: link,
+      ),
+      playlistTarget: newgroundsPlaylistTargetFromPageHtml(
+        response.data.toString(),
       ),
       cookie: jar.isEmpty
           ? cookie
@@ -12609,6 +13005,7 @@ class PostClient {
     if (stars == 5) {
       await _newgroundsSubmitFavoriteForm(
         found.favoriteForm,
+        favorite: true,
         link: found.link,
         cookie: activeCookie,
         cancelToken: cancelToken,
@@ -12620,8 +13017,9 @@ class PostClient {
   /// §1179: submit the favourite form the work page
   /// served (never a guessed route), with the same
   /// page-rotated cookies/CSRF shape as the vote.
-  Future<void> _newgroundsSubmitFavoriteForm(
+  Future<bool> _newgroundsSubmitFavoriteForm(
     NewgroundsFavoriteForm? form, {
+    required bool favorite,
     required String link,
     required String? cookie,
     CancelToken? cancelToken,
@@ -12631,14 +13029,14 @@ class PostClient {
         'leg': 'fave',
         'outcome': 'no-form',
       });
-      return;
+      return false;
     }
-    if (form.alreadyFavorited) {
+    if (form.alreadyFavorited == favorite) {
       _newgroundsVoteLogger.info('NewgroundsVote leg', {
         'leg': 'fave',
         'outcome': 'already',
       });
-      return;
+      return true;
     }
     try {
       final Options options = Options(
@@ -12654,25 +13052,55 @@ class PostClient {
         },
         validateStatus: (status) => status != null && status < 500,
       );
-      final Response response = form.method == 'GET'
+      // §1203 HAR: favourite route verb follows the
+      // desired state (POST favourite / DELETE
+      // unfavourite, no body), confirmed by active.
+      final bool harRoute = form.action.endsWith('/favorite');
+      final String method = harRoute
+          ? (favorite ? 'POST' : 'DELETE')
+          : form.method;
+      final Response response = method == 'GET'
           ? await dio.get(
               form.action,
               queryParameters: form.fields,
               options: options,
               cancelToken: cancelToken,
             )
+          : method == 'DELETE'
+          ? await dio.delete(
+              form.action,
+              options: options,
+              cancelToken: cancelToken,
+            )
           : await dio.post(
               form.action,
-              data: form.fields,
+              data: harRoute ? null : form.fields,
               options: options,
               cancelToken: cancelToken,
             );
       final int status = response.statusCode ?? 0;
+      bool? active;
+      final Object? decoded = response.data;
+      if (decoded is Map && decoded['active'] is bool) {
+        active = decoded['active'] as bool;
+      } else {
+        final RegExpMatch? m = RegExp(
+          r'"active"\s*:\s*(true|false)',
+        ).firstMatch(decoded.toString());
+        if (m != null) active = m.group(1) == 'true';
+      }
+      final bool ok = status < 400 && (active == null || active == favorite);
       _newgroundsVoteLogger.info('NewgroundsVote leg', {
         'leg': 'fave',
-        'outcome': status >= 400 ? 'http-$status' : 'ok',
+        'outcome': status >= 400
+            ? 'http-$status'
+            : ok
+            ? 'ok'
+            : 'unconfirmed',
         'status': status,
+        'favorite': favorite,
       });
+      return ok;
     } on Object catch (e) {
       if (e is DioException && CancelToken.isCancel(e)) rethrow;
       _newgroundsVoteLogger.info('NewgroundsVote leg', {
@@ -12681,6 +13109,214 @@ class PostClient {
         if (e is DioException && e.response?.statusCode != null)
           'status': e.response!.statusCode,
       });
+      return false;
+    }
+  }
+
+  /// §1203 HAR: set/unset the account favourite
+  /// (heart unlike = DELETE favourite; vote stars
+  /// are untouched). Honest error when the page
+  /// serves no favourite route.
+  Future<void> newgroundsSetFavorite(
+    Post post, {
+    required bool favorite,
+    CancelToken? cancelToken,
+  }) async {
+    if (!newgroundsHasSessionCookie(identity.headers)) {
+      throw UnsupportedError(
+        'Newgrounds favourites need your signed-in web '
+        'session (Edit account).',
+      );
+    }
+    final found = await _newgroundsVoteForm(post, cancelToken: cancelToken);
+    final bool ok = await _newgroundsSubmitFavoriteForm(
+      found.favoriteForm,
+      favorite: favorite,
+      link: found.link,
+      cookie: found.cookie,
+      cancelToken: cancelToken,
+    );
+    if (!ok) {
+      throw UnsupportedError(
+        'Newgrounds did not confirm '
+        '${favorite ? 'favouriting' : 'unfavouriting'} '
+        'that work. Reconnect the web session and try '
+        'again.',
+      );
+    }
+    PostFavoriteState.instance.set(
+      host: identity.host,
+      username: identity.username,
+      postId: post.id,
+      liked: favorite,
+    );
+    _invalidateFavoritesQueries();
+  }
+
+  Future<
+    ({
+      NewgroundsPlaylistTarget target,
+      String link,
+      String? cookie,
+      String? csrf,
+    })
+  >
+  _newgroundsPlaylistContext(Post post, {CancelToken? cancelToken}) async {
+    if (!newgroundsHasSessionCookie(identity.headers)) {
+      throw UnsupportedError(
+        'Newgrounds playlists need your signed-in web '
+        'session (Edit account).',
+      );
+    }
+    final found = await _newgroundsVoteForm(post, cancelToken: cancelToken);
+    final NewgroundsPlaylistTarget? target = found.playlistTarget;
+    if (target == null) {
+      _newgroundsVoteLogger.info('NewgroundsVote leg', {
+        'leg': 'playlist',
+        'outcome': 'no-target',
+      });
+      throw UnsupportedError(
+        'Newgrounds did not serve an Add to Playlist '
+        'target for this work with your session.',
+      );
+    }
+    return (
+      target: target,
+      link: found.link,
+      cookie: found.cookie,
+      csrf: found.favoriteForm?.csrfToken ?? found.form?.csrfToken,
+    );
+  }
+
+  Options _newgroundsPlaylistOptions({
+    required String link,
+    required String? cookie,
+    required String? csrf,
+  }) => Options(
+    responseType: ResponseType.plain,
+    contentType: Headers.formUrlEncodedContentType,
+    headers: {
+      'Accept': 'application/json, text/html',
+      'Referer': link,
+      'Origin': 'https://www.newgrounds.com',
+      'X-Requested-With': 'XMLHttpRequest',
+      if (csrf != null) 'X-CSRF-TOKEN': csrf,
+      if (cookie != null) HttpHeaders.cookieHeader: cookie,
+    },
+    validateStatus: (status) => status != null && status < 500,
+  );
+
+  /// §1203 HAR: suggest existing playlists. Fetches
+  /// entries/create for the opaque q token first.
+  Future<List<NewgroundsPlaylistOption>> newgroundsPlaylistSuggest(
+    Post post,
+    String terms, {
+    CancelToken? cancelToken,
+  }) async {
+    final ctx = await _newgroundsPlaylistContext(
+      post,
+      cancelToken: cancelToken,
+    );
+    final Response page = await dio.get(
+      'https://www.newgrounds.com/playlists/entries/create',
+      queryParameters: {
+        'type': ctx.target.type,
+        'id': ctx.target.id,
+        'isAjaxRequest': 1,
+      },
+      options: _newgroundsPlaylistOptions(
+        link: ctx.link,
+        cookie: ctx.cookie,
+        csrf: ctx.csrf,
+      ),
+      cancelToken: cancelToken,
+    );
+    final String? q = newgroundsPlaylistSuggestToken(page.data.toString());
+    if (q == null) {
+      _newgroundsVoteLogger.info('NewgroundsVote leg', {
+        'leg': 'playlist',
+        'outcome': 'no-suggest-token',
+        'status': page.statusCode ?? 0,
+      });
+      return const [];
+    }
+    final Response response = await dio.post(
+      'https://www.newgrounds.com/playlists/suggest',
+      data: {'terms': terms, 'q': q},
+      options: _newgroundsPlaylistOptions(
+        link: ctx.link,
+        cookie: ctx.cookie,
+        csrf: ctx.csrf,
+      ),
+      cancelToken: cancelToken,
+    );
+    Object? decoded = response.data;
+    if (decoded is String) {
+      try {
+        decoded = jsonDecode(decoded);
+      } on Object {
+        decoded = null;
+      }
+    }
+    final List<NewgroundsPlaylistOption> options =
+        newgroundsPlaylistOptionsFromSuggest(decoded);
+    _newgroundsVoteLogger.info('NewgroundsVote leg', {
+      'leg': 'playlist',
+      'outcome': 'suggest',
+      'status': response.statusCode ?? 0,
+      'options': options.length,
+    });
+    return options;
+  }
+
+  /// §1203 HAR: create a playlist with this work
+  /// (POST /playlists type,id,title -> 201) or add
+  /// to an existing one (POST /playlists/<id>/entries
+  /// type,id, per entries/create script).
+  Future<void> newgroundsAddToPlaylist(
+    Post post, {
+    String? newTitle,
+    int? playlistId,
+    CancelToken? cancelToken,
+  }) async {
+    final ctx = await _newgroundsPlaylistContext(
+      post,
+      cancelToken: cancelToken,
+    );
+    final bool creating = playlistId == null;
+    final String title = (newTitle ?? '').trim();
+    if (creating && title.isEmpty) {
+      throw UnsupportedError('Name the new Newgrounds playlist first.');
+    }
+    final Response response = await dio.post(
+      creating
+          ? 'https://www.newgrounds.com/playlists'
+          : 'https://www.newgrounds.com/playlists/$playlistId/entries',
+      data: {
+        'type': ctx.target.type,
+        'id': ctx.target.id,
+        if (creating) 'title': title,
+      },
+      options: _newgroundsPlaylistOptions(
+        link: ctx.link,
+        cookie: ctx.cookie,
+        csrf: ctx.csrf,
+      ),
+      cancelToken: cancelToken,
+    );
+    final int status = response.statusCode ?? 0;
+    _newgroundsVoteLogger.info('NewgroundsVote leg', {
+      'leg': 'playlist',
+      'outcome': status >= 400 ? 'http-$status' : 'ok',
+      'status': status,
+      'creating': creating,
+    });
+    if (status >= 400) {
+      throw UnsupportedError(
+        'Newgrounds refused adding that work to a '
+        'playlist (HTTP $status). Reconnect the web '
+        'session and try again.',
+      );
     }
   }
 
@@ -12718,7 +13354,7 @@ class PostClient {
       (section) => section.key == 'comics',
     );
     final Response response = await dio.get(
-      comics.url(hot: hot, page: page),
+      comics.url(hot: hot, page: page, nsfwHidden: nsfwHiddenSwitch.value),
       options: Options(
         responseType: ResponseType.plain,
         headers: {'Accept': 'text/html,application/xhtml+xml'},
@@ -13395,10 +14031,37 @@ class PostClient {
 
   Future<void> _boothSetWish(int postId) async {
     // An image page wishes its item.
-    final ({int count, bool wished}) result = await boothAddToWishList(
-      dio,
-      boothDecodeItemImagePostId(postId)?.itemId ?? postId,
-    );
+    final int itemId = boothDecodeItemImagePostId(postId)?.itemId ?? postId;
+    ({int count, bool wished}) result;
+    try {
+      result = await boothAddToWishList(dio, itemId);
+    } on Object {
+      // §1198: Dio wish died (walled/session in
+      // storage); retry in the hidden website session
+      // seeded cookies + Web Storage, BOOTH only.
+      final Logger logger = Logger('BoothLike');
+      final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+      if (runner == null) rethrow;
+      final Map<String, String> seed = boothSeedCookies(identity.headers);
+      final Map<String, String> storage = customHostWebStorageRawEntries(
+        identity.headers,
+      );
+      final String envelope = await runner(
+        pageUrl: boothItemUrl(itemId),
+        script: boothWishHiddenScript(itemId),
+        waitForLoad: true,
+        seedCookies: seed,
+        seedWebStorage: storage,
+      ).timeout(const Duration(seconds: 25));
+      final ({String outcome, int count, bool wished}) hidden =
+          boothWishHiddenOutcome(envelope);
+      logger.info(
+        'BoothLike leg=hidden outcome=${hidden.outcome} '
+        'seeded=${seed.length} storage=${storage.length}',
+      );
+      if (hidden.outcome != 'ok' || !hidden.wished) rethrow;
+      result = (count: hidden.count, wished: hidden.wished);
+    }
     if (!result.wished) {
       throw UnsupportedError(
         'BOOTH did not confirm the wish; reconnect '
@@ -13446,6 +14109,7 @@ class PostClient {
           page: pageNumber,
           cancelToken: cancelToken,
           seedCookies: boothSeedCookies(identity.headers),
+          seedWebStorage: customHostWebStorageRawEntries(identity.headers),
         ),
         BoothQueryKind.history =>
           pageNumber > 1
@@ -13498,6 +14162,7 @@ class PostClient {
         url,
         status: e.statusCode,
         seedCookies: boothSeedCookies(identity.headers),
+        seedWebStorage: customHostWebStorageRawEntries(identity.headers),
       );
       if (document != null) {
         boothAgeGate = isBoothAgeGateHtml(document);
@@ -14052,6 +14717,100 @@ class PostClient {
   // Itaku (§255)
   // ----------------------------------------------------------------
 
+  /// §1191: one Itaku search page; a refused Favorites
+  /// (fav:) read retries in the hidden website session
+  /// seeded with saved cookies + Web Storage, since Dio
+  /// strips the storage token the signed starred
+  /// endpoint wants. Other queries keep the Dio leg
+  /// only; the saved session is never deleted.
+  Future<ItakuSearchPage> _itakuSearchPageLeg(
+    ItakuSearchQuery translated, {
+    String? cursor,
+    required int limit,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      return await itakuSearchPage(
+        dio,
+        translated,
+        cursor: cursor,
+        limit: limit,
+        cancelToken: cancelToken,
+      );
+    } on ItakuException catch (e) {
+      if (translated.favUsername == null ||
+          (e.status != 401 && e.status != 403)) {
+        rethrow;
+      }
+      final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+      final int? starsOf = await itakuUserId(
+        dio,
+        translated.favUsername!,
+        cancelToken: cancelToken,
+      );
+      if (runner == null || starsOf == null) rethrow;
+      final Map<String, String> seed = hiddenSeedCookies(identity.headers);
+      final Map<String, String> storage = customHostWebStorageRawEntries(
+        identity.headers,
+      );
+      try {
+        final String envelope = await runner(
+          pageUrl: itakuBaseUrl,
+          script: itakuStarredHiddenScript(
+            itakuStarredUrl(
+              starsOf: starsOf,
+              pageSize: limit.clamp(1, 30),
+              cursor: cursor,
+              contentType: translated.contentType,
+            ),
+          ),
+          waitForLoad: true,
+          seedCookies: seed,
+          seedWebStorage: storage,
+        ).timeout(const Duration(seconds: 25));
+        final ({String outcome, int status, Object? data}) hidden =
+            itakuStarredHiddenOutcome(envelope);
+        Logger('ItakuFeed').info(
+          'ItakuFeed leg=hidden outcome=${hidden.outcome} '
+          'status=${hidden.status} fav=true '
+          'seeded=${seed.length} storage=${storage.length}',
+        );
+        if (hidden.data is! Map) rethrow;
+        final Map<dynamic, dynamic> payload =
+            hidden.data as Map<dynamic, dynamic>;
+        final Object? results = payload['results'];
+        final Object? links = payload['links'];
+        final String? next = links is Map ? links['next']?.toString() : null;
+        return (
+          posts: [
+            for (final Object? row in results as List? ?? const [])
+              if (row is Map &&
+                  itakuPostFromImage(
+                        row.map((k, v) => MapEntry(k.toString(), v)),
+                      ) !=
+                      null)
+                itakuPostFromImage(
+                  row.map((k, v) => MapEntry(k.toString(), v)),
+                )!,
+          ],
+          nextCursor: next == null
+              ? null
+              : Uri.tryParse(next)?.queryParameters['cursor'],
+        );
+      } on ItakuException {
+        rethrow;
+      } on Object catch (err) {
+        Logger('ItakuFeed').info(
+          'ItakuFeed leg=hidden '
+          'outcome=${hiddenSessionFailureOutcome(err)} '
+          'fav=true seeded=${seed.length} '
+          'storage=${storage.length}',
+        );
+        rethrow;
+      }
+    }
+  }
+
   Future<List<Post>> _searchItaku({
     int? page,
     int? limit,
@@ -14060,7 +14819,13 @@ class PostClient {
   }) async {
     final int pageNumber = page ?? 1;
     final int perPage = (limit ?? 30).clamp(1, 30);
-    final ItakuSearchQuery translated = itakuSearchQuery(query?['tags'] ?? '');
+    // §1192: NSFW switch off narrows maturity server-side
+    // (site Newest shape), never fetch-newest-then-drop.
+    final ItakuSearchQuery translated = nsfwHiddenSwitch.value
+        ? itakuSearchQuery(
+            query?['tags'] ?? '',
+          ).withMaturityRatings(const ['SFW', 'Questionable'])
+        : itakuSearchQuery(query?['tags'] ?? '');
     if (translated.postId != null) {
       if (pageNumber > 1) return const [];
       try {
@@ -14103,8 +14868,7 @@ class PostClient {
       for (int replay = 1; replay < pageNumber; replay++) {
         final ItakuSearchPage earlier;
         try {
-          earlier = await itakuSearchPage(
-            dio,
+          earlier = await _itakuSearchPageLeg(
             translated,
             cursor: cursor,
             limit: perPage,
@@ -14129,6 +14893,7 @@ class PostClient {
       }
     }
     final List<Post> collected = [];
+    int filtered = 0;
     for (
       int attempt = 0;
       attempt < 6 && collected.length < perPage;
@@ -14136,8 +14901,7 @@ class PostClient {
     ) {
       final ItakuSearchPage result;
       try {
-        result = await itakuSearchPage(
-          dio,
+        result = await _itakuSearchPageLeg(
           translated,
           cursor: cursor,
           limit: perPage,
@@ -14152,19 +14916,36 @@ class PostClient {
           host: identity.host,
           post: post,
           headers: identity.headers,
-        ))
+        )) {
+          filtered++;
           continue;
+        }
         if (translated.rating != null &&
             post.rating.name != translated.rating) {
+          filtered++;
           continue;
         }
         if (translated.contentType == 'music' ||
             translated.contentType == 'web') {
+          filtered++;
           continue;
         }
+        // §1192 enmienda: never mark seen past the page
+        // size — take(perPage) discarded those rows while
+        // seen kept them, so they never appeared at all.
+        if (collected.length >= perPage) break;
         if (seen.add(post.id)) collected.add(post);
       }
       if (cursor == null) break;
+    }
+    // §1192 orden: multiple fill attempts / merged legs
+    // must still paint strictly newest-first; the first
+    // row being merely in Newest is not enough.
+    if (translated.ordering == '-date_added') {
+      collected.sort((a, b) {
+        final int byDate = b.createdAt.compareTo(a.createdAt);
+        return byDate != 0 ? byDate : b.id.abs().compareTo(a.id.abs());
+      });
     }
     _itakuCursors[key] = cursor;
     Logger('ItakuFeed').info('ItakuFeed leg', {
@@ -14172,6 +14953,17 @@ class PostClient {
       'page': pageNumber,
       'posts': collected.length,
       'hasCursor': cursor != null,
+      // §1192: prove Newest on device — ordering sent and
+      // first/last timestamps, no titles/ids needed.
+      'ordering': translated.ordering,
+      'all': translated.allTypes,
+      'filtered': filtered,
+      'newest': collected.isEmpty
+          ? 'none'
+          : collected.first.createdAt.toIso8601String(),
+      'oldest': collected.isEmpty
+          ? 'none'
+          : collected.last.createdAt.toIso8601String(),
     });
     return collected.take(perPage).toList();
   }
@@ -14222,7 +15014,7 @@ class PostClient {
   /// (nextid walk), `id:` resolves one submission, and
   /// plain words are the site web search (§257, guest HTML
   /// enriched through the API; guest rating limits apply).
-  /// `fav:` still fails honestly (no favorites-list API).
+  /// `fav:<user>` is that user's favorites page (§330/§1195).
   /// Rating/exclusion/prohibited filters apply locally.
   /// §341 Weasyl Post Updates: Weasyl has no updates
   /// feed, so aggregate the recent gallery of every
@@ -14263,16 +15055,30 @@ class PostClient {
         ),
         cancelToken: cancelToken,
       );
-      if ((response.statusCode ?? 0) != 200) {
+      String followingHtml = '${response.data ?? ''}';
+      if ((response.statusCode ?? 0) != 200 ||
+          followingHtml.toLowerCase().contains('type="password"')) {
+        // §1195 sibling: same Dio-only HTML leg as
+        // Favorites — a wall/login answer retries in the
+        // hidden seeded session before failing honestly.
+        followingHtml =
+            await weasylHiddenDocument(
+              '$weasylBaseUrl/following/${Uri.encodeComponent(own)}',
+              identityHeaders: identity.headers,
+            ) ??
+            '';
+      }
+      if (followingHtml.isEmpty) {
         throw WeasylException(
           'Weasyl Follows could not answer '
-          '(${response.statusCode}). Reconnect the website '
-          'session in Edit account.',
+          '(${response.statusCode}). Your saved website '
+          'session was not deleted; reconnect it in Edit '
+          'account.',
         );
       }
       final List<String> follows = [
         for (final WeasylFollow follow in weasylFollowingHtml(
-          '${response.data ?? ''}',
+          followingHtml,
           exclude: own,
         ))
           follow.username,
@@ -14310,9 +15116,11 @@ class PostClient {
     final int pageNumber = page ?? 1;
     final String tags = (query?['tags'] ?? '').trim();
     String? username;
+    String? favUser;
     int? postId;
     String? rating;
     bool followed = false;
+    bool hot = false;
     final List<String> words = [];
     final Set<String> excluded = {};
     for (final String token in tags.split(RegExp(r'\s+'))) {
@@ -14325,10 +15133,10 @@ class PostClient {
       } else if (lower.startsWith('id:')) {
         postId = int.tryParse(token.substring(3));
       } else if (lower.startsWith('fav:') || lower.startsWith('favoritedby:')) {
-        throw const WeasylException(
-          'Weasyl has no favorites list in its official API; '
-          'open Favorites on weasyl.com (Browse).',
-        );
+        // §1195: favorites are the `/favorites/<user>` page
+        // (§330), not an official-API list — route there
+        // instead of throwing (Favorites screen included).
+        favUser = token.substring(token.indexOf(':') + 1);
       } else if (lower == 'weasyl:followed') {
         followed = true;
       } else if (lower.startsWith('rating:')) {
@@ -14338,7 +15146,9 @@ class PostClient {
       } else if (lower.startsWith('order:') ||
           lower.startsWith('type:') ||
           lower == 'rating:safe') {
-        // Accepted, applied by the frontpage order itself.
+        // §1196: Hot is the site's /popular page, never the
+        // frontpage Home reads — order: used to be dropped.
+        if (weasylOrderIsHot(lower)) hot = true;
         if (lower == 'rating:safe') rating = 's';
       } else {
         words.add(token.replaceAll('_', ' '));
@@ -14355,7 +15165,10 @@ class PostClient {
       );
       // Already filtered/deduped/sorted by the aggregator.
       return posts;
-    } else if (words.isNotEmpty && postId == null && username == null) {
+    } else if (words.isNotEmpty &&
+        postId == null &&
+        username == null &&
+        favUser == null) {
       final String key = 'search:${words.join(' ').toLowerCase()}';
       if (pageNumber <= 1) _weasylGalleryNext.remove(key);
       final int? nextId = pageNumber <= 1 ? null : _weasylGalleryNext[key];
@@ -14385,43 +15198,30 @@ class PostClient {
               ),
             ]
           : const [];
-    } else if (username != null && username.startsWith('fav:')) {
-      if (pageNumber > 1) {
-        posts = const [];
-      } else {
-        final String favUser = username.substring(4);
-        final Response<Object?> response = await dio.request<Object?>(
-          '$weasylBaseUrl/favorites/${Uri.encodeComponent(favUser)}',
-          options: Options(
-            method: 'GET',
-            headers: const {'Accept': 'text/html'},
-            validateStatus: (_) => true,
-            responseType: ResponseType.plain,
-          ),
-          cancelToken: cancelToken,
+    } else if (favUser != null ||
+        (username != null && username.startsWith('fav:'))) {
+      // §1195 shared favorites leg (Dio HTML, hidden seeded
+      // behind a wall), paged by the page's own nextid.
+      final String user = favUser ?? username!.substring(4);
+      if (user.isEmpty) {
+        throw const WeasylException(
+          'Weasyl favorites need a username: fav:<username>.',
         );
-        if ((response.statusCode ?? 0) != 200) {
-          throw WeasylException(
-            'Weasyl favorites could not answer '
-            '(${response.statusCode}).',
-          );
-        }
-        posts = [];
-        for (final int id in weasylFavoritesHtml('${response.data ?? ''}')) {
-          try {
-            posts.add(
-              await weasylSubmission(
-                dio,
-                id,
-                apiKey: _weasylApiKey,
-                cancelToken: cancelToken,
-              ),
-            );
-          } on WeasylException {
-            continue;
-          }
-        }
       }
+      final String key = 'fav:${user.toLowerCase()}';
+      if (pageNumber <= 1) _weasylGalleryNext.remove(key);
+      final int? nextId = pageNumber <= 1 ? null : _weasylGalleryNext[key];
+      if (pageNumber > 1 && nextId == null) return const [];
+      final WeasylSearchPage result = await weasylFavorites(
+        dio,
+        user,
+        nextId: nextId,
+        apiKey: _weasylApiKey,
+        identityHeaders: identity.headers,
+        cancelToken: cancelToken,
+      );
+      _weasylGalleryNext[key] = result.nextId;
+      posts = result.posts;
     } else if (username != null && username.isNotEmpty) {
       final String key = username.toLowerCase();
       if (pageNumber <= 1) _weasylGalleryNext.remove(key);
@@ -14432,6 +15232,20 @@ class PostClient {
         username,
         apiKey: _weasylApiKey,
         nextId: nextId,
+        cancelToken: cancelToken,
+      );
+      _weasylGalleryNext[key] = result.nextId;
+      posts = result.posts;
+    } else if (hot) {
+      const String key = 'popular';
+      if (pageNumber <= 1) _weasylGalleryNext.remove(key);
+      final int? nextId = pageNumber <= 1 ? null : _weasylGalleryNext[key];
+      if (pageNumber > 1 && nextId == null) return const [];
+      final WeasylSearchPage result = await weasylPopular(
+        dio,
+        nextId: nextId,
+        apiKey: _weasylApiKey,
+        identityHeaders: identity.headers,
         cancelToken: cancelToken,
       );
       _weasylGalleryNext[key] = result.nextId;
@@ -14622,6 +15436,7 @@ class PostClient {
         ),
         waitForLoad: true,
         seedCookies: hiddenSeedCookies(identity.headers),
+        seedWebStorage: customHostWebStorageRawEntries(identity.headers),
       ).timeout(const Duration(seconds: 25));
       final String outcome = inkbunnyFavoriteHiddenOutcome(envelope);
       logger.info(
@@ -15759,6 +16574,7 @@ class PostClient {
       // this client's dio already carries the session.
       final List<Post> posts = await fetchTailspaceComicPosts(
         dio,
+        sessionHeaders: identity.headers,
         url,
         listPost: listPost,
         cancelToken: cancelToken,
@@ -15799,11 +16615,13 @@ class PostClient {
       }
       final String html = await tailspaceHtmlGet(
         dio,
+        sessionHeaders: identity.headers,
         link.url,
         cancelToken: cancelToken,
       );
       final String? dataText = await fetchTailspaceDetailDataText(
         dio,
+        sessionHeaders: identity.headers,
         link.url,
         cancelToken: cancelToken,
       );
@@ -15966,6 +16784,7 @@ class PostClient {
         seen.clear();
         final String html = await tailspaceHtmlGet(
           dio,
+          sessionHeaders: identity.headers,
           '$tailspaceBaseUrl/',
           cancelToken: cancelToken,
         );
@@ -15981,6 +16800,7 @@ class PostClient {
           );
           final String postsHtml = await tailspaceHtmlGet(
             dio,
+            sessionHeaders: identity.headers,
             tailspaceBrowseUrl(
               '$tailspaceBaseUrl/browse-posts',
               query: browse,
@@ -15990,6 +16810,7 @@ class PostClient {
           );
           final String comicsHtml = await tailspaceHtmlGet(
             dio,
+            sessionHeaders: identity.headers,
             tailspaceBrowseUrl(
               '$tailspaceBaseUrl/browse',
               query: browse,
@@ -16013,6 +16834,7 @@ class PostClient {
           );
           final String postsHtml = await tailspaceHtmlGet(
             dio,
+            sessionHeaders: identity.headers,
             tailspaceBrowseUrl(
               '$tailspaceBaseUrl/browse-posts',
               query: browse,
@@ -16022,6 +16844,7 @@ class PostClient {
           );
           final String comicsHtml = await tailspaceHtmlGet(
             dio,
+            sessionHeaders: identity.headers,
             tailspaceBrowseUrl(
               '$tailspaceBaseUrl/browse',
               query: browse,
@@ -16057,6 +16880,7 @@ class PostClient {
       final String username = translated.artist!;
       final String comicsHtml = await tailspaceHtmlGet(
         dio,
+        sessionHeaders: identity.headers,
         tailspaceSavedComicsUrl(username, page: pageNumber),
         cancelToken: cancelToken,
       );
@@ -16066,6 +16890,7 @@ class PostClient {
       if (postsUrl == null) {
         final String landingHtml = await tailspaceHtmlGet(
           dio,
+          sessionHeaders: identity.headers,
           tailspaceLikedUrl(username),
           cancelToken: cancelToken,
         );
@@ -16084,6 +16909,7 @@ class PostClient {
       if (postsUrl != null) {
         final String postsHtml = await tailspaceHtmlGet(
           dio,
+          sessionHeaders: identity.headers,
           '$postsUrl?page=$pageNumber',
           cancelToken: cancelToken,
         );
@@ -16130,6 +16956,7 @@ class PostClient {
     } else if (artistPage) {
       final String html = await tailspaceHtmlGet(
         dio,
+        sessionHeaders: identity.headers,
         translated.collectionId == null
             ? tailspaceArtistUrl(translated.artist!)
             : tailspaceArtistCollectionUrl(
@@ -16163,6 +16990,7 @@ class PostClient {
       if (translated.categories.isEmpty) {
         final String postsHtml = await tailspaceHtmlGet(
           dio,
+          sessionHeaders: identity.headers,
           tailspaceBrowseUrl(
             '$tailspaceBaseUrl/browse-posts',
             query: translated,
@@ -16175,6 +17003,7 @@ class PostClient {
       if (translated.tagNames.isEmpty) {
         final String comicsHtml = await tailspaceHtmlGet(
           dio,
+          sessionHeaders: identity.headers,
           tailspaceBrowseUrl(
             '$tailspaceBaseUrl/browse',
             query: translated,
@@ -16959,36 +17788,129 @@ class PostClient {
         );
         hasNext = parsed.isNotEmpty && next != null && next.page == 2;
         nextCursor = next;
+        // §1197: name the continuation in the log; a
+        // signed-in page 1 without one is exactly the
+        // silent scroll death Okami reported.
+        Logger('ArtistAlley').info(
+          'ArtistAlley leg=scroll outcome=page1 cards=${parsed.length} '
+          'continuation=${next?.page} hasNext=$hasNext '
+          'session=${artistAlleySignedIn ? 'signed-in' : 'guest'}',
+        );
       } else {
-        final ArtistAlleyContinuation? continuation =
+        ArtistAlleyContinuation? continuation =
             cursors[pageNumber] as ArtistAlleyContinuation?;
-        if (continuation == null || continuation.page != pageNumber) {
-          return [];
-        }
         final Uri planUri = Uri.parse(plan.url);
-        final String body = await artistAlleyBrowsePost(
-          dio,
-          source,
-          planUri
-              .replace(query: '')
-              .toString()
-              .replaceFirst(RegExp(r'\?$'), ''),
-          continuation: continuation,
-          identityHeaders: identity.headers,
-          cancelToken: cancelToken,
-        );
-        final result = artistAlleyPageFromRsc(
-          source,
-          body,
-          pageUrl: plan.url,
-          previous: continuation,
-        );
+        final String browseUrl = planUri
+            .replace(query: '')
+            .toString()
+            .replaceFirst(RegExp(r'\?$'), '');
+        Future<({List<Post> posts, ArtistAlleyContinuation? next})>
+        fetchScrollPage(ArtistAlleyContinuation cursor) async {
+          final String body = await artistAlleyBrowsePost(
+            dio,
+            source,
+            browseUrl,
+            continuation: cursor,
+            identityHeaders: identity.headers,
+            cancelToken: cancelToken,
+          );
+          return artistAlleyPageFromRsc(
+            source,
+            body,
+            pageUrl: plan.url,
+            previous: cursor,
+          );
+        }
+
+        if (continuation == null || continuation.page < pageNumber) {
+          // §1197 (Okami 2026-12-30 12:23 CST, PC:
+          // «Inicie sesion en artistalley y ahora ya no
+          // carga el scroll»): signing in builds a fresh
+          // client (the §1169 Itaku twin), so the cursor
+          // is gone while the grid asks for page N>1;
+          // returning [] here stopped scroll silently.
+          // Rebuild by replaying the earlier pages, ids
+          // marked seen, rows discarded.
+          continuation = await artistAlleyRebuildContinuation(
+            pageNumber: pageNumber,
+            fetchFirstPage: () async {
+              String html = '';
+              List<Post> first = const [];
+              try {
+                html = await get(plan.url);
+                first = customHostListPageFromHtml(
+                  source,
+                  html,
+                  pageUrl: plan.url,
+                  artistHint: plan.artist,
+                );
+              } on CustomHostException {
+                first = const [];
+              }
+              if (first.isEmpty) {
+                final String? hidden = await artistAlleyHiddenDocument(
+                  plan.url,
+                  identityHeaders: identity.headers,
+                );
+                if (hidden != null) {
+                  html = hidden;
+                  first = customHostListPageFromHtml(
+                    source,
+                    html,
+                    pageUrl: plan.url,
+                    artistHint: plan.artist,
+                  );
+                }
+              }
+              return (
+                ids: [for (final Post post in first) post.id],
+                next: artistAlleyContinuationFromText(html),
+              );
+            },
+            fetchNextPage: (cursor) async {
+              final result = await fetchScrollPage(cursor);
+              return (
+                ids: [for (final Post post in result.posts) post.id],
+                next: result.next,
+              );
+            },
+            onReplayedIds: seen.addAll,
+          );
+          Logger('ArtistAlley').info(
+            'ArtistAlley leg=scroll outcome=cursor-rebuilt '
+            'page=$pageNumber seen=${seen.length} '
+            'hasCursor=${continuation != null}',
+          );
+          if (continuation == null) return [];
+        }
+        ArtistAlleyContinuation served = continuation;
+        var result = await fetchScrollPage(served);
         parsed = result.posts;
+        // §1197: a signed-in personalized page can overlap
+        // the rows already shown; an all-duplicate page
+        // would end scroll in the shared tail below.
+        // Advance through overlaps (bounded) instead.
+        int advances = 0;
+        while (parsed.isNotEmpty &&
+            parsed.every((post) => seen.contains(post.id)) &&
+            result.next != null &&
+            result.next!.page > served.page &&
+            advances < 3) {
+          advances++;
+          served = result.next!;
+          result = await fetchScrollPage(served);
+          parsed = result.posts;
+        }
         hasNext =
             parsed.isNotEmpty &&
             result.next != null &&
-            result.next!.page == pageNumber + 1;
+            result.next!.page == served.page + 1;
         nextCursor = result.next;
+        Logger('ArtistAlley').info(
+          'ArtistAlley leg=scroll outcome=${parsed.isEmpty ? 'empty' : 'ok'} '
+          'page=$pageNumber servedPage=${served.page} '
+          'cards=${parsed.length} advances=$advances hasNext=$hasNext',
+        );
       }
     } else if (source.id == CustomHostSourceId.commissionsGg &&
         plan.artist == null &&
@@ -18874,6 +19796,13 @@ class PostClient {
       });
       return false;
     }
+    // §1206: seed cookies + Web Storage (poster gained
+    // storage seeding; cookie-only could run guest,
+    // §1181 shape) and log counts only.
+    final Map<String, String> seed = hiddenSeedCookies(identity.headers);
+    final Map<String, String> storage = customHostWebStorageRawEntries(
+      identity.headers,
+    );
     try {
       final String raw = await poster(
         pageUrl: '$pixivBaseUrl/artworks/$illustId',
@@ -18891,7 +19820,8 @@ class PostClient {
               : {'bookmark_id': bookmarkId.toString()},
         ),
         csrfTokenFromPage: true,
-        seedCookies: hiddenSeedCookies(identity.headers),
+        seedCookies: seed,
+        seedWebStorage: storage,
       ).timeout(const Duration(seconds: 25));
       final int? newId = pixivBookmarkIdFromAjax(raw);
       final bool ok = pixivBookmarkAjaxOk(raw);
@@ -18899,17 +19829,22 @@ class PostClient {
         'action': bookmark ? 'add' : 'delete',
         'leg': 'hidden',
         'outcome': ok ? 'ok' : 'unconfirmed',
+        'seeded': seed.length,
+        'storage': storage.length,
       });
       if (ok && bookmark && newId != null) {
         _pixivBookmarkIds[illustId] = newId;
       }
       if (ok && !bookmark) _pixivBookmarkIds.remove(illustId);
       return ok;
-    } on Object {
+    } on Object catch (e) {
       _pixivLikeLogger.info('PixivLike leg', {
         'action': bookmark ? 'add' : 'delete',
         'leg': 'hidden',
-        'outcome': 'error',
+        // §1206: name failure class, not bare error.
+        'outcome': hiddenSessionFailureOutcome(e),
+        'seeded': seed.length,
+        'storage': storage.length,
       });
       return false;
     }

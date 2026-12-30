@@ -1,6 +1,18 @@
 import 'package:e1547/shared/widget/ontap.dart';
 import 'package:flutter/material.dart';
 
+/// §1205: foreground that stays readable on an accent
+/// fill — dark text on light accents (the default gold),
+/// light text on dark ones. A selected button filled with
+/// primaryContainer but keeping the default primary
+/// foreground painted gold text on gold (Pixiv/FANBOX/
+/// BOOTH selector, Okami PC 2026-12-30): the selected
+/// label was invisible.
+Color onAccentColor(Color accent) =>
+    ThemeData.estimateBrightnessForColor(accent) == Brightness.light
+    ? Colors.black
+    : Colors.white;
+
 class ActionButton extends StatelessWidget {
   const ActionButton({
     super.key,

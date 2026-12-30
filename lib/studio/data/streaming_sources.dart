@@ -14,6 +14,7 @@ import 'package:e1547/post/data/hentaidb.dart'
         HentaiDbException,
         hentaiDbBaseUrl,
         hentaiDbSeriesEpisodes,
+        hentaiDbThumbUrl,
         hentaiDbVideoSearch;
 import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/shared/data/file_listing.dart';
@@ -2533,7 +2534,9 @@ StreamingEntry hentaiDbStreamingEntry(HentaiDbCard card) => StreamingEntry(
   // (Queen Bee), never the site name when known.
   author: card.studio.isNotEmpty ? card.studio : 'HentaiDB',
   category: card.section,
-  thumbnailUrl: card.cover ?? '',
+  // §1209: card grid paints the site thumbnail,
+  // never the full /cm/ page.
+  thumbnailUrl: hentaiDbThumbUrl(card.cover) ?? '',
   nsfw: true,
   description: card.description,
   tags: card.tags,

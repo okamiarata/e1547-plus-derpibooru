@@ -357,9 +357,19 @@ extension PostQuerying on PostClient {
     final bool faRecent =
         isFurAffinityHost(identity.host) &&
         (query?['tags'] ?? '').trim().isEmpty;
+    // §1192: Itaku Home showed stale rows instead of the
+    // site's Newest; a distinct key keeps the stored
+    // (1-day) page from posing as the newest Home.
+    final bool itakuNewest = isItakuHost(identity.host);
     return InfiniteQuery<List<int>, int>(
       cache: queryCache,
-      key: [...queryKey, if (faRecent) 'fa-recent', _nsfwCacheKey, query],
+      key: [
+        ...queryKey,
+        if (faRecent) 'fa-recent',
+        if (itakuNewest) 'itaku-newest-1192',
+        _nsfwCacheKey,
+        query,
+      ],
       getNextArg: (state) => state.nextPage,
       config: pagedIdConfig(),
       queryFn: (page) => retryEmptyFirstPostPage(

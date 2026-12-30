@@ -125,6 +125,11 @@ class PostDetailActions extends StatelessWidget {
                 (isNewgroundsHost(context.read<Client>().identity.host) &&
                     newgroundsHasSessionCookie(
                       context.read<Client>().identity.headers,
+                    )) ||
+                // §1204: Picarto heart with web session.
+                (isPicartoHost(context.read<Client>().identity.host) &&
+                    hasPicartoSession(
+                      context.read<Client>().identity.headers,
                     ))) &&
             canShowFavoriteButton(context)) ...[
           const SizedBox(height: 12),
@@ -353,6 +358,40 @@ class PostDetailQuickSave extends StatelessWidget {
         title: context.tr('Add to Wishlist/Services'),
         icon: Icons.favorite_border,
       ),
+      // §1203 HAR: Newgrounds account playlist
+      // (create with work / add to existing), beside
+      // the local Playlist below, never replacing it.
+      if (isNewgroundsHost(context.read<Client>().identity.host))
+        _menuItem(
+          value: () => _newgroundsPlaylist(context),
+          title: context.tr('Add to Newgrounds playlist'),
+          icon: Icons.playlist_add,
+        ),
+      // §1204 HAR: Picarto repost/share toggle on the
+      // account, beside the local saves, never a local
+      // repost. Session-only: guest sees no dead item.
+      if (isPicartoHost(context.read<Client>().identity.host) &&
+          hasPicartoSession(context.read<Client>().identity.headers))
+        _menuItem(
+          value: () async {
+            try {
+              final bool active = await context
+                  .read<Client>()
+                  .posts
+                  .picartoToggleRepost(post);
+              if (context.mounted) {
+                _snack(
+                  context,
+                  active ? 'Reposted on Picarto' : 'Repost removed on Picarto',
+                );
+              }
+            } on Object catch (e) {
+              if (context.mounted) _snack(context, '$e');
+            }
+          },
+          title: context.tr('Repost on Picarto'),
+          icon: Icons.repeat,
+        ),
       if (post.type == PostType.audio || post.type == PostType.video)
         _menuItem(
           value: () async {
@@ -402,6 +441,123 @@ class PostDetailQuickSave extends StatelessWidget {
         icon: Icons.link,
       ),
     ];
+  }
+
+  Future<void> _newgroundsPlaylist(BuildContext context) async {
+    final Client client = context.read<Client>();
+    final TextEditingController controller = TextEditingController();
+    List<NewgroundsPlaylistOption> options = const [];
+    String? error;
+    bool busy = false;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setState) {
+          Future<void> run(Future<void> Function() action) async {
+            setState(() {
+              busy = true;
+              error = null;
+            });
+            try {
+              await action();
+            } on Object catch (e) {
+              if (dialogContext.mounted) {
+                setState(() => error = '$e');
+              }
+            } finally {
+              if (dialogContext.mounted) setState(() => busy = false);
+            }
+          }
+
+          return AlertDialog(
+            title: Text(dialogContext.tr('Add to Newgrounds playlist')),
+            content: SizedBox(
+              width: 360,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: controller,
+                    autofocus: true,
+                    maxLength: 35,
+                    decoration: InputDecoration(
+                      labelText: dialogContext.tr('Playlist name'),
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  if (error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(error!),
+                    ),
+                  for (final NewgroundsPlaylistOption option in options)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.queue_music),
+                      title: Text(option.title),
+                      onTap: busy
+                          ? null
+                          : () => run(() async {
+                              await client.posts.newgroundsAddToPlaylist(
+                                post,
+                                playlistId: option.id,
+                              );
+                              if (dialogContext.mounted) {
+                                Navigator.of(dialogContext).pop();
+                              }
+                              if (context.mounted) {
+                                _snack(context, 'Added to playlist');
+                              }
+                            }),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => Navigator.of(dialogContext).pop(),
+                child: Text(dialogContext.tr('Cancel')),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => run(() async {
+                        final List<NewgroundsPlaylistOption> found =
+                            await client.posts.newgroundsPlaylistSuggest(
+                              post,
+                              controller.text.trim(),
+                            );
+                        if (dialogContext.mounted) {
+                          setState(() => options = found);
+                        }
+                      }),
+                child: Text(dialogContext.tr('Search existing')),
+              ),
+              FilledButton(
+                onPressed: busy
+                    ? null
+                    : () => run(() async {
+                        await client.posts.newgroundsAddToPlaylist(
+                          post,
+                          newTitle: controller.text,
+                        );
+                        if (dialogContext.mounted) {
+                          Navigator.of(dialogContext).pop();
+                        }
+                        if (context.mounted) {
+                          _snack(context, 'Added to playlist');
+                        }
+                      }),
+                child: Text(dialogContext.tr('Create new')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    controller.dispose();
   }
 
   /// One quick-save menu row: icon + label that wraps instead of

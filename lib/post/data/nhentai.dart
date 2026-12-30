@@ -187,7 +187,9 @@ Options? _nhentaiOptions(String? cookie, {bool guest = false}) => guest
     ? Options(extra: {danbooruGuestRetryExtra: true})
     : cookie == null
     ? null
-    : Options(headers: {'Cookie': cookie});
+    // §1210: first pair wins in every leg (§1164);
+    // plain reads sent the raw jar with stale twins.
+    : Options(headers: {'Cookie': nhentaiDedupeCookie(cookie)});
 
 /// §1073 (Okami 2026-12-26 11:09 CST PC, «nhentai
 /// sigue dando error al dar like»): write leg sends
@@ -872,6 +874,7 @@ Future<({Post post, List<Post> pages})> nhentaiDetail(
   CancelToken? cancelToken,
   bool preferCache = false,
   String? cookie,
+  Map<String, String>? sessionHeaders,
 }) async {
   final cached = nhentaiCachedDetail(galleryId);
   if (preferCache && cached != null) {
@@ -903,6 +906,10 @@ Future<({Post post, List<Post> pages})> nhentaiDetail(
           pageUrl: '$nhentaiBaseUrl/g/$galleryId/',
           url: '$nhentaiBaseUrl/api/v2/galleries/$galleryId',
           headers: const {'Accept': 'application/json'},
+          // §1210: seed saved session (cookies + Web
+          // Storage); unseeded hidden leg born guest PC.
+          seedCookies: hiddenSeedCookies(sessionHeaders),
+          seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
         ).timeout(const Duration(seconds: 25));
         final Object? decoded = jsonDecode(body);
         if (decoded is Map && decoded['tags'] is List) {
@@ -1016,6 +1023,7 @@ Future<List<Post>> nhentaiFavorites(
   required bool hasSession,
   CancelToken? cancelToken,
   String? cookie,
+  Map<String, String>? sessionHeaders,
 }) async {
   if (!hasSession) {
     throw const NhentaiException(
@@ -1054,14 +1062,31 @@ Future<List<Post>> nhentaiFavorites(
     final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
     if (fetcher != null) {
       try {
+        // §1210 (Okami 2026-12-30 13:23 CST PC build
+        // §1162–§1189: «nhentai no deja dar like ni
+        // carga favoritos»): this hidden leg passed no
+        // seed at all, so on PC it was born guest
+        // (§1161 family) and account favourites died
+        // 403. Seed saved cookies + Web Storage.
+        final Map<String, String> seedCookies = hiddenSeedCookies(
+          sessionHeaders,
+        );
+        final Map<String, String> seedStorage = customHostWebStorageRawEntries(
+          sessionHeaders,
+        );
         final String body = await fetcher(
           pageUrl: '$nhentaiBaseUrl/favorites/',
           url: '$nhentaiBaseUrl/api/v2/favorites?page=$page',
           headers: const {'Accept': 'application/json'},
+          seedCookies: seedCookies,
+          seedWebStorage: seedStorage,
         ).timeout(const Duration(seconds: 25));
         final Object? decoded = jsonDecode(body);
         if (decoded is Map && decoded['result'] is List) {
-          _logger.info('Nhentai leg leg=hidden outcome=favorites');
+          _logger.info(
+            'Nhentai leg leg=hidden outcome=favorites '
+            'seeded=${seedCookies.length} storage=${seedStorage.length}',
+          );
           data = decoded;
         } else {
           _logger.info('Nhentai leg leg=hidden outcome=favorites-empty');
@@ -1207,6 +1232,7 @@ Future<void> nhentaiSetFavorite(
   required bool hasSession,
   CancelToken? cancelToken,
   String? cookie,
+  Map<String, String>? sessionHeaders,
 }) async {
   if (!hasSession) {
     throw const NhentaiException(
@@ -1293,6 +1319,10 @@ Future<void> nhentaiSetFavorite(
           ),
           waitForLoad: true,
           seedCookies: hiddenSeedCookies({'cookie': ?cookie}),
+          // §1210: §1098 script scans Web Storage for
+          // the JWT, but storage was never seeded, so
+          // on PC the scan found nothing (§1191 shape).
+          seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
         ).timeout(const Duration(seconds: 25));
         Object? probe;
         try {
@@ -1337,7 +1367,8 @@ Future<void> nhentaiSetFavorite(
         'NhentaiLike leg=hidden '
         'outcome=${state == favorite ? 'ok' : 'unconfirmed'} '
         'status=$status auth=$auth '
-        'seeded=${hiddenSeedCookies({'cookie': ?cookie}).length}',
+        'seeded=${hiddenSeedCookies({'cookie': ?cookie}).length} '
+        'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
       );
       if (state == favorite) return;
     } on Object {

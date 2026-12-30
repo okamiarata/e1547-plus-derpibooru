@@ -1239,6 +1239,7 @@ Future<String?> boothHiddenDocument(
   int? status,
   Duration timeout = const Duration(seconds: 30),
   Map<String, String> seedCookies = const {},
+  Map<String, String> seedWebStorage = const {},
 }) async {
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   final String? host = Uri.tryParse(url)?.host;
@@ -1254,17 +1255,20 @@ Future<String?> boothHiddenDocument(
       host: host,
       url: url,
       seedCookies: seedCookies,
+      seedWebStorage: seedWebStorage,
     ).timeout(timeout);
     _logger.info(
       'BoothFeed leg=hidden outcome=ok '
-      'status=$status host=$host seeded=${seedCookies.length}',
+      'status=$status host=$host seeded=${seedCookies.length} '
+      'storage=${seedWebStorage.length}',
     );
     return document;
   } on Object catch (error) {
     _logger.info(
       'BoothFeed leg=hidden '
       'outcome=${hiddenSessionFailureOutcome(error)} '
-      'status=$status host=$host seeded=${seedCookies.length}',
+      'status=$status host=$host seeded=${seedCookies.length} '
+      'storage=${seedWebStorage.length}',
     );
     return null;
   }
@@ -1298,6 +1302,7 @@ Future<List<Post>> boothWishListPosts(
   CancelToken? cancelToken,
   Duration budget = boothSignedInBudget,
   Map<String, String> seedCookies = const {},
+  Map<String, String> seedWebStorage = const {},
 }) async {
   const String wishListsUrl = 'https://accounts.booth.pm/wish_lists';
   final Stopwatch clock = Stopwatch()..start();
@@ -1364,6 +1369,7 @@ Future<List<Post>> boothWishListPosts(
     page,
     timeout: remaining(),
     seedCookies: seedCookies,
+    seedWebStorage: seedWebStorage,
   );
   if (posts != null) return posts;
   if (remaining() == Duration.zero) {
@@ -1372,7 +1378,7 @@ Future<List<Post>> boothWishListPosts(
   if (dioError != null) throw dioError;
   // Dio empty and hidden unusable: honest empty only
   // when no BOOTH session is saved to prove otherwise.
-  if (seedCookies.isEmpty) return const [];
+  if (seedCookies.isEmpty && seedWebStorage.isEmpty) return const [];
   throw const BoothException(
     'BOOTH did not return your wish list with the saved '
     'BOOTH website session; it was not deleted. '
@@ -1385,6 +1391,7 @@ Future<List<Post>?> _boothWishListWebView(
   int page, {
   required Duration timeout,
   Map<String, String> seedCookies = const {},
+  Map<String, String> seedWebStorage = const {},
 }) async {
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   if (reader == null || timeout <= Duration.zero) return null;
@@ -1393,11 +1400,13 @@ Future<List<Post>?> _boothWishListWebView(
       host: 'accounts.booth.pm',
       url: 'https://accounts.booth.pm/wish_list_name_items.json?page=$page',
       seedCookies: seedCookies,
+      seedWebStorage: seedWebStorage,
     ).timeout(timeout);
     final Object? json = boothJsonFromDocument(document);
     _logger.info(
       'BoothFeed leg=hidden outcome=${json == null ? 'unusable' : 'ok'} '
-      'favorites=true page=$page seeded=${seedCookies.length}',
+      'favorites=true page=$page seeded=${seedCookies.length} '
+      'storage=${seedWebStorage.length}',
     );
     if (json == null) return null;
     return boothPostsFromItemListJson(json, favorited: true);
@@ -1405,7 +1414,8 @@ Future<List<Post>?> _boothWishListWebView(
     _logger.info(
       'BoothFeed leg=hidden '
       'outcome=${hiddenSessionFailureOutcome(error)} '
-      'favorites=true page=$page seeded=${seedCookies.length}',
+      'favorites=true page=$page seeded=${seedCookies.length} '
+      'storage=${seedWebStorage.length}',
     );
     return null;
   }
@@ -1502,6 +1512,43 @@ Future<({int count, bool wished})> boothAddToWishList(
     );
   }
   throw const BoothException('BOOTH wish list did not answer.');
+}
+
+/// §1198: hidden wish toggle script — stands on the
+/// item page, reads its CSRF meta, POSTs the site's own
+/// wish_list route with credentials; wished true only
+/// confirms. Token never leaves the page.
+String boothWishHiddenScript(int id) =>
+    '(async()=>{try{'
+    'var m=document.querySelector("meta[name=csrf-token]");'
+    "var csrf=m?m.getAttribute('content'):'';"
+    "if(!csrf){post(JSON.stringify({outcome:'no-csrf'}));return;}"
+    "var r=await fetch('/items/$id/wish_list',"
+    "{method:'POST',credentials:'include',"
+    "headers:{'Accept':'application/json','X-CSRF-Token':csrf}});"
+    'var t=await r.text();var j=null;'
+    'try{j=JSON.parse(t);}catch(e){}'
+    "post(JSON.stringify({outcome:(r.ok&&j&&j.wished===true)?'ok':'failed',"
+    'status:r.status,count:(j&&j.wish_lists_count)||0,'
+    'wished:!!(j&&j.wished)}));'
+    "}catch(e){post(JSON.stringify({outcome:'error'}));}})();";
+
+({String outcome, int count, bool wished}) boothWishHiddenOutcome(
+  String envelope,
+) {
+  try {
+    final Object? decoded = jsonDecode(envelope);
+    if (decoded is Map) {
+      return (
+        outcome: '${decoded['outcome'] ?? 'failed'}',
+        count: (decoded['count'] as num?)?.toInt() ?? 0,
+        wished: decoded['wished'] == true,
+      );
+    }
+  } on Object {
+    // fall through
+  }
+  return (outcome: 'failed', count: 0, wished: false);
 }
 
 /// One BOOTH item by its link, for the shared publication

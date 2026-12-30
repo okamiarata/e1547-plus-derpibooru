@@ -931,6 +931,8 @@ class AccountClient with Disposable {
       final String html = await FurAffinityWebExecutor.readDocument(
         host: identity.host,
         url: normalizeHostUrl(identity.host),
+        // §1190: seeded like every other hidden leg.
+        seedCookies: hiddenSeedCookies(identity.headers),
       );
       return furAffinityLoggedInUser(furAffinityParseHtml(html)) != null;
     } on Object {
@@ -1227,17 +1229,40 @@ class AccountClient with Disposable {
       // FurAffinity user ids are UUIDs, not integers, so the
       // account id is 0 and the username is the identity. The
       // avatar comes from the user's own page.
-      final Response response = await dio.get(
-        '/user/${identity.username}/',
-        options: Options(responseType: ResponseType.plain),
-        cancelToken: cancelToken,
-      );
-      final String html = response.data as String? ?? '';
-      if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
-        throw FurAffinityChallengeException(
-          requestOptions: response.requestOptions,
-          response: response,
+      String html;
+      try {
+        final Response response = await dio.get(
+          '/user/${identity.username}/',
+          options: Options(responseType: ResponseType.plain),
+          cancelToken: cancelToken,
         );
+        html = response.data as String? ?? '';
+        if (isCloudflareChallenge(response) ||
+            isFurAffinityChallengeHtml(html)) {
+          throw FurAffinityChallengeException(
+            requestOptions: response.requestOptions,
+            response: response,
+          );
+        }
+      } on DioException catch (failure) {
+        // §1190 log: own /user/ answered Dio 400 while
+        // SessionDetect was ready. Fall to the seeded
+        // hidden leg; only its failure surfaces.
+        final int? status = failure.response?.statusCode;
+        if (failure is! FurAffinityChallengeException &&
+            status != 400 &&
+            status != 403 &&
+            status != 503) {
+          rethrow;
+        }
+        html = await FurAffinityWebExecutor.readDocument(
+          host: identity.host,
+          url: Uri.parse(
+            normalizeHostUrl(identity.host),
+          ).resolve('/user/${identity.username}/').toString(),
+          seedCookies: hiddenSeedCookies(identity.headers),
+        );
+        if (isFurAffinityChallengeHtml(html)) throw failure;
       }
       final User user = furAffinityUserPage(
         furAffinityParseHtml(html),

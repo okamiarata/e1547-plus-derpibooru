@@ -687,3 +687,47 @@ String tumblrLikeHiddenScript({
     } catch(e) { post(JSON.stringify({outcome:'error',status:0})); }
     ''';
 }
+
+/// §1208 (Okami 2026-12-30 13:12 CST PC: «Tumblr no
+/// carga con sesion»): §1185 seeded cookies + Web
+/// Storage into the generic JSON fetcher, but that
+/// fetch sends no `x-csrf` — the header the site's
+/// own XHR (and the §978 like) carries from the
+/// dashboard page. The feed hidden leg now runs as
+/// a page script like the like: csrf scanned in
+/// page, never leaving it, bounded abort, envelope
+/// outcome/status/body.
+String tumblrFeedHiddenScript(String url) {
+  return '''
+    try {
+      const html = document.documentElement.innerHTML;
+      const m = html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
+        html.match(/csrf-token"[^>]*content="([^"]+)"/);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12000);
+      let res;
+      try {
+        res = await fetch(${jsonEncode(url)}, {
+          credentials: 'include',
+          signal: ctrl.signal,
+          headers: Object.assign(
+            {'accept': 'application/json, text/plain, */*'},
+            m ? {'x-csrf': m[1]} : {},
+          ),
+        });
+      } finally { clearTimeout(timer); }
+      const text = await res.text();
+      post(JSON.stringify({
+        outcome: res.ok ? 'ok' : 'status',
+        status: res.status,
+        csrf: !!m,
+        body: res.ok ? text : '',
+      }));
+    } catch(e) {
+      post(JSON.stringify({
+        outcome: e && e.name === 'AbortError' ? 'timeout' : 'error',
+        status: 0, csrf: false, body: '',
+      }));
+    }
+    ''';
+}

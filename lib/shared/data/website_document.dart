@@ -84,6 +84,12 @@ typedef WebsitePageScriptRunner =
       // the §920 start-while-loading probes untouched.
       bool waitForLoad,
       Map<String, String> seedCookies,
+      // §1191: Itaku like/Favorites still refused on PC
+      // after §1161 cookie seeding — its SPA token can
+      // live in Web Storage (Sheezy §1181 / Tumblr
+      // §1185 shape), so a cookie-only seeded script
+      // runner still ran guest. Seed storage too.
+      Map<String, String> seedWebStorage,
     });
 
 WebsitePageScriptRunner? websitePageScriptRunner;
@@ -113,6 +119,13 @@ typedef WebsiteJsonPoster =
       // loggedOut on device even signed in).
       Map<String, String> headers,
       Map<String, String> seedCookies,
+      // §1206: Pixiv like still bot-checked on PC
+      // after §1139/§1161 cookie seeding — the poster
+      // was the one hidden runner with no Web Storage
+      // seeding (reader §1181, fetcher §1185, script
+      // runner §1191 all gained it), so a session
+      // living in storage ran the write guest.
+      Map<String, String> seedWebStorage,
     });
 
 WebsiteJsonPoster? websiteJsonPoster;
@@ -201,6 +214,23 @@ const String hiddenWebSessionSilenceJs = r"""
 /// bridge on megaplay.buzz (Okami 2026-12-23
 /// 10:22 CST log). URLs and long token-shaped
 /// runs are redacted, length bounded.
+/// §1216 log amendment (Okami 2026-12-30 13:47 CST):
+/// Derpibooru PhilomenaLike hidden leg seeded=5 died
+/// failed-other in 786 ms, error=PlatformException,
+/// while feed was ok signed-in. The headless runner
+/// awaited evaluateJavaScript on an async script;
+/// the plugin throws Unsupported result type for the
+/// returned Promise even though the script keeps
+/// running and answers via bridge (desktop window
+/// already swallowed exactly this). Shared predicate
+/// so both engines treat it as bridge-pending, never
+/// as a dead leg; real JS errors still propagate.
+bool isAsyncScriptResultError(Object error) {
+  final String text = error.toString();
+  return text.contains('javascript_error') &&
+      text.contains('Unsupported result type');
+}
+
 String hiddenSessionJsErrorDetail(Object error) {
   String text = error.toString();
   text = text.replaceAll(RegExp(r'https?://\S+'), '<url>');
@@ -237,9 +267,7 @@ String hiddenSessionFailureOutcome(Object error) {
   // UnsupportedError, so a dead saved session read as
   // failed-unsupported and hid that both legs were
   // simply unauthenticated. Name the status.
-  final RegExpMatch? status = RegExp(
-    r'status:(\d{3})',
-  ).firstMatch(text);
+  final RegExpMatch? status = RegExp(r'status:(\d{3})').firstMatch(text);
   if (status != null) return 'failed-status-${status.group(1)}';
   if (error is UnsupportedError) return 'failed-unsupported';
   if (error is StateError) return 'failed-state';
@@ -262,7 +290,6 @@ String hiddenSessionHostKey(String host) {
   return trimmed.split('/').first;
 }
 
-
 /// §1161 (Okami 2026-12-29 13:54 CST: «todas las
 /// fuentes que usan web sesión no dejan dar like en
 /// pc»): stored website-session cookies parsed from
@@ -273,8 +300,7 @@ String hiddenSessionHostKey(String host) {
 /// out. Values never log.
 Map<String, String> hiddenSeedCookies(Map<String, String>? headers) {
   String? cookie;
-  for (final MapEntry<String, String> e
-      in (headers ?? const {}).entries) {
+  for (final MapEntry<String, String> e in (headers ?? const {}).entries) {
     if (e.key.toLowerCase() == 'cookie') cookie = e.value;
   }
   final Map<String, String> out = {};

@@ -97,13 +97,6 @@ const List<CommissionPlatform> commissionPlatforms = [
     galleryCustomHost: true,
   ),
   CommissionPlatform(
-    id: 'commiss-io',
-    name: 'Commiss.io',
-    url: 'https://commiss.io',
-    note: _customHostNote,
-    galleryCustomHost: true,
-  ),
-  CommissionPlatform(
     id: 'ko-fi',
     name: 'Ko-fi',
     url: 'https://ko-fi.com',
@@ -347,7 +340,11 @@ CommissionPlatform? commissionPlatformById(String? id) {
 /// Display label for a stored platform id; an unknown id (typed
 /// or from a newer catalog) shows as itself, never blank.
 String commissionPlatformLabel(String? id) =>
-    commissionPlatformById(id)?.name ?? (id ?? '');
+    commissionPlatformById(id)?.name ??
+    // §1219: retired platforms keep their label on works
+    // already tracked; only the catalog entry is gone.
+    const {'commiss-io': 'Commiss.io'}[id] ??
+    (id ?? '');
 
 /// A manual external link is valid when empty (no link yet) or
 /// an http(s) URL with a host. Anything else is refused in the

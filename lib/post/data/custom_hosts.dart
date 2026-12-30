@@ -1080,41 +1080,111 @@ ArtistAlleyContinuation? artistAlleyContinuationFromText(
   String text, {
   ArtistAlleyContinuation? previous,
 }) {
+  // §1197 (Okami 2026-12-30 12:23 CST, PC: «Inicie
+  // sesion en artistalley y ahora ya no carga el
+  // scroll», build §1162–§1189): page 1 loaded signed-in
+  // and scroll died silently. The signed-in RSC payload
+  // is bigger (personalized rails, §1174) and does not
+  // guarantee the guest shape this parser assumed:
+  // `source` within 4000 chars after `next`, page before
+  // asOf. A missed continuation meant hasNext=false and
+  // page 2 returning [] with no log. Accept both key
+  // orders and pair each `next` with the nearest browse
+  // `source` anywhere in the payload, before or after;
+  // a non-browse rail continuation never wins.
   final String normalized = text.replaceAll(r'\"', '"');
+  final List<({int at, Map<String, dynamic> source})> browseSources = [];
   for (final RegExpMatch match in RegExp(
-    r'"next"\s*:\s*\{\s*"page"\s*:\s*(\d+)\s*,\s*"asOf"\s*:\s*"([^"]+)"',
+    r'"source"\s*:',
   ).allMatches(normalized)) {
-    Map<String, dynamic>? source = previous?.source;
-    final int tailStart = match.end;
-    final String tail = normalized.substring(
-      tailStart,
-      (tailStart + 4000).clamp(0, normalized.length),
-    );
-    final int sourceAt = tail.indexOf('"source":');
-    if (sourceAt >= 0) {
-      final int brace = tail.indexOf('{', sourceAt);
-      final String? objectText = brace < 0
-          ? null
-          : _balancedObject(tail, brace);
-      if (objectText != null) {
-        try {
-          final Object? decoded = jsonDecode(objectText);
-          if (decoded is Map) {
-            source = (_cleanRscValue(decoded) as Map).cast<String, dynamic>();
-          }
-        } on Object {
-          // Keep the previous source.
+    final int brace = normalized.indexOf('{', match.end);
+    if (brace < 0) continue;
+    final String? objectText = _balancedObject(normalized, brace);
+    if (objectText == null) continue;
+    try {
+      final Object? decoded = jsonDecode(objectText);
+      if (decoded is Map) {
+        final Map<String, dynamic> source = (_cleanRscValue(decoded) as Map)
+            .cast<String, dynamic>();
+        if (source['from'] == 'browse') {
+          browseSources.add((at: match.start, source: source));
         }
       }
+    } on Object {
+      // Not a decodable source object; keep scanning.
+    }
+  }
+  final Iterable<({int page, String asOf, int at})> nexts = [
+    for (final RegExpMatch match in RegExp(
+      r'"next"\s*:\s*\{\s*"page"\s*:\s*(\d+)\s*,\s*"asOf"\s*:\s*"([^"]+)"',
+    ).allMatches(normalized))
+      (
+        page: int.parse(match.group(1)!),
+        asOf: match.group(2)!,
+        at: match.start,
+      ),
+    for (final RegExpMatch match in RegExp(
+      r'"next"\s*:\s*\{\s*"asOf"\s*:\s*"([^"]+)"\s*,\s*"page"\s*:\s*(\d+)',
+    ).allMatches(normalized))
+      (
+        page: int.parse(match.group(2)!),
+        asOf: match.group(1)!,
+        at: match.start,
+      ),
+  ].toList()..sort((a, b) => a.at.compareTo(b.at));
+  for (final ({int page, String asOf, int at}) next in nexts) {
+    Map<String, dynamic>? source = previous?.source;
+    if (browseSources.isNotEmpty) {
+      browseSources.sort(
+        (a, b) => (a.at - next.at).abs().compareTo((b.at - next.at).abs()),
+      );
+      source = browseSources.first.source;
     }
     if (source == null || source['from'] != 'browse') continue;
     return ArtistAlleyContinuation(
-      page: int.parse(match.group(1)!),
-      asOf: match.group(2)!,
+      page: next.page,
+      asOf: next.asOf,
       source: source,
     );
   }
   return null;
+}
+
+/// §1197: signing in/reconnecting builds a fresh client
+/// (the §1169 Itaku twin), so cursor/seen are empty while
+/// the grid still asks for page N>1; the browse branch
+/// returned [] and scroll stopped with no error. Rebuild
+/// the continuation by replaying page 1 and the scroll
+/// pages before N (ids marked seen by the caller through
+/// [onReplayedIds], rows discarded) before serving N.
+/// Returns null when the replay honestly ends first.
+Future<ArtistAlleyContinuation?> artistAlleyRebuildContinuation({
+  required int pageNumber,
+  required Future<({List<int> ids, ArtistAlleyContinuation? next})> Function()
+  fetchFirstPage,
+  required Future<({List<int> ids, ArtistAlleyContinuation? next})> Function(
+    ArtistAlleyContinuation continuation,
+  )
+  fetchNextPage,
+  required void Function(List<int> ids) onReplayedIds,
+}) async {
+  if (pageNumber <= 1) return null;
+  final ({List<int> ids, ArtistAlleyContinuation? next}) first =
+      await fetchFirstPage();
+  onReplayedIds(first.ids);
+  ArtistAlleyContinuation? continuation = first.next;
+  while (continuation != null && continuation.page < pageNumber) {
+    final ({List<int> ids, ArtistAlleyContinuation? next}) page =
+        await fetchNextPage(continuation);
+    onReplayedIds(page.ids);
+    if (page.next == null || page.next!.page <= continuation.page) {
+      return null;
+    }
+    continuation = page.next;
+  }
+  return continuation != null && continuation.page == pageNumber
+      ? continuation
+      : null;
 }
 
 List<Object?> artistAlleyBrowseBody(ArtistAlleyContinuation continuation) => [
@@ -1280,7 +1350,12 @@ Future<String?> artistAlleyHiddenDocument(
     url: url,
     // §1181 sibling audit: signed-in browse seeds the
     // saved session like every other hidden read leg.
+    // §1197: cookies + Web Storage, the Sheezy §1181 /
+    // Tumblr §1185 shape; §1174's own proof accepts a
+    // storage token, so cookie-only seeding could run
+    // this leg guest after sign-in.
     seedCookies: hiddenSeedCookies(identityHeaders),
+    seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
   );
   return artistAlleyGuestHtmlUsable(html) ? html : null;
 }
@@ -1309,8 +1384,32 @@ bool sheezyHtmlUsable(String html) {
       !lower.contains('/gallery/')) {
     return false;
   }
-  return lower.contains('/gallery/') || lower.contains('sheezy.art');
+  // §1207 (Okami 2026-12-30 13:11 CST, PC build
+  // §1162–§1189: «sheezy art no carga con sesion»):
+  // the bare host string let the unrendered SPA shell
+  // pass as usable — desktop readDocument answers as
+  // soon as the page is not a Cloudflare challenge,
+  // before the app paints any card — so the parser
+  // saw zero cards and the signed-in read died with
+  // the honest error. A shell is not listings: only
+  // real gallery links count.
+  return lower.contains('/gallery/');
 }
+
+/// §1207: hidden read script that waits (bounded) for
+/// the SPA to paint gallery cards — or to land on the
+/// login wall — before posting the document. Reading
+/// outerHTML at readiness raced the render on PC.
+const String sheezyHiddenReadScript = r'''
+for (let i = 0; i < 30; i++) {
+  if (document.querySelector('a[href*="/gallery/"]')) break;
+  const text = (document.body ? document.body.innerText : '')
+    .toLowerCase();
+  if (text.indexOf('sign in to sheezy') !== -1 && i > 4) break;
+  await new Promise((resolve) => setTimeout(resolve, 500));
+}
+post('html:' + document.documentElement.outerHTML);
+''';
 
 Future<String?> sheezyHiddenDocument(
   String url, {
@@ -1320,15 +1419,31 @@ Future<String?> sheezyHiddenDocument(
   if (uri == null || uri.host.toLowerCase() != 'sheezy.art') {
     return null;
   }
+  // §1207: prefer the script runner so the read waits
+  // for painted cards; the plain document reader is
+  // the fallback when no runner is registered.
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  if (runner != null) {
+    final String envelope = await runner(
+      pageUrl: url,
+      script: sheezyHiddenReadScript,
+      waitForLoad: true,
+      seedCookies: hiddenSeedCookies(identityHeaders),
+      // §1181 log: capture ready with only cf_clearance
+      // in the jar — Sheezy's session lives in Web
+      // Storage, so cookie seeding alone ran guest.
+      seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
+    ).timeout(const Duration(seconds: 35));
+    if (!envelope.startsWith('html:')) return null;
+    final String html = envelope.substring('html:'.length);
+    return sheezyHtmlUsable(html) ? html : null;
+  }
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   if (reader == null) return null;
   final String html = await reader(
     host: 'https://sheezy.art',
     url: url,
     seedCookies: hiddenSeedCookies(identityHeaders),
-    // §1181 log: capture ready with only cf_clearance
-    // in the jar — Sheezy's session lives in Web
-    // Storage, so cookie seeding alone ran guest.
     seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
   );
   return sheezyHtmlUsable(html) ? html : null;

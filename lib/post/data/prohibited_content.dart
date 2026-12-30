@@ -159,6 +159,15 @@ const List<String> _minorJapanese = [
   '女の子',
   '少年',
   '少女',
+  // §1218 Linpx (Chinese catalogue): shota/loli and
+  // compounds carrying them (兽太, 兽人/兽太, 小男孩…).
+  '兽太',
+  '正太',
+  '萝莉',
+  '小男孩',
+  '小女孩',
+  '幼童',
+  '儿童',
 ];
 
 const Set<String> _sexualTokens = {

@@ -304,6 +304,25 @@ String? parseHentaiDbReaderPath(String html, String path) {
   return null;
 }
 
+/// §1209 (Okami 2026-12-30 13:17 CST PC Manga:
+/// «hentaidb no carga bien», titles/artists painted,
+/// every cover a hexagon but one): the API row cover
+/// is the full first page (/cm/<key>/001.webp), so
+/// the grid requested sixty full-size pages at once
+/// and most never landed. The site's own listing
+/// cards paint the /i/320/ thumbnail of that same
+/// page (HAR §1009/§1072 shape); the grid preview
+/// uses it, file/sample keep the full page. A cover
+/// already in /i/<width>/ form, or off the /cm/
+/// shape, passes through untouched. Guest only.
+String? hentaiDbThumbUrl(String? cover) {
+  if (cover == null || cover.isEmpty) return cover;
+  final Uri? uri = Uri.tryParse(cover);
+  if (uri == null || !isHentaiDbHost(uri.host)) return cover;
+  if (!uri.path.startsWith('/cm/')) return cover;
+  return uri.replace(path: '/i/320${uri.path}').toString();
+}
+
 Post _bookPost({
   required String path,
   required String title,
@@ -319,7 +338,9 @@ Post _bookPost({
     id: id,
     file: cover,
     sample: cover,
-    preview: cover,
+    // §1209: grid paints the site thumbnail, never
+    // sixty full pages at once.
+    preview: hentaiDbThumbUrl(cover),
     width: 0,
     height: 0,
     ext: 'jpg',
@@ -1140,7 +1161,9 @@ Future<List<Post>> hentaiDbEnrichBookPosts(
       final Post filled = _bookPost(
         path: path,
         title: meta.title,
-        cover: book.preview,
+        // §1209: preview is the thumbnail now; the
+        // enriched book keeps the full cover as file.
+        cover: book.file ?? book.preview,
         artist: meta.artist.isEmpty ? book.uploaderName : meta.artist,
         description: meta.description,
         tagMap: meta.tagMap,
@@ -1275,7 +1298,8 @@ Future<List<Post>> hentaiDbMangaSearch(
   }
   _logger.info(
     'HentaiDb leg face=manga outcome=${posts.isEmpty ? 'empty' : 'ok'} '
-    'page=$page posts=${posts.length}',
+    'page=$page posts=${posts.length} '
+    'covers=${posts.where((Post p) => (p.preview ?? '').isNotEmpty).length}',
   );
   if (!hadPosts && words.isEmpty && !query.containsKey('tag')) {
     throw const HentaiDbException(_wallMessage);
@@ -1754,7 +1778,12 @@ Future<({Post post, List<Post> pages})> hentaiDbDetail(
             post: _bookPost(
               path: path,
               title: meta.title,
-              cover: detail.post.preview ?? pages.first.preview,
+              // §1209: full cover as file, thumb preview.
+              cover:
+                  detail.post.file ??
+                  detail.post.preview ??
+                  pages.first.file ??
+                  pages.first.preview,
               artist: meta.artist.isEmpty ? null : meta.artist,
               children: [for (final Post p in pages) p.id],
               description: meta.description,

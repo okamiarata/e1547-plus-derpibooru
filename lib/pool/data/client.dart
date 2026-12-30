@@ -1873,6 +1873,7 @@ class PoolClient {
         cancelToken: cancelToken,
         preferCache: true,
         cookie: nhentaiSessionCookie(identity.headers),
+        sessionHeaders: identity.headers,
       );
       // §1060: a detail naming no pages still opens
       // its pool with the gallery itself, never Failed
@@ -1937,6 +1938,7 @@ class PoolClient {
         slug,
         cancelToken: cancelToken,
         preferCache: true,
+        sessionHeaders: identity.headers,
       );
       return _tmoHentaiPool(detail.post, detail.pages);
     } on TmoHentaiException catch (e) {
@@ -1956,6 +1958,7 @@ class PoolClient {
         tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
         page: page ?? 1,
         cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
       );
       return [
         for (final Post c in comics) _tmoHentaiPool(c, [c]),
@@ -1994,6 +1997,7 @@ class PoolClient {
         identity.host,
         ref.workId,
         cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
       );
       return _myGalleryPool(detail.post, detail.pages);
     } on MyGalleryException catch (e) {
@@ -2014,6 +2018,7 @@ class PoolClient {
         tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
         page: page ?? 1,
         cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
       );
       return [
         for (final Post c in comics) _myGalleryPool(c, [c]),
@@ -2120,6 +2125,7 @@ class PoolClient {
         int.parse(comic.group(1)!),
         comic.group(2)!,
         cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
       );
       return _batCavePool(detail.post, detail.chapters);
     } on BatCaveException catch (e) {
@@ -2138,6 +2144,7 @@ class PoolClient {
         tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
         page: page ?? 1,
         cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
       );
       return [
         for (final Post c in comics) _batCavePool(c, [c]),
@@ -2244,7 +2251,12 @@ class PoolClient {
       );
     }
     try {
-      final detail = await comixDetail(dio, ref, cancelToken: cancelToken);
+      final detail = await comixDetail(
+        dio,
+        ref,
+        cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
+      );
       return _comixPool(detail.post, detail.chapters);
     } on ComixException catch (e) {
       throw UnsupportedError(e.message);
@@ -2262,6 +2274,7 @@ class PoolClient {
         tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
         page: page ?? 1,
         cancelToken: cancelToken,
+        sessionHeaders: identity.headers,
       );
       return [
         for (final Post c in titles) _comixPool(c, [c]),

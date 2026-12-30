@@ -198,21 +198,18 @@ Map<String, String> itakuLikeHeaders(
   required int postId,
 }) {
   String? csrf;
-  for (final MapEntry<String, String> e
-      in (headers ?? const {}).entries) {
+  for (final MapEntry<String, String> e in (headers ?? const {}).entries) {
     if (e.key.toLowerCase() != 'cookie') continue;
     for (final String pair in e.value.split(';')) {
       final int i = pair.indexOf('=');
       if (i <= 0) continue;
-      if (pair.substring(0, i).trim().toLowerCase() ==
-          'csrftoken') {
+      if (pair.substring(0, i).trim().toLowerCase() == 'csrftoken') {
         csrf = pair.substring(i + 1).trim();
       }
     }
   }
   String? cookie;
-  for (final MapEntry<String, String> e
-      in (headers ?? const {}).entries) {
+  for (final MapEntry<String, String> e in (headers ?? const {}).entries) {
     if (e.key.toLowerCase() == 'cookie') cookie = e.value;
   }
   return {
@@ -237,13 +234,20 @@ Map<String, String> itakuLikeHeaders(
 /// when it differs — the retry cannot double-flip.
 /// Cookies and CSRF never leave the page; only the
 /// outcome rides the envelope.
-String itakuLikeHiddenScript({
-  required int postId,
-  required bool like,
-}) =>
+String itakuLikeHiddenScript({required int postId, required bool like}) =>
     '''
     let outcome = 'error';
     let status = 0;
+    // §1191 log amendment: bound every fetch so the
+    // script always posts an outcome instead of
+    // burning the runner's 40 s (log 2026-12-30).
+    const timedFetch = async (url, options) => {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 12000);
+      try {
+        return await fetch(url, { ...options, signal: ctl.signal });
+      } finally { clearTimeout(timer); }
+    };
     try {
       // §1159: SPA token in web storage, if the site
       // keeps one there, rides as Authorization inside
@@ -261,7 +265,7 @@ String itakuLikeHiddenScript({
           }
         }
       } catch (e) {}
-      const detail = await fetch(
+      const detail = await timedFetch(
         '/api/galleries/images/$postId/',
         { credentials: 'include',
           headers: { 'Accept': 'application/json',
@@ -277,7 +281,7 @@ String itakuLikeHiddenScript({
           .map((pair) => pair.trim())
           .find((pair) => pair.startsWith('csrftoken=')) || '')
           .slice('csrftoken='.length);
-        const res = await fetch(
+        const res = await timedFetch(
           '/api/galleries/images/$postId/like/',
           { credentials: 'include',
             headers: { 'Accept': 'application/json',
@@ -290,7 +294,7 @@ String itakuLikeHiddenScript({
           ? 'ok' : 'unconfirmed';
       }
     } catch (e) {
-      outcome = 'error';
+      outcome = (e && e.name === 'AbortError') ? 'timeout' : 'error';
       status = 0;
     }
     post(JSON.stringify({ outcome: outcome, status: status }));
@@ -309,6 +313,7 @@ String itakuLikeHiddenOutcome(String envelope) {
         'already',
         'no-state',
         'unconfirmed',
+        'timeout',
       }.contains(outcome)) {
         return outcome;
       }
@@ -317,4 +322,94 @@ String itakuLikeHiddenOutcome(String envelope) {
     // fall through
   }
   return 'error';
+}
+
+/// §1191 (Okami 2026-12-30 11:51 CST, PC build
+/// §1162–§1189: «Itaku sigue dando error al dar like
+/// y al abrir favoritos», Favorites snackbar refused/
+/// sign-in): the starred-images read only ever ran
+/// through Dio, whose interceptor strips Authorization
+/// and the saved Web Storage header, so a session whose
+/// SPA token lives in storage read guest and the signed
+/// endpoint refused. Same shape as the like leg: retry
+/// inside the hidden website session seeded with the
+/// saved cookies AND Web Storage (§1181/§1185), token
+/// scanned in-page, never leaving it.
+String itakuStarredUrl({
+  required int starsOf,
+  required int pageSize,
+  String? cursor,
+  String? contentType,
+}) => Uri.https('itaku.ee', '/api/galleries/images/user_starred_imgs/', {
+  'date_range': '',
+  'maturity_rating': const ['SFW', 'Questionable', 'NSFW'],
+  'ordering': '-like_date',
+  'page': '1',
+  'page_size': '$pageSize',
+  'visibility': const ['PUBLIC', 'PROFILE_ONLY'],
+  'stars_of': '$starsOf',
+  if (cursor != null) 'cursor': cursor,
+  if (contentType == 'video') 'is_video': 'true',
+  if (contentType == 'image') 'is_video': 'false',
+}).toString();
+
+String itakuStarredHiddenScript(String url) =>
+    '''
+    let outcome = 'error';
+    let status = 0;
+    let body = '';
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 12000);
+    try {
+      let auth = '';
+      try {
+        for (const store of [localStorage, sessionStorage]) {
+          for (let i = 0; i < store.length && !auth; i++) {
+            const k = store.key(i) || '';
+            if (/token|auth/i.test(k)) {
+              const v = store.getItem(k) || '';
+              const m = v.match(/[A-Za-z0-9._-]{20,}/);
+              if (m) auth = 'Bearer ' + m[0];
+            }
+          }
+        }
+      } catch (e) {}
+      const res = await fetch(${jsonEncode(url)},
+        { credentials: 'include', signal: ctl.signal,
+          headers: { 'Accept': 'application/json',
+            'x-requested-with': 'XMLHttpRequest',
+            ...(auth ? { 'Authorization': auth } : {}) } });
+      status = res.status;
+      body = res.ok ? await res.text() : '';
+      outcome = res.ok ? 'ok' : 'failed-status';
+    } catch (e) {
+      outcome = (e && e.name === 'AbortError') ? 'timeout' : 'error';
+      status = 0;
+    } finally { clearTimeout(timer); }
+    post(JSON.stringify(
+      { outcome: outcome, status: status, body: body }));
+    ''';
+
+/// §1191: parse the starred hidden-leg envelope;
+/// returns the decoded API payload only on ok.
+({String outcome, int status, Object? data}) itakuStarredHiddenOutcome(
+  String envelope,
+) {
+  try {
+    final Object? decoded = jsonDecode(envelope);
+    if (decoded is Map) {
+      final String outcome = decoded['outcome']?.toString() ?? 'error';
+      final int status = decoded['status'] is num
+          ? (decoded['status'] as num).round()
+          : 0;
+      Object? data;
+      if (outcome == 'ok' && decoded['body'] is String) {
+        data = jsonDecode(decoded['body'] as String);
+      }
+      return (outcome: outcome, status: status, data: data);
+    }
+  } on Object {
+    // fall through
+  }
+  return (outcome: 'error', status: 0, data: null);
 }

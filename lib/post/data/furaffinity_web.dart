@@ -360,6 +360,7 @@ abstract final class FurAffinityWebExecutor {
     required String script,
     bool waitForLoad = false,
     Map<String, String> seedCookies = const {},
+    Map<String, String> seedWebStorage = const {},
   }) async {
     final Uri? page = Uri.tryParse(pageUrl);
     if (page == null || page.scheme != 'https') {
@@ -429,6 +430,7 @@ abstract final class FurAffinityWebExecutor {
         // window stuck on that same thumbnail.
         waitForLoad: waitForLoad,
         seedCookies: seedCookies,
+        seedWebStorage: seedWebStorage,
       );
     } else {
       result = await PhilomenaWebExecutor.navigateAndRun(
@@ -436,6 +438,7 @@ abstract final class FurAffinityWebExecutor {
         wrap('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
         timeout: const Duration(seconds: 40),
         seedCookies: seedCookies,
+        seedWebStorage: seedWebStorage,
       );
     }
     // §922: a probe's `error:<outcome>` post is its
@@ -463,6 +466,9 @@ abstract final class FurAffinityWebExecutor {
     // merged over the defaults below.
     Map<String, String> headers = const {},
     Map<String, String> seedCookies = const {},
+    // §1206: seed saved Web Storage like every other
+    // hidden runner (see WebsiteJsonPoster).
+    Map<String, String> seedWebStorage = const {},
   }) async {
     final Uri? page = Uri.tryParse(pageUrl);
     final Uri? target = Uri.tryParse(url);
@@ -477,22 +483,52 @@ abstract final class FurAffinityWebExecutor {
         (async () => {
           const post = (value) => $post;
           try {
+            // §1206 (Okami 2026-12-30 13:10 CST, PC:
+            // «Sigue dando error pixiv al dar like»,
+            // bot check snackbar): postJson fetched at
+            // once from whatever page had loaded —
+            // fetchJson polls past the bot challenge
+            // (§840) but the write twin never did, so
+            // standing on the interstitial the CSRF
+            // read missed (error:csrf) or the POST
+            // itself was challenged, and the Dio bot
+            // check error resurfaced. Poll bounded
+            // like fetchJson; a page already carrying
+            // its CSRF token is real content and wins
+            // over lingering challenge markers (§106).
+            const csrfOf = () => {
+              const html = document.documentElement.innerHTML;
+              const match = html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
+                html.match(/&quot;csrfToken&quot;\\s*:\\s*&quot;([^&]+)&quot;/) ||
+                html.match(/name=["']csrf-token["'][^>]*content=["']([^"']+)["']/i) ||
+                html.match(/content=["']([^"']+)["'][^>]*name=["']csrf-token["']/i);
+              return match ? match[1] : null;
+            };
+            const challenged = () => {
+              if (csrfOf()) return false;
+              return $cloudflareChallengeJs;
+            };
+            for (let i = 0; i < 24 && challenged(); i++) {
+              await new Promise((resolve) => setTimeout(resolve, 500));
+            }
             const headers = {
               'accept': 'application/json, text/plain, */*',
               'content-type': 'application/json',
               ...${jsonEncode(headers)},
             };
             if (${csrfTokenFromPage ? 'true' : 'false'}) {
-              const html = document.documentElement.innerHTML;
-              const match = html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
-                html.match(/&quot;csrfToken&quot;\\s*:\\s*&quot;([^&]+)&quot;/) ||
-                html.match(/name=["']csrf-token["'][^>]*content=["']([^"']+)["']/i) ||
-                html.match(/content=["']([^"']+)["'][^>]*name=["']csrf-token["']/i);
-              if (!match) {
+              // §1206: token can land after challenge
+              // clears (SPA hydration); wait bounded.
+              let token = csrfOf();
+              for (let i = 0; i < 24 && !token; i++) {
+                await new Promise((resolve) => setTimeout(resolve, 500));
+                token = csrfOf();
+              }
+              if (!token) {
                 post('error:csrf');
                 return;
               }
-              headers['x-csrf-token'] = match[1];
+              headers['x-csrf-token'] = token;
             }
             const res = await fetch(${jsonEncode(url)}, {
               method: 'POST',
@@ -518,6 +554,7 @@ abstract final class FurAffinityWebExecutor {
         ),
         readyScript: desktopReadyScript,
         seedCookies: seedCookies,
+        seedWebStorage: seedWebStorage,
       );
     } else {
       result = await PhilomenaWebExecutor.navigateAndRun(
@@ -525,6 +562,7 @@ abstract final class FurAffinityWebExecutor {
         script('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
         timeout: const Duration(seconds: 20),
         seedCookies: seedCookies,
+        seedWebStorage: seedWebStorage,
       );
     }
     _logger.debug('Website JSON post answered', {

@@ -536,16 +536,36 @@ class NewgroundsSection {
   /// sort, which differs Home vs Hot).
   final String query;
 
-  String url({required bool hot, required int page}) {
+  String url({required bool hot, required int page, bool nsfwHidden = false}) {
     final String path = hot ? hotPath : homePath;
     final String sort = hot ? 'views' : 'date';
     final String offset = page > 1
         ? '&offset=${(page - 1) * pageSize}&inner=1'
         : '';
+    // §1202 (Okami 2026-12-30 12:57 CST: «no esta
+    // mostrando el contenido nsfw», app Image grid vs
+    // Browse Art Latest with E/T/M/A lit and the two
+    // Adult cards first): the listings never sent the
+    // site's own rating filter, so the site answered
+    // its default suitabilities=etm and Adult cards
+    // never arrived even signed in with NSFW on. The
+    // E/T/M/A toggles are `suitabilities` (etm/etma);
+    // send etma only when the app NSFW switch allows
+    // it, etm when hidden — the toggle stays local,
+    // never written to the account. Guest etma is
+    // emptied by the site itself (Adult needs the
+    // account), so no adult leaks to guest.
     return 'https://www.newgrounds.com$path'
-        '?$query&sort=$sort$offset';
+        '?$query&sort=$sort'
+        '&suitabilities=${newgroundsSuitabilities(nsfwHidden: nsfwHidden)}'
+        '$offset';
   }
 }
+
+/// §1202: the site's E/T/M/A rating filter value for
+/// the app NSFW switch (see [NewgroundsSection.url]).
+String newgroundsSuitabilities({required bool nsfwHidden}) =>
+    nsfwHidden ? 'etm' : 'etma';
 
 const List<NewgroundsSection> newgroundsSections = [
   NewgroundsSection(
@@ -866,6 +886,41 @@ NewgroundsFavoriteForm? newgroundsFavoriteFormFromPageHtml(
   String html, {
   required String pageUrl,
 }) {
+  // §1203 HAR (Okami 2026-12-30 13:01 CST, values
+  // redacted): POST /favorites/<kind>/<id>/favorite
+  // favourites and DELETE same unfavourites on
+  // www.newgrounds.com, no body, X-CSRF-TOKEN +
+  // X-Requested-With, JSON {active, fave_type:
+  // "favorite"}. The work page serves that route; it
+  // wins over generic form discovery. Kind segment is
+  // taken from the served route, never guessed.
+  final RegExpMatch? harRoute = RegExp(
+    r'/favorites/([a-z][a-z-]*)/(\d+)/favorite',
+  ).firstMatch(html);
+  if (harRoute != null && harRoute.group(1) != 'users') {
+    final int start = harRoute.start > 400 ? harRoute.start - 400 : 0;
+    final int end = harRoute.end + 400 > html.length
+        ? html.length
+        : harRoute.end + 400;
+    final String context = html.substring(start, end).toLowerCase();
+    final bool already =
+        context.contains('data-active="true"') ||
+        context.contains("data-active='true'") ||
+        RegExp(
+          r'class="[^"]*\b(active|favorited|favourited|selected)\b',
+        ).hasMatch(context) ||
+        context.contains('unfavorite') ||
+        context.contains('unfavourite');
+    return NewgroundsFavoriteForm(
+      action:
+          'https://www.newgrounds.com/favorites/'
+          '${harRoute.group(1)}/${harRoute.group(2)}/favorite',
+      method: already ? 'DELETE' : 'POST',
+      fields: const {},
+      alreadyFavorited: already,
+      csrfToken: _ngCsrfMeta(html),
+    );
+  }
   for (final RegExpMatch formMatch in RegExp(
     r'<form\b([^>]*)>(.*?)</form>',
     dotAll: true,
@@ -947,6 +1002,175 @@ NewgroundsFavoriteForm? newgroundsFavoriteFormFromPageHtml(
       fields: fields,
       alreadyFavorited: already,
       csrfToken: (csrf == null || csrf.isEmpty) ? null : csrf,
+    );
+  }
+  return null;
+}
+
+/// §1201 (Okami 2026-12-30 12:54 CST: «En newgrounds
+/// el artista no tiene el boton de follow, solo el de
+/// suscribe»): Subscribe is the local tag subscription;
+/// the real account Follow (fan) was never wired, so
+/// ArtistFollowButton hid itself. Like the vote/fave
+/// (§938/§1179) the route is never guessed: the follow
+/// form/button the artist profile page itself serves
+/// is discovered and submitted as-is. No form served:
+/// honest error naming the HAR that unblocks it.
+class NewgroundsFollowForm {
+  const NewgroundsFollowForm({
+    required this.action,
+    required this.method,
+    required this.fields,
+    required this.alreadyFollowing,
+    this.csrfToken,
+  });
+  final String action;
+  final String method;
+  final Map<String, String> fields;
+  final bool alreadyFollowing;
+  final String? csrfToken;
+}
+
+bool _ngFollowShaped(String haystack) {
+  final String cleaned = haystack
+      .toLowerCase()
+      .replaceAll('followers', '')
+      .replaceAll('following list', '');
+  return RegExp(
+    r'unfollow|\bfollow\b|become a fan|remove fan|\bunfan\b|fan[-_]btn|follow[-_]btn',
+  ).hasMatch(cleaned);
+}
+
+bool _ngAlreadyFollowing(String haystack) => RegExp(
+  r'unfollow|remove fan|\bunfan\b|>\s*following\s*<',
+).hasMatch(haystack.toLowerCase());
+
+String? _ngCsrfMeta(String html) {
+  for (final RegExpMatch m in RegExp(
+    r'<meta\b[^>]*>',
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final Map<String, String> a = _ngAttrs(m.group(0)!);
+    if ((a['name'] ?? '').toLowerCase() == 'csrf-token' &&
+        (a['content'] ?? '').isNotEmpty) {
+      return a['content'];
+    }
+  }
+  return null;
+}
+
+NewgroundsFollowForm? newgroundsFollowFormFromPageHtml(
+  String html, {
+  required String pageUrl,
+}) {
+  // §1201 HAR (Okami 2026-12-30 12:59 CST, values
+  // redacted): the real route is
+  // POST /favorites/users/<id>/follow to follow and
+  // DELETE same to unfollow on www.newgrounds.com,
+  // X-CSRF-TOKEN + X-Requested-With, no body, JSON
+  // {active: bool, fave_type: "follow"}. The profile
+  // page serves that route (button data-url/action);
+  // it wins over the generic form discovery below,
+  // whose favourite veto used to skip it.
+  final RegExpMatch? harRoute = RegExp(
+    r'/favorites/users/(\d+)/follow',
+  ).firstMatch(html);
+  if (harRoute != null) {
+    final int start = harRoute.start > 400 ? harRoute.start - 400 : 0;
+    final int end = harRoute.end + 400 > html.length
+        ? html.length
+        : harRoute.end + 400;
+    final String context = html.substring(start, end).toLowerCase();
+    final bool already =
+        context.contains('data-active="true"') ||
+        context.contains("data-active='true'") ||
+        RegExp(
+          r'class="[^"]*\b(active|following|selected)\b',
+        ).hasMatch(context) ||
+        context.contains('>following<') ||
+        context.contains('unfollow');
+    return NewgroundsFollowForm(
+      action:
+          'https://www.newgrounds.com/favorites/users/'
+          '${harRoute.group(1)}/follow',
+      method: already ? 'DELETE' : 'POST',
+      fields: const {},
+      alreadyFollowing: already,
+      csrfToken: _ngCsrfMeta(html),
+    );
+  }
+  for (final RegExpMatch formMatch in RegExp(
+    r'<form\b([^>]*)>(.*?)</form>',
+    dotAll: true,
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final String formAttrs = formMatch.group(1) ?? '';
+    final String body = formMatch.group(2) ?? '';
+    if (body.contains('vote-input') ||
+        body.contains('star-bar') ||
+        RegExp(
+          r'favou?rite|\bfave\b',
+        ).hasMatch('$formAttrs $body'.toLowerCase())) {
+      continue;
+    }
+    final String haystack = '$formAttrs $body';
+    if (!_ngFollowShaped(haystack)) continue;
+    final Map<String, String> fields = {};
+    for (final RegExpMatch m in RegExp(
+      r'<(?:input|button)\b[^>]*>',
+      caseSensitive: false,
+    ).allMatches(body)) {
+      final Map<String, String> a = _ngAttrs(m.group(0)!);
+      final String name = a['name'] ?? '';
+      final String type = (a['type'] ?? '').toLowerCase();
+      if (name.isEmpty || fields.containsKey(name)) continue;
+      if (type == 'hidden' ||
+          type == 'text' ||
+          type == '' ||
+          type == 'submit' ||
+          type == 'image' ||
+          ((type == 'checkbox' || type == 'radio') &&
+              a.containsKey('checked'))) {
+        fields[name] = a['value'] ?? '';
+      }
+    }
+    final Map<String, String> attrs = _ngAttrs(formAttrs);
+    final String rawAction =
+        attrs['action'] ?? attrs['data-action'] ?? attrs['data-url'] ?? '';
+    String? csrf =
+        fields['_token'] ??
+        fields['csrf_token'] ??
+        fields['authenticity_token'] ??
+        _ngCsrfMeta(html);
+    return NewgroundsFollowForm(
+      action: rawAction.isEmpty
+          ? pageUrl
+          : Uri.parse(pageUrl).resolve(rawAction).toString(),
+      method: (attrs['method'] ?? 'post').toUpperCase(),
+      fields: fields,
+      alreadyFollowing: _ngAlreadyFollowing(haystack),
+      csrfToken: (csrf == null || csrf.isEmpty) ? null : csrf,
+    );
+  }
+  // Ajax button/link shape: data-url/data-action the
+  // page's own script posts to, CSRF from the meta.
+  for (final RegExpMatch m in RegExp(
+    r'<(?:button|a)\b([^>]*)>(.*?)</(?:button|a)>',
+    dotAll: true,
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final Map<String, String> a = _ngAttrs(m.group(1) ?? '');
+    final String rawAction = a['data-action'] ?? a['data-url'] ?? '';
+    if (rawAction.isEmpty) continue;
+    final String haystack = '${m.group(1)} ${m.group(2)} $rawAction';
+    if (!_ngFollowShaped(haystack)) continue;
+    final String? csrf = _ngCsrfMeta(html);
+    return NewgroundsFollowForm(
+      action: Uri.parse(pageUrl).resolve(rawAction).toString(),
+      method: (a['data-method'] ?? a['method'] ?? 'post').toUpperCase(),
+      fields: const {},
+      alreadyFollowing: _ngAlreadyFollowing(haystack),
+      csrfToken: csrf,
     );
   }
   return null;
@@ -1130,4 +1354,99 @@ NewgroundsVoteForm? newgroundsVoteFormFromPageHtml(
     );
   }
   return null;
+}
+
+/// §1203 HAR (Okami 2026-12-30 13:01 CST, values
+/// redacted): Add to Playlist opens
+/// GET /playlists/entries/create?type=<n>&id=<id>
+/// &isAjaxRequest=1; its script posts a new playlist
+/// with the work to POST /playlists (form type,id,
+/// title; 201 {id,title,url}), an existing one to
+/// POST /playlists/<playlistId>/entries (form type,
+/// id), and suggests existing playlists via
+/// POST /playlists/suggest (form terms,q where q is
+/// the opaque token the entries/create script serves;
+/// never logged). Type/id are discovered from the
+/// served entries/create link/script, never guessed
+/// per kind (HAR proves art type=4 only).
+class NewgroundsPlaylistTarget {
+  const NewgroundsPlaylistTarget({required this.type, required this.id});
+  final int type;
+  final int id;
+}
+
+NewgroundsPlaylistTarget? newgroundsPlaylistTargetFromPageHtml(String html) {
+  final RegExpMatch? link = RegExp(
+    r'/playlists/entries/create\?[^"'
+    "'"
+    r'<> ]*type=(\d+)[^"'
+    "'"
+    r'<> ]*id=(\d+)',
+  ).firstMatch(html);
+  if (link != null) {
+    return NewgroundsPlaylistTarget(
+      type: int.parse(link.group(1)!),
+      id: int.parse(link.group(2)!),
+    );
+  }
+  final RegExpMatch? item = RegExp(
+    r'"type"\s*:\s*(\d+)\s*,\s*"id"\s*:\s*(\d+)',
+  ).firstMatch(html);
+  if (item != null && html.contains('/playlists')) {
+    return NewgroundsPlaylistTarget(
+      type: int.parse(item.group(1)!),
+      id: int.parse(item.group(2)!),
+    );
+  }
+  return null;
+}
+
+/// The opaque suggest token the entries/create script
+/// serves (SearchHelper data q). Never logged.
+String? newgroundsPlaylistSuggestToken(String html) {
+  final RegExpMatch? m = RegExp(
+    r"name:\s*'q',\s*value:\s*"
+    r'"([^"]+)"',
+  ).firstMatch(html);
+  return m?.group(1);
+}
+
+class NewgroundsPlaylistOption {
+  const NewgroundsPlaylistOption({
+    required this.id,
+    required this.title,
+    this.url,
+  });
+  final int id;
+  final String title;
+  final String? url;
+}
+
+/// Parse /playlists/suggest JSON defensively: HAR
+/// proves {status:"success",data:null} for no match;
+/// match rows carry label/value or title/id (+url)
+/// per the entries/create template.
+List<NewgroundsPlaylistOption> newgroundsPlaylistOptionsFromSuggest(
+  Object? data,
+) {
+  Object? rows = data;
+  if (data is Map) rows = data['data'] ?? data['results'] ?? data['items'];
+  if (rows is! List) return const [];
+  final List<NewgroundsPlaylistOption> out = [];
+  for (final Object? row in rows) {
+    if (row is! Map) continue;
+    final int? id = int.tryParse(
+      '${row['value'] ?? row['id'] ?? row['playlist_id'] ?? ''}',
+    );
+    final String title = '${row['label'] ?? row['title'] ?? ''}'.trim();
+    if (id == null || id <= 0 || title.isEmpty) continue;
+    out.add(
+      NewgroundsPlaylistOption(
+        id: id,
+        title: title,
+        url: row['url']?.toString(),
+      ),
+    );
+  }
+  return out;
 }

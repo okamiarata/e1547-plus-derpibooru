@@ -72,6 +72,9 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Remove account': 'Quitar cuenta',
   'Signed in': 'Sesión iniciada',
   'Guest': 'Invitado',
+  'Guest (no sign-in)': 'Invitado (sin inicio de sesión)',
+  'HentaiDB has no sign-in on the site, so it is guest-only here: no account, password, API key or website session to add. Guest browsing is the complete setup; save works with Bookmarks.':
+      'HentaiDB no tiene inicio de sesión en el sitio, así que aquí es solo invitado: no hay cuenta, contraseña, clave API ni sesión web que agregar. Navegar como invitado es la configuración completa; guardar funciona con Marcadores.',
   'Server sign-in needed': 'Falta iniciar sesión en el servidor',
   'Sign in required': 'Requiere iniciar sesión',
   'Open sign-in page': 'Abrir página de inicio de sesión',

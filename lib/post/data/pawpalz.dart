@@ -475,6 +475,41 @@ String? pawpalzXsrfTokenFromHeaders(Map<String, String>? headers) {
             key.contains('auth')) {
           candidates.add(value.trim());
         }
+        // §1193: the long HAR token can sit nested in a
+        // JSON storage value under an unrecognised key;
+        // scan it like the hidden script does.
+        void scanNested(Object? node, int depth) {
+          if (depth > 5 || node == null) return;
+          if (node is String) {
+            final String t = node.trim().replaceFirst(
+              RegExp(r'^Bearer\s+', caseSensitive: false),
+              '',
+            );
+            if (t.length >= 100 &&
+                RegExp(r'^[A-Za-z0-9._~+/=-]+$').hasMatch(t)) {
+              candidates.add(t);
+            } else if ((t.startsWith('{') || t.startsWith('[')) &&
+                depth < 5) {
+              try {
+                scanNested(jsonDecode(t), depth + 1);
+              } on Object {
+                // not JSON; ignore
+              }
+            }
+            return;
+          }
+          if (node is Map) {
+            for (final Object? v in node.values) {
+              scanNested(v, depth + 1);
+            }
+          } else if (node is List) {
+            for (final Object? v in node) {
+              scanNested(v, depth + 1);
+            }
+          }
+        }
+
+        scanNested(value, 0);
       }
     } on Object {
       continue;
@@ -546,7 +581,10 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
     // then cut by slice(0, 6), so six long junk
     // strings in storage meant the one token Dio
     // already trusted never ran in the hidden leg.
-    const ordered = [...candidates.slice(0, 6)];
+    // §1193: 6 candidates x 8s outlived the 30s
+    // runner timeout, so the saved token (last)
+    // never ran. Cap tries inside the budget.
+    const ordered = [...candidates.slice(0, 3)];
     if (saved && !ordered.includes(saved)) ordered.push(saved);
     let status = 0;
     let body = '';
@@ -556,15 +594,20 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
         // then failed-timeout run-script 40s — a hung
         // candidate fetch burned the whole leg. Bound
         // each candidate so the leg answers honestly.
-        const res = await fetch(${jsonEncode(url)}, {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 6000);
+        let res;
+        try {
+          res = await fetch(${jsonEncode(url)}, {
           credentials: 'include',
-          signal: AbortSignal.timeout(8000),
+          signal: ctl.signal,
           headers: {
             'accept': 'application/json, text/plain, */*',
             'x-date': new Date().toString().slice(0, 33),
             'x-xsrf-token': token,
           },
-        });
+          });
+        } finally { clearTimeout(timer); }
         status = res.status;
         body = await res.text();
         if (status === 200 && body.includes('"data"')) break;
@@ -701,16 +744,21 @@ String pawpalzLikeHiddenScript({
       // §1170: dedupe, bound the tries, and guarantee
       // the saved token one of them (feed twin above);
       // an unbounded scan could burn the whole leg.
-      const ordered = [...new Set(found)].slice(0, 6);
+      const ordered = [...new Set(found)].slice(0, 3);
       if (saved && !ordered.includes(saved)) ordered.push(saved);
       let lastStatus = 0;
       for (const token of ordered) {
-        const res = await fetch(${jsonEncode(url)}, {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 5000);
+        let res;
+        try {
+          res = await fetch(${jsonEncode(url)}, {
           method: '${like ? 'POST' : 'DELETE'}', credentials: 'include',
-          signal: AbortSignal.timeout(8000),
+          signal: ctl.signal,
           headers: {'content-type':'application/json','x-xsrf-token':token},
           ${like ? 'body: ${jsonEncode(body)},' : ''}
-        });
+          });
+        } finally { clearTimeout(timer); }
         lastStatus = res.status;
         try {
           const j = await res.json();

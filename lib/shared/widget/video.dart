@@ -941,6 +941,13 @@ class _VideoBarState extends State<VideoBar> {
   void didUpdateWidget(covariant VideoBar oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.player == widget.player) return;
+    // §1221: a different player instance (enroll handing
+    // playback back to the detail surface) starts from
+    // ITS clock — never the released instance's stale
+    // position/playing/seeking latch (bar at 00:03 while
+    // the video played on, Anikoto 2026-12-30 14:09 CST).
+    seeking = false;
+    _seekStartedAt = null;
     for (final s in subscriptions) {
       s.cancel();
     }
@@ -1385,6 +1392,13 @@ final Map<String, _DesktopIntegratedPlayer> _desktopIntegratedPlayers = {};
 final ValueNotifier<int> integratedPlayersVersion = ValueNotifier<int>(0);
 
 void _bumpIntegratedPlayers() => integratedPlayersVersion.value++;
+
+/// §1221: enroll pulse — the playback bar
+/// re-resolves the sounding integrated player
+/// after the expanded stage releases its surface,
+/// so its timeline never stays on the released
+/// instance while the detail plays on.
+void notifyIntegratedPlayersChanged() => _bumpIntegratedPlayers();
 
 /// §1078 (Okami 2026-12-26 11:36 CST, Anikoto PC:
 /// «La barra de reproducción sigue sin estar
@@ -4995,17 +5009,14 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                       // video, and reveal restores it.
                       child: ValueListenableBuilder<int>(
                         valueListenable: fullscreenMenuHiddenCount,
-                        builder: (context, hidden, child) =>
-                            AnimatedOpacity(
-                              duration: const Duration(
-                                milliseconds: 200,
-                              ),
-                              opacity: hidden > 0 ? 0 : 1,
-                              child: IgnorePointer(
-                                ignoring: hidden > 0,
-                                child: child,
-                              ),
-                            ),
+                        builder: (context, hidden, child) => AnimatedOpacity(
+                          duration: const Duration(milliseconds: 200),
+                          opacity: hidden > 0 ? 0 : 1,
+                          child: IgnorePointer(
+                            ignoring: hidden > 0,
+                            child: child,
+                          ),
+                        ),
                         // §1128: no black strip of its
                         // own — the row floats over the
                         // one general blur (§951), still

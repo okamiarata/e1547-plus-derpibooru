@@ -1023,7 +1023,15 @@ String _extensionOf(String url) {
     if (text == 'log in' || href.contains('/login')) logIn = true;
     userLink ??= _faUserLink(link);
   }
-  if (desktopMark && !logIn) return userLink;
+  // §1190 log amendment (2026-12-30): capture proof
+  // (§1167) already accepts strong signed nav over a
+  // Log In body, but this feed parse still vetoed it —
+  // SessionDetect said ready/pageProof=true while Dio
+  // and hidden reads parsed signed-out. Controls/logout
+  // only render signed in; a guest login page has
+  // neither, so strong nav wins over the Log In link.
+  if (desktopMark) return userLink;
+  if (logIn) return null;
   return null;
 }
 

@@ -377,7 +377,7 @@ class _FanficImportFormState extends State<FanficImportForm> {
           controller: _controller,
           decoration: const InputDecoration(
             labelText:
-                'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions, FSE)',
+                'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions, FSE, Linpx)',
             hintText: 'https://sofurry.com/s/…',
             border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.link),
@@ -1105,7 +1105,7 @@ class _FanficsTabState extends State<FanficsTab> {
       children: [
         Text(
           context.tr(
-            'Search fanfics by title, author or tag, or paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions or Furry Search Engine link. Chapter text and tags import when the source serves them; DeviantArt and SoFurry reuse your saved Gallery session.',
+            'Search fanfics by title, author or tag, or paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions, Furry Search Engine or Linpx link. Chapter text and tags import when the source serves them; DeviantArt and SoFurry reuse your saved Gallery session.',
           ),
         ),
         SizedBox(height: 16),

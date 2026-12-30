@@ -284,6 +284,17 @@ class _AccountFormState extends State<AccountForm> {
   void submit() {
     if (!formKey.currentState!.validate()) return;
     if (withAuth == null) return;
+    // §1219: Commiss.io/FurTrack retired for now (FurTrack
+    // until its API exists); existing identities still edit.
+    if (!isEditing && isRetiredCustomHostHost(hostController.text)) {
+      setState(
+        () => error =
+            'This source is retired for now and cannot be '
+            'added. FurTrack returns when its API access '
+            'exists.',
+      );
+      return;
+    }
     if (!isEditing && isCustomHostOnlySource(hostController.text)) {
       bool enabled = true;
       try {
@@ -2140,7 +2151,7 @@ class _HentaiDbAddInfoCard extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Text(
           context.tr(
-            'HentaiDB is guest-only in the app: no account, password, API key or website session. Guest browsing is the complete setup; save works with Bookmarks.',
+            'HentaiDB has no sign-in on the site, so it is guest-only here: no account, password, API key or website session to add. Guest browsing is the complete setup; save works with Bookmarks.',
           ),
           style: Theme.of(context).textTheme.bodySmall,
         ),

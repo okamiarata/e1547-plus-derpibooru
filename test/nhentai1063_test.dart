@@ -42,7 +42,13 @@ void main() {
     String? seenPage;
     String? seenUrl;
     websiteJsonFetcher =
-        ({required pageUrl, required url, headers = const {}}) async {
+        ({
+          required pageUrl,
+          required url,
+          headers = const {},
+          seedCookies = const {},
+          seedWebStorage = const {},
+        }) async {
           seenPage = pageUrl;
           seenUrl = url;
           return jsonEncode({
@@ -70,7 +76,13 @@ void main() {
   test('§1063 guest never reaches hidden leg, wall stays honest', () async {
     int calls = 0;
     websiteJsonFetcher =
-        ({required pageUrl, required url, headers = const {}}) async {
+        ({
+          required pageUrl,
+          required url,
+          headers = const {},
+          seedCookies = const {},
+          seedWebStorage = const {},
+        }) async {
           calls++;
           return '<html>Sign in</html>';
         };

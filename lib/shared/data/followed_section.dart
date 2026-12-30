@@ -254,9 +254,13 @@ bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
   // §1097: Hanimu manga has no account favourite;
   // no Favourites section, Bookmarks lists.
   if (isHanimuHost(host)) return false;
-  // §1008: account favourites list not wired;
-  // heart writes, Bookmarks lists.
-  if (isMyGalleryHost(host)) return false;
+  // §1215 (Okami 2026-12-30 13:41 CST PC Manga:
+  // «Y no tiene sección de favoritos»): MyGallery
+  // account favourites are wired now — `fav:me`
+  // follows the favourites link the site's own nav
+  // serves in the seeded hidden page — so the
+  // Favourites section shows beside Bookmarks
+  // (supersedes §1008 heart-writes-only).
   // §703: Rule34/Kurosearch favourites are local in the
   // app (§687) — the menu entry must show (Okami
   // 2026-12-18 20:57 CST: no Favourites in the menu).

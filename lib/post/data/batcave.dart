@@ -11,8 +11,34 @@
 /// site quicksearch form (`do=search`,
 /// `subaction=search`, `story=<text>`). Optional
 /// website session (site has login/favourites), no
-/// API key invented, no local like (Bookmarks),
-/// read-only. Mixed catalogue: rating from adult
+/// API key invented, no local like (Bookmarks).
+/// §1214 enmienda (Okami 2026-12-30 13:39 CST, PC
+/// Manga signed in Home loads, no hearts:
+/// «Con sesion si carga pero no tiene likes y no
+/// sirven los favoritos»): the heart was excluded
+/// as read-only (§1054) and `favorites()` had no
+/// BatCave branch, falling to generic e621
+/// `/favorites.json` (Weasyl §1195 twin). Now the
+/// heart is the favourite toggle the comic page
+/// itself serves, clicked in the seeded hidden
+/// page and confirmed by its own state flip, and
+/// Favorites follows the favourites/bookmarks
+/// link the site nav itself serves — no route
+/// guessed (the §1011 HARs were guest reads and
+/// never covered the favourite flow). §1214 (Okami 2026-12-30 13:37 CST,
+/// PC Manga build §1162–§1189, Anonymous Home
+/// «Failed to load posts» Cloudflare: «batcave
+/// tampoco funciona en guest»): the read leg was
+/// Dio-only, so a Cloudflare wall on the guest Home
+/// was final and the error told a guest to reconnect
+/// a session never saved — the TMOHentai §1212 /
+/// MyGallery §1162 shape, which never got their
+/// hidden read leg here. A wall/403/503 now falls
+/// to the hidden browser reading the same page
+/// (guest as-is, saved session seeded cookies + Web
+/// Storage when one exists, §1181 shape); only a
+/// real page counts, never the wall itself.
+/// Mixed catalogue: rating from adult
 /// signals, safe comics stay; hard minor block
 /// (§998 mixed) in list, detail and reader.
 library;
@@ -108,6 +134,7 @@ Post _comicPost({
   String? artist,
   String description = '',
   List<int> children = const [],
+  bool isFavorited = false,
 }) {
   final Post post = Post(
     id: newsId,
@@ -132,7 +159,7 @@ Post _comicPost({
     isDeleted: false,
     rating: batCaveRating([title, ...tags]),
     favCount: 0,
-    isFavorited: false,
+    isFavorited: isFavorited,
     commentCount: 0,
     description: description.isEmpty ? title : '$title\n$description',
     sources: ['$batCaveBaseUrl/$newsId-$slug.html'],
@@ -343,6 +370,9 @@ Post _chapterPost({
     tags: tags,
     artist: artist,
     children: [for (final Post c in chapters) c.id],
+    // §1214 enmienda: the detail page's own toggle
+    // state (del/remove form served = favourited).
+    isFavorited: batCaveDetailFavorited(html),
   );
   return (post: post, chapters: chapters);
 }
@@ -456,11 +486,108 @@ bool _looksLikeWall(String html) {
       lower.contains('attention required');
 }
 
+/// §1214: a hidden answer counts only as a real
+/// BatCave page, never the wall itself; real comic
+/// cards / reader data win lingering wall markers
+/// beside them (§1165 shape).
+bool batCaveHtmlUsable(String html) {
+  if (html.trim().isEmpty) return false;
+  if (RegExp(r'/\d+-[a-z0-9-]+\.html').hasMatch(html) ||
+      html.contains('/reader/') ||
+      html.contains('window.__DATA__') ||
+      html.contains('/character/')) {
+    return true;
+  }
+  final String lower = html.toLowerCase();
+  return !_looksLikeWall(html) &&
+      (lower.contains('batcave') || lower.contains('og:title'));
+}
+
+/// §1214: read [url] in the hidden browser (real
+/// browser agent; guest as-is, saved session seeded
+/// cookies + Web Storage when one exists). Own host
+/// only; null when no reader/unusable.
+Future<String?> batCaveHiddenDocument(
+  String url, {
+  Map<String, String>? sessionHeaders,
+}) async {
+  if (!isBatCaveHost(Uri.tryParse(url)?.host ?? '')) return null;
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  final String html = await reader(
+    host: batCaveBaseUrl,
+    url: url,
+    seedCookies: hiddenSeedCookies(sessionHeaders),
+    seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+  );
+  return batCaveHtmlUsable(html) ? html : null;
+}
+
+Future<String?> _hiddenLeg(
+  String url,
+  int? status, {
+  Map<String, String>? sessionHeaders,
+}) async {
+  final int seeded = hiddenSeedCookies(sessionHeaders).length;
+  final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
+  try {
+    final String? hidden = await batCaveHiddenDocument(
+      url,
+      sessionHeaders: sessionHeaders,
+    );
+    _logger.info(
+      'BatCave leg=hidden '
+      'outcome=${hidden != null
+          ? 'ok'
+          : websiteDocumentReader == null
+          ? 'no-reader'
+          : 'unusable'} '
+      'status=$status seeded=$seeded storage=$storage',
+    );
+    return hidden;
+  } on Object catch (error) {
+    _logger.info(
+      'BatCave leg=hidden '
+      'outcome=${hiddenSessionFailureOutcome(error)} '
+      'status=$status seeded=$seeded storage=$storage',
+    );
+    return null;
+  }
+}
+
+/// §1214 guest-honest wall error: a guest is never
+/// told to reconnect a session never saved; a saved
+/// session is never deleted over one wall.
+String batCaveWalledError({required bool hasSession}) => hasSession
+    ? 'BatCave respondió con comprobación de '
+          'Cloudflare. Tu sesión guardada no se borró; '
+          'reconecta la sesión web en Editar cuenta y '
+          'confirma con la palomita, luego reintenta.'
+    : 'BatCave no cargó como guest: respondió con '
+          'comprobación de Cloudflare y la lectura '
+          'guest tampoco pasó. Toca Retry; iniciar '
+          'sesión web en Editar cuenta también puede '
+          'ayudar.';
+
 Future<String> _fetchHtml(
   Dio dio,
   String url, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
+  final bool hasSession =
+      hiddenSeedCookies(sessionHeaders).isNotEmpty ||
+      customHostWebStorageRawEntries(sessionHeaders).isNotEmpty;
+  Future<String> hiddenOrThrow(int? status) async {
+    final String? hidden = await _hiddenLeg(
+      url,
+      status,
+      sessionHeaders: sessionHeaders,
+    );
+    if (hidden != null) return hidden;
+    throw BatCaveException(batCaveWalledError(hasSession: hasSession));
+  }
+
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
       url,
@@ -468,25 +595,16 @@ Future<String> _fetchHtml(
       cancelToken: cancelToken,
     );
     final String html = response.data?.toString() ?? '';
-    if (_looksLikeWall(html)) {
+    if (_looksLikeWall(html) && !batCaveHtmlUsable(html)) {
       _logger.info('BatCave leg outcome=wall');
-      throw const BatCaveException(
-        'BatCave respondió con comprobación de '
-        'Cloudflare. Reconecta la sesión web en Editar '
-        'cuenta y confirma con la palomita, luego '
-        'reintenta.',
-      );
+      return await hiddenOrThrow(response.statusCode);
     }
     return html;
   } on DioException catch (e) {
+    if (CancelToken.isCancel(e)) rethrow;
     _logger.info('BatCave leg outcome=error status=${e.response?.statusCode}');
     if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
-      throw const BatCaveException(
-        'BatCave respondió con comprobación de '
-        'Cloudflare. Reconecta la sesión web en Editar '
-        'cuenta y confirma con la palomita, luego '
-        'reintenta.',
-      );
+      return hiddenOrThrow(e.response?.statusCode);
     }
     rethrow;
   }
@@ -504,8 +622,9 @@ String? batCaveListUrl(String tags, int page) {
       .split(RegExp(r'\s+'))
       .where((w) => w.isNotEmpty)
       .toList();
-  final bool hot = words.any((w) => w.toLowerCase() == 'order:rank' ||
-        w.toLowerCase() == 'order:score');
+  final bool hot = words.any(
+    (w) => w.toLowerCase() == 'order:rank' || w.toLowerCase() == 'order:score',
+  );
   final List<String> rest = [
     for (final String w in words)
       if (!w.toLowerCase().startsWith('order:')) w,
@@ -540,16 +659,233 @@ String? batCaveListUrl(String tags, int page) {
   return null;
 }
 
+
+/// §1214 enmienda: favourite state the comic page
+/// itself serves — a del/remove toggle means the
+/// account already favourited it; an add toggle
+/// (or none, guest) means not.
+bool batCaveDetailFavorited(String html) {
+  final String lower = html.toLowerCase();
+  return lower.contains('dodel') && lower.contains('favorite') ||
+      lower.contains('del-favorites') ||
+      lower.contains('remove from favorites') ||
+      lower.contains('remove from favourites') ||
+      lower.contains('remove from bookmarks');
+}
+
+/// §1214 enmienda: click the favourite/bookmark
+/// toggle the comic page itself serves and confirm
+/// the state flip in its own label/onclick; no
+/// signed route is forged. Already in the desired
+/// state is ok; an unrecognised toggle is never
+/// clicked blind (it could remove a favourite).
+String batCaveToggleScript({required bool favorite}) =>
+    """
+(function(){
+  var want = ${favorite ? 'true' : 'false'};
+  var deadline = Date.now() + 22000;
+  var find = function(){
+    var found = null;
+    document.querySelectorAll('button,a,[role="button"]').forEach(function(el){
+      if (found) return;
+      var sig = ((el.getAttribute('onclick') || '') + ' ' +
+        (el.getAttribute('aria-label') || '') + ' ' +
+        (el.getAttribute('title') || '') + ' ' +
+        (el.className || '') + ' ' +
+        (el.textContent || '')).trim().toLowerCase();
+      if (!/favorite|favourite|bookmark/.test(sig)) return;
+      if (/my favorites|my favourites|my bookmarks|favorites list|bookmarks list/.test(sig)) return;
+      var active = null;
+      if (/dodel|del-favorites|remove from|unfavorite|unfavourite/.test(sig)) active = true;
+      else if (/doadd|add-favorites|add to favorites|add to favourites|add to bookmarks|add favorite|add favourite/.test(sig)) active = false;
+      found = {el: el, active: active};
+    });
+    return found;
+  };
+  var clicked = false;
+  var poll = function(){
+    var hit = find();
+    if (!hit || hit.active === null) {
+      if (Date.now() > deadline) {
+        post(JSON.stringify({outcome: hit ? 'unknown-state' : 'no-toggle'})); return;
+      }
+      setTimeout(poll, 700); return;
+    }
+    if (hit.active === want) {
+      post(JSON.stringify({outcome: clicked ? 'ok' : 'already', active: hit.active}));
+      return;
+    }
+    if (!clicked) { clicked = true; hit.el.click(); }
+    if (Date.now() > deadline) {
+      post(JSON.stringify({outcome: 'unconfirmed', active: hit.active})); return;
+    }
+    setTimeout(poll, 700);
+  };
+  poll();
+})();
+""";
+
+/// §1214 enmienda: heart write through the seeded
+/// hidden comic page. Throws honestly naming the
+/// favourite-toggle HAR (a flow the §1011 guest
+/// captures never covered) when the page serves
+/// no recognisable toggle.
+Future<void> batCaveSetFavorite(
+  int newsId,
+  String slug, {
+  required bool favorite,
+  Map<String, String>? sessionHeaders,
+}) async {
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  final int seeded = hiddenSeedCookies(sessionHeaders).length;
+  final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
+  if (runner == null) {
+    throw const BatCaveException(
+      'BatCave likes need the in-app website session. '
+      'Reconnect it in Edit account and retry.',
+    );
+  }
+  final String text = await runner(
+    pageUrl: '$batCaveBaseUrl/$newsId-$slug.html',
+    script: batCaveToggleScript(favorite: favorite),
+    seedCookies: hiddenSeedCookies(sessionHeaders),
+    seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+  ).timeout(const Duration(seconds: 30));
+  final Object? decoded = jsonDecode(text);
+  final String outcome = decoded is Map
+      ? '${decoded['outcome'] ?? 'error'}'
+      : 'error';
+  _logger.info(
+    'BatCaveLike leg=hidden outcome=$outcome '
+    'favorite=$favorite seeded=$seeded storage=$storage',
+  );
+  if (outcome == 'ok' || outcome == 'already') return;
+  throw BatCaveException(
+    outcome == 'no-toggle' || outcome == 'unknown-state'
+        ? 'BatCave did not serve a recognisable '
+              'favourite toggle on that comic page; a '
+              'sanitized HAR of adding it to your '
+              'favourites would unlock the like. Your '
+              'saved session was not deleted.'
+        : 'BatCave did not confirm the favourite '
+              'change; reconnect the website session '
+              'in Edit account and retry. Your saved '
+              'session was not deleted.',
+  );
+}
+
+/// §1214 enmienda: stand on the site home signed
+/// in, follow the favourites/bookmarks link its
+/// own nav serves (never a guessed route), then
+/// hand back the rendered page for the Dart card
+/// parser. Login wall is named, an empty list is
+/// honest empty.
+String batCaveFavoritesScript() => r"""
+(function(){
+  var deadline = Date.now() + 22000;
+  var clicked = false;
+  var poll = function(){
+    if (!clicked) {
+      var link = null;
+      document.querySelectorAll('a[href]').forEach(function(a){
+        if (link) return;
+        var href = (a.getAttribute('href') || '').toLowerCase();
+        var text = (a.textContent || '').trim().toLowerCase();
+        if (/\/(favorites?|favourites?|bookmarks?)\b/.test(href) ||
+            /^(my )?(favorites?|favourites?|bookmarks?)$/.test(text)) link = a;
+      });
+      if (link) { clicked = true; link.click(); }
+      else if (Date.now() > deadline) {
+        post(JSON.stringify({outcome: 'no-link', html: ''})); return;
+      }
+      setTimeout(poll, 700); return;
+    }
+    var html = document.documentElement ? document.documentElement.outerHTML : '';
+    var cards = /\/\d+-[a-z0-9-]+\.html/.test(html);
+    var body = (document.body && document.body.innerText || '').toLowerCase();
+    var login = /sign in|log in|login/.test(body) &&
+      !!document.querySelector('input[type="password"]');
+    if (cards) {
+      post(JSON.stringify({outcome: 'ok', html: html})); return;
+    }
+    if (Date.now() > deadline) {
+      post(JSON.stringify({outcome: login ? 'login' : 'empty', html: html}));
+      return;
+    }
+    setTimeout(poll, 700);
+  };
+  poll();
+})();
+""";
+
 Future<List<Post>> batCaveSearch(
   Dio dio, {
   String tags = '',
   int page = 1,
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
+  // §1214 enmienda: account favourites. The hidden
+  // page follows the site's own favourites nav
+  // link seeded with the saved session; never the
+  // generic route, never a guessed favourites URL.
+  if (tags.trim() == 'fav:me') {
+    if (page > 1) return const [];
+    final WebsitePageScriptRunner? favRunner = websitePageScriptRunner;
+    if (favRunner == null) {
+      throw const BatCaveException(
+        'BatCave favorites need the in-app website '
+        'session. Reconnect it in Edit account.',
+      );
+    }
+    final int seeded = hiddenSeedCookies(sessionHeaders).length;
+    final int storage =
+        customHostWebStorageRawEntries(sessionHeaders).length;
+    final String text = await favRunner(
+      pageUrl: '$batCaveBaseUrl/',
+      script: batCaveFavoritesScript(),
+      seedCookies: hiddenSeedCookies(sessionHeaders),
+      seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+    ).timeout(const Duration(seconds: 30));
+    final Object? decoded = jsonDecode(text);
+    final String outcome = decoded is Map
+        ? '${decoded['outcome'] ?? 'error'}'
+        : 'error';
+    final String favHtml = decoded is Map
+        ? '${decoded['html'] ?? ''}'
+        : '';
+    final List<Post> posts = [
+      for (final Post post in parseBatCaveList(favHtml))
+        post.copyWith(isFavorited: true),
+    ];
+    _logger.info(
+      'BatCave leg leg=hidden outcome=$outcome '
+      'favorites=true posts=${posts.length} '
+      'seeded=$seeded storage=$storage',
+    );
+    if (outcome == 'ok' || outcome == 'empty') return posts;
+    throw BatCaveException(
+      outcome == 'no-link'
+          ? 'BatCave did not serve a favourites link '
+                'in its navigation; a sanitized HAR of '
+                'opening your favourites would unlock '
+                'them. Your saved session was not '
+                'deleted.'
+          : 'BatCave favourites need a live website '
+                'session; reconnect it in Edit account '
+                'and confirm with the checkmark. Your '
+                'saved session was not deleted.',
+    );
+  }
   final String? url = batCaveListUrl(tags, page);
   final String html;
   if (url != null) {
-    html = await _fetchHtml(dio, url, cancelToken: cancelToken);
+    html = await _fetchHtml(
+      dio,
+      url,
+      cancelToken: cancelToken,
+      sessionHeaders: sessionHeaders,
+    );
   } else if (page > 1) {
     _logger.info('BatCave leg outcome=end page=$page posts=0');
     return const [];
@@ -573,10 +909,34 @@ Future<List<Post>> batCaveSearch(
         cancelToken: cancelToken,
       );
       html = response.data?.toString() ?? '';
+      if (_looksLikeWall(html) && !batCaveHtmlUsable(html)) {
+        // §1214: the quicksearch is a POST form; no
+        // proven GET search route exists for the
+        // hidden leg, so answer guest-honest instead
+        // of inventing one.
+        _logger.info('BatCave leg outcome=wall search=true');
+        throw BatCaveException(
+          batCaveWalledError(
+            hasSession:
+                hiddenSeedCookies(sessionHeaders).isNotEmpty ||
+                customHostWebStorageRawEntries(sessionHeaders).isNotEmpty,
+          ),
+        );
+      }
     } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) rethrow;
       _logger.info(
         'BatCave leg outcome=error status=${e.response?.statusCode}',
       );
+      if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
+        throw BatCaveException(
+          batCaveWalledError(
+            hasSession:
+                hiddenSeedCookies(sessionHeaders).isNotEmpty ||
+                customHostWebStorageRawEntries(sessionHeaders).isNotEmpty,
+          ),
+        );
+      }
       rethrow;
     }
   }
@@ -591,11 +951,13 @@ Future<List<Post>> batCaveSearch(
 Future<List<({String name, String query})>> batCaveCharacters(
   Dio dio, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   final String html = await _fetchHtml(
     dio,
     '$batCaveBaseUrl/characters/',
     cancelToken: cancelToken,
+    sessionHeaders: sessionHeaders,
   );
   final characters = parseBatCaveCharacters(html);
   _logger.info('BatCave leg outcome=characters posts=${characters.length}');
@@ -607,11 +969,13 @@ Future<({Post post, List<Post> chapters})> batCaveDetail(
   int newsId,
   String slug, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   final String html = await _fetchHtml(
     dio,
     '$batCaveBaseUrl/$newsId-$slug.html',
     cancelToken: cancelToken,
+    sessionHeaders: sessionHeaders,
   );
   final detail = parseBatCaveDetail(html, newsId, slug);
   if (_prohibited(detail.post)) {
@@ -627,12 +991,14 @@ Future<({Post post, List<Post> pages})> batCaveChapter(
   int newsId,
   int chapterId, {
   CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
 }) async {
   final Post? known = batCaveKnownPost(batCaveId('chapter:$newsId/$chapterId'));
   final String html = await _fetchHtml(
     dio,
     '$batCaveBaseUrl/reader/$newsId/$chapterId',
     cancelToken: cancelToken,
+    sessionHeaders: sessionHeaders,
   );
   final reader = parseBatCaveReader(
     html,
@@ -659,11 +1025,16 @@ Future<({Post post, List<Post> pages})> batCaveChapter(
 }
 
 /// Random comic: `/random/` redirects to a detail.
-Future<Post> batCaveRandom(Dio dio, {CancelToken? cancelToken}) async {
+Future<Post> batCaveRandom(
+  Dio dio, {
+  CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
+}) async {
   final String html = await _fetchHtml(
     dio,
     '$batCaveBaseUrl/random/',
     cancelToken: cancelToken,
+    sessionHeaders: sessionHeaders,
   );
   final RegExpMatch? canonical = RegExp(
     r'batcave\.biz/(\d+)-([a-z0-9-]+)\.html',
@@ -678,6 +1049,7 @@ Future<Post> batCaveRandom(Dio dio, {CancelToken? cancelToken}) async {
     int.parse(canonical.group(1)!),
     canonical.group(2)!,
     cancelToken: cancelToken,
+    sessionHeaders: sessionHeaders,
   );
   return detail.post;
 }

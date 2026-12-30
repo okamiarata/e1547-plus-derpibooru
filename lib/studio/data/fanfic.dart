@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/data/actions.dart';
 import 'package:e1547/post/data/furaffinity.dart';
 import 'package:e1547/post/data/local_bookmarks.dart';
@@ -109,6 +110,17 @@ const String iwiftpSource = 'iwiftp';
 
 const String iwiftpSourceLabel = 'IWIFTP (Yerf files)';
 
+/// §1218 Linpx (linpx.ink): guest furry-novel reader,
+/// largely Pixiv novels mirrored with full tags and
+/// chapter text served guest (verified live 2026-12-30:
+/// recent/search/detail cache endpoints). Bookmarks
+/// local; no account favourite is claimed without HAR.
+const String linpxSource = 'linpx';
+
+const String linpxSourceLabel = 'Linpx';
+
+final Logger _linpxLogger = Logger('Linpx');
+
 const String mlpFictionsSourceLabel = 'MLP Fictions';
 
 /// Furry Search Engine search source key. Imported stories
@@ -143,6 +155,7 @@ String fanficSourceLabel(String? source) {
     fListSource => fListSourceLabel,
     pixivSource => pixivSourceLabel,
     iwiftpSource => iwiftpSourceLabel,
+    linpxSource => linpxSourceLabel,
     furrySearchEngineSource => 'Furry Search Engine',
     'epub' => 'EPUB',
     'pdf' => 'PDF',
@@ -2952,6 +2965,119 @@ FanficStory fListThreadFanficStory(
   );
 }
 
+/// §1218: Linpx novel id from a linpx.ink /
+/// api.linpx.ink / furrynovel link (pn short link too).
+String? parseLinpxNovelId(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null) return null;
+  final String host = uri.host.toLowerCase();
+  if (!(host == 'linpx.ink' ||
+      host.endsWith('.linpx.ink') ||
+      host == 'furrynovel.ink' ||
+      host.endsWith('.furrynovel.ink'))) {
+    return null;
+  }
+  final List<String> seg = uri.pathSegments;
+  for (int i = 0; i < seg.length; i++) {
+    if ((seg[i] == 'novel' || seg[i] == 'pn') && i + 1 < seg.length) {
+      final String id = seg[i + 1];
+      if (RegExp(r'^\d+$').hasMatch(id)) return id;
+    }
+  }
+  return null;
+}
+
+bool _linpxNsfw(List<String> tags) => tags.any(
+  (t) => const {'r-18', 'r18', 'r-18g', 'r18g'}.contains(t.toLowerCase()),
+);
+
+/// §1218 hard block: minor signal + sexual context
+/// (R-18 tag counts), same rule as fanfic search.
+bool linpxTagsProhibited(List<String> tags, {String title = ''}) {
+  final bool minor =
+      tags.any(hasMinorSignal) || hasMinorSignal(title, prose: true);
+  if (!minor) return false;
+  return _linpxNsfw(tags) || tags.any(hasSexualSignal);
+}
+
+FanficSearchResult? linpxSearchResultFromJson(Map<String, dynamic> json) {
+  final String id = '${json['id'] ?? ''}';
+  if (id.isEmpty) return null;
+  final List<String> tags = normalizeFanficTags(
+    (json['tags'] as List?) ?? const [],
+  );
+  final String title = '${json['title'] ?? ''}'.trim();
+  if (linpxTagsProhibited(tags, title: title)) return null;
+  final bool nsfw = _linpxNsfw(tags);
+  return FanficSearchResult(
+    source: linpxSource,
+    externalId: id,
+    url: 'https://linpx.ink/pixiv/novel/$id',
+    title: title.isEmpty ? 'Linpx novel $id' : title,
+    author: '${json['userName'] ?? ''}',
+    coverUrl: json['coverUrl'] as String?,
+    rating: nsfw ? 'R-18' : '',
+    nsfw: nsfw,
+    wordCount: (json['length'] as num?)?.toInt() ?? 0,
+    synopsis: '${json['desc'] ?? ''}',
+    tags: tags,
+  );
+}
+
+/// §1218: one Linpx novel detail payload -> story with
+/// full guest chapter text. Throws on prohibited tags:
+/// the work never enters, no unlock.
+FanficStory linpxStoryFromJson(Map<String, dynamic> json) {
+  final String id = '${json['id'] ?? ''}';
+  final List<String> tags = normalizeFanficTags(
+    (json['tags'] as List?) ?? const [],
+  );
+  final String title = '${json['title'] ?? ''}'.trim();
+  if (linpxTagsProhibited(tags, title: title)) {
+    throw const FanficException(prohibitedContentMessage);
+  }
+  final bool nsfw = _linpxNsfw(tags);
+  final String content = '${json['content'] ?? ''}';
+  final List<JournalBlock> blocks = [
+    for (final String para in content.split(RegExp(r'\n\s*\n')))
+      if (para.trim().isNotEmpty) JournalBlock.text(para.trim()),
+  ];
+  final Object? series = json['series'];
+  final String seriesTitle = series is Map ? '${series['title'] ?? ''}' : '';
+  return FanficStory(
+    externalId: id,
+    title: title.isEmpty ? 'Linpx novel $id' : title,
+    author: '${json['userName'] ?? ''}',
+    authorUrl: json['userId'] == null
+        ? null
+        : 'https://linpx.ink/pixiv/user/${json['userId']}',
+    source: linpxSource,
+    sourceUrl: 'https://linpx.ink/pixiv/novel/$id',
+    rating: nsfw ? 'R-18' : '',
+    ratingValue: nsfw ? 2 : 0,
+    synopsis: '${json['desc'] ?? ''}',
+    coverUrl: json['coverUrl'] as String?,
+    wordCount: (json['length'] as num?)?.toInt() ?? content.length,
+    tags: tags,
+    nsfwOverride: nsfw,
+    chapters: [
+      FanficChapterMeta(
+        externalId: id,
+        title: seriesTitle.isNotEmpty && seriesTitle != title
+            ? '$seriesTitle — $title'
+            : title,
+        words: (json['length'] as num?)?.toInt() ?? 0,
+        link: 'https://linpx.ink/pixiv/novel/$id',
+        blocks: blocks,
+      ),
+    ],
+    contentNote: blocks.isEmpty
+        ? 'Linpx served no chapter text for this work; '
+              'the source link stays.'
+        : null,
+  );
+}
+
 class FanficClient {
   FanficClient({Dio? dio, this.sessions = const FanficSessions()})
     : _dio = dio ?? _defaultDio();
@@ -3001,6 +3127,8 @@ class FanficClient {
     }
     final String? ao3Id = parseAo3WorkId(input);
     if (ao3Id != null) return _fetchAo3(ao3Id);
+    final String? linpxId = parseLinpxNovelId(input);
+    if (linpxId != null) return _fetchLinpx(linpxId);
     final String? pixivNovelId = parsePixivNovelId(input);
     if (pixivNovelId != null) return _fetchPixivNovel(pixivNovelId);
     // §267: a detail link on a user-declared fanfic JSON host.
@@ -3033,7 +3161,7 @@ class FanficClient {
     final int? id = parseFimfictionStoryId(input);
     if (id == null) {
       throw const FanficException(
-        'Paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, Pixiv novel, MLP '
+        'Paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, Pixiv novel, Linpx, MLP '
         'Fictions, Furry Search Engine, F-List group thread or IWIFTP text/PDF/ebook file URL.',
       );
     }
@@ -3077,6 +3205,7 @@ class FanficClient {
       ao3Source => _fetchAo3(externalId.split('#').first),
       fListSource => _fetchFListThread(externalId.split('#').first),
       pixivSource => _fetchPixivNovel(externalId.split('#').first),
+      linpxSource => _fetchLinpx(externalId.split('#').first),
       _ => fetchStory(externalId),
     };
   }
@@ -4172,6 +4301,7 @@ class FanficClient {
       mlpFictionsSource,
       ao3Source,
       iwiftpSource,
+      linpxSource,
     },
     int page = 1,
   }) async {
@@ -4226,6 +4356,7 @@ class FanficClient {
     await run(mlpFictionsSource, () => _searchMlpFictions(text, page));
     await run(ao3Source, () => _searchAo3(forSource(ao3Source), page));
     await run(iwiftpSource, () => _searchIwiftp(text, page));
+    await run(linpxSource, () => _searchLinpx(text, page));
     // §267: user-declared fanfic JSON sources join search.
     await JsonSourceSpecs.instance.load();
     for (final JsonSourceSpec spec in JsonSourceSpecs.instance.ofKind(
@@ -4246,6 +4377,89 @@ class FanficClient {
           soFurryIds.contains(result.externalId),
     );
     return FanficSearchPage(results: results, errors: errors, hasMore: hasMore);
+  }
+
+  /// §1218 Linpx guest detail: full tags + chapter text
+  /// from the cache endpoint the site itself serves.
+  /// Log line names leg/outcome only, never content.
+  Future<FanficStory> _fetchLinpx(String id) async {
+    try {
+      final Response<String> response = await _dio.get<String>(
+        'https://api.linpx.ink/pixiv/novel/$id/cache',
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: const {'Referer': 'https://linpx.ink/'},
+          sendTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final Object? decoded = jsonDecode(response.data ?? '');
+      if (decoded is! Map<String, dynamic>) {
+        throw const FanficException(
+          'Linpx did not return that novel as guest.',
+        );
+      }
+      _linpxLogger.info('Linpx leg=detail outcome=ok');
+      return linpxStoryFromJson(decoded);
+    } on FanficException {
+      rethrow;
+    } on DioException catch (error) {
+      _linpxLogger.info(
+        'Linpx leg=detail outcome=failed '
+        'status=${error.response?.statusCode}',
+      );
+      throw FanficException(
+        'Linpx did not answer '
+        '(${error.response?.statusCode ?? error.type.name}).',
+      );
+    }
+  }
+
+  /// §1218 Linpx guest search (novel/tag keyword).
+  /// Prohibited rows never surface.
+  Future<({List<FanficSearchResult> results, bool hasMore})> _searchLinpx(
+    String query,
+    int page,
+  ) async {
+    try {
+      final Response<String> response = await _dio.get<String>(
+        'https://api.linpx.ink/pixiv/search/novel/'
+        '${Uri.encodeComponent(query)}/cache',
+        queryParameters: {'page': page},
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: const {'Referer': 'https://linpx.ink/'},
+          sendTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final Object? decoded = jsonDecode(response.data ?? '');
+      final List<dynamic> novels = decoded is Map
+          ? (decoded['novels'] as List? ?? const [])
+          : const [];
+      final int total = decoded is Map
+          ? (decoded['total'] as num?)?.toInt() ?? novels.length
+          : novels.length;
+      final List<FanficSearchResult> results = [
+        for (final Object? item in novels)
+          if (item is Map<String, dynamic>)
+            if (linpxSearchResultFromJson(item) case final r?) r,
+      ];
+      _linpxLogger.info(
+        'Linpx leg=search outcome=ok page=$page '
+        'results=${results.length}',
+      );
+      return (results: results, hasMore: page * 30 < total);
+    } on DioException catch (error) {
+      _linpxLogger.info(
+        'Linpx leg=search outcome=failed '
+        'status=${error.response?.statusCode}',
+      );
+      throw FanficException(
+        'Linpx search did not answer '
+        '(${error.response?.statusCode ?? error.type.name}).',
+      );
+    }
   }
 
   /// §679 IWIFTP Fiction search: the archive ~search API,

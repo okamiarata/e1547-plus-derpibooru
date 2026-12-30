@@ -133,7 +133,6 @@ const List<_SeedEntry> _entries = [
     'FurPic Makers',
     'https://furpic.net/makers',
   ),
-  ('Makers', UsefulAudience.furry, 'Furtrack', 'https://www.furtrack.com/'),
   (
     'Makers',
     UsefulAudience.furry,

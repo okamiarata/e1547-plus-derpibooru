@@ -1058,6 +1058,8 @@ Future<void> _fanboxPost(
         body: body,
         csrfTokenFromPage: true,
         seedCookies: hiddenSeedCookies(headers),
+        // §1206 sibling: same poster, same storage seed.
+        seedWebStorage: customHostWebStorageRawEntries(headers),
       ).timeout(const Duration(seconds: 25));
       return;
     } on Object {

@@ -1317,7 +1317,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                     items: [
                       // §660: NSFW sources hide while NSFW off.
                       for (final CustomHostSource source
-                          in customHostGallerySources.where(
+                          in offeredCustomHostGallerySources.where(
                             (source) =>
                                 !sourceHiddenWhenNsfwOff(source.baseUrl) ||
                                 !widget.settings.hideNsfwPublished.value,
