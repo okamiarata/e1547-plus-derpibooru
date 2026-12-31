@@ -6,7 +6,7 @@ void main() {
     final source = File('lib/post/data/nhentai.dart').readAsStringSync();
     expect(source, contains('options: options,'));
     expect(source, contains('nhentaiFavoritesOptions(cookie)'));
-    expect(source, contains('.timeout(const Duration(seconds: 20))'));
+    expect(source, contains('.timeout(const Duration(seconds: 12))'));
     // Hidden seeded leg stays the fallback, session never deleted.
     expect(source, contains("outcome=favorites"));
     // §1263 amendment: favourites page is /user/favorites

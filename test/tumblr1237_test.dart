@@ -19,9 +19,9 @@ void main() {
 
   test('§1237 answered runner skips fetcher leg', () {
     final src = File('lib/post/data/client.dart').readAsStringSync();
-    final i = src.indexOf('§1237: an answered envelope');
+    final i = src.indexOf('§1286: session-only seed first');
     expect(i, greaterThan(0));
-    final window = src.substring(i, i + 4200);
+    final window = src.substring(i, i + 5200);
     expect(window, contains('runnerAnswered = true'));
     expect(window, contains('if (text == null && !runnerAnswered)'));
     expect(window, contains('Duration(seconds: 45)'));

@@ -175,6 +175,10 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         if (username == null) {
           headers.remove(HttpHeaders.cookieHeader);
           headers.remove(customHostWebStorageSessionHeader);
+          // §1287 Guest is logout for Tumblr OAuth too.
+          if (isTumblrHost(host)) {
+            headers = clearTumblrOAuthHeaders(headers);
+          }
         } else {
           username = username.trim().replaceFirst('@', '');
         }

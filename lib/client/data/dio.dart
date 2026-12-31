@@ -127,6 +127,11 @@ Dio createDefaultDio(
   for (final String key in soFurrySessionHeaders) {
     headers.remove(key);
   }
+  // §1287 Tumblr OAuth app credentials/tokens likewise:
+  // only explicit Tumblr API calls send the access token.
+  for (final String key in tumblrOAuthHeaders) {
+    headers.remove(key);
+  }
   headers.remove(soFurryWebsiteCookieHeader);
   // Web Storage website sessions (FurTrack and other SPA
   // Custom Hosts) are stored the same way: never a header of

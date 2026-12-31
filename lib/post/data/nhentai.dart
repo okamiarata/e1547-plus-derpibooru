@@ -941,7 +941,7 @@ Future<({Post post, List<Post> pages})> nhentaiDetail(
           headers: const {'Accept': 'application/json'},
           // §1210: seed saved session (cookies + Web
           // Storage); unseeded hidden leg born guest PC.
-          seedCookies: hiddenSeedCookies(sessionHeaders),
+          seedCookies: hiddenSeedCookiesWithoutTransport(sessionHeaders),
           seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
         ).timeout(const Duration(seconds: 25));
         final Object? decoded = jsonDecode(body);
@@ -1046,6 +1046,24 @@ const List<({String name, String group, String query})> nhentaiCategories = [
   (name: 'Yaoi', group: 'Tags', query: 'tag:yaoi'),
 ];
 
+/// §1298 (Okami 2026-12-31 12:31 CST PC build
+/// §1276–§1285 Favorites skeleton): hidden leg
+/// seeded the full saved jar, incl. sign-in
+/// cf_clearance answering fresh bot check in a
+/// hidden window (§1285/§1290/§1296 family, this
+/// source unswept), and Dio 20 s + hidden 25 s
+/// held skeleton ~45 s. Session-only first, one
+/// full-jar retry only if transport cookies were
+/// stripped (Tumblr §1286 shape); bounds cut.
+List<Map<String, String>> nhentaiFavoritesSeedAttempts(
+  Map<String, String>? headers,
+) {
+  final Map<String, String> stripped =
+      hiddenSeedCookiesWithoutTransport(headers);
+  final Map<String, String> full = hiddenSeedCookies(headers);
+  return [stripped, if (full.length != stripped.length) full];
+}
+
 /// §1014 account favourites (HAR nhentai-favourites:
 /// `GET /api/v2/favorites?page=N`, same list rows as
 /// Home). Session only: guest gets the sign-in hint,
@@ -1080,7 +1098,7 @@ Future<List<Post>> nhentaiFavorites(
       // no total bound (receive + retry), skeleton
       // before the hidden leg ever ran. Bound it;
       // timeout falls to the seeded hidden leg.
-    ).timeout(const Duration(seconds: 20));
+    ).timeout(const Duration(seconds: 12));
   } on Object catch (e) {
     if (e is DioException && CancelToken.isCancel(e)) rethrow;
     // §1063 (Okami 2026-12-25 23:27 CST Android,
@@ -1107,28 +1125,40 @@ Future<List<Post>> nhentaiFavorites(
         // seed at all, so on PC it was born guest
         // (§1161 family) and account favourites died
         // 403. Seed saved cookies + Web Storage.
-        final Map<String, String> seedCookies = hiddenSeedCookies(
-          sessionHeaders,
-        );
         final Map<String, String> seedStorage = customHostWebStorageRawEntries(
           sessionHeaders,
         );
-        final String body = await fetcher(
-          pageUrl: '$nhentaiBaseUrl$nhentaiFavoritesPagePath',
-          url: '$nhentaiBaseUrl/api/v2/favorites?page=$page',
-          headers: const {'Accept': 'application/json'},
-          seedCookies: seedCookies,
-          seedWebStorage: seedStorage,
-        ).timeout(const Duration(seconds: 25));
-        final Object? decoded = jsonDecode(body);
-        if (decoded is Map && decoded['result'] is List) {
-          _logger.info(
-            'Nhentai leg leg=hidden outcome=favorites '
-            'seeded=${seedCookies.length} storage=${seedStorage.length}',
-          );
-          data = decoded;
-        } else {
-          _logger.info('Nhentai leg leg=hidden outcome=favorites-empty');
+        final attempts = nhentaiFavoritesSeedAttempts(sessionHeaders);
+        for (int attempt = 0; attempt < attempts.length; attempt++) {
+          final Map<String, String> seedCookies = attempts[attempt];
+          try {
+            final String body = await fetcher(
+              pageUrl: '$nhentaiBaseUrl$nhentaiFavoritesPagePath',
+              url: '$nhentaiBaseUrl/api/v2/favorites?page=$page',
+              headers: const {'Accept': 'application/json'},
+              seedCookies: seedCookies,
+              seedWebStorage: seedStorage,
+            ).timeout(const Duration(seconds: 15));
+            final Object? decoded = jsonDecode(body);
+            if (decoded is Map && decoded['result'] is List) {
+              _logger.info(
+                'Nhentai leg leg=hidden outcome=favorites '
+                'attempt=$attempt seeded=${seedCookies.length} '
+                'storage=${seedStorage.length}',
+              );
+              data = decoded;
+              break;
+            }
+            _logger.info(
+              'Nhentai leg leg=hidden outcome=favorites-empty '
+              'attempt=$attempt seeded=${seedCookies.length}',
+            );
+          } on Object {
+            _logger.info(
+              'Nhentai leg leg=hidden outcome=favorites-error '
+              'attempt=$attempt seeded=${seedCookies.length}',
+            );
+          }
         }
       } on Object {
         _logger.info('Nhentai leg leg=hidden outcome=favorites-error');
@@ -1357,7 +1387,7 @@ Future<void> nhentaiSetFavorite(
             favorite: favorite,
           ),
           waitForLoad: true,
-          seedCookies: hiddenSeedCookies({'cookie': ?cookie}),
+          seedCookies: hiddenSeedCookiesWithoutTransport({'cookie': ?cookie}),
           // §1210: §1098 script scans Web Storage for
           // the JWT, but storage was never seeded, so
           // on PC the scan found nothing (§1191 shape).
@@ -1406,7 +1436,7 @@ Future<void> nhentaiSetFavorite(
         'NhentaiLike leg=hidden '
         'outcome=${state == favorite ? 'ok' : 'unconfirmed'} '
         'status=$status auth=$auth '
-        'seeded=${hiddenSeedCookies({'cookie': ?cookie}).length} '
+        'seeded=${hiddenSeedCookiesWithoutTransport({'cookie': ?cookie}).length} '
         'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
       );
       if (state == favorite) return;

@@ -269,6 +269,8 @@ class IdentityPage extends StatelessWidget {
           JsonGalleryOAuthSection(identity: editedIdentity),
         if (editedIdentity != null && isSoFurryHost(editedIdentity.host))
           SoFurrySessionSection(identity: editedIdentity),
+        if (editedIdentity != null && isTumblrHost(editedIdentity.host))
+          TumblrOAuthSection(identity: editedIdentity),
       ],
     );
   }

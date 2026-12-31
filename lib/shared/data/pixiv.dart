@@ -291,8 +291,7 @@ bool boothPageSignedIn(String pageHtml) {
   // never saved and likes/Favorites ran on the guest
   // plaza jar §1259 diagnosed. Guest home still shows
   // the visible "Sign In" label (PC capture §1259).
-  final bool guest =
-      RegExp(r'(^|[\s>])sign in([\s<]|$)').hasMatch(lower);
+  final bool guest = RegExp(r'(^|[\s>])sign in([\s<]|$)').hasMatch(lower);
   if (guest) return false;
   return lower.contains('accounts.booth.pm/wish_lists') ||
       lower.contains('accounts.booth.pm/library') ||
@@ -609,9 +608,7 @@ String? pixivSessionOnlyCookieHeader(String? header) {
 /// the Dio bot-check error resurfaced. Seed only
 /// the signed session (normalized); the top-level
 /// navigation mints its own www clearance.
-Map<String, String> pixivHiddenSeedCookies(
-  Map<String, String>? headers,
-) {
+Map<String, String> pixivHiddenSeedCookies(Map<String, String>? headers) {
   final String? session = pixivSessionCookie(headers);
   if (!isSignedPixivSessionCookieValue(session)) return const {};
   return {'PHPSESSID': session!};
@@ -631,11 +628,10 @@ Map<String, String> pixivHiddenSeedCookies(
 /// never issued). Seed only FANBOXSESSID; the
 /// top-level navigation mints its own clearance.
 /// Guest/missing seeds nothing, never invented.
-Map<String, String> fanboxHiddenSeedCookies(
-  Map<String, String>? headers,
-) {
-  final String? session =
-      _parseCookieHeader(_storedCookieHeader(headers))['FANBOXSESSID'];
+Map<String, String> fanboxHiddenSeedCookies(Map<String, String>? headers) {
+  final String? session = _parseCookieHeader(
+    _storedCookieHeader(headers),
+  )['FANBOXSESSID'];
   if (session == null || session.isEmpty) return const {};
   return {'FANBOXSESSID': session};
 }
@@ -1660,6 +1656,43 @@ Future<T> pixivFamilyGate<T>(
 /// §1139: hidden-session bookmark answer. Only an explicit
 /// `error:false` ajax envelope confirms the heart synced;
 /// a challenge page or transport envelope never does.
+/// §1288 (Okami 2026-12-31 11:42 CST, PC build
+/// §1276–§1285: «pixiv sigue sin registrar los
+/// likes»): the ajax envelope from a Dio answer,
+/// whether Dio decoded it or left it a JSON string.
+/// The Dio leg treated any 200 that was not a
+/// challenge page as success — a string envelope
+/// with `error:true`, or a login HTML page, filled
+/// the heart without Pixiv registering anything,
+/// and the hidden retry never ran. Null when the
+/// answer carries no envelope at all.
+Map<dynamic, dynamic>? pixivAjaxEnvelope(Object? data) {
+  if (data is Map) return data;
+  if (data is String) {
+    try {
+      final Object? decoded = jsonDecode(data);
+      if (decoded is Map) return decoded;
+    } on Object {
+      return null;
+    }
+  }
+  return null;
+}
+
+/// §1288: a bookmark write only counts when Pixiv
+/// confirms `error:false`; an add must also name
+/// the new bookmark id. Anything else throws in
+/// the caller so the hidden seeded leg retries.
+bool pixivBookmarkWriteConfirmed(Object? data, {required bool bookmark}) {
+  final Map<dynamic, dynamic>? envelope = pixivAjaxEnvelope(data);
+  if (envelope == null || envelope['error'] != false) return false;
+  if (!bookmark) return true;
+  final Object? body = envelope['body'];
+  if (body is! Map) return false;
+  final int id = int.tryParse(body['last_bookmark_id']?.toString() ?? '') ?? 0;
+  return id > 0;
+}
+
 bool pixivBookmarkAjaxOk(String raw) {
   try {
     final Object? decoded = jsonDecode(raw);

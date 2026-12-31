@@ -120,6 +120,20 @@ class _AccountFormState extends State<AccountForm> {
             ? OmittedPasswordTextInputFormatter.passwordOmitted
             : null,
       );
+  // §1287 Tumblr own-app OAuth credentials, masked and
+  // omitted when already stored (never shown back).
+  late final TextEditingController tumblrConsumerKeyController =
+      TextEditingController(
+        text: tumblrOAuthFromHeaders(widget.identity?.headers) != null
+            ? OmittedPasswordTextInputFormatter.passwordOmitted
+            : null,
+      );
+  late final TextEditingController tumblrSecretKeyController =
+      TextEditingController(
+        text: tumblrOAuthFromHeaders(widget.identity?.headers) != null
+            ? OmittedPasswordTextInputFormatter.passwordOmitted
+            : null,
+      );
   String? error;
 
   /// Komga self-hosted template (§289): arbitrary server
@@ -169,6 +183,14 @@ class _AccountFormState extends State<AccountForm> {
         // them empty adds the source and opens the Kurosearch
         // Preferences sign-in right after.
         if (isRule34Host(hostController.text)) return true;
+        // §1287 Tumblr OAuth: both app credentials (typed or
+        // stored) are enough; username comes from user/info.
+        if (isTumblrHost(hostController.text) &&
+            ((tumblrConsumerKeyController.text.trim().isNotEmpty &&
+                    tumblrSecretKeyController.text.trim().isNotEmpty) ||
+                tumblrOAuthFromHeaders(widget.identity?.headers) != null)) {
+          return true;
+        }
         if (isFurAffinityHost(hostController.text) ||
             isPixivHost(hostController.text) ||
             isBoothHost(hostController.text) ||
@@ -276,6 +298,8 @@ class _AccountFormState extends State<AccountForm> {
     usernameController.dispose();
     apikeyController.dispose();
     soFurryClientSecretController.dispose();
+    tumblrConsumerKeyController.dispose();
+    tumblrSecretKeyController.dispose();
     nitterController.dispose();
     subredditController.dispose();
     super.dispose();
@@ -327,6 +351,37 @@ class _AccountFormState extends State<AccountForm> {
         soFurryMode == _SoFurryAuthMode.oauth) {
       _submitSoFurryOAuth();
       return;
+    }
+    // §1287 Tumblr OAuth when both credentials are typed, or
+    // stored but not yet connected. Blank/omitted while
+    // already connected (or no credentials at all) keeps the
+    // existing website-session save below untouched.
+    if (isTumblrHost(hostController.text) && withAuth == true) {
+      final String enteredKey = tumblrConsumerKeyController.text.trim();
+      final String enteredSecret = tumblrSecretKeyController.text.trim();
+      final bool omitted =
+          enteredKey == OmittedPasswordTextInputFormatter.passwordOmitted &&
+          enteredSecret == OmittedPasswordTextInputFormatter.passwordOmitted;
+      final TumblrOAuthSession? stored = tumblrOAuthFromHeaders(
+        widget.identity?.headers,
+      );
+      if (!omitted && (enteredKey.isNotEmpty || enteredSecret.isNotEmpty)) {
+        if (enteredKey.isEmpty || enteredSecret.isEmpty) {
+          setState(
+            () => error =
+                'Enter both the Tumblr Consumer Key and '
+                'Secret Key, or leave both blank to keep '
+                'the website session only.',
+          );
+          return;
+        }
+        _submitTumblrOAuth(enteredKey, enteredSecret);
+        return;
+      }
+      if (omitted && stored != null && !stored.connected) {
+        _submitTumblrOAuth(stored.consumerKey, stored.secretKey);
+        return;
+      }
     }
     // FurAffinity has no API key: pass null, so no Authorization
     // header is stored (see LoginLoadingDialog). An empty string
@@ -472,6 +527,29 @@ class _AccountFormState extends State<AccountForm> {
       await connectDeviantArt(
         context,
         identity: widget.identity,
+        activateOnCreate: widget.activateOnCreate,
+      );
+      widget.onSubmitted?.call(null);
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() => error = 'Failed to log in. \n${redactError(e)}');
+      }
+    }
+  }
+
+  Future<void> _submitTumblrOAuth(String consumerKey, String secretKey) async {
+    setState(() => error = null);
+    try {
+      await connectTumblrOAuth(
+        context,
+        identity: widget.identity,
+        consumerKey: consumerKey,
+        secretKey: secretKey,
+        username:
+            normalizeTumblrBlogUsername(usernameController.text) ??
+            (usernameController.text.trim().isEmpty
+                ? null
+                : usernameController.text.trim()),
         activateOnCreate: widget.activateOnCreate,
       );
       widget.onSubmitted?.call(null);
@@ -890,6 +968,44 @@ class _AccountFormState extends State<AccountForm> {
                       ListenableBuilder(
                         listenable: hostController,
                         builder: (context, _) {
+                          if (!isTumblrHost(hostController.text)) {
+                            return const SizedBox.shrink();
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 12),
+                                child: Text(
+                                  context.tr(
+                                    'Optional OAuth with your own '
+                                    'registered FluffyHoofs app: '
+                                    'enter both keys and save to '
+                                    'connect inside the app '
+                                    '(redirect '
+                                    'http://localhost:3000/oauth/tumblr). '
+                                    'Leave both blank for website '
+                                    'session only.',
+                                  ),
+                                ),
+                              ),
+                              TumblrOAuthCredentialFormField(
+                                controller: tumblrConsumerKeyController,
+                                labelText: 'OAuth Consumer Key',
+                                canOmit: isEditing,
+                              ),
+                              TumblrOAuthCredentialFormField(
+                                controller: tumblrSecretKeyController,
+                                labelText: 'OAuth Secret Key',
+                                canOmit: isEditing,
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                      ListenableBuilder(
+                        listenable: hostController,
+                        builder: (context, _) {
                           // FurAffinity has no API key: the website
                           // session is the login, connected right
                           // after adding. Pixiv and Reddit neither.
@@ -1008,6 +1124,8 @@ class _AccountFormState extends State<AccountForm> {
                       listenable: Listenable.merge([
                         usernameController,
                         apikeyController,
+                        tumblrConsumerKeyController,
+                        tumblrSecretKeyController,
                       ]),
                       builder: (context, _) {
                         Widget child = Padding(

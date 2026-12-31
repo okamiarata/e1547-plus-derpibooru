@@ -523,7 +523,15 @@ abstract final class FurAffinityWebExecutor {
             // over lingering challenge markers (§106).
             const csrfOf = () => {
               const html = document.documentElement.innerHTML;
-              const match = html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
+              // §1288: Pixiv carries its token as
+              // api.token in __NEXT_DATA__ (§937),
+              // not csrfToken/meta — the hidden write
+              // leg read only the latter, so it died
+              // error:csrf and the like never
+              // registered. Read every embedding.
+              const match = html.match(/"api"\\s*:\\s*\{[^}]*"token"\\s*:\\s*"([^"]+)"/) ||
+                html.match(/\\"api\\"\\s*:\\s*\{[^}]*\\"token\\"\\s*:\\s*\\"([^"\\]+)/) ||
+                html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
                 html.match(/&quot;csrfToken&quot;\\s*:\\s*&quot;([^&]+)&quot;/) ||
                 html.match(/name=["']csrf-token["'][^>]*content=["']([^"']+)["']/i) ||
                 html.match(/content=["']([^"']+)["'][^>]*name=["']csrf-token["']/i);

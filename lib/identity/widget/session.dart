@@ -2786,6 +2786,139 @@ class _DeviantArtSessionSectionState extends State<DeviantArtSessionSection> {
   }
 }
 
+/// §1287 Runs Tumblr OAuth2 with the user's own registered
+/// app credentials (entered masked in Edit account, stored
+/// only on this device). Authorize opens inside the app;
+/// Tumblr redirects to the registered localhost URL, which
+/// the WebView intercepts — no server/page exists there and
+/// okamiarata.xyz is never used. Website-session cookies in
+/// the identity are preserved; only OAuth keys are replaced.
+Future<TumblrOAuthSession> connectTumblrOAuth(
+  BuildContext context, {
+  Identity? identity,
+  required String consumerKey,
+  required String secretKey,
+  String? username,
+  bool activateOnCreate = true,
+}) async {
+  final IdentityClient identities = context.read<IdentityClient>();
+  final String state = tumblrOAuthState();
+  final Uri? callbackUri = await showOAuthWebView(
+    context,
+    title: context.tr('Sign in with Tumblr'),
+    authorizeUri: tumblrAuthorizeUri(consumerKey: consumerKey, state: state),
+    isCallback: isTumblrOAuthCallback,
+  );
+  if (callbackUri == null) {
+    throw const TumblrOAuthException(
+      'Tumblr OAuth sign-in was cancelled; nothing was saved.',
+    );
+  }
+  final String? error = callbackUri.queryParameters['error'];
+  if (error != null) {
+    throw TumblrOAuthException(
+      error == 'access_denied'
+          ? 'Tumblr OAuth was cancelled on the authorize page.'
+          : 'Tumblr OAuth failed ($error); nothing was saved.',
+    );
+  }
+  if (callbackUri.queryParameters['state'] != state) {
+    throw const TumblrOAuthException(
+      'Tumblr OAuth callback did not match this sign-in '
+      'attempt; nothing was saved.',
+    );
+  }
+  final String code = callbackUri.queryParameters['code'] ?? '';
+  if (code.isEmpty) {
+    throw const TumblrOAuthException(
+      'Tumblr OAuth did not return a code; check the '
+      'Consumer Key and redirect '
+      'http://localhost:3000/oauth/tumblr on your app.',
+    );
+  }
+  final TumblrOAuthApi api = TumblrOAuthApi(
+    Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(seconds: 30),
+        receiveTimeout: const Duration(seconds: 30),
+      ),
+    ),
+  );
+  final TumblrOAuthSession session = await api.exchangeCode(
+    consumerKey: consumerKey,
+    secretKey: secretKey,
+    code: code,
+    username: username ?? identity?.username,
+  );
+  final Map<String, String> headers = clearTumblrOAuthHeaders(identity?.headers)
+    ..addAll(session.toHeaders());
+  final String? shownUsername = session.username ?? identity?.username;
+  if (identity != null) {
+    await identities.replace(
+      identity.copyWith(username: shownUsername, headers: headers),
+    );
+  } else {
+    final Identity created = await identities.add(
+      IdentityRequest(
+        host: 'https://www.tumblr.com',
+        username: shownUsername,
+        headers: headers,
+      ),
+    );
+    if (activateOnCreate) await identities.activate(created.id);
+  }
+  return session;
+}
+
+/// §1287 Tumblr OAuth status on Edit account. Credentials are
+/// entered in the form above; this only reports state.
+class TumblrOAuthSection extends StatelessWidget {
+  const TumblrOAuthSection({super.key, required this.identity});
+  final Identity identity;
+  @override
+  Widget build(BuildContext context) {
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final TumblrOAuthSession? session = tumblrOAuthFromHeaders(
+          shown.headers,
+        );
+        final String status = session == null
+            ? 'No Tumblr app credentials stored. Enter your '
+                  'Consumer Key and Secret Key above and save '
+                  'to connect with OAuth; the website session '
+                  'keeps working meanwhile.'
+            : session.connected
+            ? 'Connected with OAuth'
+                  '${session.username != null ? ' as ${session.username}' : ''}'
+                  '${session.accessTokenExpired ? ' (access token expired; refresh/reconnect on next use)' : ''}.'
+            : 'App credentials stored; save above to connect.';
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 24),
+            Text(
+              context.tr('Tumblr OAuth'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(status, style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 8),
+            Text(
+              'Redirect on your Tumblr app: '
+              'http://localhost:3000/oauth/tumblr '
+              '(intercepted inside the app; no page needed). '
+              'Credentials and tokens stay on this device.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 /// Runs the SoFurry OAuth mode: opens the authorize page in
 /// the in-app WebView (public app id + PKCE S256; the password
 /// is typed on SoFurry's page and never read by the app),

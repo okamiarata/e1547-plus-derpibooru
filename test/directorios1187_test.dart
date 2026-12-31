@@ -21,8 +21,13 @@ void main() {
     final int resources372 = (await repo.allResources()).length;
     await ensureUsefulSeed1187(db);
     final List<UsefulPage> all = await pages.all();
+    // §1291: no generic seed tag; seeds identified by URL.
+    expect(all.any((p) => p.tags.contains('semilla')), isFalse);
+    final Set<String> seedUrls = {
+      for (final UsefulPage p in usefulSeedPages1187()) p.url,
+    };
     final List<UsefulPage> seeded = all
-        .where((p) => p.tags.contains('semilla'))
+        .where((p) => seedUrls.contains(p.url))
         .toList();
     expect(all.length, pages372 + 7);
     expect(seeded.length, 7);
@@ -115,7 +120,7 @@ void main() {
       1,
     );
     // The other seeds still arrive.
-    expect(all.where((p) => p.tags.contains('semilla')).length, 6);
+    expect(all.any((p) => p.tags.contains('semilla')), isFalse);
     expect(resources.where((r) => r.title == 'Tool4Furry').length, 1);
   });
 

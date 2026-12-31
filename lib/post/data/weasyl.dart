@@ -197,12 +197,14 @@ Future<Post> weasylSubmission(
   int id, {
   String? apiKey,
   CancelToken? cancelToken,
+  int rateLimitRetries = 2,
 }) async {
   final Object? data = await weasylApi(
     dio,
     '/api/submissions/$id/view',
     apiKey: apiKey,
     cancelToken: cancelToken,
+    rateLimitRetries: rateLimitRetries,
   );
   final Post? post = weasylPostFromSubmission(_map(data));
   if (post == null) {
@@ -307,8 +309,17 @@ Future<List<Post>> weasylEnrichIds(
   bool favorited = false,
 }) async {
   final List<Post?> slots = List<Post?>.filled(ids.length, null);
-  for (int start = 0; start < ids.length; start += 6) {
-    final int end = start + 6 > ids.length ? ids.length : start + 6;
+  // §1295 + log 2026-12-31 12:25 CST amendment: web
+  // search itself answered (ids=63, posts=63 three
+  // pages); the 429 burst was enrichment — 51 API 429s
+  // in under a second, page collapsing to posts=12.
+  // Batches of 3, no per-call 429 retry, and the first
+  // rate-limited batch stops launching further batches:
+  // partial posts already enriched paint instead of
+  // hammering the remaining ids while limited.
+  for (int start = 0; start < ids.length; start += 3) {
+    final int end = start + 3 > ids.length ? ids.length : start + 3;
+    bool rateLimited = false;
     await Future.wait([
       for (int i = start; i < end; i++)
         () async {
@@ -318,13 +329,24 @@ Future<List<Post>> weasylEnrichIds(
               ids[i],
               apiKey: apiKey,
               cancelToken: cancelToken,
+              rateLimitRetries: 0,
             );
             slots[i] = favorited ? post.copyWith(isFavorited: true) : post;
-          } on WeasylException {
+          } on WeasylException catch (error) {
+            if (error.status == 429) rateLimited = true;
             slots[i] = null;
           }
         }(),
     ]);
+    if (rateLimited) {
+      _logger.info(
+        'Weasyl leg=enrich outcome=rate-limited '
+        'ids=${ids.length} '
+        'posts=${slots.where((post) => post != null).length} '
+        'remaining=${ids.length - end}',
+      );
+      break;
+    }
   }
   return [
     for (final Post? post in slots)
@@ -338,8 +360,15 @@ Future<WeasylSearchPage> weasylWebSearch(
   int? nextId,
   String? apiKey,
   CancelToken? cancelToken,
+  Future<void> Function(Duration)? rateLimitWait,
+  DateTime Function()? rateLimitNow,
 }) async {
-  final Response<Object?> response = await dio.request<Object?>(
+  // §1295: same shared cooldown/retry as the API leg.
+  // Log amendment: this leg answered ids=63; enrichment
+  // tripped the limit, so the next search page must
+  // respect the shared cooldown instead of adding to it.
+  await weasylRateLimitGate(wait: rateLimitWait, now: rateLimitNow);
+  Future<Response<Object?>> call() => dio.request<Object?>(
     '$weasylBaseUrl/search',
     queryParameters: {
       'q': terms,
@@ -351,14 +380,45 @@ Future<WeasylSearchPage> weasylWebSearch(
       headers: const {'Accept': 'text/html'},
       validateStatus: (_) => true,
       responseType: ResponseType.plain,
+      sendTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(seconds: 20),
     ),
     cancelToken: cancelToken,
   );
+  Response<Object?> response = await call();
+  for (int attempt = 0;
+      response.statusCode == 429 && attempt < 2;
+      attempt++) {
+    final int seconds = weasylNoteRateLimited(
+      response.headers.map,
+      attempt,
+      now: rateLimitNow,
+    );
+    if (seconds > 10) break;
+    _logger.info(
+      'Weasyl leg=search outcome=rate-limited status=429 '
+      'wait=$seconds attempt=$attempt',
+    );
+    await (rateLimitWait ?? Future<void>.delayed)(
+      Duration(seconds: seconds),
+    );
+    if (cancelToken?.isCancelled ?? false) break;
+    response = await call();
+  }
+  // Shared cooldown expires on its own (§1295 log).
   final int status = response.statusCode ?? 0;
+  if (status == 429) {
+    throw const WeasylException(
+      'Weasyl is rate-limiting search (429). Wait a few '
+      'seconds and try again.',
+      status: 429,
+    );
+  }
   if (status != 200) {
     throw WeasylException(
       'Weasyl search could not answer ($status). Browse the '
       'frontpage or an artist with user:<name> instead.',
+      status: status,
     );
   }
   final ({List<int> ids, int? nextId}) parsed = weasylSearchHtml(
@@ -499,6 +559,14 @@ bool weasylFavoritesHtmlUsable(String html) {
       !lower.contains('register');
 }
 
+/// §1290 (Okami 2026-12-31 11:50 CST, PC build
+/// §1276–§1285): «Sigue sin cargar los favoritos en
+/// weasyl» — skeleton. The hidden leg seeded the full
+/// saved jar incl. cf_clearance minted at sign-in,
+/// which §1285 proved answers a fresh bot check in
+/// the hidden window (Sheezy/Tumblr twin, never swept
+/// here); seed without transport, session + storage
+/// intact, navigation mints its own clearance.
 /// §1195 read a Weasyl page in the hidden web session
 /// seeded with the saved cookies + Web Storage, own host
 /// only. Null when no reader or the page is a wall/login.
@@ -523,7 +591,7 @@ Future<String?> weasylHiddenDocument(
     final String document = await reader(
       host: weasylBaseUrl,
       url: url,
-      seedCookies: hiddenSeedCookies(identityHeaders),
+      seedCookies: hiddenSeedCookiesWithoutTransport(identityHeaders),
       seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
     ).timeout(timeout);
     final String lower = document.toLowerCase();
@@ -578,6 +646,9 @@ Future<WeasylSearchPage> weasylFavorites(
         headers: const {'Accept': 'text/html'},
         validateStatus: (_) => true,
         responseType: ResponseType.plain,
+        // §1290: bounded Dio leg, skeleton never runs forever.
+        sendTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 15),
       ),
       cancelToken: cancelToken,
     );
@@ -614,7 +685,8 @@ Future<WeasylSearchPage> weasylFavorites(
       hasWeasylSession(identityHeaders);
   if (html == null || dioEmptyWithSession) {
     final WebsiteDocumentReader? reader = websiteDocumentReader;
-    final Map<String, String> seed = hiddenSeedCookies(identityHeaders);
+    final Map<String, String> seed =
+        hiddenSeedCookiesWithoutTransport(identityHeaders);
     final Map<String, String> storage = customHostWebStorageRawEntries(
       identityHeaders,
     );
@@ -733,7 +805,7 @@ Future<WeasylSearchPage> weasylPopular(
     _logger.info('Weasyl leg=dio outcome=error status=$status hot=true');
   }
   if (html == null) {
-    final Map<String, String> seed = hiddenSeedCookies(identityHeaders);
+    final Map<String, String> seed = hiddenSeedCookiesWithoutTransport(identityHeaders);
     final Map<String, String> storage = customHostWebStorageRawEntries(
       identityHeaders,
     );
@@ -821,7 +893,7 @@ Future<WeasylSearchPage> weasylBrowse(
     _logger.info('Weasyl leg=dio outcome=error status=$status home=true');
   }
   if (html == null) {
-    final Map<String, String> seed = hiddenSeedCookies(identityHeaders);
+    final Map<String, String> seed = hiddenSeedCookiesWithoutTransport(identityHeaders);
     final Map<String, String> storage = customHostWebStorageRawEntries(
       identityHeaders,
     );

@@ -25,9 +25,7 @@ void main() {
     });
     expect(seed, {'pfp': 'sess', 'other': '1'});
     expect(
-      hiddenSeedCookiesWithoutTransport(const {
-        'cookie': 'cf_clearance=only',
-      }),
+      hiddenSeedCookiesWithoutTransport(const {'cookie': 'cf_clearance=only'}),
       isEmpty,
     );
   });
@@ -55,18 +53,10 @@ void main() {
   });
 
   test('§1285 tumblr csrf escaped + cookie strip', () {
+    expect(tumblrCsrfTokenFromHtml(r'{\"csrfToken\":\"tok123\"}'), 'tok123');
+    expect(tumblrCsrfTokenFromHtml('{"csrfToken":"plain"}'), 'plain');
     expect(
-      tumblrCsrfTokenFromHtml(r'{\"csrfToken\":\"tok123\"}'),
-      'tok123',
-    );
-    expect(
-      tumblrCsrfTokenFromHtml('{"csrfToken":"plain"}'),
-      'plain',
-    );
-    expect(
-      tumblrSessionCookie(const {
-        'cookie': 'cf_clearance=old; pfp=sess',
-      }),
+      tumblrSessionCookie(const {'cookie': 'cf_clearance=old; pfp=sess'}),
       'pfp=sess',
     );
     expect(
@@ -74,11 +64,8 @@ void main() {
       contains(r'\"csrfToken\"'),
     );
     final src = File('lib/post/data/client.dart').readAsStringSync();
-    final i = src.indexOf('§1285: transport cookies stripped');
+    final i = src.indexOf('§1286: session-only seed first');
     expect(i, greaterThan(0));
-    expect(
-      src.substring(i, i + 300),
-      contains('hiddenSeedCookiesWithoutTransport'),
-    );
+    expect(src.substring(i, i + 600), contains('tumblrHiddenSeedAttempts'));
   });
 }

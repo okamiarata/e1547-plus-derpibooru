@@ -52,13 +52,75 @@ String? weasylWhoamiUsername(Object? data) {
 }
 
 class WeasylException implements Exception {
-  const WeasylException(this.message);
+  const WeasylException(this.message, {this.status});
 
   final String message;
+  final int? status;
 
   @override
   String toString() => message;
 }
+
+
+/// §1295 (Okami 2026-12-31 12:24 CST, PC build
+/// §1276–§1285: Linpx/Inkbunny/Pixiv Fiction search
+/// fine, Weasyl alone answered 429): web search plus
+/// enriching a page of ids is our own burst, and no leg
+/// honored Retry-After or cooled down, so parallel legs
+/// kept hammering while limited (Itaku §1270 twin).
+/// Shared cooldown: one 429 pauses every later Weasyl
+/// GET (API and web search); waited inline only up to
+/// 10 s, longer stays an honest 429 naming seconds
+/// without spending another request.
+int? weasylRetryAfterSeconds(Map<String, List<String>> headers) {
+  for (final MapEntry<String, List<String>> entry in headers.entries) {
+    if (entry.key.toLowerCase() != 'retry-after') continue;
+    for (final String value in entry.value) {
+      final int? seconds = int.tryParse(value.trim());
+      if (seconds != null && seconds >= 0) return seconds;
+    }
+  }
+  return null;
+}
+
+DateTime? _weasylRateLimitUntil;
+
+/// Test seam: clear the shared §1295 cooldown.
+void weasylResetRateLimitCooldown() => _weasylRateLimitUntil = null;
+
+/// Wait out a shared cooldown before a Weasyl GET.
+Future<void> weasylRateLimitGate({
+  Future<void> Function(Duration)? wait,
+  DateTime Function()? now,
+}) async {
+  final DateTime? until = _weasylRateLimitUntil;
+  if (until == null) return;
+  final Duration remaining = until.difference((now ?? DateTime.now)());
+  if (remaining <= Duration.zero) return;
+  if (remaining > const Duration(seconds: 10)) {
+    throw WeasylException(
+      'Weasyl is rate-limiting requests (429). Wait '
+      '${remaining.inSeconds + 1} seconds and try again.',
+      status: 429,
+    );
+  }
+  await (wait ?? Future<void>.delayed)(remaining);
+}
+
+/// Record a 429 and return seconds to wait before retry.
+int weasylNoteRateLimited(
+  Map<String, List<String>> headers,
+  int attempt, {
+  DateTime Function()? now,
+}) {
+  final int seconds = weasylRetryAfterSeconds(headers) ??
+      (attempt == 0 ? 2 : 5);
+  _weasylRateLimitUntil =
+      (now ?? DateTime.now)().add(Duration(seconds: seconds));
+  return seconds;
+}
+
+void weasylClearRateLimit() => _weasylRateLimitUntil = null;
 
 bool isWeasylHost(String host) {
   String name = host.trim().toLowerCase();
@@ -154,7 +216,13 @@ Future<Object?> weasylApi(
   String? apiKey,
   bool post = false,
   CancelToken? cancelToken,
+  Future<void> Function(Duration)? rateLimitWait,
+  DateTime Function()? rateLimitNow,
+  int rateLimitRetries = 2,
 }) async {
+  if (!post) {
+    await weasylRateLimitGate(wait: rateLimitWait, now: rateLimitNow);
+  }
   Future<Response<Object?>> call(String? key) => dio.request<Object?>(
     '$weasylBaseUrl$path',
     queryParameters: query.isEmpty ? null : query,
@@ -171,6 +239,35 @@ Future<Object?> weasylApi(
     cancelToken: cancelToken,
   );
   Response<Object?> response = await call(apiKey);
+  // §1295: GET 429 waits Retry-After (default 2 s, then
+  // 5 s, never >10 s in one call) and retries at most
+  // twice; writes never auto-retry.
+  for (int attempt = 0;
+      !post && response.statusCode == 429 && attempt < rateLimitRetries;
+      attempt++) {
+    final int seconds = weasylNoteRateLimited(
+      response.headers.map,
+      attempt,
+      now: rateLimitNow,
+    );
+    if (seconds > 10) break;
+    Logger('Weasyl').info(
+      'Weasyl leg outcome=rate-limited path=$path '
+      'status=429 wait=$seconds attempt=$attempt',
+    );
+    await (rateLimitWait ?? Future<void>.delayed)(
+      Duration(seconds: seconds),
+    );
+    if (cancelToken?.isCancelled ?? false) break;
+    response = await call(apiKey);
+  }
+  // §1295 log amendment: never clear the shared cooldown
+  // on one parallel success — siblings may still be
+  // limited; it expires on its own. A no-retry caller
+  // (enrichment) still records the cooldown here.
+  if (!post && response.statusCode == 429 && rateLimitRetries == 0) {
+    weasylNoteRateLimited(response.headers.map, 0, now: rateLimitNow);
+  }
   int status = response.statusCode ?? 0;
   final bool hasKey = apiKey != null && apiKey.trim().isNotEmpty;
   if ((status == 401 || status == 403) &&
@@ -199,10 +296,18 @@ Future<Object?> weasylApi(
   if (status == 404) {
     throw const WeasylException('That Weasyl content was not found.');
   }
+  if (status == 429) {
+    throw const WeasylException(
+      'Weasyl is rate-limiting requests (429). Wait a '
+      'few seconds and try again.',
+      status: 429,
+    );
+  }
   if (status != 200) {
     throw WeasylException(
       'Weasyl could not answer ($status). Check your '
       'connection and try again.',
+      status: status,
     );
   }
   final Object? data = response.data;

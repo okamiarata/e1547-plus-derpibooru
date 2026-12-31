@@ -53,6 +53,7 @@ export 'html_markdown.dart';
 export 'share.dart';
 export 'sofurry.dart';
 export 'sofurry_oauth.dart';
+export 'tumblr_oauth.dart';
 export 'sql.dart';
 export 'tailspace.dart';
 export 'text.dart';

@@ -637,9 +637,7 @@ String? tumblrSessionCookie(Map<String, String>? headers) {
       // §1285: never replay Cloudflare transport
       // cookies on the Dio leg either (§1278 twin);
       // session cookies stay exactly as stored.
-      jar.removeWhere(
-        (name, value) => transportSeedCookieNames.contains(name),
-      );
+      jar.removeWhere((name, value) => transportSeedCookieNames.contains(name));
       if (jar.isNotEmpty) {
         return jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
       }
@@ -647,6 +645,27 @@ String? tumblrSessionCookie(Map<String, String>? headers) {
     }
   }
   return null;
+}
+
+/// §1286 (Okami 2026-12-31 11:03 CST PC build
+/// §1276–§1285: «tumblr aun no carga», skeleton):
+/// §1285 stripped the stored cf_clearance from the
+/// hidden seed on the §1278 Pixiv evidence, but a
+/// headless window that cannot solve a fresh
+/// challenge then burns the whole readiness wait
+/// and the fetcher leg behind it — skeleton, no
+/// posts. Best combination, not a blind revert:
+/// session-only seed first, and only when that leg
+/// fails, one retry with the full stored jar
+/// (clearance included) exactly as before §1285.
+List<Map<String, String>> tumblrHiddenSeedAttempts(
+  Map<String, String>? headers,
+) {
+  final Map<String, String> stripped = hiddenSeedCookiesWithoutTransport(
+    headers,
+  );
+  final Map<String, String> full = hiddenSeedCookies(headers);
+  return [stripped, if (full.length != stripped.length) full];
 }
 
 /// §978: the like/follow writes carry `x-csrf`, whose
@@ -657,9 +676,7 @@ String? tumblrCsrfTokenFromHtml(String html) =>
     // JSON-escaped inside a script string, which
     // the plain pattern never matches — the poll
     // burned 8 s and fetched csrf-less.
-    RegExp(
-      r'\\"csrfToken\\"\s*:\s*\\"([^"\\]+)',
-    ).firstMatch(html)?.group(1) ??
+    RegExp(r'\\"csrfToken\\"\s*:\s*\\"([^"\\]+)').firstMatch(html)?.group(1) ??
     RegExp(
       r'&quot;csrfToken&quot;\s*:\s*&quot;([^&]+)&quot;',
     ).firstMatch(html)?.group(1) ??

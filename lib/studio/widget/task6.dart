@@ -1027,8 +1027,10 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
           actions: [
             if (r.url.isNotEmpty)
               IconButton(
-                icon: const Icon(Icons.open_in_new),
-                tooltip: context.tr('Open'),
+                // §1293: same open-in-browser button as the
+                // other sections (Feeds/Stories/Notes).
+                icon: const Icon(Icons.open_in_browser),
+                tooltip: context.tr('Open in browser'),
                 onPressed: () => launch(r.url),
               ),
             IconButton(
@@ -1117,7 +1119,24 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
               child: Column(
                 children: [
                   for (final (String label, String value) in fields)
-                    ListTile(title: Text(label), subtitle: Text(value)),
+                    if (label == 'URL')
+                      // §1293: the URL itself is clickable,
+                      // accent + underline like hyperlinks
+                      // elsewhere in the app.
+                      ListTile(
+                        title: Text(label),
+                        subtitle: Text(
+                          value,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.primary,
+                            decoration: TextDecoration.underline,
+                          ),
+                        ),
+                        trailing: const Icon(Icons.open_in_browser),
+                        onTap: () => launch(value),
+                      )
+                    else
+                      ListTile(title: Text(label), subtitle: Text(value)),
                 ],
               ),
             ),

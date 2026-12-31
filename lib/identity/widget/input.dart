@@ -453,6 +453,59 @@ class _SoFurryClientSecretFormFieldState
   }
 }
 
+/// §1287 masked Tumblr app credential (Consumer Key or
+/// Secret Key). Stored only on this device; never logged.
+class TumblrOAuthCredentialFormField extends StatefulWidget {
+  const TumblrOAuthCredentialFormField({
+    super.key,
+    required this.controller,
+    required this.labelText,
+    this.canOmit = false,
+  });
+  final TextEditingController controller;
+  final String labelText;
+  final bool canOmit;
+  @override
+  State<TumblrOAuthCredentialFormField> createState() =>
+      _TumblrOAuthCredentialFormFieldState();
+}
+
+class _TumblrOAuthCredentialFormFieldState
+    extends State<TumblrOAuthCredentialFormField> {
+  bool obscure = true;
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: TextFormField(
+        autocorrect: false,
+        controller: widget.controller,
+        decoration: InputDecoration(
+          labelText: widget.labelText,
+          helperText:
+              'From your registered FluffyHoofs app on Tumblr. '
+              'Stored only on this device; never share it.',
+          helperMaxLines: 3,
+          border: const OutlineInputBorder(),
+          prefixIcon: const Icon(Icons.key_outlined),
+          suffixIcon: IconButton(
+            tooltip: obscure ? 'Show' : 'Hide',
+            icon: Icon(obscure ? Icons.visibility_off : Icons.visibility),
+            onPressed: () => setState(() => obscure = !obscure),
+          ),
+        ),
+        obscureText: obscure,
+        inputFormatters: [
+          FilteringTextInputFormatter.deny(' '),
+          if (widget.canOmit) OmittedPasswordTextInputFormatter(),
+        ],
+        autofillHints: const [AutofillHints.password],
+        textInputAction: TextInputAction.done,
+      ),
+    );
+  }
+}
+
 class OmittedPasswordTextInputFormatter extends TextInputFormatter {
   static final String passwordOmitted = '-' * 24;
 

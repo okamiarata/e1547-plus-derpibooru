@@ -479,7 +479,6 @@ const List<String> _tool4FurryTags1187 = [
   'comunidad',
   'privacidad',
   'open-source',
-  'semilla',
 ];
 
 /// §1187 Useful Sites discovery entries, all Furry audience.
@@ -508,7 +507,6 @@ List<UsefulPage> usefulSeedPages1187() => [
       'artistas',
       'tiendas',
       'comisiones',
-      'semilla',
     ],
   ),
   UsefulPage(
@@ -531,7 +529,6 @@ List<UsefulPage> usefulSeedPages1187() => [
       'convenciones',
       'eventos',
       'calendario',
-      'semilla',
     ],
   ),
   UsefulPage(
@@ -552,7 +549,6 @@ List<UsefulPage> usefulSeedPages1187() => [
       'guadalajara',
       'eventos',
       'calendario',
-      'semilla',
     ],
   ),
   UsefulPage(
@@ -567,14 +563,7 @@ List<UsefulPage> usefulSeedPages1187() => [
         'el directorio de convenciones de FurryGuides. '
         'Verifica fecha, sede, registro y edad en el sitio '
         'oficial antes de planear o pasarla al calendario.',
-    tags: const [
-      'convencion',
-      'mexico',
-      'puebla',
-      'eventos',
-      'calendario',
-      'semilla',
-    ],
+    tags: const ['convencion', 'mexico', 'puebla', 'eventos', 'calendario'],
   ),
   UsefulPage(
     title: 'Garras Abiertas',
@@ -588,14 +577,7 @@ List<UsefulPage> usefulSeedPages1187() => [
         'el directorio de convenciones de FurryGuides. '
         'Verifica fecha, sede, registro y edad en el sitio '
         'oficial antes de planear o pasarla al calendario.',
-    tags: const [
-      'convencion',
-      'mexico',
-      'morelia',
-      'eventos',
-      'calendario',
-      'semilla',
-    ],
+    tags: const ['convencion', 'mexico', 'morelia', 'eventos', 'calendario'],
   ),
   UsefulPage(
     title: 'GoFurry',
@@ -621,7 +603,6 @@ List<UsefulPage> usefulSeedPages1187() => [
       'literatura',
       'herramientas',
       'eventos',
-      'semilla',
     ],
   ),
   UsefulPage(
@@ -857,11 +838,12 @@ List<StudioResource> parseGoFurryGames1264(String html) {
       audience: UsefulAudience.furry,
       nsfw: nsfw,
       imageUrl: cover,
-      description:
-          'Juego de la lista de GoFurry Games; abre su ficha '
-          'para descripción, tienda y enlaces oficiales. '
-          'Descripción y curaduría finales tuyas.',
-      tags: [...tags, 'gofurry', 'semilla'],
+      description: usefulOwnDescription1292(
+        title: title,
+        section: 'Games',
+        inner: inner,
+      ),
+      tags: tags.isEmpty ? const ['juego'] : tags,
     );
   }
   return byUrl.values.toList();
@@ -1031,6 +1013,220 @@ String? _directoryIcon1274(String inner, String host) {
   return src.startsWith('http') ? src : null;
 }
 
+/// §1291 (Okami 2026-12-31 11:54 CST: «Quita los tags de
+/// gofurry y semilla de useful pages, por que los tags no
+/// pueden ser los mismos, cada pagina web debe tener sus
+/// tags correspondientes»). No directory-source or seed
+/// tag on any entry: each page carries its own section
+/// tag plus the short tag chips its own card serves.
+String usefulSectionTag1291(String section) => section
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+    .replaceAll(RegExp(r'^-+|-+$'), '');
+
+List<String> usefulOwnTags1291({
+  required String section,
+  required String title,
+  required String inner,
+}) {
+  const Set<String> generic = {'gofurry', 'semilla', 'furryguides'};
+  final List<String> own =
+      [
+            for (final String chunk in _textChunks1264(inner))
+              if (chunk != title)
+                ...chunk.split(RegExp(r'\s*[·•|,]\s*|\s{2,}')),
+          ]
+          .map((t) => t.trim().toLowerCase().replaceAll(RegExp(r'[.!]+$'), ''))
+          .where(
+            (t) =>
+                t.isNotEmpty &&
+                t.length <= 32 &&
+                t.split(RegExp(r'\s+')).length <= 3 &&
+                !generic.contains(t) &&
+                !RegExp(
+                  r'^(?:nsfw|sfw|18\+|adult(?: only)?|r-?18|open|visit.*)$',
+                ).hasMatch(t),
+          )
+          .toSet()
+          .take(7)
+          .toList();
+  return [
+    usefulSectionTag1291(section),
+    ...own,
+  ].where((t) => t.isNotEmpty).toSet().take(8).toList();
+}
+
+/// §1292 (Okami 2026-12-31 11:55 CST: «Y la descripción
+/// debe ser de la pagina, no una descripción generica
+/// poniendo que es un enlace extraido de gofurry»). The
+/// description is the page's own card text — the longest
+/// descriptive chunk the card serves — never a generic
+/// directory-extraction sentence. A card serving none
+/// falls back to its own title + section, still the
+/// page's, and the §1292 repair below replaces stored
+/// generic descriptions with each official page's meta
+/// description.
+String usefulOwnDescription1292({
+  required String title,
+  required String section,
+  required String inner,
+}) {
+  final List<String> chunks = [
+    for (final String chunk in _textChunks1264(inner))
+      if (chunk != title &&
+          chunk.length >= 25 &&
+          chunk.split(RegExp(r'\s+')).length >= 4 &&
+          !RegExp(
+            r'^(?:nsfw|sfw|18\+|adult(?: only)?|r-?18|visit.*|open.*)$',
+            caseSensitive: false,
+          ).hasMatch(chunk))
+        chunk,
+  ]..sort((a, b) => b.length.compareTo(a.length));
+  if (chunks.isNotEmpty) {
+    final String own = chunks.first;
+    return own.length <= 280 ? own : '${own.substring(0, 277)}…';
+  }
+  return '$title — $section.';
+}
+
+/// §1292: a page's own meta description (description or
+/// og:description), either attribute order.
+String? parsePageMetaDescription1292(String html) {
+  for (final RegExpMatch m in RegExp(
+    r'<meta\b[^>]*>',
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final String tag = m.group(0)!;
+    if (!RegExp(
+      r'''(?:name|property)\s*=\s*["'](?:description|og:description)["']''',
+      caseSensitive: false,
+    ).hasMatch(tag)) {
+      continue;
+    }
+    final RegExpMatch? content = RegExp(
+      r'''content\s*=\s*["']([^"']+)["']''',
+      caseSensitive: false,
+    ).firstMatch(tag);
+    if (content == null) continue;
+    final String text = _decodeHtml1264(content.group(1)!).trim();
+    if (text.length >= 25) {
+      return text.length <= 280 ? text : '${text.substring(0, 277)}…';
+    }
+  }
+  return null;
+}
+
+bool _genericDescription1292(String description) =>
+    description.startsWith('Enlace guardado en el directorio de') ||
+    description.startsWith('Juego de la lista de GoFurry Games');
+
+const String usefulDescription1292Version =
+    'useful-description-1292-2026-12-31';
+
+/// §1292 one-time repair: stored generic descriptions
+/// (Useful Pages + Resources sibling) become each page's
+/// own meta description, fetched bounded in batches of 4;
+/// a page serving none keeps its own title + section.
+/// Edited descriptions never match the generic prefix and
+/// stay untouched. A fetch failure leaves that row
+/// generic and marks nothing, retrying on reopen.
+Future<void> _ensureUsefulDescription1292(
+  AppDatabase database, {
+  required Future<String> Function(String url)? fetchPage,
+}) async {
+  await database.customStatement(
+    'CREATE TABLE IF NOT EXISTS useful_seed_state '
+    '(seed_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
+  );
+  final applied = await database
+      .customSelect(
+        'SELECT seed_key FROM useful_seed_state WHERE seed_key = ?',
+        variables: [Variable.withString(usefulDescription1292Version)],
+      )
+      .get();
+  if (applied.isNotEmpty) return;
+  int pages = 0;
+  int resources = 0;
+  bool failed = false;
+  Future<void> repair(String table, String sectionColumn) async {
+    final rows = await database
+        .customSelect(
+          'SELECT id, title, url, description, $sectionColumn FROM $table',
+        )
+        .get();
+    final List<({int id, String title, String url, String section})> todo = [
+      for (final row in rows)
+        if (_genericDescription1292(
+          row.readNullable<String>('description') ?? '',
+        ))
+          (
+            id: row.read<int>('id'),
+            title: row.readNullable<String>('title') ?? '',
+            url: row.read<String>('url'),
+            section: row.readNullable<String>(sectionColumn) ?? '',
+          ),
+    ];
+    for (int i = 0; i < todo.length; i += 4) {
+      final chunk = todo.skip(i).take(4).toList();
+      final results = await Future.wait([
+        for (final entry in chunk)
+          () async {
+            try {
+              final String html = await (fetchPage ?? _fetchDirectoryPage1264)(
+                entry.url,
+              );
+              return (ok: true, meta: parsePageMetaDescription1292(html));
+            } on Object catch (_) {
+              return (ok: false, meta: null);
+            }
+          }(),
+      ]);
+      for (int j = 0; j < chunk.length; j++) {
+        if (!results[j].ok) {
+          failed = true;
+          continue;
+        }
+        final entry = chunk[j];
+        final String description =
+            results[j].meta ??
+            usefulOwnDescription1292(
+              title: entry.title,
+              section: entry.section,
+              inner: '',
+            );
+        await database.customStatement(
+          'UPDATE $table SET description = ? WHERE id = ?',
+          [description, entry.id],
+        );
+        if (table == 'useful_pages') {
+          pages++;
+        } else {
+          resources++;
+        }
+      }
+    }
+  }
+
+  await repair('useful_pages', 'section_name');
+  await repair('studio_resources_table', 'category');
+  if (failed) {
+    _directoryLinksLogger.info(
+      'DirectoryLinks leg source=description1292 '
+      'outcome=fetch-error pages=$pages resources=$resources',
+    );
+    return;
+  }
+  await database.customStatement(
+    'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
+    'VALUES (?, ?)',
+    [usefulDescription1292Version, DateTime.now().toIso8601String()],
+  );
+  _directoryLinksLogger.info(
+    'DirectoryLinks leg source=description1292 outcome=ok '
+    'pages=$pages resources=$resources',
+  );
+}
+
 UsefulPage? _directoryPage1264({
   required String title,
   required String url,
@@ -1038,6 +1234,7 @@ UsefulPage? _directoryPage1264({
   required String source,
   required bool nsfw,
   String? iconUrl,
+  String inner = '',
 }) {
   final String signals = '$title $url';
   if (hasMinorSignal(signals) && (nsfw || hasSexualSignal(signals))) {
@@ -1051,11 +1248,12 @@ UsefulPage? _directoryPage1264({
     sectionName: section,
     audience: UsefulAudience.furry,
     nsfw: nsfw,
-    description:
-        'Enlace guardado en el directorio de $source, en la '
-        'sección $section. Descripción y curaduría finales '
-        'tuyas; verifica el destino oficial antes de usarlo.',
-    tags: [source.toLowerCase(), 'semilla'],
+    description: usefulOwnDescription1292(
+      title: title,
+      section: section,
+      inner: inner,
+    ),
+    tags: usefulOwnTags1291(section: section, title: title, inner: inner),
     icon: iconUrl == null ? null : NoteImage.url(iconUrl),
   );
 }
@@ -1088,6 +1286,7 @@ List<UsefulPage> parseGoFurrySites1264(String html, String section) {
       source: 'GoFurry',
       nsfw: _adultSignal1264('${m.group(1)} ${m.group(4)} $inner'),
       iconUrl: _directoryIcon1274(inner, 'go-furry.com'),
+      inner: inner,
     );
     if (page != null) byUrl[url] = page;
   }
@@ -1164,6 +1363,7 @@ List<UsefulPage> parseFurryGuidesLinks1264(String html, String section) {
       source: 'FurryGuides',
       nsfw: _adultSignal1264('$inner ${_textChunks1264(tail).join(' ')}'),
       iconUrl: _directoryIcon1274(inner, 'furryguides.com'),
+      inner: inner,
     );
     if (page != null) byUrl[href] = page;
   }
@@ -1320,8 +1520,6 @@ Future<void> _ensureDirectoryLeg1264(
 const String directoryRepair1274Version = 'directory-repair-1274-2026-12-31';
 
 bool _untouchedSeed1274(String tags, String description) =>
-    tags.contains('semilla') &&
-    (tags.contains('gofurry') || tags.contains('furryguides')) &&
     description.startsWith('Enlace guardado en el directorio de');
 
 /// §1274 one-time repair, after the §1264 legs: untouched
@@ -1459,6 +1657,654 @@ Future<void> _ensureDirectoryRepair1274(
   );
 }
 
+/// §1293 (Okami 2026-12-31 11:59 CST: «En resources la url
+/// tambien es la de gofurry y no la del juego como tal»).
+/// A game entry carries the game's own official/store
+/// link, never its GoFurry profile. The profile page
+/// serves that link (store / play / download / visit
+/// website); social/share links never win.
+String? parseGoFurryGameOfficial1293(String html) {
+  const List<String> storeHosts = [
+    'store.steampowered.com',
+    'itch.io',
+    'gog.com',
+    'store.epicgames.com',
+    'play.google.com',
+    'apps.apple.com',
+    'gamejolt.com',
+  ];
+  String? best;
+  int bestScore = -1;
+  for (final RegExpMatch m in RegExp(
+    r'''<a\b([^>]*?)href\s*=\s*["']([^"']+)["']([^>]*?)>(.*?)</a>''',
+    dotAll: true,
+    caseSensitive: false,
+  ).allMatches(html)) {
+    String href = _decodeHtml1264(m.group(2)!).trim();
+    if (href.startsWith('//')) href = 'https:$href';
+    if (!href.startsWith('http')) continue;
+    final String host = Uri.tryParse(href)?.host.toLowerCase() ?? '';
+    if (host.isEmpty || host.endsWith('go-furry.com')) continue;
+    if (RegExp(
+      r'(?:twitter\.com|x\.com|discord\.|youtube\.com|twitch\.tv|'
+      r'facebook\.com|instagram\.com|bsky\.app|patreon\.com)',
+    ).hasMatch(host)) {
+      continue;
+    }
+    final String text =
+        '${m.group(1)} ${m.group(3)} '
+                '${_textChunks1264(m.group(4)!).join(' ')}'
+            .toLowerCase();
+    int score = -1;
+    if (storeHosts.any((h) => host == h || host.endsWith('.$h'))) {
+      score = 3;
+    } else if (RegExp(
+      r'visit (?:the )?website|official site|play (?:now|the game)|'
+      r'get (?:the )?game|download|store page|buy now',
+    ).hasMatch(text)) {
+      score = 2;
+    } else if (RegExp(r'\b(?:play|store|download)\b').hasMatch(text)) {
+      score = 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = href;
+    }
+  }
+  return bestScore >= 0 ? best : null;
+}
+
+const String goFurryGameUrl1293Version = 'gofurry-game-url-1293-2026-12-31';
+
+bool _untouchedGame1293(String title, String tags, String description) =>
+    description.startsWith('Juego de la lista de GoFurry Games') ||
+    description == '$title — Games.' ||
+    decodeTagList(
+      tags,
+    ).any((t) => t.toLowerCase() == 'gofurry' || t.toLowerCase() == 'semilla');
+
+/// §1293 one-time repair, before §1291/§1292 strip the
+/// seed markers: untouched GoFurry game rows resolve to
+/// the game's own official/store URL (batches of 4,
+/// background leg). A collision with an existing entry
+/// deletes the seed row, never Okami's; edited rows and
+/// rows whose profile serves no official link keep their
+/// URL. Any fetch failure marks nothing and retries.
+Future<void> _ensureGoFurryGameUrl1293(
+  AppDatabase database, {
+  required Future<String> Function(String url)? fetchPage,
+}) async {
+  await database.customStatement(
+    'CREATE TABLE IF NOT EXISTS useful_seed_state '
+    '(seed_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
+  );
+  final applied = await database
+      .customSelect(
+        'SELECT seed_key FROM useful_seed_state WHERE seed_key = ?',
+        variables: [Variable.withString(goFurryGameUrl1293Version)],
+      )
+      .get();
+  if (applied.isNotEmpty) return;
+  final rows = await database
+      .customSelect(
+        'SELECT id, title, url, tags, description '
+        'FROM studio_resources_table ORDER BY id',
+      )
+      .get();
+  final Set<String> ownUrls = {
+    for (final row in rows)
+      if (!_untouchedGame1293(
+        row.readNullable<String>('title') ?? '',
+        row.readNullable<String>('tags') ?? '',
+        row.readNullable<String>('description') ?? '',
+      ))
+        usefulSeed1187NormalizeUrl(row.read<String>('url')),
+  };
+  final Map<String, int> seedKept = {};
+  final List<({int id, String url})> profiles = [];
+  for (final row in rows) {
+    final String url = row.read<String>('url');
+    if (!RegExp(r'^https://go-furry\.com/games/\d+$').hasMatch(url)) {
+      continue;
+    }
+    if (!_untouchedGame1293(
+      row.readNullable<String>('title') ?? '',
+      row.readNullable<String>('tags') ?? '',
+      row.readNullable<String>('description') ?? '',
+    )) {
+      continue;
+    }
+    seedKept[usefulSeed1187NormalizeUrl(url)] = row.read<int>('id');
+    profiles.add((id: row.read<int>('id'), url: url));
+  }
+  int rewritten = 0;
+  int deduped = 0;
+  int unresolved = 0;
+  bool failed = false;
+  for (int i = 0; i < profiles.length; i += 4) {
+    final chunk = profiles.skip(i).take(4).toList();
+    final results = await Future.wait([
+      for (final profile in chunk)
+        () async {
+          try {
+            final String html = await (fetchPage ?? _fetchDirectoryPage1264)(
+              profile.url,
+            );
+            return (ok: true, official: parseGoFurryGameOfficial1293(html));
+          } on Object catch (_) {
+            return (ok: false, official: null);
+          }
+        }(),
+    ]);
+    for (int j = 0; j < chunk.length; j++) {
+      if (!results[j].ok) {
+        failed = true;
+        continue;
+      }
+      final profile = chunk[j];
+      final String? official = results[j].official;
+      if (official == null) {
+        unresolved++;
+        continue;
+      }
+      final String normalized = usefulSeed1187NormalizeUrl(official);
+      final int? keptId = seedKept[normalized];
+      if (ownUrls.contains(normalized) ||
+          (keptId != null && keptId != profile.id)) {
+        await database.customStatement(
+          'DELETE FROM studio_resources_table WHERE id = ?',
+          [profile.id],
+        );
+        deduped++;
+        continue;
+      }
+      seedKept.remove(usefulSeed1187NormalizeUrl(profile.url));
+      seedKept[normalized] = profile.id;
+      await database.customStatement(
+        'UPDATE studio_resources_table SET url = ? WHERE id = ?',
+        [official, profile.id],
+      );
+      rewritten++;
+    }
+  }
+  if (failed) {
+    _directoryLinksLogger.info(
+      'DirectoryLinks leg source=game-url1293 outcome=fetch-error '
+      'rewritten=$rewritten deduped=$deduped unresolved=$unresolved',
+    );
+    return;
+  }
+  await database.customStatement(
+    'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
+    'VALUES (?, ?)',
+    [goFurryGameUrl1293Version, DateTime.now().toIso8601String()],
+  );
+  _directoryLinksLogger.info(
+    'DirectoryLinks leg source=game-url1293 outcome=ok '
+    'rewritten=$rewritten deduped=$deduped unresolved=$unresolved',
+  );
+}
+
+const String usefulTags1291Version = 'useful-tags-1291-2026-12-31';
+
+/// §1291 one-time repair of already-seeded rows: the
+/// generic directory/seed tags come off every Useful Page
+/// (and its Resources sibling, same defect), the page's
+/// own tags stay, and a row left with none gains its
+/// section/category tag — never the same tags on all.
+Future<void> _ensureUsefulTags1291(AppDatabase database) async {
+  await database.customStatement(
+    'CREATE TABLE IF NOT EXISTS useful_seed_state '
+    '(seed_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
+  );
+  final applied = await database
+      .customSelect(
+        'SELECT seed_key FROM useful_seed_state WHERE seed_key = ?',
+        variables: [Variable.withString(usefulTags1291Version)],
+      )
+      .get();
+  if (applied.isNotEmpty) return;
+  const Set<String> generic = {'gofurry', 'semilla', 'furryguides'};
+  int pages = 0;
+  int resources = 0;
+  Future<void> strip(String table, String sectionColumn) async {
+    final rows = await database
+        .customSelect('SELECT id, tags, $sectionColumn FROM $table')
+        .get();
+    for (final row in rows) {
+      final List<String> tags = decodeTagList(
+        row.readNullable<String>('tags') ?? '',
+      );
+      if (!tags.any((t) => generic.contains(t.toLowerCase()))) continue;
+      final List<String> own = [
+        for (final String t in tags)
+          if (!generic.contains(t.toLowerCase())) t,
+      ];
+      if (own.isEmpty) {
+        final String section = row.readNullable<String>(sectionColumn) ?? '';
+        final String tag = usefulSectionTag1291(section);
+        if (tag.isNotEmpty) own.add(tag);
+      }
+      await database.customStatement(
+        'UPDATE $table SET tags = ? WHERE id = ?',
+        [encodeTagList(own), row.read<int>('id')],
+      );
+      if (table == 'useful_pages') {
+        pages++;
+      } else {
+        resources++;
+      }
+    }
+  }
+
+  await strip('useful_pages', 'section_name');
+  await strip('studio_resources_table', 'category');
+  await database.customStatement(
+    'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
+    'VALUES (?, ?)',
+    [usefulTags1291Version, DateTime.now().toIso8601String()],
+  );
+  _directoryLinksLogger.info(
+    'DirectoryLinks leg source=tags1291 outcome=ok '
+    'pages=$pages resources=$resources',
+  );
+}
+
+/// §1294 FurryGames Index (Okami 2026-12-31 12:06 CST:
+/// «Tambien agrega de esta pagina, si hay juegos en esta
+/// pagina que no estan en gofurry hay que agregarlos, y si
+/// son los mismos obten la información de ambos en caso de
+/// que se pueda complementar»,
+/// https://furrygames.top/en/list.html). Second games
+/// directory into Resources/Games: games GoFurry lacks land
+/// as their own entries (own description, cover, tags the
+/// card serves, NSFW mark, official/store link resolved
+/// from its ficha like §1293, ficha URL only when no
+/// official link is served); games already present (matched
+/// by normalized title or URL) are complemented, never
+/// duplicated and never overwritten where Okami's row
+/// already carries meaningful data: generic/empty
+/// description, missing cover/author/platform and a
+/// directory URL fill in, tags union (generic source tags
+/// §1291 never return), NSFW marks OR together. Hard minor
+/// block intact. Once per version key; failed/empty list
+/// fetch marks nothing and retries on reopen.
+const String furryGames1294Version = 'furrygames-1294-2026-12-31';
+const String furryGames1294PageUrl = 'https://furrygames.top/en/list.html';
+
+String furryGamesTitleKey1294(String title) =>
+    title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
+
+/// Parses the FurryGames list: one entry per
+/// `/en/games/<slug>.html` ficha, merging repeated anchors
+/// (cover + heading) of the same game. Pure for tests.
+List<StudioResource> parseFurryGames1294(String html) {
+  final RegExp anchor = RegExp(
+    r'''<a\b[^>]*?href\s*=\s*["']([^"']*?/games/([^/"']+)\.html[^"']*?)["'][^>]*>(.*?)</a>''',
+    dotAll: true,
+    caseSensitive: false,
+  );
+  final List<RegExpMatch> matches = anchor.allMatches(html).toList();
+  final Map<String, String> chunkBySlug = {};
+  final Map<String, String> innerBySlug = {};
+  for (int i = 0; i < matches.length; i++) {
+    final RegExpMatch m = matches[i];
+    final String slug = m.group(2)!;
+    int end = i + 1 < matches.length ? matches[i + 1].start : html.length;
+    if (i + 1 < matches.length) {
+      final int nextDiv = html.lastIndexOf('<div', end);
+      if (nextDiv > m.start && end - nextDiv <= 500) end = nextDiv;
+    }
+    // The card body (description, cover) sits between this
+    // anchor and the next game's; cap it so a trailing
+    // footer never bleeds into the last game.
+    final int capped = end - m.start > 6000 ? m.start + 6000 : end;
+    // Card attributes (data-genre, nsfw class) sit on the
+    // wrapping div before the anchor; include it.
+    int start = html.lastIndexOf('<div', m.start);
+    if (start < 0 || m.start - start > 500) start = m.start;
+    chunkBySlug[slug] =
+        '${chunkBySlug[slug] ?? ''}\n${html.substring(start, capped)}';
+    innerBySlug[slug] = '${innerBySlug[slug] ?? ''}\n${m.group(3)}';
+  }
+  final List<StudioResource> games = [];
+  for (final MapEntry<String, String> entry in chunkBySlug.entries) {
+    final String slug = entry.key;
+    final String chunk = entry.value;
+    final String inner = innerBySlug[slug] ?? '';
+    String title = '';
+    final RegExpMatch? heading = RegExp(
+      r'<(?:h[1-6]|strong)\b[^>]*>(.*?)</(?:h[1-6]|strong)>',
+      dotAll: true,
+      caseSensitive: false,
+    ).firstMatch(chunk);
+    if (heading != null) {
+      title = _textChunks1264(heading.group(1)!).join(' ');
+    }
+    if (title.isEmpty) {
+      final List<String> innerChunks = _textChunks1264(inner);
+      if (innerChunks.isNotEmpty) title = innerChunks.first;
+    }
+    if (title.isEmpty) {
+      final RegExpMatch? alt = RegExp(
+        r'''<img\b[^>]*?alt\s*=\s*["']([^"']+)["']''',
+        caseSensitive: false,
+      ).firstMatch(chunk);
+      if (alt != null) title = _decodeHtml1264(alt.group(1)!);
+    }
+    if (title.isEmpty) continue;
+    final List<String> chunks = _textChunks1264(chunk);
+    String description = '';
+    for (final String c in chunks) {
+      if (c == title || c.length < 40) continue;
+      if (c.length > description.length) description = c;
+    }
+    if (description.length > 600) {
+      description = '${description.substring(0, 600).trim()}…';
+    }
+    final String haystack = chunk.toLowerCase();
+    final bool nsfw =
+        RegExp(
+          r'data-(?:nsfw|adult|mature)\s*=\s*["'
+          "'"
+          r'](?:true|1|yes)',
+        ).hasMatch(haystack) ||
+        RegExp(
+          r'(?:class|id)\s*=\s*["'
+          "'"
+          r'][^"'
+          "'"
+          r']*(?:nsfw|adult|mature)',
+        ).hasMatch(haystack) ||
+        haystack.contains('sensitive content') ||
+        haystack.contains('adults-only') ||
+        haystack.contains('adult only') ||
+        haystack.contains('explicit sexual') ||
+        RegExp(r'\bnsfw\b').hasMatch(haystack);
+    final Set<String> tags = {};
+    for (final RegExpMatch m in RegExp(
+      r'''data-(?:genre|genres|tag|tags|type|status)\s*=\s*["']([^"']+)["']''',
+      caseSensitive: false,
+    ).allMatches(chunk)) {
+      for (final String t in m.group(1)!.split(RegExp(r'[\s,|/]+'))) {
+        final String tag = t.trim().toLowerCase();
+        if (tag.isNotEmpty &&
+            !{'furrygames', 'gofurry', 'semilla'}.contains(tag)) {
+          tags.add(tag);
+        }
+      }
+    }
+    for (final RegExpMatch m in RegExp(
+      r'''<a\b[^>]*?href\s*=\s*["'][^"']*?(?:tags?|genre)/([^/"']+)[^"']*?["'][^>]*>(.*?)</a>''',
+      dotAll: true,
+      caseSensitive: false,
+    ).allMatches(chunk)) {
+      final String tag = _textChunks1264(m.group(2)!).join(' ').toLowerCase();
+      if (tag.isNotEmpty && tag.length <= 32) tags.add(tag);
+    }
+    final String signals = '$title ${tags.join(' ')} $description';
+    if (hasMinorSignal(signals) && (nsfw || hasSexualSignal(signals))) {
+      continue;
+    }
+    String cover = '';
+    final RegExpMatch? img = RegExp(
+      r'''<img\b[^>]*?(?:data-src|src)\s*=\s*["']([^"']+)["']''',
+      caseSensitive: false,
+    ).firstMatch(chunk);
+    if (img != null) {
+      cover = _decodeHtml1264(img.group(1)!);
+      if (cover.startsWith('//')) cover = 'https:$cover';
+      if (cover.startsWith('/')) cover = 'https://furrygames.top$cover';
+    }
+    games.add(
+      StudioResource(
+        kind: ResourceKind.game,
+        title: title,
+        url: 'https://furrygames.top/en/games/$slug.html',
+        category: 'Games',
+        audience: UsefulAudience.furry,
+        nsfw: nsfw,
+        imageUrl: cover,
+        description: description.isEmpty
+            ? usefulOwnDescription1292(
+                title: title,
+                section: 'Games',
+                inner: inner,
+              )
+            : description,
+        tags: tags.take(8).toList(),
+      ),
+    );
+  }
+  return games;
+}
+
+/// Official/store link from a FurryGames ficha: a store or
+/// official-site anchor wins; Patreon/social never does
+/// (§1293 rule). Null keeps the ficha URL.
+String? parseFurryGamesOfficial1294(String html) {
+  const List<String> stores = [
+    'store.steampowered.com',
+    'itch.io',
+    'gog.com',
+    'epicgames.com',
+    'play.google.com',
+    'apps.apple.com',
+    'gamejolt.com',
+  ];
+  String? fallback;
+  for (final RegExpMatch m in RegExp(
+    r'''<a\b[^>]*?href\s*=\s*["'](https?://[^"']+)["'][^>]*>(.*?)</a>''',
+    dotAll: true,
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final String url = _decodeHtml1264(m.group(1)!);
+    final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    if (host.isEmpty ||
+        host.endsWith('furrygames.top') ||
+        host.endsWith('patreon.com') ||
+        host.endsWith('twitter.com') ||
+        host.endsWith('x.com') ||
+        host.endsWith('discord.gg') ||
+        host.endsWith('discord.com') ||
+        host.endsWith('youtube.com') ||
+        host.endsWith('twitch.tv')) {
+      continue;
+    }
+    if (stores.any(host.endsWith)) return url;
+    final String label = _textChunks1264(m.group(2)!).join(' ').toLowerCase();
+    if (RegExp(
+      r'\b(?:official|website|play|download|get it|store)\b',
+    ).hasMatch(label)) {
+      fallback ??= url;
+    }
+  }
+  return fallback;
+}
+
+bool _furryGamesGenericDescription1294(StudioResource r) =>
+    r.description.trim().isEmpty ||
+    r.description.startsWith('Juego de la lista de GoFurry Games') ||
+    r.description.startsWith('Enlace guardado en el directorio') ||
+    r.description.trim() == '${r.title} · Games' ||
+    r.description.trim() == r.title;
+
+bool _furryGamesDirectoryUrl1294(String url) {
+  final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+  return host.endsWith('go-furry.com') || host.endsWith('furrygames.top');
+}
+
+/// Complements [existing] with [incoming] (§1294): fills
+/// generic/empty fields, unions tags, ORs NSFW; meaningful
+/// data already saved is never overwritten.
+StudioResource furryGamesMerge1294(
+  StudioResource existing,
+  StudioResource incoming,
+) {
+  final List<String> tags = [
+    for (final String t in {...existing.tags, ...incoming.tags})
+      if (!{'gofurry', 'semilla', 'furrygames'}.contains(t.toLowerCase())) t,
+  ].take(12).toList();
+  final bool incomingOfficial =
+      incoming.url.isNotEmpty && !_furryGamesDirectoryUrl1294(incoming.url);
+  return existing.copyWith(
+    url:
+        (existing.url.isEmpty ||
+            (_furryGamesDirectoryUrl1294(existing.url) && incomingOfficial))
+        ? incoming.url
+        : existing.url,
+    description:
+        (_furryGamesGenericDescription1294(existing) ||
+            (incoming.description.length > existing.description.length &&
+                incoming.description.startsWith(existing.description.trim())))
+        ? incoming.description
+        : existing.description,
+    tags: tags,
+    platform: existing.platform.isEmpty ? incoming.platform : existing.platform,
+    author: existing.author.isEmpty ? incoming.author : existing.author,
+    imageUrl: existing.imageUrl.isEmpty ? incoming.imageUrl : existing.imageUrl,
+    nsfw: existing.nsfw || incoming.nsfw,
+  );
+}
+
+Future<void> ensureFurryGames1294(
+  AppDatabase database, {
+  Future<String> Function(String url)? fetchPage,
+}) => _singleFlight1269(
+  database,
+  furryGames1294Version,
+  () => _ensureFurryGames1294(database, fetchPage: fetchPage),
+);
+
+Future<void> _ensureFurryGames1294(
+  AppDatabase database, {
+  Future<String> Function(String url)? fetchPage,
+}) async {
+  await database.customStatement(
+    'CREATE TABLE IF NOT EXISTS useful_seed_state '
+    '(seed_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
+  );
+  final rows = await database
+      .customSelect(
+        'SELECT seed_key FROM useful_seed_state WHERE seed_key = ?',
+        variables: [Variable.withString(furryGames1294Version)],
+      )
+      .get();
+  if (rows.isNotEmpty) return;
+  Future<String> fetch(String url) async {
+    if (fetchPage != null) return fetchPage(url);
+    final Response<String> response = await Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 20),
+        responseType: ResponseType.plain,
+      ),
+    ).get<String>(url);
+    return response.data ?? '';
+  }
+
+  List<StudioResource> games;
+  try {
+    games = parseFurryGames1294(await fetch(furryGames1294PageUrl));
+  } on Object catch (_) {
+    _directoryLinksLogger.info(
+      'DirectoryLinks leg source=furrygames1294 outcome=fetch-error '
+      'games=0 added=0 merged=0 unresolved=0',
+    );
+    return;
+  }
+  if (games.isEmpty) {
+    _directoryLinksLogger.info(
+      'DirectoryLinks leg source=furrygames1294 outcome=empty-parse '
+      'games=0 added=0 merged=0 unresolved=0',
+    );
+    return;
+  }
+  final Task6Repository repo = Task6Repository(database: database);
+  final List<StudioResource> existing = await repo.allResources();
+  final Map<String, StudioResource> byTitle = {};
+  final Map<String, StudioResource> byUrl = {};
+  for (final StudioResource r in existing) {
+    if (r.kind == ResourceKind.game || r.category == 'Games') {
+      byTitle.putIfAbsent(furryGamesTitleKey1294(r.title), () => r);
+    }
+    if (r.url.isNotEmpty) {
+      byUrl[usefulSeed1187NormalizeUrl(r.url)] = r;
+    }
+  }
+  int added = 0;
+  int merged = 0;
+  int unresolved = 0;
+  final List<StudioResource> fresh = [];
+  final Set<String> seenTitles = {};
+  for (final StudioResource game in games) {
+    final String key = furryGamesTitleKey1294(game.title);
+    if (!seenTitles.add(key)) continue;
+    final StudioResource? match =
+        byTitle[key] ?? byUrl[usefulSeed1187NormalizeUrl(game.url)];
+    if (match == null) {
+      fresh.add(game);
+      continue;
+    }
+    if (match.id == null) continue;
+    final StudioResource complement = furryGamesMerge1294(match, game);
+    if (complement.url != match.url ||
+        complement.description != match.description ||
+        complement.tags.join(',') != match.tags.join(',') ||
+        complement.imageUrl != match.imageUrl ||
+        complement.nsfw != match.nsfw ||
+        complement.author != match.author ||
+        complement.platform != match.platform) {
+      await repo.saveResource(complement, notify: false);
+      byTitle[key] = complement;
+      merged++;
+    }
+  }
+  // New games resolve their official/store link from the
+  // ficha in batches of 4 (§1293); a ficha without one, or
+  // a failed fetch, keeps the ficha URL and is counted.
+  for (int i = 0; i < fresh.length; i += 4) {
+    final List<StudioResource> batch = fresh.skip(i).take(4).toList();
+    final List<StudioResource> resolved = await Future.wait([
+      for (final StudioResource game in batch)
+        () async {
+          try {
+            final String? official = parseFurryGamesOfficial1294(
+              await fetch(game.url),
+            );
+            if (official == null) {
+              unresolved++;
+              return game;
+            }
+            return game.copyWith(url: official);
+          } on Object catch (_) {
+            unresolved++;
+            return game;
+          }
+        }(),
+    ]);
+    for (final StudioResource game in resolved) {
+      if (byUrl.containsKey(usefulSeed1187NormalizeUrl(game.url))) {
+        continue;
+      }
+      await repo.saveResource(game, notify: false);
+      byUrl[usefulSeed1187NormalizeUrl(game.url)] = game;
+      added++;
+    }
+  }
+  await database.customStatement(
+    'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
+    'VALUES (?, ?)',
+    [furryGames1294Version, DateTime.now().toIso8601String()],
+  );
+  Task6Repository.version.value++;
+  _directoryLinksLogger.info(
+    'DirectoryLinks leg source=furrygames1294 outcome=ok '
+    'games=${games.length} added=$added merged=$merged '
+    'unresolved=$unresolved',
+  );
+}
+
 /// Applies both directory-link legs once each. [fetchPage]
 /// is injectable for tests; real legs are bounded guest
 /// GETs of the public category pages, no cookies/account.
@@ -1496,4 +2342,11 @@ Future<void> _ensureDirectoryLinks1264(
     fetchPage: fetchPage,
   );
   await _ensureDirectoryRepair1274(database, fetchPage: fetchPage);
+  await _ensureGoFurryGameUrl1293(database, fetchPage: fetchPage);
+  await _ensureUsefulTags1291(database);
+  await _ensureUsefulDescription1292(database, fetchPage: fetchPage);
+  // §1294 last: GoFurry rows already repaired (§1291 tags,
+  // §1292 description, §1293 official URL) are the ones
+  // FurryGames complements; its new games land after them.
+  await _ensureFurryGames1294(database, fetchPage: fetchPage);
 }

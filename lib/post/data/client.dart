@@ -581,6 +581,8 @@ class PostClient {
   String? _weasylOwnLoginCache;
   final Map<String, String?> _itakuCursors = {};
   final Map<String, Set<int>> _itakuSeenIds = {};
+  bool _itakuNsfwHiddenTried = false;
+  static DateTime? _itakuNsfwHiddenFailedAt;
 
   final Map<int, EhentaiGallery> _ehentaiGalleries = {};
   final Map<int, Post> _ehentaiPosts = {};
@@ -4799,8 +4801,7 @@ class PostClient {
       );
       if (!_kurosearchFavouritesSynced) {
         _kurosearchFavouritesSynced = true;
-        final WebsitePageScriptRunner? runner =
-            websitePageScriptRunner;
+        final WebsitePageScriptRunner? runner = websitePageScriptRunner;
         String outcome = 'no-runner';
         int siteCount = 0;
         if (runner != null) {
@@ -4809,18 +4810,16 @@ class PostClient {
               pageUrl: rule34KurosearchFavouritesUrl,
               script: kurosearchFavouritesSyncScript,
               seedCookies: hiddenSeedCookies(identity.headers),
-              seedWebStorage: customHostWebStorageRawEntries(
-                identity.headers,
-              ),
+              seedWebStorage: customHostWebStorageRawEntries(identity.headers),
             ).timeout(const Duration(seconds: 25));
-            final parsed = kurosearchFavouritesSyncParse(
-              jsonDecode(text),
-            );
+            final parsed = kurosearchFavouritesSyncParse(jsonDecode(text));
             outcome = parsed.outcome;
             siteCount = parsed.ids.length;
             if (parsed.ids.isNotEmpty) {
-              ids = await KurosearchFavourites.instance
-                  .mergeSiteIds(identity.username, parsed.ids);
+              ids = await KurosearchFavourites.instance.mergeSiteIds(
+                identity.username,
+                parsed.ids,
+              );
             }
           } on Object catch (error) {
             outcome = hiddenSessionFailureOutcome(error);
@@ -11940,7 +11939,10 @@ class PostClient {
           like: like,
         ),
         waitForLoad: true,
-        seedCookies: hiddenSeedCookies(identity.headers),
+        // §1286 sweep: like seeds session-only
+        // like the feed's first attempt (§1285
+        // missed this leg).
+        seedCookies: hiddenSeedCookiesWithoutTransport(identity.headers),
         seedWebStorage: customHostWebStorageRawEntries(identity.headers),
       ).timeout(const Duration(seconds: 25));
       Object? decoded;
@@ -12094,6 +12096,11 @@ class PostClient {
           final Response response = await dio.get(
             fullUrl,
             options: Options(
+              // §1286: bound the Dio leg — an
+              // unbounded replay held the skeleton
+              // before the hidden leg ever ran.
+              sendTimeout: const Duration(seconds: 15),
+              receiveTimeout: const Duration(seconds: 15),
               responseType: ResponseType.json,
               headers: {
                 'Accept': 'application/json',
@@ -12125,82 +12132,70 @@ class PostClient {
           final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
           if (fetcher != null) {
             leg = 'hidden';
-            // §1285: transport cookies stripped
-            // (§1278 twin), session/storage intact.
-            final Map<String, String> seed =
-                hiddenSeedCookiesWithoutTransport(identity.headers);
+            // §1286: session-only seed first
+            // (§1285), full stored jar retry only
+            // if that leg fails — a headless
+            // window that cannot solve a fresh
+            // challenge otherwise burns readiness
+            // + fetcher in skeleton.
+            final List<Map<String, String>> attempts = tumblrHiddenSeedAttempts(
+              identity.headers,
+            );
+            Map<String, String> seed = attempts.first;
             final Map<String, String> storage = customHostWebStorageRawEntries(
               identity.headers,
             );
             try {
-              // §1208 (Okami 2026-12-30 13:12 CST PC:
-              // «Tumblr no carga con sesion»): the
-              // generic fetcher sends no x-csrf; run
-              // the feed as a page script like the
-              // §978 like, csrf scanned in page.
               final WebsitePageScriptRunner? runner = websitePageScriptRunner;
               String? text;
-              // §1237: an answered envelope is the
-              // site's own answer — the generic
-              // fetcher repeats the same request
-              // without csrf on the same per-host
-              // queue and cannot beat it; it only
-              // burned another skeleton leg. The
-              // fetcher stays for runner absent/throw.
               bool runnerAnswered = false;
               if (runner != null) {
-                // §1208 log amendment (Okami 2026-12-30
-                // 13:12 CST log): SessionDetect ready,
-                // Dio timeline 401 cookie present, and
-                // the hidden leg died failed-other in
-                // ~112 ms seeded=23 storage=9 — before
-                // any page read, the Tailspace §1194
-                // signature. That shared headless fix
-                // (per-cookie seeding, stage log) now
-                // covers this leg, but a runner throw
-                // must not kill the whole feed: fall
-                // through to the fetcher leg below.
-                try {
-                  final String envelope = await runner(
-                    pageUrl: 'https://www.tumblr.com/dashboard',
-                    script: tumblrFeedHiddenScript(
-                      fullUrl.startsWith('http')
-                          ? fullUrl
-                          : 'https://www.tumblr.com$fullUrl',
-                    ),
-                    waitForLoad: true,
-                    seedCookies: seed,
-                    seedWebStorage: storage,
-                    // §1237: align with the executor's
-                    // own 40 s pending budget — a
-                    // shorter client timeout abandons
-                    // the leg while it still holds the
-                    // per-host queue, so the retry
-                    // skeleton waits behind a zombie.
-                  ).timeout(const Duration(seconds: 45));
-                  final Object? decoded = jsonDecode(envelope);
-                  if (decoded is Map) {
-                    runnerAnswered = true;
+                for (int attempt = 0; attempt < attempts.length; attempt++) {
+                  seed = attempts[attempt];
+                  try {
+                    final String envelope = await runner(
+                      pageUrl: 'https://www.tumblr.com/dashboard',
+                      script: tumblrFeedHiddenScript(
+                        fullUrl.startsWith('http')
+                            ? fullUrl
+                            : 'https://www.tumblr.com$fullUrl',
+                      ),
+                      waitForLoad: true,
+                      seedCookies: seed,
+                      seedWebStorage: storage,
+                    ).timeout(const Duration(seconds: 45));
+                    final Object? decoded = jsonDecode(envelope);
+                    if (decoded is Map) {
+                      Logger('TumblrFeed').info(
+                        'TumblrFeed leg=hidden '
+                        'outcome=${decoded['outcome']} '
+                        'status=${decoded['status']} '
+                        'csrf=${decoded['csrf']} '
+                        'attempt=$attempt '
+                        'seeded=${seed.length} '
+                        'storage=${storage.length}',
+                      );
+                      if (decoded['outcome'] == 'ok') {
+                        text = '${decoded['body']}';
+                        runnerAnswered = true;
+                        break;
+                      }
+                      // Answered non-ok: only the
+                      // full-jar retry can beat it;
+                      // on the last attempt it is
+                      // the site's own answer (§1237).
+                      runnerAnswered = attempt == attempts.length - 1;
+                    }
+                  } on Object catch (e) {
                     Logger('TumblrFeed').info(
                       'TumblrFeed leg=hidden '
-                      'outcome=${decoded['outcome']} '
-                      'status=${decoded['status']} '
-                      'csrf=${decoded['csrf']} '
-                      'seeded=${seed.length} '
+                      'outcome=${hiddenSessionFailureOutcome(e)} '
+                      'stage=runner route=${route.path} '
+                      'attempt=$attempt '
+                      'page=$pageNumber seeded=${seed.length} '
                       'storage=${storage.length}',
                     );
-                    if (decoded['outcome'] == 'ok') {
-                      text = '${decoded['body']}';
-                    }
                   }
-                } on Object catch (e) {
-                  Logger('TumblrFeed').info(
-                    'TumblrFeed leg=hidden '
-                    'outcome=${hiddenSessionFailureOutcome(e)} '
-                    'stage=runner route=${route.path} '
-                    'page=$pageNumber seeded=${seed.length} '
-                    'storage=${storage.length}',
-                  );
                 }
               }
               if (text == null && !runnerAnswered) {
@@ -12209,7 +12204,7 @@ class PostClient {
                   url: fullUrl.startsWith('http')
                       ? fullUrl
                       : 'https://www.tumblr.com$fullUrl',
-                  seedCookies: seed,
+                  seedCookies: attempts.last,
                   seedWebStorage: storage,
                   // §1237: desktop executor budget is
                   // 30 s; abandoning at 25 left the
@@ -15393,14 +15388,23 @@ class PostClient {
       final bool sessionSaved =
           customHostBearerToken(identity.headers) != null ||
           hasItakuSession(identity.headers);
-      if (!nsfwAsked ||
-          !sessionSaved ||
+      if (!itakuNsfwHiddenRetryAllowed(
+            nsfwAsked: nsfwAsked,
+            sessionSaved: sessionSaved,
+            firstPage: cursor == null,
+            alreadyTried: _itakuNsfwHiddenTried ||
+                itakuNsfwHiddenCoolingDown(
+                  _itakuNsfwHiddenFailedAt,
+                  DateTime.now(),
+                ),
+          ) ||
           translated.favUsername != null ||
           translated.textPosts ||
           translated.username != null ||
           page.posts.any((post) => post.rating == Rating.e)) {
         return page;
       }
+      _itakuNsfwHiddenTried = true;
       final WebsitePageScriptRunner? runner = websitePageScriptRunner;
       if (runner == null) return page;
       final Map<String, String> seed = hiddenSeedCookies(identity.headers);
@@ -15422,7 +15426,7 @@ class PostClient {
           waitForLoad: true,
           seedCookies: seed,
           seedWebStorage: storage,
-        ).timeout(const Duration(seconds: 25));
+        ).timeout(itakuNsfwHiddenTimeout);
         final ({String outcome, int status, Object? data}) hidden =
             itakuStarredHiddenOutcome(envelope);
         final List<Post> posts = [
@@ -15456,6 +15460,7 @@ class PostClient {
               : Uri.tryParse(next)?.queryParameters['cursor'],
         );
       } on Object catch (err) {
+        _itakuNsfwHiddenFailedAt = DateTime.now();
         Logger('ItakuFeed').info(
           'ItakuFeed leg=hidden '
           'outcome=nsfw-${hiddenSessionFailureOutcome(err)} '
@@ -20829,15 +20834,32 @@ class PostClient {
           ),
         );
         _pixivThrowOnAjaxError(response);
-        final Object? data = response.data;
-        if (data is Map) {
-          final Object? body = data['body'];
-          if (body is Map) {
-            final int id =
-                int.tryParse(body['last_bookmark_id']?.toString() ?? '') ?? 0;
-            if (id > 0) _pixivBookmarkIds[illustId] = id;
-          }
+        // §1288: only a confirmed envelope with the
+        // new bookmark id counts; an unconfirmed 200
+        // throws so the hidden seeded leg retries
+        // instead of filling the heart unregistered.
+        if (!pixivBookmarkWriteConfirmed(response.data, bookmark: true)) {
+          _pixivLikeLogger.info('PixivLike leg', {
+            'action': 'add',
+            'leg': 'dio',
+            'outcome': 'unconfirmed',
+            'status': response.statusCode,
+          });
+          throw const PixivException(
+            'Pixiv did not confirm the like. Try again later.',
+          );
         }
+        final int? newId = pixivBookmarkIdFromAjax(
+          jsonEncode(pixivAjaxEnvelope(response.data)),
+        );
+        if (newId != null) _pixivBookmarkIds[illustId] = newId;
+        _pixivLikeLogger.info('PixivLike leg', {
+          'action': 'add',
+          'leg': 'dio',
+          'outcome': 'ok',
+          'status': response.statusCode,
+          'r18Identity': isPixivR18Host(identity.host),
+        });
         return;
       }
       int? bookmarkId = _pixivBookmarkIds[illustId];
@@ -20863,6 +20885,17 @@ class PostClient {
         ),
       );
       _pixivThrowOnAjaxError(response);
+      if (!pixivBookmarkWriteConfirmed(response.data, bookmark: false)) {
+        _pixivLikeLogger.info('PixivLike leg', {
+          'action': 'delete',
+          'leg': 'dio',
+          'outcome': 'unconfirmed',
+          'status': response.statusCode,
+        });
+        throw const PixivException(
+          'Pixiv did not confirm removing the like. Try again later.',
+        );
+      }
       _pixivBookmarkIds.remove(illustId);
       _pixivLikeLogger.info('PixivLike leg', {
         'action': 'delete',
@@ -20894,9 +20927,13 @@ class PostClient {
 
   void _pixivThrowOnAjaxError(Response response) {
     final Object? data = response.data;
+    // §1288: a JSON-string envelope counts too —
+    // error:true inside a string used to pass as
+    // success and the like never registered.
+    final Map<dynamic, dynamic>? envelope = pixivAjaxEnvelope(data);
     final bool failed =
         (data is String && isPixivChallengeHtml(data)) ||
-        (data is Map && data['error'] == true) ||
+        (envelope != null && envelope['error'] == true) ||
         (response.statusCode ?? 200) >= 400;
     if (failed) {
       _pixivLikeLogger.info('PixivLike leg', {
@@ -20905,7 +20942,7 @@ class PostClient {
             ? 'challenge-page'
             : response.statusCode == 403
             ? 'http-403'
-            : data is Map && data['error'] == true
+            : envelope != null && envelope['error'] == true
             ? 'ajax-error'
             : 'http-error',
         'status': response.statusCode,
@@ -20919,9 +20956,9 @@ class PostClient {
         response.statusCode,
       );
     }
-    if (data is Map && data['error'] == true) {
+    if (envelope != null && envelope['error'] == true) {
       throw PixivException(
-        'Pixiv: ${data['message'] ?? 'bookmark failed'}',
+        'Pixiv: ${envelope['message'] ?? 'bookmark failed'}',
         statusCode: response.statusCode,
       );
     }

@@ -235,6 +235,10 @@ Future<Object?> itakuApi(
         // shape itakuStarredUrl builds with Uri.https;
         // never the `key[]=` compatible form.
         listFormat: ListFormat.multi,
+        // §1289: bound the Dio leg too — an unbounded
+        // request sat behind the Home skeleton.
+        sendTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 15),
         headers: {'Accept': 'application/json', ...headers},
         validateStatus: (_) => true,
         responseType: ResponseType.json,

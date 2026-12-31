@@ -462,6 +462,34 @@ class ItakuSearchQuery {
 /// there. HAR is sanitized (no Cookie/Authorization
 /// headers to inspect), so auth mode stays as
 /// §1272/§1276 seeded it.
+/// §1289 (Okami 2026-12-31 11:47 CST, PC build
+/// §1276–§1285: «Itaku ya no me carga bien», Home
+/// skeleton): the §1276 hidden NSFW retry ran on
+/// every Dio page carrying zero e-rated rows — up to
+/// six fill attempts per grid page, 25 s each, behind
+/// the serial hidden queue — so Home sat skeleton
+/// instead of painting the Dio page it already had.
+/// The retry now runs once per client, first page
+/// only, bounded 12 s; later pages paint Dio at once.
+bool itakuNsfwHiddenRetryAllowed({
+  required bool nsfwAsked,
+  required bool sessionSaved,
+  required bool firstPage,
+  required bool alreadyTried,
+}) => nsfwAsked && sessionSaved && firstPage && !alreadyTried;
+
+const Duration itakuNsfwHiddenTimeout = Duration(seconds: 12);
+
+/// §1289 enmienda (log 2026-12-31 11:48 CST): three
+/// `nsfw-failed-timeout seeded=2 storage=1` legs ~27 s
+/// apart — a fresh client per refresh re-ran the
+/// blocking retry. A failed hidden leg cools down
+/// across clients; Dio paints meanwhile.
+const Duration itakuNsfwHiddenCooldown = Duration(minutes: 10);
+
+bool itakuNsfwHiddenCoolingDown(DateTime? failedAt, DateTime now) =>
+    failedAt != null && now.difference(failedAt) < itakuNsfwHiddenCooldown;
+
 Map<String, Object?> itakuImagesQueryParams(
   ItakuSearchQuery query, {
   required int pageSize,

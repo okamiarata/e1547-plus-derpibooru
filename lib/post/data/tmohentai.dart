@@ -140,6 +140,21 @@
 /// (MyGallery §1242 shape), any Dio error tries the
 /// hidden leg, and login HTML never counts usable.
 /// Loli/shota block unchanged.
+/// §1299 (Okami 2026-12-31 12:36 CST, PC Manga build
+/// §1276–§1285, toast Failed to add to favorites:
+/// «Tmohentai tambien esta dando error con los likes
+/// y favoritos»): every hidden leg still seeded the
+/// full saved jar, incl. the sign-in cf_clearance
+/// that answers a fresh bot check in a hidden window
+/// (§1285/§1290/§1296/§1298 family, this source
+/// unswept), so the like detail landed wall/guest
+/// (no toggle) or its POST was rejected, and the
+/// §1246 Favorites hidden leg hit the same wall.
+/// Session-only seed first, one full-jar retry only
+/// if transport cookies were stripped and the state
+/// is unchanged (Tumblr §1286 shape); an answered
+/// unconfirmed toggle never re-posts. Loli/shota
+/// block unchanged.
 library;
 
 import 'dart:convert';
@@ -1035,6 +1050,17 @@ bool tmoHentaiHtmlUsable(String html) {
       (lower.contains('tmohentai') || lower.contains('og:title'));
 }
 
+/// §1299 seed attempts: session-only first, one
+/// full-jar retry only if transport cookies were
+/// stripped (Tumblr §1286 shape).
+List<Map<String, String>> tmoHentaiSeedAttempts(Map<String, String>? headers) {
+  final Map<String, String> stripped = hiddenSeedCookiesWithoutTransport(
+    headers,
+  );
+  final Map<String, String> full = hiddenSeedCookies(headers);
+  return [stripped, if (full.length != stripped.length) full];
+}
+
 /// §1212: read [url] in the hidden browser (real
 /// browser agent; guest as-is, saved session seeded
 /// cookies + Web Storage when one exists). Own host
@@ -1045,35 +1071,51 @@ Future<String?> tmoHentaiHiddenDocument(
 }) async {
   if (!isTmoHentaiHost(Uri.tryParse(url)?.host ?? '')) return null;
   final WebsiteDocumentReader? reader = websiteDocumentReader;
-  if (reader != null) {
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  final attempts = tmoHentaiSeedAttempts(sessionHeaders);
+  for (int attempt = 0; attempt < attempts.length; attempt++) {
+    final Map<String, String> seedCookies = attempts[attempt];
+    if (reader != null) {
+      try {
+        final String html = await reader(
+          host: tmoHentaiBaseUrl,
+          url: url,
+          seedCookies: seedCookies,
+          seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+        );
+        if (tmoHentaiHtmlUsable(html) && !tmoHentaiLooksLikeLogin(html)) {
+          return html;
+        }
+      } on Object {
+        // §1246: reader throw/shell is not final.
+      }
+    }
+    if (runner == null) continue;
     try {
-      final String html = await reader(
-        host: tmoHentaiBaseUrl,
-        url: url,
-        seedCookies: hiddenSeedCookies(sessionHeaders),
+      final String text = await runner(
+        pageUrl: url,
+        script: tmoHentaiReadScript,
+        seedCookies: seedCookies,
         seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+      ).timeout(const Duration(seconds: 25));
+      final Object? decoded = jsonDecode(text);
+      final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
+      final bool ok = decoded is Map && decoded['outcome'] == 'ok';
+      _logger.info(
+        'TmoHentai leg=hidden outcome=read-${ok ? 'ok' : 'unusable'} '
+        'attempt=$attempt seeded=${seedCookies.length}',
       );
-      if (tmoHentaiHtmlUsable(html) && !tmoHentaiLooksLikeLogin(html)) {
+      if (ok && tmoHentaiHtmlUsable(html) && !tmoHentaiLooksLikeLogin(html)) {
         return html;
       }
     } on Object {
-      // §1246: reader throw/shell is not final.
+      _logger.info(
+        'TmoHentai leg=hidden outcome=read-error '
+        'attempt=$attempt seeded=${seedCookies.length}',
+      );
     }
   }
-  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
-  if (runner == null) return null;
-  final String text = await runner(
-    pageUrl: url,
-    script: tmoHentaiReadScript,
-    seedCookies: hiddenSeedCookies(sessionHeaders),
-    seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-  ).timeout(const Duration(seconds: 35));
-  final Object? decoded = jsonDecode(text);
-  final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
-  final bool ok = decoded is Map && decoded['outcome'] == 'ok';
-  return ok && tmoHentaiHtmlUsable(html) && !tmoHentaiLooksLikeLogin(html)
-      ? html
-      : null;
+  return null;
 }
 
 /// §1246 seeded read script: waits for real work
@@ -1123,7 +1165,6 @@ const String tmoHentaiReadScript = r'''
   poll();
 })();
 ''';
-
 
 /// §1246 enmienda log (2026-12-30 16:48 CST):
 /// Dio GET /favoritos answered 404 twice and the
@@ -1194,35 +1235,40 @@ Future<String?> _hiddenFavoritesNavLeg({
 }) async {
   final WebsitePageScriptRunner? runner = websitePageScriptRunner;
   if (runner == null) return null;
-  final int seeded = hiddenSeedCookies(sessionHeaders).length;
   final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
-  try {
-    final String text = await runner(
-      pageUrl: tmoHentaiBaseUrl,
-      script: tmoHentaiFavoritesNavScript,
-      seedCookies: hiddenSeedCookies(sessionHeaders),
-      seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-    ).timeout(const Duration(seconds: 35));
-    final Object? decoded = jsonDecode(text);
-    final String outcome = decoded is Map ? '${decoded['outcome'] ?? ''}' : '';
-    final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
-    final bool ok =
-        outcome == 'ok' &&
-        tmoHentaiHtmlUsable(html) &&
-        !tmoHentaiLooksLikeLogin(html);
-    _logger.info(
-      'TmoHentai leg=hidden outcome=favorites-nav-$outcome '
-      'seeded=$seeded storage=$storage',
-    );
-    return ok ? html : null;
-  } on Object catch (error) {
-    _logger.info(
-      'TmoHentai leg=hidden '
-      'outcome=favorites-nav-${hiddenSessionFailureOutcome(error)} '
-      'seeded=$seeded storage=$storage',
-    );
-    return null;
+  final attempts = tmoHentaiSeedAttempts(sessionHeaders);
+  for (int attempt = 0; attempt < attempts.length; attempt++) {
+    final Map<String, String> seedCookies = attempts[attempt];
+    try {
+      final String text = await runner(
+        pageUrl: tmoHentaiBaseUrl,
+        script: tmoHentaiFavoritesNavScript,
+        seedCookies: seedCookies,
+        seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+      ).timeout(const Duration(seconds: 25));
+      final Object? decoded = jsonDecode(text);
+      final String outcome = decoded is Map
+          ? '${decoded['outcome'] ?? ''}'
+          : '';
+      final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
+      final bool ok =
+          outcome == 'ok' &&
+          tmoHentaiHtmlUsable(html) &&
+          !tmoHentaiLooksLikeLogin(html);
+      _logger.info(
+        'TmoHentai leg=hidden outcome=favorites-nav-$outcome '
+        'attempt=$attempt seeded=${seedCookies.length} storage=$storage',
+      );
+      if (ok) return html;
+    } on Object catch (error) {
+      _logger.info(
+        'TmoHentai leg=hidden '
+        'outcome=favorites-nav-${hiddenSessionFailureOutcome(error)} '
+        'attempt=$attempt seeded=${seedCookies.length} storage=$storage',
+      );
+    }
   }
+  return null;
 }
 
 Future<String?> _hiddenLeg(
@@ -1230,7 +1276,7 @@ Future<String?> _hiddenLeg(
   int? status, {
   Map<String, String>? sessionHeaders,
 }) async {
-  final int seeded = hiddenSeedCookies(sessionHeaders).length;
+  final int seeded = hiddenSeedCookiesWithoutTransport(sessionHeaders).length;
   final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
   try {
     final String? hidden = await tmoHentaiHiddenDocument(
@@ -1241,8 +1287,7 @@ Future<String?> _hiddenLeg(
       'TmoHentai leg=hidden '
       'outcome=${hidden != null
           ? 'ok'
-          : websiteDocumentReader == null &&
-                websitePageScriptRunner == null
+          : websiteDocumentReader == null && websitePageScriptRunner == null
           ? 'no-reader'
           : 'unusable'} '
       'status=$status seeded=$seeded storage=$storage',
@@ -1291,7 +1336,7 @@ Future<String> _fetchHtml(
   Map<String, String>? sessionHeaders,
 }) async {
   final bool hasSession =
-      hiddenSeedCookies(sessionHeaders).isNotEmpty ||
+      hiddenSeedCookiesWithoutTransport(sessionHeaders).isNotEmpty ||
       customHostWebStorageRawEntries(sessionHeaders).isNotEmpty;
   Future<String> hiddenOrThrow(int? status) async {
     final String? hidden = await _hiddenLeg(
@@ -1988,62 +2033,80 @@ Future<void> tmoHentaiSetFavorite(
   final String detailUrl = '$tmoHentaiBaseUrl/$slug';
   final WebsitePageScriptRunner? runner = websitePageScriptRunner;
   if (runner != null) {
-    try {
-      final String envelope = await runner(
-        pageUrl: detailUrl,
-        script: tmoHentaiFavoriteHiddenScript(favorite: favorite),
-        waitForLoad: true,
-        seedCookies: hiddenSeedCookies({'cookie': ?cookie}),
-      ).timeout(const Duration(seconds: 25));
-      Object? decoded;
+    final attempts = tmoHentaiSeedAttempts({'cookie': ?cookie});
+    for (int attempt = 0; attempt < attempts.length; attempt++) {
       try {
-        decoded = jsonDecode(envelope);
-      } on Object {
-        decoded = null;
-      }
-      if (decoded is Map) {
-        final String outcome = decoded['outcome']?.toString() ?? 'error';
-        final int status = int.tryParse('${decoded['status']}') ?? 0;
-        final String? active = decoded['active']?.toString();
-        final String? favoriteStatus = decoded['favoriteStatus']?.toString();
-        if (outcome == 'already') {
-          _logger.info('TmoHentaiLike leg=hidden outcome=already');
-          return;
+        final String envelope = await runner(
+          pageUrl: detailUrl,
+          script: tmoHentaiFavoriteHiddenScript(favorite: favorite),
+          waitForLoad: true,
+          seedCookies: attempts[attempt],
+        ).timeout(const Duration(seconds: 25));
+        Object? decoded;
+        try {
+          decoded = jsonDecode(envelope);
+        } on Object {
+          decoded = null;
         }
-        if (outcome == 'posted') {
-          final bool confirmed =
-              status >= 200 &&
-              status < 300 &&
-              (favorite
-                  ? favoriteStatus != null && active == favoriteStatus
-                  : active != favoriteStatus);
-          _logger.info(
-            'TmoHentaiLike leg=hidden '
-            'outcome=${confirmed ? 'ok' : 'unconfirmed'} status=$status',
-          );
-          if (confirmed) return;
-          if (status != 401 && status != 403 && status != 419) {
-            // Answered but not confirmed: never toggle
-            // again on a guess.
-            throw const TmoHentaiException(
-              'TMOHentai no confirmó el favorito. '
-              'Reconecta la sesión web y reintenta.',
+        if (decoded is Map) {
+          final String outcome = decoded['outcome']?.toString() ?? 'error';
+          final int status = int.tryParse('${decoded['status']}') ?? 0;
+          final String? active = decoded['active']?.toString();
+          final String? favoriteStatus = decoded['favoriteStatus']?.toString();
+          if (outcome == 'already') {
+            _logger.info(
+              'TmoHentaiLike leg=hidden outcome=already '
+              'attempt=$attempt seeded=${attempts[attempt].length}',
             );
+            return;
           }
-          // Rejected (session/CSRF): state unchanged,
-          // the saved-cookie leg below may still hold.
+          if (outcome == 'posted') {
+            final bool confirmed =
+                status >= 200 &&
+                status < 300 &&
+                (favorite
+                    ? favoriteStatus != null && active == favoriteStatus
+                    : active != favoriteStatus);
+            _logger.info(
+              'TmoHentaiLike leg=hidden '
+              'outcome=${confirmed ? 'ok' : 'unconfirmed'} status=$status '
+              'attempt=$attempt seeded=${attempts[attempt].length}',
+            );
+            if (confirmed) return;
+            if (status != 401 && status != 403 && status != 419) {
+              // Answered but not confirmed: never toggle
+              // again on a guess.
+              throw const TmoHentaiException(
+                'TMOHentai no confirmó el favorito. '
+                'Reconecta la sesión web y reintenta.',
+              );
+            }
+            // Rejected (session/CSRF): state unchanged,
+            // §1299 full-jar attempt / Dio leg may hold.
+            continue;
+          } else {
+            _logger.info(
+              'TmoHentaiLike leg=hidden outcome=$outcome status=$status '
+              'attempt=$attempt seeded=${attempts[attempt].length}',
+            );
+            continue;
+          }
         } else {
           _logger.info(
-            'TmoHentaiLike leg=hidden outcome=$outcome status=$status',
+            'TmoHentaiLike leg=hidden outcome=error status=0 '
+            'attempt=$attempt seeded=${attempts[attempt].length}',
           );
+          continue;
         }
-      } else {
-        _logger.info('TmoHentaiLike leg=hidden outcome=error status=0');
+      } on TmoHentaiException {
+        rethrow;
+      } on Object {
+        _logger.info(
+          'TmoHentaiLike leg=hidden outcome=error status=0 '
+          'attempt=$attempt seeded=${attempts[attempt].length}',
+        );
+        continue;
       }
-    } on TmoHentaiException {
-      rethrow;
-    } on Object {
-      _logger.info('TmoHentaiLike leg=hidden outcome=error status=0');
     }
   }
   final Map<String, String> headers = {
@@ -2053,7 +2116,12 @@ Future<void> tmoHentaiSetFavorite(
   try {
     page = await dio.get<dynamic>(
       detailUrl,
-      options: Options(responseType: ResponseType.plain, headers: headers),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: headers,
+        sendTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 15),
+      ),
     );
   } on DioException catch (e) {
     _logger.info(
@@ -2089,6 +2157,8 @@ Future<void> tmoHentaiSetFavorite(
       data: {'_token': toggle.csrf, 'status': toggle.favoriteStatus},
       options: Options(
         responseType: ResponseType.plain,
+        sendTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 15),
         contentType: Headers.formUrlEncodedContentType,
         headers: {
           ...headers,

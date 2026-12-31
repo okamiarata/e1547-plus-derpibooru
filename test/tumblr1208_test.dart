@@ -16,18 +16,18 @@ void main() {
 
   test('§1208 client runs feed page script seeded', () {
     final src = File('lib/post/data/client.dart').readAsStringSync();
-    final i = src.indexOf('§1208');
+    final i = src.indexOf('§1286: session-only seed first');
     expect(i, greaterThan(0));
-    final window = src.substring(i, i + 2600);
+    final window = src.substring(i, i + 5200);
     expect(window, contains('tumblrFeedHiddenScript'));
     expect(window, contains('seedWebStorage: storage'));
   });
 
   test('§1208 log amendment runner throw falls to fetcher', () {
     final src = File('lib/post/data/client.dart').readAsStringSync();
-    final i = src.indexOf('§1208 log amendment');
+    final i = src.indexOf('§1286: session-only seed first');
     expect(i, greaterThan(0));
-    final window = src.substring(i, i + 4200);
+    final window = src.substring(i, i + 5200);
     expect(window, contains('stage=runner'));
     expect(window, contains('hiddenSessionFailureOutcome'));
     // Fetcher leg still reachable after the runner catch
