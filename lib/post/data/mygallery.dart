@@ -609,7 +609,27 @@ String myGalleryReadScript(String prefix) =>
 /// like Weasyl §1258 / FurAffinity §1251;
 /// timeout is unusable, session never deleted.
 const Duration myGalleryReaderTimeout = Duration(seconds: 12);
-const Duration myGalleryRunnerTimeout = Duration(seconds: 35);
+/// §1306 (Okami 2026-12-31 13:36 CST, PC build
+/// §1286–§1299 log: «Aun da error my hentai
+/// gallery», Dio profile 403, hidden favorites
+/// failed-timeout attempt=1 seeded=4): the caller
+/// bounds (runner 35 s, favourites 25 s) were
+/// shorter than the desktop hidden leg itself —
+/// readiness polls up to ~30 s past the wall
+/// before the script (12–22 s deadline) even
+/// starts. The timeout abandoned attempt 0 while
+/// it kept the serial hidden queue, so attempt 1
+/// queued behind a leg nobody awaited and died
+/// on its own bound without running. Bounds now
+/// cover readiness + script deadline; a wall
+/// that never clears throws from readiness and
+/// the full-jar retry actually runs.
+const Duration myGalleryRunnerTimeout = Duration(seconds: 55);
+// §1307: +5 s slack for create/seed/launch around
+// readiness (~30 s) + script deadline (12 s), so
+// the caller never abandons attempt 0 in the
+// per-host queue for attempt 1 to die behind.
+const Duration myGalleryFavoritesRunnerTimeout = Duration(seconds: 50);
 
 Future<String?> myGalleryHiddenDocument(
   String host,
@@ -1229,7 +1249,7 @@ Future<List<Post>> myGallerySearch(
               : posts.isEmpty
               ? 'empty'
               : 'ok'} '
-          'favorites=true posts=${posts.length}',
+          'favorites=true host=${config.name} posts=${posts.length}',
         );
         // Profile tab may render favourites only
         // after JS activates #favorites; empty
@@ -1239,20 +1259,20 @@ Future<List<Post>> myGallerySearch(
         if (!login && favUrl.contains('#favorites')) {
           _logger.info(
             'MyGallery leg leg=dio outcome=profile-tab '
-            'favorites=true posts=0',
+            'favorites=true host=${config.name} posts=0',
           );
         } else if (!login)
           return posts;
       } else {
         _logger.info(
-          'MyGallery leg leg=dio outcome=no-link favorites=true posts=0',
+          'MyGallery leg leg=dio outcome=no-link favorites=true host=${config.name} posts=0',
         );
       }
     } on Object catch (error) {
       _logger.info(
         'MyGallery leg leg=dio '
         'outcome=${hiddenSessionFailureOutcome(error)} '
-        'favorites=true posts=0',
+        'favorites=true host=${config.name} posts=0',
       );
     }
     final WebsitePageScriptRunner? favRunner = websitePageScriptRunner;
@@ -1277,13 +1297,13 @@ Future<List<Post>> myGallerySearch(
           script: myGalleryFavoritesScript(config.prefix),
           seedCookies: seed,
           seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-        ).timeout(const Duration(seconds: 25));
+        ).timeout(myGalleryFavoritesRunnerTimeout);
       } on Object catch (error) {
         lastOutcome = hiddenSessionFailureOutcome(error);
         _logger.info(
           'MyGallery leg leg=hidden '
           'outcome=$lastOutcome attempt=$attempt '
-          'favorites=true seeded=${seed.length} storage=$storage',
+          'favorites=true host=${config.name} seeded=${seed.length} storage=$storage',
         );
         continue;
       }
@@ -1301,7 +1321,7 @@ Future<List<Post>> myGallerySearch(
       ];
       _logger.info(
         'MyGallery leg leg=hidden outcome=$outcome attempt=$attempt '
-        'favorites=true posts=${posts.length} '
+        'favorites=true host=${config.name} posts=${posts.length} '
         'seeded=${seed.length} storage=$storage',
       );
       if (outcome == 'ok' || outcome == 'empty') return posts;
@@ -1684,6 +1704,43 @@ String myGalleryFavoritesScript(String prefix) =>
 (function(){
   var deadline = Date.now() + 12000;
   var tabClicked = false;
+  // §1307 (Okami 2026-12-31 13:39 CST, PC build
+  // §1286-§1299 log: MyMangaGallery Dio profile-tab
+  // empty, hidden favorites failed-timeout attempt=0
+  // seeded=3): the tab click below was the §1244
+  // navigation trap left behind — a tab anchor whose
+  // href carries a path (not a pure #favorites hash
+  // on this page) navigates the hidden window and
+  // destroys this script context before post() can
+  // answer, so the leg burned its whole bound with
+  // no outcome. Fetch that served href same-origin
+  // like the nav link; click only a pure-hash tab
+  // on this pathname or a data-target button.
+  var fetchHref = function(href){
+    var ctrl = new AbortController();
+    var timer = setTimeout(function(){ ctrl.abort(); }, 10000);
+    fetch(href, {credentials: 'include',
+      headers: {'Accept': 'text/html,*/*'}, signal: ctrl.signal})
+    .then(function(r){
+      clearTimeout(timer);
+      return r.text().then(function(html){
+        var cards = new RegExp('/$prefix/[0-9]+').test(html);
+        var lower = html.toLowerCase();
+        var login = /sign in|log in|login/.test(lower) &&
+          lower.indexOf('type="password"') !== -1;
+        var wall = /just a moment|checking your browser|cf-challenge|attention required/.test(lower);
+        post(JSON.stringify({
+          outcome: cards && !wall ? 'ok' :
+            wall ? 'wall' : login ? 'login' : 'empty',
+          html: html}));
+      });
+    }).catch(function(e){
+      clearTimeout(timer);
+      post(JSON.stringify({
+        outcome: (e && e.name === 'AbortError') ? 'timeout' : 'fetch',
+        html: ''}));
+    });
+  };
   var poll = function(){
     var section = document.querySelector('#favorites') ||
       document.querySelector('#favourites');
@@ -1693,6 +1750,10 @@ String myGalleryFavoritesScript(String prefix) =>
         var tab = document.querySelector('a[href\$="#favorites"]') ||
           document.querySelector('[data-target="#favorites"]') ||
           document.querySelector('[data-bs-target="#favorites"]');
+        if (tab && tab.tagName === 'A' &&
+            tab.pathname !== location.pathname) {
+          fetchHref(tab.href); return;
+        }
         if (tab) tab.click();
       }
       var scope = section ? section.innerHTML : document.body.innerHTML;
@@ -1701,7 +1762,9 @@ String myGalleryFavoritesScript(String prefix) =>
         post(JSON.stringify({outcome: 'ok', html: scope})); return;
       }
       if (Date.now() > deadline) {
-        post(JSON.stringify({outcome: 'empty', html: scope})); return;
+        var lower = scope.toLowerCase();
+        var wall = /just a moment|checking your browser|cf-challenge|attention required/.test(lower);
+        post(JSON.stringify({outcome: wall ? 'wall' : 'empty', html: scope})); return;
       }
       setTimeout(poll, 700); return;
     }
@@ -1721,35 +1784,11 @@ String myGalleryFavoritesScript(String prefix) =>
       }
       setTimeout(poll, 700); return;
     }
-    // §1244: fetch the served link same-origin
-    // instead of clicking it: a full navigation
-    // destroys this script context before post()
-    // can answer, so Favorites died as generic
-    // Failed on PC. Never a guessed route: the
-    // href is the one the site's nav served.
-    var ctrl = new AbortController();
-    var timer = setTimeout(function(){ ctrl.abort(); }, 10000);
-    fetch(link.href, {credentials: 'include',
-      headers: {'Accept': 'text/html,*/*'}, signal: ctrl.signal})
-    .then(function(r){
-      clearTimeout(timer);
-      return r.text().then(function(html){
-        var cards = new RegExp('/$prefix/[0-9]+').test(html);
-        var lower = html.toLowerCase();
-        var login = /sign in|log in|login/.test(lower) &&
-          lower.indexOf('type="password"') !== -1;
-        var wall = /just a moment|checking your browser|cf-challenge/.test(lower);
-        post(JSON.stringify({
-          outcome: cards && !wall ? 'ok' :
-            wall ? 'wall' : login ? 'login' : 'empty',
-          html: html}));
-      });
-    }).catch(function(e){
-      clearTimeout(timer);
-      post(JSON.stringify({
-        outcome: (e && e.name === 'AbortError') ? 'timeout' : 'fetch',
-        html: ''}));
-    });
+    // §1244/§1307: fetch the served link same-origin
+    // instead of clicking it (see fetchHref above).
+    // Never a guessed route: the href is the one
+    // the site's nav served.
+    fetchHref(link.href);
   };
   poll();
 })();

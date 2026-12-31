@@ -15,6 +15,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/user/user.dart';
@@ -1429,6 +1430,26 @@ for (let i = 0; i < 30; i++) {
 post('html:' + document.documentElement.outerHTML);
 ''';
 
+/// §1305 (Okami 2026-12-31 13:29 CST, PC build
+/// §1286–§1299: «Y sheezy art aun no carga»): §1285
+/// stripped transport cookies from every Sheezy
+/// hidden leg and never retried — the exact twin
+/// Tumblr §1286 fixed and nhentai §1298/TMOHentai
+/// §1299/Pixiv §1300 swept, named unswept in the
+/// 12:11 repaso. If the headless window cannot mint
+/// a fresh clearance, stripped-only seeding dies on
+/// the interstitial. Session/storage-only first
+/// (§1285 intact), one full-jar retry only when
+/// transport cookies were stripped.
+List<Map<String, String>> sheezyHiddenSeedAttempts(
+  Map<String, String>? headers,
+) {
+  final Map<String, String> stripped =
+      hiddenSeedCookiesWithoutTransport(headers);
+  final Map<String, String> full = hiddenSeedCookies(headers);
+  return [stripped, if (full.length != stripped.length) full];
+}
+
 Future<String?> sheezyHiddenDocument(
   String url, {
   Map<String, String>? identityHeaders,
@@ -1440,55 +1461,80 @@ Future<String?> sheezyHiddenDocument(
   // §1207: prefer the script runner so the read waits
   // for painted cards; the plain document reader is
   // the fallback when no runner is registered.
-  // §1236 (Okami 2026-12-30 16:22 CST, PC build
-  // §1190–§1221: «No carga sheezy art»): that build
-  // carries §1207 but not the §1223 async-predicate
-  // spelling, so the headless runner leg died before
-  // the bridge answer (same root as FurAffinity
-  // §1223 / Philomena §1230) — and a runner throw or
-  // shell answer was final here, never falling to
-  // the seeded reader (Tumblr §1208 shape). Runner
-  // failure/unusable now falls through to the reader
-  // leg, same host, same seeding; with no reader the
-  // runner error still propagates for the log.
+  // §1236: runner failure/unusable falls through to
+  // the reader leg, same host, same seeding; with no
+  // reader the runner error still propagates.
+  // §1305: both legs run per seed attempt (stripped
+  // first, full jar once on failure).
   final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  final Map<String, String> seedStorage =
+      customHostWebStorageRawEntries(identityHeaders);
   Object? runnerError;
   StackTrace? runnerStack;
-  if (runner != null) {
-    try {
-      final String envelope = await runner(
-        pageUrl: url,
-        script: sheezyHiddenReadScript,
-        waitForLoad: true,
-        seedCookies: hiddenSeedCookiesWithoutTransport(identityHeaders),
-        // §1181 log: capture ready with only cf_clearance
-        // in the jar — Sheezy's session lives in Web
-        // Storage, so cookie seeding alone ran guest.
-        seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
-      ).timeout(const Duration(seconds: 35));
-      if (envelope.startsWith('html:')) {
-        final String html = envelope.substring('html:'.length);
-        if (sheezyHtmlUsable(html)) return html;
+  final List<Map<String, String>> attempts =
+      sheezyHiddenSeedAttempts(identityHeaders);
+  for (int attempt = 0; attempt < attempts.length; attempt++) {
+    final Map<String, String> seedCookies = attempts[attempt];
+    if (runner != null) {
+      try {
+        final String envelope = await runner(
+          pageUrl: url,
+          script: sheezyHiddenReadScript,
+          waitForLoad: true,
+          seedCookies: seedCookies,
+          // §1181 log: capture ready with only
+          // cf_clearance in the jar — Sheezy's session
+          // lives in Web Storage, so cookie seeding
+          // alone ran guest.
+          seedWebStorage: seedStorage,
+        ).timeout(const Duration(seconds: 25));
+        if (envelope.startsWith('html:')) {
+          final String html = envelope.substring('html:'.length);
+          if (sheezyHtmlUsable(html)) {
+            Logger('Sheezy').info(
+              'Sheezy leg=hidden outcome=ok attempt=$attempt '
+              'seeded=${seedCookies.length} '
+              'storage=${seedStorage.length}',
+            );
+            return html;
+          }
+        }
+      } on Object catch (e, stack) {
+        runnerError = e;
+        runnerStack = stack;
       }
-    } on Object catch (e, stack) {
-      runnerError = e;
-      runnerStack = stack;
     }
-  }
-  final WebsiteDocumentReader? reader = websiteDocumentReader;
-  if (reader == null) {
-    if (runnerError != null) {
-      Error.throwWithStackTrace(runnerError, runnerStack!);
+    if (reader != null) {
+      try {
+        final String html = await reader(
+          host: 'https://sheezy.art',
+          url: url,
+          seedCookies: seedCookies,
+          seedWebStorage: seedStorage,
+        ).timeout(const Duration(seconds: 20));
+        if (sheezyHtmlUsable(html)) {
+          Logger('Sheezy').info(
+            'Sheezy leg=reader outcome=ok attempt=$attempt '
+            'seeded=${seedCookies.length} '
+            'storage=${seedStorage.length}',
+          );
+          return html;
+        }
+      } on Object catch (e, stack) {
+        runnerError ??= e;
+        runnerStack ??= stack;
+      }
     }
-    return null;
+    Logger('Sheezy').info(
+      'Sheezy leg=hidden outcome=unusable attempt=$attempt '
+      'seeded=${seedCookies.length} storage=${seedStorage.length}',
+    );
   }
-  final String html = await reader(
-    host: 'https://sheezy.art',
-    url: url,
-    seedCookies: hiddenSeedCookiesWithoutTransport(identityHeaders),
-    seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
-  );
-  return sheezyHtmlUsable(html) ? html : null;
+  if (reader == null && runnerError != null) {
+    Error.throwWithStackTrace(runnerError, runnerStack!);
+  }
+  return null;
 }
 
 /// §1181 honest Sheezy error: signed-in names the saved

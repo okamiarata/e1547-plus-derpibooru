@@ -353,13 +353,19 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       // §1166 amendment: seed only the sign-in twin, never
       // www+apex duplicates of the same session cookie
       // (duplicate `sess` -> Inkbunny Invalid request).
+      final bool family =
+          isPixivHost(_targetHost) ||
+          isBoothHost(_targetHost) ||
+          isFanboxHost(_targetHost);
       final List<Cookie> seed = [
         for (final String domain in captureSeedDomains(
           signInUrl: widget.initialUrl ?? normalizeHostUrl(_targetHost),
           captureUrls: captureUrlsForHost(_targetHost),
         ))
           for (final MapEntry<String, String> e in stored.entries)
-            if (!isCloudflareCookie(e.key))
+            if (!isCloudflareCookie(e.key) &&
+                (!family ||
+                    isPixivFamilySessionCookieNameForHost(domain, e.key)))
               Cookie(e.key, e.value)
                 ..domain = domain
                 ..path = '/'
@@ -1757,9 +1763,7 @@ List<Cookie> scopeCaptureHarvest(
         // FANBOXSESSID, BOOTH: its plaza session;
         // pixivision: none) — everything else they set
         // belongs to that service, never to www reads.
-        if (!pixivFamilySessionCookieNamesForHost(
-          originHost,
-        ).contains(cookie.name)) {
+        if (!isPixivFamilySessionCookieNameForHost(originHost, cookie.name)) {
           continue;
         }
       }

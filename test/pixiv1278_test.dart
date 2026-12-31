@@ -42,7 +42,8 @@ void main() {
         start,
         client.indexOf('_pixivSetBookmarkDio(', start),
       );
-      expect(like, contains('pixivHiddenSeedCookies('));
+      // §1300: attempts helper, session-only first.
+      expect(like, contains('pixivHiddenSeedAttempts('));
       expect(like, isNot(contains('hiddenSeedCookies(identity.headers)')));
       expect(like, contains("'x-requested-with': 'XMLHttpRequest'"));
       // Storage seeding §1206 stays.

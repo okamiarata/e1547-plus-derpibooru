@@ -19,6 +19,10 @@ import 'package:dio/dio.dart';
 
 const String itakuBaseUrl = 'https://itaku.ee';
 
+/// §1301 guest-retry marker, stripped by the dio
+/// interceptor; never leaves the app.
+const String itakuGuestHeader = 'x-fluffyhoofs-itaku-guest';
+
 class ItakuException implements Exception {
   const ItakuException(this.message, {this.status});
 

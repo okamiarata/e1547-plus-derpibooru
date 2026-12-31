@@ -478,14 +478,72 @@ bool itakuNsfwHiddenRetryAllowed({
   required bool alreadyTried,
 }) => nsfwAsked && sessionSaved && firstPage && !alreadyTried;
 
+/// §1301 (Okami 2026-12-31 13:01 CST, PC build
+/// §1286–§1299: «Itaku sigue sin cargar, algo paso
+/// en estas ultimas 2 builds que ya ni carga
+/// itaku»): §1276 HAR shape sends use_blacklist=true
+/// always; with an expired saved token (§1272
+/// seeding) Dio can 401/403 before the hidden leg
+/// ever runs, and §1289's 12 s hidden cap still
+/// retained a received Dio page behind skeleton.
+/// Guest fallback paints public Home/Hot; hidden
+/// NSFW retry is capped short, never skeleton-long.
+/// Enmienda §1301 (Okami 2026-12-31 13:02 CST:
+/// «Perdona, si cargo, solo tardo mucho»): it did
+/// load — slowness, not an eternal skeleton, and
+/// no 401/403 is proven; the guest retry stays a
+/// refusal guard, not the named cause. The stack
+/// retaining the first paint is the slow list leg
+/// (§1270 log: pages 3.6–7.9 s apart), detail
+/// enrichment behind batch barriers, the hidden
+/// NSFW retry, and fill attempts fetching another
+/// slow page to top 27 rows up to 30. Enrichment
+/// now runs as a continuous pool (same concurrency
+/// §1270 chose, no batch straggler) and a page
+/// two-thirds full paints instead of filling.
+/// §1302 (Okami 2026-12-31 13:03 CST, PC build
+/// §1286–§1299: «Tambien tarda en recargar con
+/// scroll, y si te das cuenta aun no muestra
+/// nsfw»): the §1301 4 s cap starved the hidden
+/// leg (page load + in-page fetch never fits),
+/// its timeout then armed the 10 min cooldown,
+/// so NSFW could never land. The hidden leg now
+/// runs in parallel with Dio (client.dart) with
+/// a realistic cap; Dio NSFW wins without waiting.
 const Duration itakuNsfwHiddenTimeout = Duration(seconds: 12);
+
+bool itakuGuestRetryAllowed({
+  required int? status,
+  required bool sessionSaved,
+  required bool fav,
+}) => sessionSaved && !fav && (status == 401 || status == 403);
+
+/// §1301 enmienda: detail-enrichment concurrency,
+/// the §1270 rate-limit-safe width, run as a pool.
+/// §1302: scroll pages enrich ~30 tagless list
+/// rows through detail; pool 4 made every scroll
+/// page wait ~8 serial detail rounds. 8 halves
+/// that, still under the §1270 burst of 15 that
+/// tripped the rate limit, and the shared 429
+/// cooldown in itakuApi still guards the leg.
+const int itakuEnrichConcurrency = 8;
+
+/// §1301 enmienda: a grid page at least two-thirds
+/// full paints; topping it up costs another slow
+/// list leg (plus its enrichment) behind skeleton.
+/// Cursor state is kept either way, so scroll
+/// continues from the next real page. Heavily
+/// filtered searches (rating/tag) stay under the
+/// threshold and keep filling as before.
+bool itakuFillSatisfied({required int collected, required int perPage}) =>
+    perPage > 0 && collected * 3 >= perPage * 2;
 
 /// §1289 enmienda (log 2026-12-31 11:48 CST): three
 /// `nsfw-failed-timeout seeded=2 storage=1` legs ~27 s
 /// apart — a fresh client per refresh re-ran the
 /// blocking retry. A failed hidden leg cools down
 /// across clients; Dio paints meanwhile.
-const Duration itakuNsfwHiddenCooldown = Duration(minutes: 10);
+const Duration itakuNsfwHiddenCooldown = Duration(minutes: 2);
 
 bool itakuNsfwHiddenCoolingDown(DateTime? failedAt, DateTime now) =>
     failedAt != null && now.difference(failedAt) < itakuNsfwHiddenCooldown;
@@ -736,6 +794,7 @@ Future<ItakuSearchPage> itakuSearchPage(
   String? cursor,
   int limit = 30,
   CancelToken? cancelToken,
+  bool guest = false,
 }) {
   // §1255: a stale §1192 composite cursor keeps only
   // its images leg; text pending never re-enters Home.
@@ -746,6 +805,7 @@ Future<ItakuSearchPage> itakuSearchPage(
     cursor: legs.composite && !query.textPosts ? legs.images : cursor,
     limit: limit,
     cancelToken: cancelToken,
+    guest: guest,
     allowMerge: true,
   );
 }
@@ -756,6 +816,7 @@ Future<ItakuSearchPage> _itakuSearchPage(
   String? cursor,
   int limit = 30,
   CancelToken? cancelToken,
+  bool guest = false,
   required bool allowMerge,
 }) async {
   if (allowMerge && query.allTypes) {
@@ -805,6 +866,7 @@ Future<ItakuSearchPage> _itakuSearchPage(
             limit: pageSize,
             cancelToken: cancelToken,
             allowMerge: false,
+            guest: guest,
           ),
         ),
       if (textDone)
@@ -818,6 +880,7 @@ Future<ItakuSearchPage> _itakuSearchPage(
             limit: pageSize,
             cancelToken: cancelToken,
             allowMerge: false,
+            guest: guest,
           ),
         ),
     ]);
@@ -853,6 +916,7 @@ Future<ItakuSearchPage> _itakuSearchPage(
             ? null
             : await itakuUserId(dio, query.username!, cancelToken: cancelToken),
       ),
+      headers: guest ? const {itakuGuestHeader: '1'} : const {},
       cancelToken: cancelToken,
     );
     return (
@@ -895,6 +959,7 @@ Future<ItakuSearchPage> _itakuSearchPage(
       ownerId: ownerId,
       starsOf: starsOf,
     ),
+    headers: guest ? const {itakuGuestHeader: '1'} : const {},
     cancelToken: cancelToken,
   );
   // §1159 (Okami 2026-12-29 13:51 CST, PC: «Y tarda
@@ -922,22 +987,34 @@ Future<ItakuSearchPage> _itakuSearchPage(
   // the burst tripping Itaku's rate limit (Hot 429,
   // Home slow behind retries); 4 at a time keeps the
   // page moving without hammering the API.
-  for (int start = 0; start < missing.length; start += 4) {
-    await Future.wait([
-      for (final int i in missing.skip(start).take(4))
-        () async {
-          try {
-            painted[i] = await itakuSubmission(
-              dio,
-              painted[i]!.id,
-              cancelToken: cancelToken,
-            ).timeout(const Duration(seconds: 6));
-          } on Object {
-            // Row fallback stays painted.
-          }
-        }(),
-    ]);
+  // §1301 enmienda: same width as a continuous pool —
+  // batch barriers made every group of 4 wait its
+  // slowest detail call before the next group started,
+  // stacking stragglers behind the Home skeleton.
+  int enrichNext = 0;
+  Future<void> enrichWorker() async {
+    while (enrichNext < missing.length) {
+      final int i = missing[enrichNext++];
+      try {
+        painted[i] = await itakuSubmission(
+          dio,
+          painted[i]!.id,
+          cancelToken: cancelToken,
+        ).timeout(const Duration(seconds: 4));
+      } on Object {
+        // Row fallback stays painted.
+      }
+    }
   }
+
+  await Future.wait([
+    for (
+      int worker = 0;
+      worker < itakuEnrichConcurrency && worker < missing.length;
+      worker++
+    )
+      enrichWorker(),
+  ]);
   final List<Post> posts = painted.whereType<Post>().toList();
   return (posts: posts, nextCursor: _nextCursor(data));
 }

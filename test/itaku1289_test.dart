@@ -30,14 +30,14 @@ void main() {
     expect(itakuNsfwHiddenCoolingDown(null, now), isFalse);
     expect(
       itakuNsfwHiddenCoolingDown(
-        now.subtract(const Duration(minutes: 9)),
+        now.subtract(const Duration(minutes: 1)),
         now,
       ),
       isTrue,
     );
     expect(
       itakuNsfwHiddenCoolingDown(
-        now.subtract(const Duration(minutes: 11)),
+        now.subtract(const Duration(minutes: 3)),
         now,
       ),
       isFalse,

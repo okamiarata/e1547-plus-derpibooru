@@ -358,6 +358,44 @@ const String tumblrBlogFields =
   );
 }
 
+/// §1304 (Okami 2026-12-31 13:15 CST PC: «Sigue sin
+/// cargar tumblr incluso con consumer key y consumer
+/// secret key»): §1287 only connected OAuth; reads
+/// still rode the website session (log: callback
+/// captured, then Dio timeline/dashboard 401 and the
+/// hidden leg timing out seeded=23). With a connected
+/// OAuth session the official API is the first leg
+/// for the routes it really has — dashboard, likes,
+/// blog posts, tagged — Bearer only, no cookies.
+/// Internal-only routes (for_you, hubs, explore)
+/// keep the website-session legs; nothing invented.
+({String path, Map<String, String> query})? tumblrOAuthApiRoute(
+  ({String path, Map<String, String> query}) route, {
+  required int page,
+}) {
+  final Map<String, String> pageQuery = {
+    'limit': '20',
+    if (page > 1) 'offset': '${(page - 1) * 20}',
+    'npf': 'true',
+    'reblog_info': 'true',
+  };
+  switch (route.path) {
+    case 'timeline/dashboard':
+      return (path: 'user/dashboard', query: pageQuery);
+    case 'user/likes':
+      return (path: 'user/likes', query: pageQuery);
+    case 'timeline/search':
+      final String query = (route.query['query'] ?? '').trim();
+      if (query.isEmpty || page > 1) return null;
+      return (path: 'tagged', query: {'tag': query, 'limit': '20'});
+    default:
+      if (route.path.startsWith('blog/') && route.path.endsWith('/posts')) {
+        return (path: route.path, query: pageQuery);
+      }
+      return null;
+  }
+}
+
 /// Like target registry: Post.id is a stable hash, the
 /// account write needs id/reblog_key/blog/placement.
 final Map<int, ({String id, String reblogKey, String blog, String placementId})>
@@ -430,8 +468,10 @@ String tumblrApiShape(Object? data) {
     if (links is Map && links['next'] is Map) {
       nextHref = _tbStr(links['next'] as Map, 'href');
     }
-  } else if (response['likedPosts'] is List) {
-    elements = response['likedPosts'] as List;
+  } else if (response['likedPosts'] is List ||
+      response['liked_posts'] is List) {
+    // §1304: official API names it liked_posts.
+    elements = (response['likedPosts'] ?? response['liked_posts']) as List;
     final Object? links = response['links'];
     if (links is Map && links['next'] is Map) {
       nextHref = _tbStr(links['next'] as Map, 'href');
@@ -452,11 +492,20 @@ String tumblrApiShape(Object? data) {
         raw['objectType'] == 'post' ||
         (raw['objectType'] == null &&
             (_tbStr(raw, 'blogName') != null ||
-                _tbStr(raw, 'idString') != null) &&
-            (raw['content'] is List || raw['trail'] is List));
+                _tbStr(raw, 'blog_name') != null ||
+                _tbStr(raw, 'idString') != null ||
+                _tbStr(raw, 'id_string') != null) &&
+            (raw['content'] is List ||
+                raw['trail'] is List ||
+                raw['photos'] is List ||
+                _tbStr(raw, 'type') != null));
     if (!postShaped) continue;
-    final String blog = _tbStr(raw, 'blogName') ?? 'Tumblr';
-    final String idString = _tbStr(raw, 'idString') ?? '${raw['id'] ?? ''}';
+    final String blog =
+        _tbStr(raw, 'blogName') ?? _tbStr(raw, 'blog_name') ?? 'Tumblr';
+    final String idString =
+        _tbStr(raw, 'idString') ??
+        _tbStr(raw, 'id_string') ??
+        '${raw['id'] ?? ''}';
     String? file;
     String? preview;
     String ext = 'txt';
@@ -545,8 +594,46 @@ String tumblrApiShape(Object? data) {
         if (item is Map) walkBlocks(item['content']);
       }
     }
+    // §1304: official API legacy shape (no NPF):
+    // photos[].original_size/alt_sizes, video_url,
+    // caption/body/title text.
+    if (file == null && raw['photos'] is List) {
+      for (final Object? photo in raw['photos'] as List) {
+        if (photo is! Map) continue;
+        final Object? original = photo['original_size'];
+        if (original is Map && _tbStr(original, 'url') != null) {
+          file = _tbStr(original, 'url');
+          width = _tbInt(original['width']) > 0
+              ? _tbInt(original['width'])
+              : 1000;
+          height = _tbInt(original['height']) > 0
+              ? _tbInt(original['height'])
+              : 1000;
+          ext = file!.toLowerCase().contains('.gif') ? 'gif' : 'jpg';
+          final Object? alts = photo['alt_sizes'];
+          preview = alts is List && alts.isNotEmpty && alts.last is Map
+              ? _tbStr(alts.last as Map, 'url') ?? file
+              : file;
+          break;
+        }
+      }
+    }
+    if (file == null && _tbStr(raw, 'video_url') != null) {
+      file = _tbStr(raw, 'video_url');
+      preview = _tbStr(raw, 'thumbnail_url') ?? file;
+      ext = 'mp4';
+    }
+    if (texts.isEmpty) {
+      for (final String key in ['title', 'caption', 'body']) {
+        final String? text = _tbStr(raw, key);
+        if (text != null) {
+          texts.add(text.replaceAll(RegExp(r'<[^>]+>'), ' ').trim());
+        }
+      }
+    }
     final int id = 'tumblr:$idString'.hashCode.abs() % 900000000 + 100000000;
-    final String? reblogKey = _tbStr(raw, 'reblogKey');
+    final String? reblogKey =
+        _tbStr(raw, 'reblogKey') ?? _tbStr(raw, 'reblog_key');
     if (idString.isNotEmpty && reblogKey != null) {
       _tumblrLikeTargets[id] = (
         id: idString,
@@ -581,19 +668,21 @@ String tumblrApiShape(Object? data) {
             ? DateTime.fromMillisecondsSinceEpoch(timestamp * 1000, isUtc: true)
             : DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
         updatedAt: null,
-        score: _tbInt(raw['likeCount']),
+        score: _tbInt(raw['likeCount'] ?? raw['note_count']),
         vote: null,
         isDeleted: false,
         rating: raw['isNsfw'] == true ? Rating.e : Rating.q,
-        favCount: _tbInt(raw['likeCount']),
+        favCount: _tbInt(raw['likeCount'] ?? raw['note_count']),
         isFavorited: raw['liked'] == true,
-        commentCount: _tbInt(raw['noteCount']),
+        commentCount: _tbInt(raw['noteCount'] ?? raw['note_count']),
         description: [
           if (_tbStr(raw, 'summary') != null) _tbStr(raw, 'summary')!,
           ...texts,
         ].join('\n\n'),
         sources: [
-          _tbStr(raw, 'postUrl') ?? 'https://www.tumblr.com/$blog/$idString',
+          _tbStr(raw, 'postUrl') ??
+              _tbStr(raw, 'post_url') ??
+              'https://www.tumblr.com/$blog/$idString',
         ],
         pools: null,
         relationships: const Relationships(

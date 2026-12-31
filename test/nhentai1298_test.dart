@@ -23,7 +23,7 @@ void main() {
     expect(source, contains('attempt=\$attempt seeded='));
     expect(
       'hiddenSeedCookiesWithoutTransport'.allMatches(source).length,
-      greaterThanOrEqualTo(3),
+      greaterThanOrEqualTo(2), // §1308 like leg via attempts helper
     );
     expect(source, contains("nhentaiFavoritesPagePath = '/user/favorites'"));
   });

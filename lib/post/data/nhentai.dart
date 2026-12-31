@@ -252,6 +252,28 @@ String nhentaiCookieNames(String? cookie) {
 Options? nhentaiFavoritesOptions(String? cookie) =>
     _nhentaiFavoriteOptions(cookie, refererPath: nhentaiFavoritesPagePath);
 
+/// §1308 (Okami 2026-12-31 13:46 CST PC build
+/// §1286–§1299, capturas log: «nhentai sigue dando
+/// error al dar like tambien»): saved jar is now
+/// JWT-shaped — access_token/refresh_token/
+/// age_verified/cf_clearance, no sessionid/csrftoken
+/// names in the log — and Dio account legs sending
+/// only Cookie answered 401 (like and
+/// /api/v2/favorites), hidden leg dying run-script
+/// timeout at the wall. The access_token cookie
+/// value rides as Bearer too (§1098 storage shape,
+/// now from the saved cookie; value never logged).
+String? nhentaiAccessToken(String? cookie) {
+  for (final String part in nhentaiDedupeCookie(cookie ?? '').split(';')) {
+    final String item = part.trim();
+    if (item.startsWith('access_token=')) {
+      final String value = item.substring('access_token='.length).trim();
+      if (value.isNotEmpty) return value;
+    }
+  }
+  return null;
+}
+
 Options? _nhentaiFavoriteOptions(
   String? cookie, {
   int? galleryId,
@@ -278,6 +300,9 @@ Options? _nhentaiFavoriteOptions(
       headers['x-csrftoken'] = item.substring('csrftoken='.length);
     }
   }
+  // §1308: JWT cookie jar — Bearer from access_token.
+  final String? access = nhentaiAccessToken(cookie);
+  if (access != null) headers['Authorization'] = 'Bearer $access';
   return Options(headers: headers);
 }
 
@@ -1233,6 +1258,14 @@ String nhentaiFavoriteHiddenScript({
       // shape that answered rides the envelope.
       if (status === 401 || status === 403) {
         const candidates = [];
+        // §1308: JWT jar — access_token cookie first
+        // (in-page only, never in the envelope).
+        const cookieToken = document.cookie.split(';')
+          .map((part) => part.trim())
+          .find((part) => part.startsWith('access_token='));
+        if (cookieToken) {
+          candidates.push(cookieToken.slice('access_token='.length));
+        }
         for (const store of [window.localStorage, window.sessionStorage]) {
           try {
             for (let i = 0; i < store.length; i++) {
@@ -1379,7 +1412,16 @@ Future<void> nhentaiSetFavorite(
       // ran and the log named no status. Parse
       // tolerantly and retry those too, plus 401.
       String envelope = '';
-      for (int attempt = 0; attempt < 2; attempt++) {
+      // §1308: §1298 seed attempts swept to the like
+      // leg — session-only first, one full-jar retry
+      // only if transport cookies were stripped; the
+      // old loop retried the identical seed twice.
+      final attempts = nhentaiFavoritesSeedAttempts(
+        sessionHeaders ?? {'cookie': ?cookie},
+      );
+      int lastSeeded = 0;
+      for (int attempt = 0; attempt < attempts.length; attempt++) {
+        lastSeeded = attempts[attempt].length;
         envelope = await runner(
           pageUrl: '$nhentaiBaseUrl/g/$galleryId/',
           script: nhentaiFavoriteHiddenScript(
@@ -1387,7 +1429,7 @@ Future<void> nhentaiSetFavorite(
             favorite: favorite,
           ),
           waitForLoad: true,
-          seedCookies: hiddenSeedCookiesWithoutTransport({'cookie': ?cookie}),
+          seedCookies: attempts[attempt],
           // §1210: §1098 script scans Web Storage for
           // the JWT, but storage was never seeded, so
           // on PC the scan found nothing (§1191 shape).
@@ -1436,7 +1478,7 @@ Future<void> nhentaiSetFavorite(
         'NhentaiLike leg=hidden '
         'outcome=${state == favorite ? 'ok' : 'unconfirmed'} '
         'status=$status auth=$auth '
-        'seeded=${hiddenSeedCookiesWithoutTransport({'cookie': ?cookie}).length} '
+        'attempts=${attempts.length} seeded=$lastSeeded '
         'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
       );
       if (state == favorite) return;

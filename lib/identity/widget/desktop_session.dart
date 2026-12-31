@@ -534,10 +534,18 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       signInUrl: _signInUrl,
       captureUrls: captureUrlsForHost(widget.identity.host),
     );
+    // §1303: family seed per-domain own-service only;
+    // planting every cookie on every family domain made
+    // foreign duplicates compete in the jar.
+    final bool family =
+        isPixivHost(widget.identity.host) ||
+        isBoothHost(widget.identity.host) ||
+        isFanboxHost(widget.identity.host);
     return [
       for (final String domain in domains)
         for (final MapEntry<String, String> e in stored.entries)
-          if (!isCloudflareCookie(e.key))
+          if (!isCloudflareCookie(e.key) &&
+              (!family || isPixivFamilySessionCookieNameForHost(domain, e.key)))
             WebviewCookie(
               name: e.key,
               value: e.value,
@@ -763,6 +771,12 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       final List<WebviewCookie> all = await webview.cookiesFor([
         _signInUrl,
         normalizeHostUrl(widget.identity.host),
+        // §1303: family harvest every service origin
+        // (accounts.booth.pm included), like mobile.
+        if (isPixivHost(widget.identity.host) ||
+            isBoothHost(widget.identity.host) ||
+            isFanboxHost(widget.identity.host))
+          ...pixivFamilyCaptureUrls,
         if (pageUrl != null) pageUrl,
       ]);
       final Map<String, String> cookies = selectDesktopSessionCookies(
@@ -1343,7 +1357,7 @@ Map<String, String> selectDesktopSessionCookies(
           ? cookie.domain.substring(1).toLowerCase()
           : cookie.domain.toLowerCase();
       if (!isPixivFamilyHost(host) ||
-          !pixivFamilySessionCookieNamesForHost(domain).contains(cookie.name)) {
+          !isPixivFamilySessionCookieNameForHost(domain, cookie.name)) {
         continue;
       }
     }
@@ -1418,10 +1432,22 @@ Future<bool> saveDesktopWebSession({
   headers.removeWhere(
     (key, value) => isCloudflareCookie(key) || captured.contains(key),
   );
+  // §1303 (Okami 2026-12-31 13:11 CST, PC + log): the
+  // Pixiv-family saver passes every family session name,
+  // and removing them all before adding the capture
+  // wiped a sibling's saved session whenever that
+  // capture's jar did not carry it — reconnecting Pixiv
+  // deleted BOOTH's plaza session (hidden seeded=0,
+  // Favorites/like 401, sign-in page guest under a
+  // "session already saved" banner). Replace only the
+  // session cookies this capture actually carries
+  // (§137 own-service rule); siblings stay saved.
   final Map<String, String> jar =
       parseCookieHeader(headers[HttpHeaders.cookieHeader])..removeWhere(
         (name, value) =>
-            isCloudflareCookie(name) || sessionCookieNames.contains(name),
+            isCloudflareCookie(name) ||
+            (sessionCookieNames.contains(name) &&
+                (cookies[name] ?? '').isNotEmpty),
       );
   jar.addAll({
     for (final MapEntry<String, String> entry in cookies.entries)
@@ -1452,7 +1478,17 @@ Future<bool> saveDesktopWebSession({
   if (isFurAffinityHost(identity.host)) {
     return furAffinityCaptureHasSession(cookies.keys);
   }
-  if (isPixivHost(identity.host) || isBoothHost(identity.host)) {
+  // §1303: each family host reports its OWN session
+  // saved; a signed PHPSESSID never proves BOOTH/FANBOX.
+  if (isBoothHost(identity.host)) {
+    return cookies.entries.any(
+      (entry) => entry.value.isNotEmpty && isBoothSessionCookieName(entry.key),
+    );
+  }
+  if (isFanboxHost(identity.host)) {
+    return (cookies['FANBOXSESSID'] ?? '').isNotEmpty;
+  }
+  if (isPixivHost(identity.host)) {
     return isSignedPixivSessionCookieValue(cookies['PHPSESSID']);
   }
   if (isRedditHost(identity.host)) {

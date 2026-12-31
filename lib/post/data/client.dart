@@ -36,6 +36,11 @@ typedef FurAffinityWebToggleFavorite =
       Map<String, String> seedCookies,
     });
 
+/// §1304 control-flow marker: OAuth leg answered.
+class _TumblrOAuthAnswered implements Exception {
+  const _TumblrOAuthAnswered();
+}
+
 class PostClient {
   PostClient({
     required this.dio,
@@ -11908,9 +11913,122 @@ class PostClient {
 
   final Map<String, List<String?>> _tumblrNextHrefs = {};
 
+  /// §1304: connected OAuth session, refreshed in
+  /// memory when expired/401 (stored refresh token
+  /// re-mints next launch; values never logged).
+  TumblrOAuthSession? _tumblrOAuthSession;
+
+  Future<TumblrOAuthSession?> _tumblrOAuth({bool forceRefresh = false}) async {
+    TumblrOAuthSession? session =
+        _tumblrOAuthSession ?? tumblrOAuthFromHeaders(identity.headers);
+    if (session == null || !session.connected) return null;
+    if (forceRefresh || session.accessTokenExpired) {
+      try {
+        session = await TumblrOAuthApi(dio).refresh(session);
+      } on Object {
+        Logger(
+          'TumblrFeed',
+        ).info('TumblrFeed leg=oauth outcome=refresh-failed');
+        return forceRefresh ? null : session;
+      }
+    }
+    _tumblrOAuthSession = session;
+    return session;
+  }
+
+  /// §1304 official API leg: Bearer only, no cookies,
+  /// bounded; null = fall through to website legs.
+  Future<({List<Post> posts, String? nextHref})?> _tumblrOAuthFeed(
+    ({String path, Map<String, String> query}) route, {
+    required int pageNumber,
+    CancelToken? cancelToken,
+  }) async {
+    final ({String path, Map<String, String> query})? api = tumblrOAuthApiRoute(
+      route,
+      page: pageNumber,
+    );
+    if (api == null) return null;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final TumblrOAuthSession? session = await _tumblrOAuth(
+        forceRefresh: attempt > 0,
+      );
+      if (session == null) return null;
+      try {
+        final Response response = await dio.get(
+          'https://api.tumblr.com/v2/${api.path}',
+          queryParameters: api.query,
+          options: Options(
+            sendTimeout: const Duration(seconds: 15),
+            receiveTimeout: const Duration(seconds: 15),
+            responseType: ResponseType.json,
+            headers: {
+              'Accept': 'application/json',
+              'Authorization': 'Bearer ${session.accessToken}',
+            },
+          ),
+          cancelToken: cancelToken,
+        );
+        final parsed = tumblrPostsFromApiJson(response.data);
+        Logger('TumblrFeed').info(
+          'TumblrFeed leg=oauth outcome='
+          '${parsed.posts.isEmpty ? 'empty' : 'ok'} '
+          'route=${api.path} page=$pageNumber '
+          'posts=${parsed.posts.length} attempt=$attempt',
+        );
+        return parsed;
+      } on DioException catch (e) {
+        Logger('TumblrFeed').info(
+          'TumblrFeed leg=oauth outcome=error '
+          'status=${e.response?.statusCode} '
+          'route=${api.path} page=$pageNumber attempt=$attempt',
+        );
+        if (e.response?.statusCode != 401 || attempt > 0) return null;
+      }
+    }
+    return null;
+  }
+
   /// §978 account like (HAR like/unlike): POST with
   /// the dashboard page csrfToken as `x-csrf`.
   Future<void> _tumblrSetLike(int postId, {required bool like}) async {
+    // §1304: official API like first when OAuth is
+    // connected (id + reblog_key, Bearer, confirmed
+    // meta 200 only); website legs stay as fallback.
+    final target = tumblrLikeTargetForPost(postId);
+    final TumblrOAuthSession? oauth = await _tumblrOAuth();
+    if (target != null && oauth != null) {
+      try {
+        final Response response = await dio.post(
+          'https://api.tumblr.com/v2/user/${like ? 'like' : 'unlike'}',
+          data: {'id': target.id, 'reblog_key': target.reblogKey},
+          options: Options(
+            sendTimeout: const Duration(seconds: 15),
+            receiveTimeout: const Duration(seconds: 15),
+            headers: {
+              'Accept': 'application/json',
+              'Authorization': 'Bearer ${oauth.accessToken}',
+            },
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
+        final Object? data = response.data;
+        final bool ok =
+            response.statusCode == 200 &&
+            data is Map &&
+            data['meta'] is Map &&
+            (data['meta'] as Map)['status'] == 200;
+        Logger('TumblrLike').info(
+          'TumblrLike leg=oauth outcome=${ok ? 'ok' : 'unconfirmed'} '
+          'status=${response.statusCode} like=$like',
+        );
+        if (ok) return;
+      } on Object catch (e) {
+        Logger(
+          'TumblrLike',
+        ).info('TumblrLike leg=oauth outcome=error like=$like');
+        if (e is! DioException) rethrow;
+      }
+    }
     try {
       await _tumblrSetLikeDio(postId, like: like);
     } on Object catch (e) {
@@ -12060,7 +12178,8 @@ class PostClient {
     // trending Hot, for_you, hubs, per-type explore,
     // likes and blog posts, cursor-paginated. Guest
     // keeps the public blog RSS below.
-    if (hasCustomHostSession(identity.headers)) {
+    if (hasCustomHostSession(identity.headers) ||
+        hasTumblrOAuth(identity.headers)) {
       final ({String path, Map<String, String> query})? route =
           tumblrApiRouteForTags(tags, username: identity.username);
       if (route != null) {
@@ -12089,10 +12208,22 @@ class PostClient {
             ).replace(queryParameters: route.query).toString();
         ({List<Post> posts, String? nextHref})? parsed;
         String leg = 'dio';
+        // §1304: OAuth official API first; only an
+        // empty/failed answer falls to the website
+        // Dio + hidden legs below.
+        if (url == null) {
+          parsed = await _tumblrOAuthFeed(
+            route,
+            pageNumber: pageNumber,
+            cancelToken: cancelToken,
+          );
+          if (parsed != null && parsed.posts.isNotEmpty) leg = 'oauth';
+        }
         // §1029: explicit session cookie, any
         // capitalization (PawPalz §984 belt).
         final String? sessionCookie = tumblrSessionCookie(identity.headers);
         try {
+          if (leg == 'oauth') throw const _TumblrOAuthAnswered();
           final Response response = await dio.get(
             fullUrl,
             options: Options(
@@ -12120,6 +12251,8 @@ class PostClient {
               'route=${route.path} page=$pageNumber',
             );
           }
+        } on _TumblrOAuthAnswered {
+          // Official leg already answered (§1304).
         } on DioException catch (e) {
           Logger('TumblrFeed').info(
             'TumblrFeed leg=dio outcome=error '
@@ -15364,6 +15497,64 @@ class PostClient {
     required int limit,
     CancelToken? cancelToken,
   }) async {
+    // §1302: hidden NSFW leg starts in parallel with
+    // Dio; serial Dio-then-hidden stacked both slow
+    // legs behind the first paint, and the §1301
+    // 4 s cap then killed the hidden leg outright.
+    final bool nsfwAskedEarly = translated.maturityRatings.contains('NSFW');
+    final bool sessionSavedEarly =
+        customHostBearerToken(identity.headers) != null ||
+        hasItakuSession(identity.headers);
+    final bool hiddenEligible =
+        itakuNsfwHiddenRetryAllowed(
+          nsfwAsked: nsfwAskedEarly,
+          sessionSaved: sessionSavedEarly,
+          firstPage: cursor == null,
+          alreadyTried:
+              _itakuNsfwHiddenTried ||
+              itakuNsfwHiddenCoolingDown(
+                _itakuNsfwHiddenFailedAt,
+                DateTime.now(),
+              ),
+        ) &&
+        translated.favUsername == null &&
+        !translated.textPosts &&
+        translated.username == null;
+    final WebsitePageScriptRunner? earlyRunner = websitePageScriptRunner;
+    final Map<String, String> earlySeed = hiddenSeedCookies(identity.headers);
+    final Map<String, String> earlyStorage = customHostWebStorageRawEntries(
+      identity.headers,
+    );
+    Future<String>? hiddenRun;
+    if (hiddenEligible && earlyRunner != null) {
+      _itakuNsfwHiddenTried = true;
+      hiddenRun = earlyRunner(
+        pageUrl: itakuBaseUrl,
+        script: itakuStarredHiddenScript(
+          itakuImagesUrl(
+            itakuImagesQueryParams(
+              translated,
+              pageSize: limit.clamp(1, 30),
+              cursor: cursor,
+            ),
+          ),
+        ),
+        waitForLoad: true,
+        seedCookies: earlySeed,
+        seedWebStorage: earlyStorage,
+      ).timeout(itakuNsfwHiddenTimeout);
+      // Dio NSFW wins without awaiting; swallow a
+      // late hidden failure so it never surfaces.
+      hiddenRun = hiddenRun.catchError((Object err) {
+        _itakuNsfwHiddenFailedAt = DateTime.now();
+        Logger('ItakuFeed').info(
+          'ItakuFeed leg=hidden '
+          'outcome=nsfw-${hiddenSessionFailureOutcome(err)} '
+          'seeded=${earlySeed.length} storage=${earlyStorage.length}',
+        );
+        return '';
+      });
+    }
     try {
       final ItakuSearchPage page = await itakuSearchPage(
         dio,
@@ -15392,7 +15583,8 @@ class PostClient {
             nsfwAsked: nsfwAsked,
             sessionSaved: sessionSaved,
             firstPage: cursor == null,
-            alreadyTried: _itakuNsfwHiddenTried ||
+            alreadyTried:
+                _itakuNsfwHiddenTried ||
                 itakuNsfwHiddenCoolingDown(
                   _itakuNsfwHiddenFailedAt,
                   DateTime.now(),
@@ -15404,29 +15596,12 @@ class PostClient {
           page.posts.any((post) => post.rating == Rating.e)) {
         return page;
       }
-      _itakuNsfwHiddenTried = true;
-      final WebsitePageScriptRunner? runner = websitePageScriptRunner;
-      if (runner == null) return page;
-      final Map<String, String> seed = hiddenSeedCookies(identity.headers);
-      final Map<String, String> storage = customHostWebStorageRawEntries(
-        identity.headers,
-      );
+      if (hiddenRun == null) return page;
+      final Map<String, String> seed = earlySeed;
+      final Map<String, String> storage = earlyStorage;
       try {
-        final String envelope = await runner(
-          pageUrl: itakuBaseUrl,
-          script: itakuStarredHiddenScript(
-            itakuImagesUrl(
-              itakuImagesQueryParams(
-                translated,
-                pageSize: limit.clamp(1, 30),
-                cursor: cursor,
-              ),
-            ),
-          ),
-          waitForLoad: true,
-          seedCookies: seed,
-          seedWebStorage: storage,
-        ).timeout(itakuNsfwHiddenTimeout);
+        final String envelope = await hiddenRun;
+        if (envelope.isEmpty) return page;
         final ({String outcome, int status, Object? data}) hidden =
             itakuStarredHiddenOutcome(envelope);
         final List<Post> posts = [
@@ -15469,6 +15644,27 @@ class PostClient {
         return page;
       }
     } on ItakuException catch (e) {
+      // §1301: expired-token Dio refusal paints guest
+      // public page instead of skeleton/Failed.
+      if (itakuGuestRetryAllowed(
+        status: e.status,
+        sessionSaved:
+            customHostBearerToken(identity.headers) != null ||
+            hasItakuSession(identity.headers),
+        fav: translated.favUsername != null,
+      )) {
+        Logger(
+          'ItakuFeed',
+        ).info('ItakuFeed leg=guest-retry status=${e.status}');
+        return itakuSearchPage(
+          dio,
+          translated,
+          cursor: cursor,
+          limit: limit,
+          cancelToken: cancelToken,
+          guest: true,
+        );
+      }
       if (translated.favUsername == null ||
           (e.status != 401 && e.status != 403)) {
         rethrow;
@@ -15642,11 +15838,16 @@ class PostClient {
     }
     final List<Post> collected = [];
     int filtered = 0;
+    int attemptsUsed = 0;
+    // §1301 enmienda: name the slow leg on device —
+    // total ms and fill attempts in the ok log line.
+    final Stopwatch itakuWatch = Stopwatch()..start();
     for (
       int attempt = 0;
       attempt < 6 && collected.length < perPage;
       attempt++
     ) {
+      attemptsUsed = attempt + 1;
       final ItakuSearchPage result;
       try {
         result = await _itakuSearchPageLeg(
@@ -15699,6 +15900,13 @@ class PostClient {
         }
       }
       if (cursor == null) break;
+      // §1301 enmienda (Okami 2026-12-31 13:02 CST:
+      // «si cargo, solo tardo mucho»): a two-thirds
+      // full page paints now; topping up to perPage
+      // fetched another slow list leg behind skeleton.
+      if (itakuFillSatisfied(collected: collected.length, perPage: perPage)) {
+        break;
+      }
     }
     // §1192 orden: multiple fill attempts / merged legs
     // must still paint strictly newest-first; the first
@@ -15714,6 +15922,9 @@ class PostClient {
       'outcome': 'ok',
       'page': pageNumber,
       'posts': collected.length,
+      // §1301 enmienda: slowness evidence, counts only.
+      'ms': itakuWatch.elapsedMilliseconds,
+      'attempts': attemptsUsed,
       'hasCursor': cursor != null,
       // §1192: prove Newest on device — ordering sent and
       // first/last timestamps, no titles/ids needed.
@@ -20736,60 +20947,73 @@ class PostClient {
     // §1206: seed cookies + Web Storage (poster gained
     // storage seeding; cookie-only could run guest,
     // §1181 shape) and log counts only.
-    // §1278: session-only seed — the full family jar
-    // carried an accounts-minted clearance www
+    // §1278: session-only seed first — the full family
+    // jar carried an accounts-minted clearance www
     // challenges (see pixivHiddenSeedCookies).
-    final Map<String, String> seed = pixivHiddenSeedCookies(identity.headers);
+    // §1300: session-only alone still stood on the
+    // interstitial when the headless window could not
+    // mint a fresh clearance (§1286 lesson); retry
+    // once with session + stored transport, family
+    // cookies still out. An answered-but-unconfirmed
+    // toggle never re-posts.
+    final List<Map<String, String>> attempts = pixivHiddenSeedAttempts(
+      identity.headers,
+    );
     final Map<String, String> storage = customHostWebStorageRawEntries(
       identity.headers,
     );
-    try {
-      final String raw = await poster(
-        pageUrl: '$pixivBaseUrl/artworks/$illustId',
-        url: bookmark
-            ? '$pixivBaseUrl/ajax/illusts/bookmarks/add'
-            : '$pixivBaseUrl/ajax/illusts/bookmarks/delete',
-        body: jsonEncode(
-          bookmark
-              ? {
-                  'illust_id': illustId.toString(),
-                  'restrict': 0,
-                  'comment': '',
-                  'tags': <String>[],
-                }
-              : {'bookmark_id': bookmarkId.toString()},
-        ),
-        csrfTokenFromPage: true,
-        // §1278: site XHR shape, like other write legs.
-        headers: const {'x-requested-with': 'XMLHttpRequest'},
-        seedCookies: seed,
-        seedWebStorage: storage,
-      ).timeout(const Duration(seconds: 25));
-      final int? newId = pixivBookmarkIdFromAjax(raw);
-      final bool ok = pixivBookmarkAjaxOk(raw);
-      _pixivLikeLogger.info('PixivLike leg', {
-        'action': bookmark ? 'add' : 'delete',
-        'leg': 'hidden',
-        'outcome': ok ? 'ok' : 'unconfirmed',
-        'seeded': seed.length,
-        'storage': storage.length,
-      });
-      if (ok && bookmark && newId != null) {
-        _pixivBookmarkIds[illustId] = newId;
+    for (int attempt = 0; attempt < attempts.length; attempt++) {
+      final Map<String, String> seed = attempts[attempt];
+      try {
+        final String raw = await poster(
+          pageUrl: '$pixivBaseUrl/artworks/$illustId',
+          url: bookmark
+              ? '$pixivBaseUrl/ajax/illusts/bookmarks/add'
+              : '$pixivBaseUrl/ajax/illusts/bookmarks/delete',
+          body: jsonEncode(
+            bookmark
+                ? {
+                    'illust_id': illustId.toString(),
+                    'restrict': 0,
+                    'comment': '',
+                    'tags': <String>[],
+                  }
+                : {'bookmark_id': bookmarkId.toString()},
+          ),
+          csrfTokenFromPage: true,
+          // §1278: site XHR shape, like other write legs.
+          headers: const {'x-requested-with': 'XMLHttpRequest'},
+          seedCookies: seed,
+          seedWebStorage: storage,
+        ).timeout(const Duration(seconds: 25));
+        final int? newId = pixivBookmarkIdFromAjax(raw);
+        final bool ok = pixivBookmarkAjaxOk(raw);
+        _pixivLikeLogger.info('PixivLike leg', {
+          'action': bookmark ? 'add' : 'delete',
+          'leg': 'hidden',
+          'outcome': ok ? 'ok' : 'unconfirmed',
+          'attempt': attempt,
+          'seeded': seed.length,
+          'storage': storage.length,
+        });
+        if (ok && bookmark && newId != null) {
+          _pixivBookmarkIds[illustId] = newId;
+        }
+        if (ok && !bookmark) _pixivBookmarkIds.remove(illustId);
+        return ok;
+      } on Object catch (e) {
+        _pixivLikeLogger.info('PixivLike leg', {
+          'action': bookmark ? 'add' : 'delete',
+          'leg': 'hidden',
+          // §1206: name failure class, not bare error.
+          'outcome': hiddenSessionFailureOutcome(e),
+          'attempt': attempt,
+          'seeded': seed.length,
+          'storage': storage.length,
+        });
       }
-      if (ok && !bookmark) _pixivBookmarkIds.remove(illustId);
-      return ok;
-    } on Object catch (e) {
-      _pixivLikeLogger.info('PixivLike leg', {
-        'action': bookmark ? 'add' : 'delete',
-        'leg': 'hidden',
-        // §1206: name failure class, not bare error.
-        'outcome': hiddenSessionFailureOutcome(e),
-        'seeded': seed.length,
-        'storage': storage.length,
-      });
-      return false;
     }
+    return false;
   }
 
   Future<void> _pixivSetBookmarkDio(

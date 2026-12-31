@@ -316,9 +316,21 @@ bool hasStoredWebsiteSession(Identity identity) {
   if (isPhilomenaHost(identity.host)) {
     return hasPhilomenaWebSession(headers);
   }
-  if (isPixivHost(identity.host) ||
-      isBoothHost(identity.host) ||
-      isFanboxHost(identity.host)) {
+  // §1303 (Okami 2026-12-31 13:11 CST, PC + log): BOOTH
+  // Favorites/like 401 with hidden seeded=0 while the
+  // sign-in page bannered a saved session and
+  // SessionDetect said stored=present — the stored proof
+  // was Pixiv's PHPSESSID, but the jar held no plaza
+  // session at all. Same account, distinct session per
+  // service (§1138): each family host answers for its
+  // OWN cookie, never a sibling's.
+  if (isBoothHost(identity.host)) {
+    return hasPixivFamilySession(headers, 'booth.pm');
+  }
+  if (isFanboxHost(identity.host)) {
+    return hasPixivFamilySession(headers, 'fanbox.cc');
+  }
+  if (isPixivHost(identity.host)) {
     return hasPixivSession(headers);
   }
   if (isRedditHost(identity.host)) return hasRedditSession(headers);
@@ -349,8 +361,7 @@ bool hasStoredWebsiteSession(Identity identity) {
 Map<String, String> storedWebsiteSessionCookies(Identity identity) {
   if (!hasStoredWebsiteSession(identity)) return const {};
   return parseCookieHeader(
-    identity.headers?[HttpHeaders.cookieHeader] ??
-        identity.headers?['Cookie'],
+    identity.headers?[HttpHeaders.cookieHeader] ?? identity.headers?['Cookie'],
   );
 }
 

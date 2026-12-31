@@ -71,6 +71,35 @@ const Set<String> boothSessionCookieNames = {
   '_booth_session',
 };
 
+/// §1303 (Okami, 2026-12-31 13:11 CST, PC build
+/// §1286–§1299: BOOTH like/Favorites HTTP 401 and the
+/// sign-in window opened guest despite a saved session):
+/// BOOTH's plaza cookie name carries a deployment suffix
+/// (`_plaza_session_<suffix>`), so an exact-name allowlist
+/// silently drops the signed cookie whenever that suffix
+/// differs from the one first captured — Dio then sends
+/// no BOOTH session at all (401), the hidden seed is
+/// empty, and capture reopens guest while the banner
+/// still claims a saved session from the Pixiv cookie.
+/// Match the plaza prefix, never a guessed full name.
+bool isBoothSessionCookieName(String name) =>
+    name == '_booth_session' || name.startsWith('_plaza_session');
+
+/// Whether [name] is the session cookie [host]'s own
+/// service may carry (BOOTH plaza by prefix, §1303).
+bool isPixivFamilySessionCookieNameForHost(String host, String name) {
+  final String bare = _bareHostName(host);
+  if (bare == 'booth.pm' || bare.endsWith('.booth.pm')) {
+    return isBoothSessionCookieName(name) || name == boothAdultCookieName;
+  }
+  return pixivFamilySessionCookieNamesForHost(host).contains(name);
+}
+
+/// Whether [name] is any Pixiv-family session cookie.
+bool isPixivFamilySessionCookieName(String name) =>
+    pixivFamilySessionCookieNames.contains(name) ||
+    isBoothSessionCookieName(name);
+
 /// BOOTH's age-confirmation cookie (`adult=t`): without it
 /// an `adult=include` listing answers the age-confirmation
 /// page (a dozen recommended safe cards, then nothing —
@@ -115,6 +144,11 @@ Set<String> pixivFamilyServiceSessionCookieNames(String service) =>
 const List<String> pixivFamilyCaptureUrls = [
   'https://accounts.pixiv.net',
   'https://www.fanbox.cc',
+  // §1303: the signed plaza cookie may be host-only on
+  // accounts.booth.pm (Favorites/wish list live there);
+  // harvesting only booth.pm missed it, so Confirm saved
+  // a jar with no BOOTH session and like/Favorites 401'd.
+  'https://accounts.booth.pm',
   'https://booth.pm',
   'https://www.pixivision.net',
   'https://www.pixiv.net',
@@ -186,7 +220,7 @@ String? pixivFamilyCookieHeader(
   final bool booth = allowed.contains(boothAdultCookieName);
   final List<String> pairs = [
     for (final MapEntry<String, String> entry in jar.entries)
-      if (allowed.contains(entry.key) ||
+      if (isPixivFamilySessionCookieNameForHost(host, entry.key) ||
           (pixiv && pixivTransportCookieNames.contains(entry.key)))
         '${entry.key}=${entry.value}',
     // The request itself asks for adult content and the
@@ -204,11 +238,12 @@ bool hasPixivFamilySession(Map<String, String>? headers, String host) {
   final Map<String, String> jar = _parseCookieHeader(
     _storedCookieHeader(headers),
   );
-  final String name = _bareHostName(host);
-  final Set<String> session = name == 'booth.pm' || name.endsWith('.booth.pm')
-      ? boothSessionCookieNames
-      : pixivFamilySessionCookieNamesForHost(host);
-  return session.any((cookie) => (jar[cookie] ?? '').isNotEmpty);
+  return jar.entries.any(
+    (entry) =>
+        entry.value.isNotEmpty &&
+        entry.key != boothAdultCookieName &&
+        isPixivFamilySessionCookieNameForHost(host, entry.key),
+  );
 }
 
 /// Per-service sign-in state of a Pixiv-family capture in
@@ -227,8 +262,8 @@ bool hasPixivFamilySession(Map<String, String>? headers, String host) {
 }) {
   bool pixiv = isSignedPixivSessionCookieValue(cookies['PHPSESSID']);
   bool fanbox = (cookies['FANBOXSESSID'] ?? '').isNotEmpty;
-  bool booth = boothSessionCookieNames.any(
-    (name) => (cookies[name] ?? '').isNotEmpty,
+  bool booth = cookies.entries.any(
+    (entry) => entry.value.isNotEmpty && isBoothSessionCookieName(entry.key),
   );
   // The service being captured on its OWN page: its chip uses
   // exactly the proof that lights the save check, so it can
@@ -614,6 +649,37 @@ Map<String, String> pixivHiddenSeedCookies(Map<String, String>? headers) {
   return {'PHPSESSID': session!};
 }
 
+/// §1300 (Okami 2026-12-31 13:00 CST, PC build
+/// §1286–§1299: «pixiv sigue dando error al dar
+/// like», bot check toast): §1278 session-only
+/// seed alone still stands on the interstitial
+/// when the headless window cannot mint a fresh
+/// www clearance (Tumblr §1286 lesson, swept
+/// nhentai §1298/TMOHentai §1299, Pixiv never
+/// got the retry). Attempts: session-only first;
+/// only on failure, session + stored transport
+/// cookies — never the whole family jar, whose
+/// FANBOX/BOOTH cookies www never issued stay
+/// out (§1278). Guest seeds nothing.
+List<Map<String, String>> pixivHiddenSeedAttempts(
+  Map<String, String>? headers,
+) {
+  final Map<String, String> sessionOnly = pixivHiddenSeedCookies(headers);
+  if (sessionOnly.isEmpty) return const [{}];
+  final Map<String, String> jar = _parseCookieHeader(
+    _storedCookieHeader(headers),
+  );
+  final Map<String, String> withTransport = {
+    ...sessionOnly,
+    for (final String name in pixivTransportCookieNames)
+      if ((jar[name] ?? '').isNotEmpty) name: jar[name]!,
+  };
+  return [
+    sessionOnly,
+    if (withTransport.length != sessionOnly.length) withTransport,
+  ];
+}
+
 /// §1279 (Okami 2026-12-31 10:08 CST, PC build
 /// §1266–§1275: Pixiv/BOOTH failing, FANBOX New/
 /// Follows also Reconnect while Recommended guest
@@ -907,7 +973,10 @@ bool pixivFamilyServiceCaptureReady({
     // §1259: guest plaza cookie + "Sign In" nav never
     // lights Confirm; the page must prove sign-in.
     'booth' =>
-      boothSessionCookieNames.any((name) => (cookies[name] ?? '').isNotEmpty) &&
+      cookies.entries.any(
+            (entry) =>
+                entry.value.isNotEmpty && isBoothSessionCookieName(entry.key),
+          ) &&
           (host == 'booth.pm' || host.endsWith('.booth.pm')) &&
           boothPageSignedIn(pageHtml),
     _ => false,

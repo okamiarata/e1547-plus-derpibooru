@@ -1050,6 +1050,28 @@ bool tmoHentaiHtmlUsable(String html) {
       (lower.contains('tmohentai') || lower.contains('og:title'));
 }
 
+/// §1309 (Okami 2026-12-31 13:48 CST, PC build
+/// §1286–§1299 log: Dio /favoritos 404, hidden
+/// run-script timeouts 30/40 s, read-error
+/// attempt=0 seeded=7): the §1306 caller-bound
+/// class unswept here — every hidden caller bound
+/// was 25 s, shorter than desktop readiness
+/// (~30 s past the wall) plus the script deadline
+/// (read 22 s, nav 14 s + 15 s fetch), so the
+/// timeout abandoned attempt 0 in the serial
+/// hidden queue and the full-jar retry queued
+/// behind a leg nobody awaited. The reader leg
+/// had no bound at all (§1261 MyGallery shape).
+/// Bounds now cover readiness + script; the
+/// known-404 /favoritos route (§1246, still 404
+/// in this log) goes nav-link first with a saved
+/// session instead of burning Dio + hidden-read
+/// attempts before the nav leg.
+const Duration tmoHentaiReaderTimeout = Duration(seconds: 12);
+const Duration tmoHentaiRunnerTimeout = Duration(seconds: 55);
+const Duration tmoHentaiFavoritesNavTimeout = Duration(seconds: 60);
+const Duration tmoHentaiLikeRunnerTimeout = Duration(seconds: 45);
+
 /// §1299 seed attempts: session-only first, one
 /// full-jar retry only if transport cookies were
 /// stripped (Tumblr §1286 shape).
@@ -1082,7 +1104,7 @@ Future<String?> tmoHentaiHiddenDocument(
           url: url,
           seedCookies: seedCookies,
           seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-        );
+        ).timeout(tmoHentaiReaderTimeout);
         if (tmoHentaiHtmlUsable(html) && !tmoHentaiLooksLikeLogin(html)) {
           return html;
         }
@@ -1097,7 +1119,7 @@ Future<String?> tmoHentaiHiddenDocument(
         script: tmoHentaiReadScript,
         seedCookies: seedCookies,
         seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-      ).timeout(const Duration(seconds: 25));
+      ).timeout(tmoHentaiRunnerTimeout);
       final Object? decoded = jsonDecode(text);
       final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
       final bool ok = decoded is Map && decoded['outcome'] == 'ok';
@@ -1245,7 +1267,7 @@ Future<String?> _hiddenFavoritesNavLeg({
         script: tmoHentaiFavoritesNavScript,
         seedCookies: seedCookies,
         seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-      ).timeout(const Duration(seconds: 25));
+      ).timeout(tmoHentaiFavoritesNavTimeout);
       final Object? decoded = jsonDecode(text);
       final String outcome = decoded is Map
           ? '${decoded['outcome'] ?? ''}'
@@ -1356,6 +1378,18 @@ Future<String> _fetchHtml(
     throw TmoHentaiException(tmoHentaiWalledError(hasSession: hasSession));
   }
 
+  // §1309: /favoritos is a proven 404 (§1246 log,
+  // repeated 2026-12-31 13:48 CST); with a saved
+  // session follow the nav-served link first
+  // instead of Dio + hidden-read attempts on the
+  // dead route. Guest keeps the old path (nav
+  // would only answer login/no-link).
+  if (hasSession && url.contains('/favoritos')) {
+    final String? nav = await _hiddenFavoritesNavLeg(
+      sessionHeaders: sessionHeaders,
+    );
+    if (nav != null) return nav;
+  }
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
       url,
@@ -2041,7 +2075,7 @@ Future<void> tmoHentaiSetFavorite(
           script: tmoHentaiFavoriteHiddenScript(favorite: favorite),
           waitForLoad: true,
           seedCookies: attempts[attempt],
-        ).timeout(const Duration(seconds: 25));
+        ).timeout(tmoHentaiLikeRunnerTimeout);
         Object? decoded;
         try {
           decoded = jsonDecode(envelope);

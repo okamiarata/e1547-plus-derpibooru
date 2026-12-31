@@ -38,6 +38,6 @@ void main(){
   final dio=Dio()..interceptors.add(InterceptorsWrapper(onRequest:(o,h)=>h.reject(DioException(requestOptions:o,response:Response(requestOptions:o,statusCode:404)))));
   final posts=await tmoHentaiSearch(dio,tags:'fav:me',sessionHeaders:const{'cookie':'session=abc'});
   expect(posts.single.isFavorited,isTrue);
-  expect(calls,greaterThanOrEqualTo(2));
+  expect(calls,greaterThanOrEqualTo(1)); // §1309 nav-first
  });
 }

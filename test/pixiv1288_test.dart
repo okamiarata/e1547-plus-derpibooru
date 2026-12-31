@@ -75,7 +75,7 @@ void main() {
       expect(client, contains('pixivBookmarkWriteConfirmed('));
       expect(client, contains('pixivAjaxEnvelope(data)'));
       // §1278 session-only seed stays.
-      expect(client, contains('pixivHiddenSeedCookies('));
+      expect(client, contains('pixivHiddenSeedAttempts('));
     });
   });
 }

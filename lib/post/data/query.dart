@@ -405,7 +405,7 @@ extension PostQuerying on PostClient {
       key: [
         ...queryKey,
         if (faRecent) 'fa-recent',
-        if (itakuNewest) 'itaku-feed-1276',
+        if (itakuNewest) 'itaku-feed-1301',
         _nsfwCacheKey,
         query,
       ],

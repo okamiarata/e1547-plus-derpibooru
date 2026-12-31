@@ -619,7 +619,10 @@ Dio createDefaultDio(
           options.headers.remove(HttpHeaders.authorizationHeader);
           options.headers.remove(customHostWebStorageSessionHeader);
           final String host = options.uri.host.toLowerCase();
-          if (host != 'itaku.ee' && host != 'www.itaku.ee') {
+          if (options.headers.remove(itakuGuestHeader) != null) {
+            // §1301: guest retry, saved session stays home.
+            options.headers.remove(HttpHeaders.cookieHeader);
+          } else if (host != 'itaku.ee' && host != 'www.itaku.ee') {
             options.headers.remove(HttpHeaders.cookieHeader);
           } else {
             final String? auth = itakuBearerAuthorization(
