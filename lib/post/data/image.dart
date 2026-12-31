@@ -110,6 +110,17 @@ PostImageSize postTileImageSize(PostSummary post) {
         ? PostImageSize.sample
         : PostImageSize.preview;
   }
+  // §1233: Kurosearch grid tiles paint the thumbnail
+  // tier, like kurosearch.com itself — the sample tier
+  // is a grid burst of large files against the
+  // Cloudflare media family and every tile warned
+  // (Okami 2026-12-30 16:13 CST). Sample/file stay
+  // the fallback tiers and the detail tier.
+  final String? previewHost = Uri.tryParse(post.preview ?? '')?.host;
+  if (previewHost == 'rule34.xxx' ||
+      (previewHost?.endsWith('.rule34.xxx') ?? false)) {
+    return PostImageSize.preview;
+  }
   return post.sample == null && post.preview != null
       ? PostImageSize.preview
       : PostImageSize.sample;

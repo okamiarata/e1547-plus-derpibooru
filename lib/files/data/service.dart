@@ -204,7 +204,10 @@ class DioFileService extends FileService {
     ].any(path.endsWith);
     if (!imageUrl) return false;
     final String type =
-        response.headers.value(HttpHeaders.contentTypeHeader)?.toLowerCase() ??
+        joinedResponseHeader(
+          response.headers,
+          HttpHeaders.contentTypeHeader,
+        )?.toLowerCase() ??
         '';
     return type.startsWith('text/html') || type.startsWith('application/xhtml');
   }
@@ -227,6 +230,74 @@ class DioFileService extends FileService {
   /// Cookie at all) and which answers that shape with a
   /// challenge instead of the webp. The CDN only wants
   /// Referer + browser UA (§816), like e621 static.
+  /// §1238 enmienda por log (Okami 2026-12-30 16:28
+  /// CST): Nyiff feed ok covers=19/22 y ninguna línea
+  /// NyiffMedia pese a grid warnings. La base §1238
+  /// quitó el UA de mediaHttpHeaders, pero media viaja
+  /// por el Dio de identidad, cuyo UA base Nyiff es de
+  /// navegador (§1188 para HTML guest): la petición
+  /// seguía disfrazada. Referer-only tiene que valer
+  /// en el transporte, no solo en el mapa de headers.
+  /// Hermana rule34 §1233, misma forma.
+  static bool isRefererOnlyMediaUrl(String url) {
+    final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    return host == 'nyiff.net' ||
+        host.endsWith('.nyiff.net') ||
+        host == 'rule34.xxx' ||
+        host.endsWith('.rule34.xxx');
+  }
+
+  static Map<String, String>? refererOnlyMediaHeaders(
+    String url,
+    Map<String, String>? headers,
+  ) {
+    if (!isRefererOnlyMediaUrl(url) || headers == null) return headers;
+    return Map.of(headers)
+      ..removeWhere(
+        (name, _) => const {
+          HttpHeaders.userAgentHeader,
+          HttpHeaders.cookieHeader,
+          HttpHeaders.authorizationHeader,
+        }.contains(name.toLowerCase()),
+      );
+  }
+
+  static Dio refererOnlyMediaDio(Dio dio, String url) {
+    if (!isRefererOnlyMediaUrl(url)) return dio;
+    final Map<String, dynamic> headers = Map.of(dio.options.headers)
+      ..removeWhere(
+        (name, _) => const {
+          HttpHeaders.userAgentHeader,
+          HttpHeaders.cookieHeader,
+          HttpHeaders.authorizationHeader,
+        }.contains(name.toLowerCase()),
+      );
+    return dio.clone(options: dio.options.copyWith(headers: headers));
+  }
+
+  static final Logger _nyiffLogger = Logger('NyiffMedia');
+
+  /// §1238 enmienda: validateStatus acepta todo status,
+  /// así un 403 final nunca pasa por onError del
+  /// interceptor §1211 y el log quedaba mudo. El
+  /// outcome final se nombra aquí, sin URL ni valores.
+  static Map<String, Object?>? nyiffMediaOutcomeLog(
+    String url, {
+    required int status,
+    required int attempt,
+    bool htmlForImage = false,
+  }) {
+    final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    if (host != 'nyiff.net' && !host.endsWith('.nyiff.net')) return null;
+    return {
+      'outcome': status == 200 && !htmlForImage ? 'ok' : 'error',
+      'host': host,
+      'status': status,
+      'attempt': attempt,
+      'html_for_image': htmlForImage,
+    };
+  }
+
   Dio _dioFor(String url) {
     final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
     final bool sessionFreeCdn =
@@ -235,6 +306,9 @@ class DioFileService extends FileService {
         host.endsWith('.ngfiles.com') ||
         host == 'ungrounded.net' ||
         host.endsWith('.ungrounded.net');
+    if (isRefererOnlyMediaUrl(url)) {
+      return refererOnlyMediaDio(dio, url);
+    }
     if (!sessionFreeCdn) {
       return dio;
     }
@@ -449,7 +523,7 @@ class DioFileService extends FileService {
                 url,
                 options: Options(
                   responseType: ResponseType.stream,
-                  headers: headers,
+                  headers: refererOnlyMediaHeaders(url, headers),
                   receiveTimeout: receiveTimeout,
                   validateStatus: (status) => true,
                 ),
@@ -470,6 +544,13 @@ class DioFileService extends FileService {
             continue;
           }
           if (htmlForImage) {
+            final Map<String, Object?>? log = nyiffMediaOutcomeLog(
+              url,
+              status: status,
+              attempt: attempt,
+              htmlForImage: true,
+            );
+            if (log != null) _nyiffLogger.warn('NyiffMedia leg', log);
             await response.data?.stream.drain<void>().catchError((_) {});
             throw HttpExceptionWithStatus(
               403,
@@ -478,12 +559,24 @@ class DioFileService extends FileService {
             );
           }
           if (status != 200) {
+            final Map<String, Object?>? log = nyiffMediaOutcomeLog(
+              url,
+              status: status,
+              attempt: attempt,
+            );
+            if (log != null) _nyiffLogger.warn('NyiffMedia leg', log);
             // The cache never reads a non-200 body (304 keeps
             // the file, 404 evicts it); drain it here so the
             // connection is reusable.
             await response.data?.stream.drain<void>().catchError((_) {});
             return DioFileServiceResponse(response);
           }
+          final Map<String, Object?>? log = nyiffMediaOutcomeLog(
+            url,
+            status: status,
+            attempt: attempt,
+          );
+          if (log != null) _nyiffLogger.info('NyiffMedia leg', log);
           final DioFileServiceResponse served = DioFileServiceResponse(
             response,
           );
@@ -492,7 +585,10 @@ class DioFileService extends FileService {
           // everything else streams through untouched.
           return await _maybeTranscodeAvif(
             url,
-            contentType: response.headers.value(HttpHeaders.contentTypeHeader),
+            contentType: joinedResponseHeader(
+              response.headers,
+              HttpHeaders.contentTypeHeader,
+            ),
             content: served.content,
             contentLength: served.contentLength,
             eTag: served.eTag,
@@ -547,6 +643,17 @@ class _HostSlots {
   }
 }
 
+/// §1233 enmienda por log (Okami 2026-12-30 16:14
+/// CST): rule34 media answers with TWO cache-control
+/// headers; Dio Headers.value throws on duplicates
+/// ("cache-control header has more than one value"),
+/// uncaught in the cache contract, so every
+/// Kurosearch tile warned despite a good body. Join
+/// duplicates instead of value() everywhere the file
+/// service reads a response header.
+String? joinedResponseHeader(Headers headers, String name) =>
+    headers[name]?.join(',');
+
 class DioFileServiceResponse implements FileServiceResponse {
   DioFileServiceResponse(this.response);
 
@@ -554,7 +661,7 @@ class DioFileServiceResponse implements FileServiceResponse {
 
   final DateTime _received = DateTime.now();
 
-  String? _header(String name) => response.headers.value(name);
+  String? _header(String name) => joinedResponseHeader(response.headers, name);
 
   @override
   Stream<List<int>> get content =>
@@ -636,7 +743,7 @@ class _DirectFileServiceResponse implements FileServiceResponse {
   final DateTime _received = DateTime.now();
 
   @override
-  String? get eTag => headers.value(HttpHeaders.etagHeader);
+  String? get eTag => headers[HttpHeaders.etagHeader]?.firstOrNull;
 
   @override
   DateTime get validTill {

@@ -64,7 +64,9 @@ String philomenaWriteScript({
         const post = (value) => window.desktopWebview?.postMessage('$channelName', value);
         const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content;
         const signedIn = () => !!document.querySelector(
-          'a[href^="/profiles/"], a[href="/sessions"], form[action="/sessions"]');
+          'a[href*="/profiles/"], a[href*="/notifications"], ' +
+          'a[href*="/conversations"], a[href\$="/sessions"], ' +
+          'form[action\$="/sessions"]');
         const guest = () => !!document.querySelector(
           'a[href="/sessions/new"], a[href^="/registrations"]');
         for (let i = 0; i < 24; i++) {
@@ -90,7 +92,11 @@ String philomenaWriteScript({
             const html = await page.text();
             const fresh = new DOMParser().parseFromString(html, 'text/html')
               .querySelector('meta[name="csrf-token"]')?.content;
-            if (fresh && fresh !== csrf()) res = await attempt(fresh);
+            // §1224: retry even when csrf is unchanged —
+            // the root fetch may have minted the signed
+            // session from remember-me (Set-Cookie) while
+            // the csrf token stayed the same.
+            if (fresh) res = await attempt(fresh);
           }
           if (res.type === 'opaqueredirect' || res.status === 0) {
             post('redirected');
@@ -102,6 +108,55 @@ String philomenaWriteScript({
         }
       })();
     """;
+}
+
+/// §1224 (Okami 2026-12-30 14:47 CST, Furbooru PC:
+/// «Los likes no funcionan en furbooru»): §1216 drops
+/// `_philomena_key` beside remember-me so a stale
+/// anonymous mint cannot load the page guest. But if
+/// that remember-me no longer mints a session while
+/// the stored session cookie itself is still alive,
+/// dropping it births the hidden page guest and the
+/// fave dies generic. Retry once with the full seed
+/// when the dropped-seed pass answers guest/expired.
+bool philomenaWriteRetryFullSeed(
+  String result,
+  Map<String, String> fullSeed,
+) {
+  if (!fullSeed.containsKey('user_remember_me') ||
+      !fullSeed.containsKey('_philomena_key')) {
+    return false;
+  }
+  return result == 'guest' ||
+      result == 'redirected' ||
+      result == 'no-csrf' ||
+      result == 'status:401' ||
+      result == 'status:403' ||
+      result == 'status:419' ||
+      // §1230 (Okami 2026-12-30 15:52 CST, Derpibooru
+      // PC build §1190–§1221: «No funcionan los likes
+      // en derpibooru»): a fetch that throws in-page
+      // answers 'error:…' — same dead first pass.
+      result.startsWith('error:');
+}
+
+/// §1230: the §1224 full-seed retry only fired on a
+/// result string. A first pass that throws instead —
+/// bot-check readiness, timeout, bridge error (the
+/// §1216/§1223 async-result death threw exactly like
+/// this) — never reached the retry, so Derpibooru's
+/// fave died generic on build §1190–§1221 even though
+/// the stored session cookie may still be alive.
+/// Retry once with the full seed on a thrown first
+/// pass too, only when the dropped seed actually
+/// differed (both cookies present).
+bool philomenaWriteRetryFullSeedOnThrow(
+  Map<String, String> fullSeed,
+  Map<String, String> droppedSeed,
+) {
+  return fullSeed.containsKey('user_remember_me') &&
+      fullSeed.containsKey('_philomena_key') &&
+      !droppedSeed.containsKey('_philomena_key');
 }
 
 class PhilomenaDesktopWebExecutor {
@@ -470,11 +525,24 @@ class PhilomenaDesktopWebExecutor {
         view.addScriptToExecuteOnDocumentCreated(storageJs);
       }
       stage = 'seed-cookies';
-      wk.WebkitCookie seedCookie(MapEntry<String, String> e) =>
+      // §1223 (Okami 2026-12-30 14:45 CST, PC: «No carga
+      // furaffinity con sesión todavia»): a SoupCookie seeded
+      // for the apex host is host-only — invisible after the
+      // site redirects apex -> www, so the fresh headless jar
+      // was born guest on www despite §1190 seeding. Seed the
+      // www twin too: each host only ever receives its own
+      // copy, so no duplicate pair rides one request (the
+      // §1166 Inkbunny duplicate was www+apex in one jar read
+      // by one host; host-only copies cannot collide).
+      final List<String> seedDomains = [
+        host,
+        if (!host.startsWith('www.') && host.contains('.')) 'www.$host',
+      ];
+      wk.WebkitCookie seedCookie(MapEntry<String, String> e, String domain) =>
           wk.WebkitCookie(
             name: e.key,
             value: e.value,
-            domain: host,
+            domain: domain,
             path: '/',
             expires: null,
             secure: true,
@@ -483,8 +551,9 @@ class PhilomenaDesktopWebExecutor {
           );
       try {
         await view.setCookies([
-          for (final MapEntry<String, String> e in seedCookies.entries)
-            seedCookie(e),
+          for (final String domain in seedDomains)
+            for (final MapEntry<String, String> e in seedCookies.entries)
+              seedCookie(e, domain),
         ]);
         seededCookies = seedCookies.length;
       } on Object catch (_) {
@@ -493,10 +562,14 @@ class PhilomenaDesktopWebExecutor {
         // before launch — seed one by one, skipping the
         // rejected, so the session cookie still lands.
         for (final MapEntry<String, String> e in seedCookies.entries) {
-          try {
-            await view.setCookies([seedCookie(e)]);
-            seededCookies++;
-          } on Object catch (_) {}
+          bool landed = false;
+          for (final String domain in seedDomains) {
+            try {
+              await view.setCookies([seedCookie(e, domain)]);
+              landed = true;
+            } on Object catch (_) {}
+          }
+          if (landed) seededCookies++;
         }
       }
       stage = 'launch';
@@ -536,9 +609,7 @@ class PhilomenaDesktopWebExecutor {
       }
       stage = 'run-script';
       try {
-        await view.evaluateJavaScript(
-          '$hiddenWebSessionSilenceJs\n$script',
-        );
+        await view.evaluateJavaScript('$hiddenWebSessionSilenceJs\n$script');
       } on Object catch (error) {
         // §1216: async script Promise result throws
         // Unsupported result type; bridge answer is
@@ -1020,19 +1091,48 @@ class PhilomenaDesktopWebExecutor {
       body: body,
       channelName: channelName,
     );
+    Future<String> runOnce(Map<String, String> seed) =>
+        (seed.isNotEmpty || seedWebStorage.isNotEmpty) &&
+                Platform.isLinux
+            ? navigateAndRun(
+                host: host,
+                url: normalizeHostUrl(host),
+                script: script,
+                seedCookies: seed,
+                seedWebStorage: seedWebStorage,
+              )
+            : run(host: host, script: script);
     String result;
     try {
-      result =
-          (seedCookies.isNotEmpty || seedWebStorage.isNotEmpty) &&
-              Platform.isLinux
-          ? await navigateAndRun(
-              host: host,
-              url: normalizeHostUrl(host),
-              script: script,
-              seedCookies: seedCookies,
-              seedWebStorage: seedWebStorage,
-            )
-          : await run(host: host, script: script);
+      // §1216 first pass drops a stale anonymous
+      // `_philomena_key` beside remember-me; §1224
+      // retries the full seed when that pass answers
+      // guest/expired (remember-me dead, session alive).
+      // §1230: a thrown first pass retries too.
+      final Map<String, String> droppedSeed =
+          philomenaWriteSeedCookies(seedCookies);
+      bool retriedFullSeed = false;
+      try {
+        result = await runOnce(droppedSeed);
+      } on Object catch (e) {
+        if (!philomenaWriteRetryFullSeedOnThrow(seedCookies, droppedSeed)) {
+          rethrow;
+        }
+        _logger.info('PhilomenaWrite leg=hidden-retry-full-seed', {
+          'host': hiddenSessionHostKey(host),
+          'first': 'thrown:${e.runtimeType}',
+        });
+        retriedFullSeed = true;
+        result = await runOnce(seedCookies);
+      }
+      if (!retriedFullSeed &&
+          philomenaWriteRetryFullSeed(result, seedCookies)) {
+        _logger.info('PhilomenaWrite leg=hidden-retry-full-seed', {
+          'host': hiddenSessionHostKey(host),
+          'first': result,
+        });
+        result = await runOnce(seedCookies);
+      }
     } on TimeoutException {
       throw UnsupportedError(
         'The site took too long to answer the like. '

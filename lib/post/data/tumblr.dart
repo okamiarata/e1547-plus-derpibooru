@@ -697,15 +697,29 @@ String tumblrLikeHiddenScript({
 /// a page script like the like: csrf scanned in
 /// page, never leaving it, bounded abort, envelope
 /// outcome/status/body.
+/// §1237 (Okami 2026-12-30 16:24 CST PC: «Tumbler
+/// sigue sin cargar», skeleton grid): the headless
+/// readiness probe answers on the committed document
+/// before the dashboard SPA hydrates its csrfToken,
+/// so the one-shot scan missed it, the fetch ran
+/// csrf-less and died, and the client then burned a
+/// second queued hidden leg. Poll bounded for the
+/// token first; the abort also covers reading the
+/// body, not only the fetch head.
 String tumblrFeedHiddenScript(String url) {
   return '''
     try {
-      const html = document.documentElement.innerHTML;
-      const m = html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
-        html.match(/csrf-token"[^>]*content="([^"]+)"/);
+      let m = null;
+      for (let i = 0; i < 16 && !m; i++) {
+        const html = document.documentElement.innerHTML;
+        m = html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
+          html.match(/csrf-token"[^>]*content="([^"]+)"/);
+        if (!m) await new Promise((r) => setTimeout(r, 500));
+      }
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 12000);
       let res;
+      let text;
       try {
         res = await fetch(${jsonEncode(url)}, {
           credentials: 'include',
@@ -715,8 +729,8 @@ String tumblrFeedHiddenScript(String url) {
             m ? {'x-csrf': m[1]} : {},
           ),
         });
+        text = await res.text();
       } finally { clearTimeout(timer); }
-      const text = await res.text();
       post(JSON.stringify({
         outcome: res.ok ? 'ok' : 'status',
         status: res.status,

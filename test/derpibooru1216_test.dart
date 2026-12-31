@@ -19,6 +19,26 @@ void main() {
       ),
       isFalse,
     );
+    // §1223: headless plugin's real spelling from the
+    // FurAffinity log (2026-12-30 14:45 CST).
+    expect(
+      isAsyncScriptResultError(
+        PlatformException(
+          code: 'failed to evaluate javascript.',
+          message: 'Unsupported result type',
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      isAsyncScriptResultError(
+        PlatformException(
+          code: 'failed to evaluate javascript.',
+          message: 'SyntaxError',
+        ),
+      ),
+      isFalse,
+    );
     expect(isAsyncScriptResultError(StateError('closed')), isFalse);
   });
 }

@@ -183,6 +183,22 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
           ),
       ];
     }
+    if (isHentaiDbHost(client.identity.host)) {
+      // §1240: the site's own ?tag=/?parody= chips
+      // from its guest listing; prohibited names
+      // never listed, all explicit, hidden with
+      // NSFW off. Guest only (§1209).
+      final categories = await client.posts.hentaiDbCategoryList();
+      return [
+        for (final category in categories)
+          _Category(
+            name: category.name,
+            groupLabel: category.group,
+            query: category.query,
+            hiddenWithNsfw: true,
+          ),
+      ];
+    }
     if (isMangaDexHost(client.identity.host)) {
       final List<MangaDexCategory> categories = await client.posts
           .mangaDexCategoryList();
@@ -313,6 +329,7 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
     final bool myGallery = isMyGalleryHost(client.identity.host);
     final bool tmoHentai = isTmoHentaiHost(client.identity.host);
     final bool hanimu = isHanimuHost(client.identity.host);
+    final bool hentaiDb = isHentaiDbHost(client.identity.host);
     // §718: same buttons on both sources; MangaDex
     // adds the extra Content column.
     final List<String> groups = nhentai
@@ -327,6 +344,8 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
         ? const ['Types', 'Tags']
         : hanimu
         ? const ['Tags']
+        : hentaiDb
+        ? const ['Tags', 'Parodies']
         : ['Genres', 'Themes', 'Formats', if (mangaDex) 'Content'];
     if (!groups.contains(_group)) _group = groups.first;
     return RouterDrawerEntry<MangaCategoriesPage>(
@@ -371,7 +390,8 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
                       !batCave &&
                       !myGallery &&
                       !tmoHentai &&
-                      !hanimu
+                      !hanimu &&
+                      !hentaiDb
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),

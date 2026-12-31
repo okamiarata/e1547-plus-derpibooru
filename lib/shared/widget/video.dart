@@ -2190,15 +2190,28 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// the HTTP status, or null when the probe itself
   /// could not run (timeout/network — inconclusive,
   /// never treated as a refusal).
-  Future<int?> _probeBilibiliStream(String stream) async {
+  Future<int?> _probeBilibiliStream(String stream) =>
+      _probeIntegratedStream(
+        stream,
+        mediaHttpHeaders(stream) ?? const <String, String>{},
+      );
+
+  /// §1247: the §916 one-byte range probe with an
+  /// explicit header shape — YouTube's googlevideo
+  /// pair rides the iOS agent mpv will send
+  /// (integratedStreamHeaders), not host-shaped
+  /// media headers. Status, or null when the probe
+  /// itself could not run (inconclusive).
+  Future<int?> _probeIntegratedStream(
+    String stream,
+    Map<String, String> headers,
+  ) async {
     final HttpClient client = HttpClient();
     try {
       final HttpClientRequest request = await client
           .getUrl(Uri.parse(stream))
           .timeout(const Duration(seconds: 4));
-      (mediaHttpHeaders(stream) ?? const <String, String>{}).forEach(
-        request.headers.set,
-      );
+      headers.forEach(request.headers.set);
       request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
       final HttpClientResponse response = await request.close().timeout(
         const Duration(seconds: 4),
@@ -2763,11 +2776,36 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           }
           final resolved = youTubeStreamFromPlayerData(data);
           if (resolved != null) {
-            stream = resolved.stream;
-            audio = resolved.audio;
-            subtitle = resolved.subtitle;
-            outcome = androidVr ? '${resolved.outcome}-vr' : resolved.outcome;
-            break;
+            // §1247: probe the minted pair before mpv
+            // ever sees it (§916 shape). A CDN-refused
+            // iOS pair falls through to the Android VR
+            // leg; both refused names no stream, so
+            // the §972 wrapper window plays it at once
+            // instead of a black 00:00 stage. An
+            // inconclusive probe keeps the pair.
+            final Map<String, String> probeHeaders =
+                integratedStreamHeaders(DesktopIntegratedKind.youtube);
+            final List<int?> statuses = await Future.wait([
+              _probeIntegratedStream(resolved.stream, probeHeaders),
+              if (resolved.audio != null)
+                _probeIntegratedStream(resolved.audio!, probeHeaders),
+            ]);
+            final int? refused = statuses
+                .where(integratedStreamProbeRefused)
+                .firstOrNull;
+            if (refused == null) {
+              stream = resolved.stream;
+              audio = resolved.audio;
+              subtitle = resolved.subtitle;
+              outcome = androidVr
+                  ? '${resolved.outcome}-vr'
+                  : resolved.outcome;
+              break;
+            }
+            outcome =
+                '${resolved.outcome}-refused-$refused'
+                '${androidVr ? '-vr' : ''}';
+            continue;
           }
           outcome = data == null ? 'error' : 'unplayable';
         }

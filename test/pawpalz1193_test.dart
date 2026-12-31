@@ -21,12 +21,12 @@ void main() {
       url: 'https://www.pawpalz.us/api/v1/feed?sort=recent&page=1',
       savedToken: 'saved-token',
     );
-    expect(feed, contains('candidates.slice(0, 3)'));
+    expect(feed, contains('ordered.length >= 3')); // §1226 cap
     expect(feed, contains('ordered.push(saved)'));
     expect(feed, isNot(contains('AbortSignal.timeout')));
     final String like = pawpalzLikeHiddenScript(
       type: 'photo', itemId: 1, like: true, savedToken: 'saved-token');
-    expect(like, contains('slice(0, 3)'));
+    expect(like, contains('ordered.length >= 3')); // §1226 cap
     expect(like, isNot(contains('AbortSignal.timeout')));
   });
 

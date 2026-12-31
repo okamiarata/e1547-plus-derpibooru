@@ -531,6 +531,39 @@ bool _looksLikeWall(String html) {
 bool myGalleryHtmlUsable(String html) =>
     html.trim().isNotEmpty && !_looksLikeWall(html);
 
+/// §1242 (Okami 2026-12-30 16:40 CST, PC Manga
+/// build §1190–§1221: «Ahora da error
+/// myhentaigallery», Failed 403): the plain reader
+/// answers with the committed document, which on
+/// PC can still be the Cloudflare interstitial
+/// before it clears — usable=false, final. The
+/// script runner waits in the seeded page until
+/// real work/category links paint (wall markers
+/// keep it waiting), then hands back outerHTML
+/// for the Dart parser. Shape §1207/§1236.
+String myGalleryReadScript(String prefix) =>
+    '''
+(function(){
+  var deadline = Date.now() + 22000;
+  var poll = function(){
+    var html = document.documentElement ? document.documentElement.outerHTML : '';
+    var body = (document.body && document.body.innerText || '').toLowerCase();
+    var wall = /just a moment|checking your browser|verify you are human|cf-challenge|attention required/.test(body + ' ' + html.toLowerCase());
+    var cards = new RegExp('/$prefix/[0-9]+').test(html) ||
+      /\\/tag\\/category|\\/$prefix\\/category\\/[0-9]+/.test(html);
+    if (cards && !wall) {
+      post(JSON.stringify({outcome: 'ok', html: html})); return;
+    }
+    if (Date.now() > deadline) {
+      post(JSON.stringify({outcome: wall ? 'wall' : 'empty', html: html}));
+      return;
+    }
+    setTimeout(poll, 700);
+  };
+  poll();
+})();
+''';
+
 Future<String?> myGalleryHiddenDocument(
   String host,
   String url, {
@@ -538,21 +571,44 @@ Future<String?> myGalleryHiddenDocument(
 }) async {
   final config = myGalleryConfig(host);
   if (!url.startsWith(config.base)) return null;
-  final WebsiteDocumentReader? reader = websiteDocumentReader;
-  if (reader == null) return null;
   // §1215 (Okami 2026-12-30 13:40 CST, PC Manga:
   // «myhentaigallery no funciona el like»): the
   // §1162 hidden read leg ran unseeded, so on PC
   // it could solve the wall as guest while the
   // signed-in surfaces (like/Favorites) died.
   // Seed cookies + Web Storage like §1181.
-  final String html = await reader(
-    host: config.base,
-    url: url,
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader != null) {
+    try {
+      final String html = await reader(
+        host: config.base,
+        url: url,
+        seedCookies: hiddenSeedCookies(sessionHeaders),
+        seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+      );
+      if (myGalleryHtmlUsable(html)) return html;
+    } on Object {
+      // §1242: a reader throw (headless bridge,
+      // §1223 family) is not final — script leg.
+    }
+  }
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  if (runner == null) return null;
+  final String text = await runner(
+    pageUrl: url,
+    script: myGalleryReadScript(config.prefix),
     seedCookies: hiddenSeedCookies(sessionHeaders),
     seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-  );
-  return myGalleryHtmlUsable(html) ? html : null;
+  ).timeout(const Duration(seconds: 35));
+  final Object? decoded = jsonDecode(text);
+  final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
+  // §1242 log amendment: the script deadline can
+  // hand back a shell/login document with
+  // outcome=empty; usable-only would parse that as
+  // a false empty listing. Only its ok outcome
+  // (real links painted, no wall) counts.
+  final bool ok = decoded is Map && decoded['outcome'] == 'ok';
+  return ok && myGalleryHtmlUsable(html) ? html : null;
 }
 
 String myGalleryWalledError(String host, {int? status}) =>
@@ -578,7 +634,8 @@ Future<String?> _hiddenLeg(
       'MyGallery leg=hidden '
       'outcome=${hidden != null
           ? 'ok'
-          : websiteDocumentReader == null
+          : websiteDocumentReader == null &&
+                websitePageScriptRunner == null
           ? 'no-reader'
           : 'unusable'} '
       'host=${myGalleryConfig(host).name} '
@@ -590,7 +647,9 @@ Future<String?> _hiddenLeg(
     _logger.info(
       'MyGallery leg=hidden '
       'outcome=${hiddenSessionFailureOutcome(error)} '
-      'host=${myGalleryConfig(host).name}',
+      'host=${myGalleryConfig(host).name} '
+      'seeded=${hiddenSeedCookies(sessionHeaders).length} '
+      'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
     );
     return null;
   }
@@ -893,10 +952,46 @@ Future<List<String>> myGalleryTagSuggestions(
   }
 }
 
+/// §1243 (Okami 2026-12-30 16:42 CST, «en
+/// mymangagallery marca que yo subi cosas que yo
+/// no subi»): profile Uploads asks
+/// `uploader:<account>`, which the listing URL
+/// builder dropped as a colon word, so the query
+/// fell through to Home `/gpage/<n>` and the
+/// profile showed the site's latest works as the
+/// account's own uploads. No account-uploads
+/// route is HAR-proven for this family, so
+/// `uploader:`/`user:` (and `fav:<other>`, the
+/// profile Favorites twin) are an honest empty,
+/// never Home in disguise. `artist:<name>` is
+/// the site's real artist filter and resolves
+/// like `tag:` below.
+bool myGalleryHasUnprovenAccountTerm(String tags) =>
+    RegExp(r'(?:^|\s)(?:uploader|user):\S+', caseSensitive: false)
+        .hasMatch(tags) ||
+    RegExp(r'(?:^|\s)fav:(?!me(?:\s|$))\S+', caseSensitive: false)
+        .hasMatch(tags);
+
+List<String> myGalleryArtistTerms(String tags) {
+  final List<String> terms = [];
+  final RegExp pattern = RegExp(
+    r'''(?:^|\s)artist:(?:"([^"]+)"|'([^']+)'|([^\s]+))''',
+    caseSensitive: false,
+  );
+  for (final RegExpMatch match in pattern.allMatches(tags)) {
+    final String term = (match.group(1) ?? match.group(2) ?? match.group(3)!)
+        .replaceAll('_', ' ')
+        .trim()
+        .toLowerCase();
+    if (term.isNotEmpty && !terms.contains(term)) terms.add(term);
+  }
+  return terms;
+}
+
 String _stripMyGalleryTagTerms(String tags) => tags
     .replaceAllMapped(
       RegExp(
-        r'''(?:^|\s)(?:tag|etiqueta|categoria|category):(?:"[^"]+"|'[^']+'|[^\s]+)''',
+        r'''(?:^|\s)(?:tag|etiqueta|categoria|category|artist):(?:"[^"]+"|'[^']+'|[^\s]+)''',
         caseSensitive: false,
       ),
       // Keep the numeric `category:<id>` listing route.
@@ -989,12 +1084,31 @@ Future<List<Post>> myGallerySearch(
     }
     final int seeded = hiddenSeedCookies(sessionHeaders).length;
     final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
-    final String text = await favRunner(
-      pageUrl: '${config.base}/',
-      script: myGalleryFavoritesScript(config.prefix),
-      seedCookies: hiddenSeedCookies(sessionHeaders),
-      seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-    ).timeout(const Duration(seconds: 30));
+    // §1244 (Okami 2026-12-30 16:43 CST, PC Manga
+    // MyMangaGallery Favorites Failed): a runner
+    // throw propagated raw as the generic Failed.
+    // Classify + honest error, session kept.
+    final String text;
+    try {
+      text = await favRunner(
+        pageUrl: '${config.base}/',
+        script: myGalleryFavoritesScript(config.prefix),
+        seedCookies: hiddenSeedCookies(sessionHeaders),
+        seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+      ).timeout(const Duration(seconds: 35));
+    } on Object catch (error) {
+      _logger.info(
+        'MyGallery leg leg=hidden '
+        'outcome=${hiddenSessionFailureOutcome(error)} '
+        'favorites=true seeded=$seeded storage=$storage',
+      );
+      throw MyGalleryException(
+        'Los favoritos de ${config.name} no cargaron '
+        'con tu sesión guardada; no se borró. Toca '
+        'Try again o reconecta la sesión web en '
+        'Editar cuenta y confirma con la palomita.',
+      );
+    }
     final Object? decoded = jsonDecode(text);
     final String outcome = decoded is Map
         ? '${decoded['outcome'] ?? 'error'}'
@@ -1024,6 +1138,10 @@ Future<List<Post>> myGallerySearch(
                 'sesión guardada no se borró.',
     );
   }
+  if (myGalleryHasUnprovenAccountTerm(tags)) {
+    _logger.info('MyGallery leg outcome=account-unproven page=$page posts=0');
+    return const [];
+  }
   if (myGalleryQueryProhibited(tags)) {
     _logger.info('MyGallery leg outcome=blocked page=$page posts=0');
     return const [];
@@ -1036,7 +1154,10 @@ Future<List<Post>> myGallerySearch(
   // honest empty, never a title search in disguise.
   // This supersedes the §1047 plain-word filter
   // retry, which blurred exactly that distinction.
-  final List<String> tagTerms = myGalleryTagTerms(tags);
+  final List<String> tagTerms = [
+    ...myGalleryTagTerms(tags),
+    ...myGalleryArtistTerms(tags),
+  ];
   String query = tags;
   if (tagTerms.isNotEmpty) {
     final List<int> tagIds = [];
@@ -1160,36 +1281,52 @@ String myGalleryFavoritesScript(String prefix) =>
     '''
 (function(){
   var deadline = Date.now() + 22000;
-  var clicked = false;
   var poll = function(){
-    if (!clicked) {
-      var link = null;
-      document.querySelectorAll('a[href]').forEach(function(a){
-        if (link) return;
-        var href = (a.getAttribute('href') || '').toLowerCase();
-        var text = (a.textContent || '').trim().toLowerCase();
-        if (/\\/(favorites?|favourites?|bookmarks?)\\b/.test(href) ||
-            /^(my )?(favorites?|favourites?|bookmarks?)\$/.test(text)) link = a;
-      });
-      if (link) { clicked = true; link.click(); }
-      else if (Date.now() > deadline) {
+    var link = null;
+    document.querySelectorAll('a[href]').forEach(function(a){
+      if (link) return;
+      var href = (a.getAttribute('href') || '').toLowerCase();
+      var text = (a.textContent || '').trim().toLowerCase();
+      if (href.indexOf('/modify/') !== -1) return;
+      if (/\\/(favorites?|favourites?|bookmarks?)(\\/|\\?|#|\$)/.test(href) ||
+          /[?&](do|page|section)=(favorites?|favourites?|bookmarks?)\\b/.test(href) ||
+          /\\b(my )?(favorites?|favourites?|bookmarks?)\\b/.test(text)) link = a;
+    });
+    if (!link) {
+      if (Date.now() > deadline) {
         post(JSON.stringify({outcome: 'no-link', html: ''})); return;
       }
       setTimeout(poll, 700); return;
     }
-    var html = document.documentElement ? document.documentElement.outerHTML : '';
-    var cards = new RegExp('/$prefix/[0-9]+').test(html);
-    var body = (document.body && document.body.innerText || '').toLowerCase();
-    var login = /sign in|log in|login/.test(body) &&
-      !!document.querySelector('input[type="password"]');
-    if (cards) {
-      post(JSON.stringify({outcome: 'ok', html: html})); return;
-    }
-    if (Date.now() > deadline) {
-      post(JSON.stringify({outcome: login ? 'login' : 'empty', html: html}));
-      return;
-    }
-    setTimeout(poll, 700);
+    // §1244: fetch the served link same-origin
+    // instead of clicking it: a full navigation
+    // destroys this script context before post()
+    // can answer, so Favorites died as generic
+    // Failed on PC. Never a guessed route: the
+    // href is the one the site's nav served.
+    var ctrl = new AbortController();
+    var timer = setTimeout(function(){ ctrl.abort(); }, 15000);
+    fetch(link.href, {credentials: 'include',
+      headers: {'Accept': 'text/html,*/*'}, signal: ctrl.signal})
+    .then(function(r){
+      clearTimeout(timer);
+      return r.text().then(function(html){
+        var cards = new RegExp('/$prefix/[0-9]+').test(html);
+        var lower = html.toLowerCase();
+        var login = /sign in|log in|login/.test(lower) &&
+          lower.indexOf('type="password"') !== -1;
+        var wall = /just a moment|checking your browser|cf-challenge/.test(lower);
+        post(JSON.stringify({
+          outcome: cards && !wall ? 'ok' :
+            wall ? 'wall' : login ? 'login' : 'empty',
+          html: html}));
+      });
+    }).catch(function(e){
+      clearTimeout(timer);
+      post(JSON.stringify({
+        outcome: (e && e.name === 'AbortError') ? 'timeout' : 'fetch',
+        html: ''}));
+    });
   };
   poll();
 })();

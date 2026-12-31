@@ -18,7 +18,7 @@ void main() {
     final src = File('lib/post/data/client.dart').readAsStringSync();
     final i = src.indexOf('§1208');
     expect(i, greaterThan(0));
-    final window = src.substring(i, i + 1600);
+    final window = src.substring(i, i + 2600);
     expect(window, contains('tumblrFeedHiddenScript'));
     expect(window, contains('seedWebStorage: storage'));
   });
@@ -27,10 +27,11 @@ void main() {
     final src = File('lib/post/data/client.dart').readAsStringSync();
     final i = src.indexOf('§1208 log amendment');
     expect(i, greaterThan(0));
-    final window = src.substring(i, i + 3200);
+    final window = src.substring(i, i + 4200);
     expect(window, contains('stage=runner'));
     expect(window, contains('hiddenSessionFailureOutcome'));
-    // Fetcher leg still reachable after the runner catch.
-    expect(window, contains('text ??= await fetcher'));
+    // Fetcher leg still reachable after the runner catch
+    // (§1237: only when the runner never answered).
+    expect(window, contains('if (text == null && !runnerAnswered)'));
   });
 }

@@ -238,6 +238,11 @@ Dio createDefaultDio(
                   // under captured browser agent.
                   isItakuHost(identity.host) ||
                   isInkbunnyHost(identity.host) ||
+                  // §1227: Tailspace session minted under
+                  // the captured browser agent; the app
+                  // agent fallback answered HTTP 404 on
+                  // PC Home with the saved session.
+                  isTailspaceHost(identity.host) ||
                   isTmoHentaiHost(identity.host) ||
                   isMyGalleryHost(identity.host) ||
                   isNewgroundsHost(identity.host) ||

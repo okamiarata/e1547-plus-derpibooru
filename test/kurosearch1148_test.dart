@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('§1148 Kurosearch PC covers + Confirm', () {
-    test('rule34 media carries kurosearch Referer + browser UA', () {
+    test('rule34 media carries kurosearch Referer, no browser UA (§1233)', () {
       for (final String url in [
         'https://wimg.rule34.xxx/thumbnails/1/thumbnail_a.jpg',
         'https://us.rule34.xxx/images/1/a.jpg',
@@ -11,7 +11,7 @@ void main() {
       ]) {
         final Map<String, String>? headers = mediaHttpHeaders(url);
         expect(headers?['Referer'], 'https://kurosearch.com/', reason: url);
-        expect(headers?['User-Agent'], isNotNull, reason: url);
+        expect(headers?.containsKey('User-Agent'), isFalse, reason: url);
         expect(headers?.keys, isNot(contains('Cookie')), reason: url);
       }
       expect(mediaHttpHeaders('https://example.com/a.jpg'), isNull);

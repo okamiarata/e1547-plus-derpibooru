@@ -56,6 +56,12 @@ String friendlySourceError(String message) {
   // survive verbatim — rewriting it as a bare refused
   // sign-in hid that guest/mirror also walled and that
   // the saved session was kept.
+  // §1242: MyGallery Spanish wall error («comprobación
+  // de Cloudflare (HTTP 403)… reconecta la sesión web»)
+  // was rewritten as generic refused sign-in.
+  if (lower.contains('sesión web') && lower.contains('reconecta')) {
+    return text.replaceFirst(RegExp(r'^[A-Za-z]+Exception:\s*'), '');
+  }
   if ((lower.contains('did not answer') ||
           // §1145: BOOTH's readable 403 («needs your
           // sign-in… saved website session was not

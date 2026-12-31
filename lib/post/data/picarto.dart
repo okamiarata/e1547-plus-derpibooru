@@ -557,3 +557,98 @@ List<Post> picartoPostsFromArtwork(Object? data) {
         if (picartoPostFromArtwork(_map(item)) case final Post post) post,
   ];
 }
+
+/// §1249 (Okami 2026-12-30 16:52 CST PC Gallery
+/// Favorites Failed: «Los favoritos de la gallery
+/// de picarto no aparecen»): no Picarto branch in
+/// favorites() meant the generic e621
+/// `/favorites.json` on picarto.tv (Weasyl §1195
+/// twin). The §1204 HARs prove the like toggle,
+/// never a favourites list route, so none is
+/// guessed: the seeded hidden page follows the
+/// liked/favourites link the site's own nav
+/// serves (Comix/MyGallery form) and reads the
+/// artwork cards it paints. Session capture and
+/// detection are untouched — seeding is read-leg
+/// only, exactly like §1161.
+String picartoFavoritesScript(int page) => '''
+(function(){
+  var deadline = Date.now() + 24000;
+  var clicked = false;
+  var scrolls = 0;
+  var maxScrolls = ${page * 2};
+  var collect = function(){
+    var rows = [], seen = {};
+    document.querySelectorAll('img[src*="images.picarto.tv/gallery/"]').forEach(function(img){
+      var src = img.getAttribute('src') || '';
+      var name = src.split('/gallery/')[1] || '';
+      name = name.split('?')[0];
+      if (!name || seen[name]) return;
+      seen[name] = true;
+      var card = img.closest('a,article,li,div') || img;
+      var link = img.closest('a[href]');
+      var href = link ? (link.getAttribute('href') || '') : '';
+      var title = (img.getAttribute('alt') || '').trim();
+      var channel = '';
+      var m = href.match(/picarto\\.tv\\/([A-Za-z0-9_.-]+)/) ||
+              href.match(/^\\/([A-Za-z0-9_.-]+)(\\/|\$)/);
+      if (m && ['gallery','explore','search','login'].indexOf(m[1].toLowerCase()) === -1) channel = m[1];
+      var id = (card.getAttribute && (card.getAttribute('data-id') ||
+               card.getAttribute('data-artwork-id'))) || '';
+      rows.push({name: name, title: title, channel: channel, id: id});
+    });
+    return rows;
+  };
+  var poll = function(){
+    var body = ((document.body && document.body.innerText) || '').toLowerCase();
+    if (!clicked) {
+      var link = null;
+      document.querySelectorAll('a[href],button').forEach(function(a){
+        if (link) return;
+        var href = (a.getAttribute('href') || '').toLowerCase();
+        var text = (a.textContent || '').trim().toLowerCase();
+        if (/following|followers/.test(href + ' ' + text)) return;
+        if (/(liked|favorites?|favourites?)/.test(href) ||
+            /\\b(my )?(liked|favorites?|favourites?)\\b/.test(text)) link = a;
+      });
+      if (link) { clicked = true; link.click(); }
+      else if (Date.now() > deadline) {
+        post(JSON.stringify({outcome: /log ?in|sign ?in/.test(body) ? 'login' : 'no-link', rows: []}));
+        return;
+      }
+    } else {
+      var rows = collect();
+      if (rows.length && scrolls >= maxScrolls) {
+        post(JSON.stringify({outcome: 'ok', rows: rows})); return;
+      }
+      if (scrolls < maxScrolls) {
+        scrolls++;
+        window.scrollTo(0, document.body.scrollHeight);
+      } else if (Date.now() > deadline) {
+        post(JSON.stringify({outcome: rows.length ? 'ok' : 'empty', rows: rows}));
+        return;
+      }
+    }
+    setTimeout(poll, 700);
+  };
+  poll();
+})();
+''';
+
+/// §1249: liked rows scraped from the favourites
+/// page the nav served; every row is favourited
+/// by construction (Newgrounds §1235 form).
+List<Post> picartoPostsFromLikedRows(Object? rows) => [
+  if (rows is List)
+    for (final Object? item in rows)
+      if (_map(item) case final Map<String, dynamic> row)
+        if (picartoPostFromArtwork({
+              'id': _string(row['id']) ?? _string(row['name']),
+              'title': _string(row['title']) ?? 'Picarto artwork',
+              'default_image': {'name': _string(row['name'])},
+              'channel': {'name': _string(row['channel']) ?? 'Picarto'},
+              'liked': true,
+            })
+            case final Post post)
+          post.copyWith(isFavorited: true),
+];

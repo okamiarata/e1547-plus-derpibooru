@@ -2781,6 +2781,22 @@ youTubeStreamFromPlayerData(Object? data) {
   return null;
 }
 
+/// §1247 (Okami 2026-12-30 16:50 CST PC Streaming
+/// YouTube: «En youtube se quedo asi el video y no se
+/// reproduce», black stage 00:00/00:00): a minted
+/// googlevideo URL is not proof it serves — the iOS
+/// leg's adaptive pair can be refused by the CDN
+/// (403) while Innertube still answers OK, and §988
+/// handed that dead pair to mpv, which buffered a
+/// black stage and never tried the Android VR leg.
+/// The Bilibili §916 rule, shared: an explicit HTTP
+/// refusal on the one-byte range probe (exact mpv
+/// header shape) is refused; 200/206 serves; a probe
+/// that could not run is inconclusive, never a
+/// refusal, so a network hiccup keeps the stream.
+bool integratedStreamProbeRefused(int? status) =>
+    status != null && status != 200 && status != 206;
+
 /// §895 (Okami 2026-12-21 20:20-20:21 CST, desktop
 /// Bilibili capture: «si reproduce el video pero en
 /// una ventana a parte y no embeded» / «el chiste es
@@ -2853,6 +2869,21 @@ Map<String, String> integratedStreamHeaders(DesktopIntegratedKind? kind) {
     return const {
       'Referer': 'https://hentaidb.xyz/',
       'Origin': 'https://hentaidb.xyz',
+      'User-Agent':
+          'Mozilla/5.0 (X11; Linux x86_64) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) '
+          'Chrome/131.0 Safari/537.36',
+    };
+  }
+  // §1248: Picarto live HLS is only ever hotlinked
+  // from picarto.tv pages; the integrated player
+  // sends that Referer/Origin + desktop agent, like
+  // the site player. Session untouched: no cookie
+  // or token ever rides the edge request.
+  if (kind == DesktopIntegratedKind.picarto) {
+    return const {
+      'Referer': 'https://picarto.tv/',
+      'Origin': 'https://picarto.tv',
       'User-Agent':
           'Mozilla/5.0 (X11; Linux x86_64) '
           'AppleWebKit/537.36 (KHTML, like Gecko) '
@@ -3350,6 +3381,30 @@ String? picartoChannelDetailApiUrl(String url) {
       '${Uri.encodeComponent(channel)}';
 }
 
+/// §1248 (Okami 2026-12-30 16:51 CST PC Streaming:
+/// «Y ahora picarto me da error al reproducir un
+/// stream», detail LIVE, bar «Stream could not
+/// play», source edge…/golive%2Brickgriffin/
+/// index.m3u8): the site player requests the
+/// stream_name with its `+` literal
+/// (golive+<channel>, the same raw form streamlink
+/// formats), but Uri.encodeComponent turned it into
+/// %2B. Amendment (Okami 2026-12-30 16:53 CST:
+/// «reproduje otro streaming y ese si se reprodijo»,
+/// that live playing at 00:03 with the same %2B
+/// source form): the failure is intermittent per
+/// stream/edge, not total, and %2B alone is not
+/// the proven cause. The literal plus stays as
+/// the site player's own form (hardening, both
+/// legs), never claimed as the whole fix.
+/// Encode the segment, then restore the literal
+/// plus; every other reserved character stays
+/// encoded. Shared by the Streaming resolver and
+/// the desktop integrated resolver so neither leg
+/// drifts back.
+String picartoHlsStreamNamePath(String streamName) =>
+    Uri.encodeComponent(streamName.trim()).replaceAll('%2B', '+');
+
 /// §895: live HLS from a Picarto channel-detail
 /// answer (load balancer host + stream_name, §677);
 /// private/offline channels are null.
@@ -3373,7 +3428,7 @@ String? picartoStreamFromDetailData(Object? data) {
       Uri.tryParse('${balancer['url'] ?? ''}'.trim())?.host ?? '';
   if (streamName.isEmpty || host.isEmpty) return null;
   return 'https://$host/stream/hls/'
-      '${Uri.encodeComponent(streamName)}/index.m3u8';
+      '${picartoHlsStreamNamePath(streamName)}/index.m3u8';
 }
 
 /// §899: Picarto recording parts from

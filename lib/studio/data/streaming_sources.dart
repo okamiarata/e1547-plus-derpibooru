@@ -29,7 +29,10 @@ import 'package:e1547/shared/data/md5.dart';
 import 'package:e1547/shared/data/sha1.dart';
 import 'package:e1547/shared/data/sha256.dart';
 import 'package:e1547/shared/data/video_embed.dart'
-    show bilibiliOfficialEmbedUrl, twitchOfficialEmbedUrl;
+    show
+        bilibiliOfficialEmbedUrl,
+        picartoHlsStreamNamePath,
+        twitchOfficialEmbedUrl;
 import 'package:e1547/shared/data/website_document.dart';
 import 'package:e1547/studio/data/feed_client.dart';
 import 'package:e1547/studio/data/hanimu_streaming.dart';
@@ -13560,8 +13563,11 @@ String? parsePicartoHlsUrl(Object? data) {
   final String balancerUrl = '${balancer['url'] ?? ''}'.trim();
   final String host = Uri.tryParse(balancerUrl)?.host ?? '';
   if (streamName.isEmpty || host.isEmpty) return null;
+  // §1248: literal `golive+<channel>` like the site
+  // player (intermittent per stream per Okami
+  // 16:53 CST, %2B not proven cause alone).
   return 'https://$host/stream/hls/'
-      '${Uri.encodeComponent(streamName)}/index.m3u8';
+      '${picartoHlsStreamNamePath(streamName)}/index.m3u8';
 }
 
 /// §677: channel name from a Picarto channel page URL.

@@ -1187,6 +1187,19 @@ Future<ArtistAlleyContinuation?> artistAlleyRebuildContinuation({
       : null;
 }
 
+/// §1232: only Artist Alley browse (no artist profile)
+/// may fall through a missing page cursor into the
+/// §1197 continuation rebuild; every other custom host
+/// keeps the honest empty page for page N>1.
+bool artistAlleyMissingCursorRebuilds({
+  required bool isArtistAlley,
+  required String planUrl,
+  required String? artist,
+}) =>
+    isArtistAlley &&
+    artist == null &&
+    (Uri.tryParse(planUrl)?.path.startsWith('/browse') ?? false);
+
 List<Object?> artistAlleyBrowseBody(ArtistAlleyContinuation continuation) => [
   continuation.source,
   {'page': continuation.page, 'asOf': continuation.asOf},
@@ -1422,24 +1435,48 @@ Future<String?> sheezyHiddenDocument(
   // §1207: prefer the script runner so the read waits
   // for painted cards; the plain document reader is
   // the fallback when no runner is registered.
+  // §1236 (Okami 2026-12-30 16:22 CST, PC build
+  // §1190–§1221: «No carga sheezy art»): that build
+  // carries §1207 but not the §1223 async-predicate
+  // spelling, so the headless runner leg died before
+  // the bridge answer (same root as FurAffinity
+  // §1223 / Philomena §1230) — and a runner throw or
+  // shell answer was final here, never falling to
+  // the seeded reader (Tumblr §1208 shape). Runner
+  // failure/unusable now falls through to the reader
+  // leg, same host, same seeding; with no reader the
+  // runner error still propagates for the log.
   final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  Object? runnerError;
+  StackTrace? runnerStack;
   if (runner != null) {
-    final String envelope = await runner(
-      pageUrl: url,
-      script: sheezyHiddenReadScript,
-      waitForLoad: true,
-      seedCookies: hiddenSeedCookies(identityHeaders),
-      // §1181 log: capture ready with only cf_clearance
-      // in the jar — Sheezy's session lives in Web
-      // Storage, so cookie seeding alone ran guest.
-      seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
-    ).timeout(const Duration(seconds: 35));
-    if (!envelope.startsWith('html:')) return null;
-    final String html = envelope.substring('html:'.length);
-    return sheezyHtmlUsable(html) ? html : null;
+    try {
+      final String envelope = await runner(
+        pageUrl: url,
+        script: sheezyHiddenReadScript,
+        waitForLoad: true,
+        seedCookies: hiddenSeedCookies(identityHeaders),
+        // §1181 log: capture ready with only cf_clearance
+        // in the jar — Sheezy's session lives in Web
+        // Storage, so cookie seeding alone ran guest.
+        seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
+      ).timeout(const Duration(seconds: 35));
+      if (envelope.startsWith('html:')) {
+        final String html = envelope.substring('html:'.length);
+        if (sheezyHtmlUsable(html)) return html;
+      }
+    } on Object catch (e, stack) {
+      runnerError = e;
+      runnerStack = stack;
+    }
   }
   final WebsiteDocumentReader? reader = websiteDocumentReader;
-  if (reader == null) return null;
+  if (reader == null) {
+    if (runnerError != null) {
+      Error.throwWithStackTrace(runnerError, runnerStack!);
+    }
+    return null;
+  }
   final String html = await reader(
     host: 'https://sheezy.art',
     url: url,

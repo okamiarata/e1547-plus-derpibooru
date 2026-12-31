@@ -453,9 +453,7 @@ class CommentClient {
           },
           // §1216 sister: comment write seeded like the
           // fave leg, never born guest on Linux.
-          seedCookies: philomenaWriteSeedCookies(
-            hiddenSeedCookies(identity.headers),
-          ),
+          seedCookies: hiddenSeedCookies(identity.headers),
           seedWebStorage: customHostWebStorageRawEntries(
             identity.headers,
           ),

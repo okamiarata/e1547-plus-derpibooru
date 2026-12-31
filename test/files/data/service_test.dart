@@ -207,6 +207,27 @@ void main() {
       expect(response.fileExtension, '');
     });
 
+    test('duplicate cache-control headers do not throw (§1233 log)', () async {
+      respond = (request) {
+        request.response
+          ..statusCode = 200
+          ..headers.contentType = ContentType('image', 'jpeg')
+          ..headers.add(HttpHeaders.cacheControlHeader, 'public')
+          ..headers.add(HttpHeaders.cacheControlHeader, 'max-age=600')
+          ..add([1, 2, 3])
+          ..close();
+      };
+
+      final response = await DioFileService(dio).get(url('/a.jpg'));
+
+      expect(response.fileExtension, '.jpg');
+      expect(
+        response.validTill.difference(DateTime.now()).inSeconds,
+        closeTo(600, 5),
+      );
+      expect(await response.content.expand((c) => c).toList(), [1, 2, 3]);
+    });
+
     test('keeps a file for a week when no cache-control is given', () async {
       respond = (request) => request.response
         ..statusCode = 200

@@ -1072,14 +1072,56 @@ NewgroundsFollowForm? newgroundsFollowFormFromPageHtml(
   // page serves that route (button data-url/action);
   // it wins over the generic form discovery below,
   // whose favourite veto used to skip it.
-  final RegExpMatch? harRoute = RegExp(
+  // §1234 (Okami 2026-12-30 16:18 CST: follow refused
+  // HTTP 404 on PC): the first route match in a profile
+  // page is not necessarily the artist's own button —
+  // templates and other users' follow routes ride in
+  // the same HTML, and POSTing a placeholder/other id
+  // is exactly a 404. Score every match by its button
+  // context, skip id 0, and only fall back to a lone
+  // distinct id; several unshaped ids = no form, never
+  // a guessed POST.
+  final List<RegExpMatch> harMatches = RegExp(
     r'/favorites/users/(\d+)/follow',
-  ).firstMatch(html);
+  ).allMatches(html).where((m) => m.group(1) != '0').toList();
+  RegExpMatch? harRoute;
+  int bestScore = -1;
+  for (final RegExpMatch m in harMatches) {
+    // Tight context: the tag holding the route plus the
+    // label right after it, so a nearby real button
+    // never lends its shape to a template match.
+    final int tagStart = html.lastIndexOf('<', m.start);
+    final int s = tagStart >= 0 && m.start - tagStart < 300
+        ? tagStart
+        : (m.start > 120 ? m.start - 120 : 0);
+    final int e = m.end + 80 > html.length ? html.length : m.end + 80;
+    final String ctx = html.substring(s, e).toLowerCase();
+    int score = 0;
+    if (ctx.contains('fave-btn') || ctx.contains('follow-btn')) score += 4;
+    if (ctx.contains('>follow<') ||
+        ctx.contains('>following<') ||
+        ctx.contains('become a fan')) {
+      score += 4;
+    }
+    if (ctx.contains('data-url') || ctx.contains('data-action')) score += 2;
+    if (ctx.contains('<button') || ctx.contains('<a ')) score += 1;
+    if (score > bestScore) {
+      bestScore = score;
+      harRoute = m;
+    }
+  }
+  if (bestScore <= 0 &&
+      harMatches.map((m) => m.group(1)).toSet().length != 1) {
+    harRoute = null;
+  }
   if (harRoute != null) {
-    final int start = harRoute.start > 400 ? harRoute.start - 400 : 0;
-    final int end = harRoute.end + 400 > html.length
+    final int tagStart = html.lastIndexOf('<', harRoute.start);
+    final int start = tagStart >= 0 && harRoute.start - tagStart < 300
+        ? tagStart
+        : (harRoute.start > 120 ? harRoute.start - 120 : 0);
+    final int end = harRoute.end + 80 > html.length
         ? html.length
-        : harRoute.end + 400;
+        : harRoute.end + 80;
     final String context = html.substring(start, end).toLowerCase();
     final bool already =
         context.contains('data-active="true"') ||

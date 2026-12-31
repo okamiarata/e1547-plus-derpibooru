@@ -1885,6 +1885,13 @@ bool tailspaceHtmlUsable(String html) {
   return html.trim().isNotEmpty &&
       !lower.contains('just a moment') &&
       !lower.contains('verify you are human') &&
+      // §1227: a login shell carries 'tailspace' too and
+      // passed as usable, parsing to an empty Home; a
+      // password form with no comic/browse links is the
+      // wall, never content.
+      !(lower.contains('type="password"') &&
+          !lower.contains('/c/') &&
+          !lower.contains('/browse')) &&
       (lower.contains('/c/') ||
           lower.contains('/browse') ||
           lower.contains('tailspace'));
@@ -1945,11 +1952,30 @@ String tailspaceWalledError(int status, {required bool signedIn}) =>
     '${signedIn ? 'Your saved website session was not deleted; reconnect' : 'Reconnect'} '
     'the website session in Edit account and try again.';
 
-String? _tailspaceCookie(Dio dio, String? cookie) {
+String? _tailspaceCookie(
+  Dio dio,
+  String? cookie, {
+  Map<String, String>? sessionHeaders,
+}) {
   if (cookie?.isNotEmpty ?? false) return cookie;
   final String fromDio =
       '${dio.options.headers['Cookie'] ?? dio.options.headers['cookie'] ?? ''}';
-  return fromDio.isEmpty ? null : fromDio;
+  if (fromDio.isNotEmpty) return fromDio;
+  // §1227 (Okami 2026-12-30 14:56 CST, PC Gallery build
+  // §1190-§1221: «Tailspace sigue dando error» HTTP 404):
+  // Home/browse pass the saved session as sessionHeaders
+  // (identity.headers) and no explicit cookie; when the
+  // Dio base headers do not carry it under either case,
+  // the hidden leg seeded zero cookies and ran guest
+  // despite §1194 storage seeding. The saved jar in
+  // sessionHeaders is the same session — seed from it.
+  for (final MapEntry<String, String> e
+      in (sessionHeaders ?? const {}).entries) {
+    if (e.key.toLowerCase() == 'cookie' && e.value.isNotEmpty) {
+      return e.value;
+    }
+  }
+  return null;
 }
 
 bool _tailspaceSignedIn(Dio dio, String? cookie) =>
@@ -2009,7 +2035,11 @@ Future<String> tailspaceHtmlGet(
   // parámetro cookie (Home/browse no lo pasan), así que la
   // siembra de la pierna oculta quedaba en cero. La cookie
   // efectiva sale de Dio cuando el parámetro no viene.
-  final String? effectiveCookie = _tailspaceCookie(dio, cookie);
+  final String? effectiveCookie = _tailspaceCookie(
+    dio,
+    cookie,
+    sessionHeaders: sessionHeaders,
+  );
   final Response response;
   try {
     response = await dio.get(
@@ -2030,7 +2060,7 @@ Future<String> tailspaceHtmlGet(
       final String? hidden = await _tailspaceHiddenLeg(
         url,
         status!,
-        cookie: _tailspaceCookie(dio, cookie),
+        cookie: effectiveCookie,
         sessionHeaders: sessionHeaders,
       );
       if (hidden != null) return hidden;
@@ -2046,7 +2076,7 @@ Future<String> tailspaceHtmlGet(
       final String? hidden = await _tailspaceHiddenLeg(
         url,
         status!,
-        cookie: _tailspaceCookie(dio, cookie),
+        cookie: effectiveCookie,
         sessionHeaders: sessionHeaders,
       );
       if (hidden != null) return hidden;
@@ -2068,7 +2098,7 @@ Future<String> tailspaceHtmlGet(
     final String? hidden = await _tailspaceHiddenLeg(
       url,
       status,
-      cookie: _tailspaceCookie(dio, cookie),
+      cookie: effectiveCookie,
       sessionHeaders: sessionHeaders,
     );
     if (hidden != null) return hidden;
@@ -2081,7 +2111,7 @@ Future<String> tailspaceHtmlGet(
     final String? hidden = await _tailspaceHiddenLeg(
       url,
       status,
-      cookie: _tailspaceCookie(dio, cookie),
+      cookie: effectiveCookie,
       sessionHeaders: sessionHeaders,
     );
     if (hidden != null) return hidden;

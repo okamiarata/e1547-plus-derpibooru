@@ -1185,33 +1185,54 @@ Future<List<Post>> hentaiDbEnrichBookPosts(
   return out.whereType<Post>().toList();
 }
 
-/// §1009 manga face from the HAR routes: Home is
-/// /comics?sort=new, Hot is the default popular
-/// /comics, search /comics?q=, tags /comics?tag= and
-/// pagination /api/comics?o=&n=60. Guest only.
-Future<List<Post>> hentaiDbMangaSearch(
-  Dio dio, {
-  String tags = '',
-  int page = 1,
-  CancelToken? cancelToken,
-}) async {
+/// §1241 (Okami 2026-12-30 16:39 CST PC Manga,
+/// tag:furry «No posts»: «la busqueda en hentaidb
+/// no funciona»): the site's own chips are
+/// ?tag=Furry / ?tag=Full%20Color / ?parody=Original
+/// (HAR §1009 detail links), but the app's normalized
+/// tags are lowercase, so tag:furry went out as
+/// tag=furry and the case-sensitive listing answered
+/// empty on both the API and HTML legs. A value typed
+/// with its own capitals travels as typed; an
+/// all-lowercase value takes the site chip case.
+String hentaiDbSiteCase(String value) {
+  final String v = value.trim();
+  if (v.isEmpty || v != v.toLowerCase()) return v;
+  return v
+      .split(' ')
+      .map(
+        (String w) =>
+            w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}',
+      )
+      .join(' ');
+}
+
+/// §1241 query builder, exposed for tests: tag:,
+/// parody:, artist: and group: are the site's own
+/// ?tag=/?parody=/?artist=/?group= chips (§1072);
+/// artist:/group: used to be dropped silently, so
+/// that search fell back to the Home listing.
+Map<String, String> hentaiDbMangaQuery(String tags, {int page = 1}) {
   final Map<String, String> query = {'o': '${(page - 1) * 60}', 'n': '60'};
   final List<String> words = [];
   bool hot = false;
   for (final String token in tags.trim().split(RegExp(r'\s+'))) {
     if (token.isEmpty) continue;
     final String lower = token.toLowerCase();
+    String chip(String prefix) =>
+        hentaiDbSiteCase(token.substring(prefix.length).replaceAll('_', ' '));
     if (lower.startsWith('tag:')) {
-      query['tag'] = token.substring(4).replaceAll('_', ' ');
+      query['tag'] = chip('tag:');
     } else if (lower.startsWith('parody:')) {
-      query['parody'] = token.substring(7).replaceAll('_', ' ');
+      query['parody'] = chip('parody:');
+    } else if (lower.startsWith('artist:')) {
+      query['artist'] = chip('artist:');
+    } else if (lower.startsWith('group:')) {
+      query['group'] = chip('group:');
     } else if (lower.startsWith('order:')) {
       if (lower.contains('rank') ||
           lower.contains('score') ||
           lower.contains('popular')) {
-        // §1104: Hot is the default popular listing
-        // (no sort); the Home default below must not
-        // overwrite it back to sort=new.
         hot = true;
       } else {
         query['sort'] = 'new';
@@ -1224,6 +1245,21 @@ Future<List<Post>> hentaiDbMangaSearch(
   if (!hot && !query.containsKey('sort') && query.length == 2) {
     query['sort'] = 'new';
   }
+  return query;
+}
+
+/// §1009 manga face from the HAR routes: Home is
+/// /comics?sort=new, Hot is the default popular
+/// /comics, search /comics?q=, tags /comics?tag= and
+/// pagination /api/comics?o=&n=60. Guest only.
+Future<List<Post>> hentaiDbMangaSearch(
+  Dio dio, {
+  String tags = '',
+  int page = 1,
+  CancelToken? cancelToken,
+}) async {
+  final Map<String, String> query = hentaiDbMangaQuery(tags, page: page);
+  final bool hasWords = query.containsKey('q');
   if (prohibitedSignals(
     host: hentaiDbBaseUrl,
     tags: [query['tag'] ?? '', query['q'] ?? ''],
@@ -1233,65 +1269,95 @@ Future<List<Post>> hentaiDbMangaSearch(
     _logger.info('HentaiDb leg face=manga outcome=blocked page=$page');
     return const [];
   }
-  List<Post> posts = const [];
-  try {
-    final String body = await _fetchApi(
-      dio,
-      '/api/comics',
-      query,
-      cancelToken: cancelToken,
-    );
-    posts = [
-      for (final HentaiDbCard card in parseHentaiDbApiCards(
-        body,
-        section: 'Comics',
-      ))
-        _bookPost(
-          path: card.path,
-          title: card.title,
-          cover: card.cover,
-          artist: card.studio.isEmpty ? null : card.studio,
-        ),
-    ].where((Post p) => !_prohibited(p)).toList();
-  } on Object catch (e) {
-    _logger.info(
-      'HentaiDb leg face=manga outcome=api-error '
-      'status=${e is DioException ? e.response?.statusCode : null} '
-      'wall=${e is HentaiDbException}',
-    );
-  }
-  if (posts.isEmpty && page == 1) {
-    final Uri uri = Uri.parse('$hentaiDbBaseUrl/comics').replace(
-      queryParameters: {
-        for (final MapEntry<String, String> e in query.entries)
-          if (e.key != 'o' && e.key != 'n') e.key: e.value,
-      },
-    );
+  Future<List<Post>> attempt(Map<String, String> attemptQuery) async {
+    List<Post> posts = const [];
     try {
-      final String html = await _fetchHtml(
+      final String body = await _fetchApi(
         dio,
-        uri.toString(),
+        '/api/comics',
+        attemptQuery,
         cancelToken: cancelToken,
       );
-      posts = parseHentaiDbMangaList(html);
-    } on Object {
-      // §1069: the sorted/search listing leg can wall
-      // while plain /comics clears; one plain retry
-      // before the honest wall message. Search/tag
-      // queries keep their own route (no fake results).
-      if (words.isNotEmpty || query.containsKey('tag')) rethrow;
-      final String html = await _fetchHtml(
-        dio,
-        '$hentaiDbBaseUrl/comics',
-        cancelToken: cancelToken,
-      );
-      posts = parseHentaiDbMangaList(html);
+      posts = [
+        for (final HentaiDbCard card in parseHentaiDbApiCards(
+          body,
+          section: 'Comics',
+        ))
+          _bookPost(
+            path: card.path,
+            title: card.title,
+            cover: card.cover,
+            artist: card.studio.isEmpty ? null : card.studio,
+          ),
+      ].where((Post p) => !_prohibited(p)).toList();
+    } on Object catch (e) {
       _logger.info(
-        'HentaiDb leg face=manga outcome=plain-retry '
-        'posts=${posts.length}',
+        'HentaiDb leg face=manga outcome=api-error '
+        'status=${e is DioException ? e.response?.statusCode : null} '
+        'wall=${e is HentaiDbException}',
       );
     }
+    if (posts.isEmpty && page == 1) {
+      final Uri uri = Uri.parse('$hentaiDbBaseUrl/comics').replace(
+        queryParameters: {
+          for (final MapEntry<String, String> e in attemptQuery.entries)
+            if (e.key != 'o' && e.key != 'n') e.key: e.value,
+        },
+      );
+      try {
+        final String html = await _fetchHtml(
+          dio,
+          uri.toString(),
+          cancelToken: cancelToken,
+        );
+        posts = parseHentaiDbMangaList(html);
+      } on Object {
+        // §1069: the sorted/search listing leg can wall
+        // while plain /comics clears; one plain retry
+        // before the honest wall message. Search/tag
+        // queries keep their own route (no fake results).
+        if (attemptQuery.containsKey('q') || attemptQuery.containsKey('tag')) rethrow;
+        final String html = await _fetchHtml(
+          dio,
+          '$hentaiDbBaseUrl/comics',
+          cancelToken: cancelToken,
+        );
+        posts = parseHentaiDbMangaList(html);
+        _logger.info(
+          'HentaiDb leg face=manga outcome=plain-retry '
+          'posts=${posts.length}',
+        );
+      }
+    }
+    return posts;
   }
+
+  List<Post> posts = const [];
+  Object? firstError;
+  try {
+    posts = await attempt(query);
+  } on Object catch (e) {
+    firstError = e;
+  }
+  // §1241: an empty (or walled) chip search retries
+  // once with the lowercase form, in case that chip
+  // is stored lowercase on the site; never a fake
+  // Home listing. No retry form means the first
+  // error stands.
+  if (posts.isEmpty && page == 1) {
+    final Map<String, String> lowerQuery = {
+      for (final MapEntry<String, String> e in query.entries)
+        e.key: const {'tag', 'parody', 'artist', 'group'}.contains(e.key)
+            ? e.value.toLowerCase()
+            : e.value,
+    };
+    if (lowerQuery.toString() != query.toString()) {
+      _logger.info('HentaiDb leg face=manga outcome=chip-case-retry');
+      posts = await attempt(lowerQuery);
+      firstError = null;
+    }
+  }
+  if (firstError != null) throw firstError;
   final bool hadPosts = posts.isNotEmpty;
   if (hadPosts) {
     posts = await hentaiDbEnrichBookPosts(dio, posts, cancelToken: cancelToken);
@@ -1301,7 +1367,7 @@ Future<List<Post>> hentaiDbMangaSearch(
     'page=$page posts=${posts.length} '
     'covers=${posts.where((Post p) => (p.preview ?? '').isNotEmpty).length}',
   );
-  if (!hadPosts && words.isEmpty && !query.containsKey('tag')) {
+  if (!hadPosts && !hasWords && !query.containsKey('tag')) {
     throw const HentaiDbException(_wallMessage);
   }
   return posts;
@@ -1817,4 +1883,75 @@ Future<({Post post, List<Post> pages})> hentaiDbDetail(
   }
   _detailByPath[path] = detail;
   return detail;
+}
+
+/// §1240 (Okami 2026-12-30 16:38 CST PC Manga:
+/// «categories no funciona en hentaidb», Genres/
+/// Themes/Formats vacío con el aviso ToonKotsu/
+/// MangaDex): HentaiDB never had a branch in the
+/// Manga Categories page, so it fell to the default
+/// groups and the notice. Its own taxonomy is the
+/// ?tag=/?parody= chips its guest listing/detail
+/// pages serve (HAR §1009/§1072 shape, same links
+/// the detail parser reads); Categories lists those,
+/// prohibited names never listed, opening one runs
+/// the proven tag:/parody: search. Guest only, no
+/// sign-in invented (§1209).
+typedef HentaiDbCategory = ({String name, String group, String query});
+
+List<HentaiDbCategory> parseHentaiDbCategories(String html) {
+  final Document doc = parse(html);
+  final Map<String, HentaiDbCategory> byQuery = {};
+  for (final Element a in doc.querySelectorAll('a[href]')) {
+    final Uri? link = Uri.tryParse(
+      Uri.parse(hentaiDbBaseUrl).resolve(a.attributes['href'] ?? '').toString(),
+    );
+    if (link == null || !isHentaiDbHost(link.host)) continue;
+    for (final (String param, String group) in [
+      ('tag', 'Tags'),
+      ('parody', 'Parodies'),
+    ]) {
+      final String name = (link.queryParameters[param] ?? '').trim();
+      if (name.isEmpty) continue;
+      if (prohibitedSignals(
+        host: hentaiDbBaseUrl,
+        tags: [name],
+        description: name,
+        rating: Rating.e,
+      )) {
+        continue;
+      }
+      final String query = '$param:${_tag(name)}';
+      byQuery.putIfAbsent(
+        query,
+        () => (name: name, group: group, query: query),
+      );
+    }
+  }
+  final List<HentaiDbCategory> categories = byQuery.values.toList()
+    ..sort((a, b) {
+      final int byGroup = a.group.compareTo(b.group);
+      return byGroup != 0
+          ? byGroup
+          : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+  return categories;
+}
+
+Future<List<HentaiDbCategory>> hentaiDbCategories(
+  Dio dio, {
+  CancelToken? cancelToken,
+}) async {
+  final String html = await _fetchHtml(
+    dio,
+    '$hentaiDbBaseUrl/comics',
+    cancelToken: cancelToken,
+  );
+  final List<HentaiDbCategory> categories = parseHentaiDbCategories(html);
+  _logger.info(
+    'HentaiDb leg outcome=categories '
+    'tags=${categories.where((c) => c.group == 'Tags').length} '
+    'parodies=${categories.where((c) => c.group == 'Parodies').length}',
+  );
+  return categories;
 }

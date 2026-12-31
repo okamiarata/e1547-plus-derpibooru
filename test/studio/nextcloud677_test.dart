@@ -302,7 +302,7 @@ void main() {
     expect(
       parsePicartoHlsUrl(detail),
       'https://edge1-us-miami.picarto.tv/stream/hls/'
-      'golive%2BKDhynamo/index.m3u8',
+      'golive+KDhynamo/index.m3u8',
     );
     final _Adapter adapter = _Adapter(200, jsonEncode(detail));
     expect(

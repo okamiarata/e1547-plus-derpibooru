@@ -659,14 +659,19 @@ String? batCaveListUrl(String tags, int page) {
   return null;
 }
 
-
 /// §1214 enmienda: favourite state the comic page
 /// itself serves — a del/remove toggle means the
 /// account already favourited it; an add toggle
 /// (or none, guest) means not.
 bool batCaveDetailFavorited(String html) {
   final String lower = html.toLowerCase();
-  return lower.contains('dodel') && lower.contains('favorite') ||
+  // §1239: BatCave is DataLife Engine — the served
+  // toggle is doFavorites('<id>', 'minus') /
+  // doaction=del, never the doDelFavorites shape
+  // §1214 guessed, so favourited never read true.
+  return RegExp(r"dofavorites\(\s*'\d+'\s*,\s*'minus'").hasMatch(lower) ||
+      lower.contains('doaction=del') ||
+      lower.contains('dodel') && lower.contains('favorite') ||
       lower.contains('del-favorites') ||
       lower.contains('remove from favorites') ||
       lower.contains('remove from favourites') ||
@@ -679,28 +684,44 @@ bool batCaveDetailFavorited(String html) {
 /// signed route is forged. Already in the desired
 /// state is ok; an unrecognised toggle is never
 /// clicked blind (it could remove a favourite).
-String batCaveToggleScript({required bool favorite}) =>
+String batCaveToggleScript({required bool favorite, int? newsId}) =>
     """
 (function(){
   var want = ${favorite ? 'true' : 'false'};
+  var wantId = ${newsId ?? 'null'};
   var deadline = Date.now() + 22000;
   var find = function(){
-    var found = null;
-    document.querySelectorAll('button,a,[role="button"]').forEach(function(el){
-      if (found) return;
-      var sig = ((el.getAttribute('onclick') || '') + ' ' +
+    var known = null, unknown = null;
+    document.querySelectorAll('button,a,[role="button"],img,[onclick]').forEach(function(el){
+      var onclick = el.getAttribute('onclick') || '';
+      var href = el.getAttribute('href') || '';
+      var sig = (onclick + ' ' + href + ' ' +
         (el.getAttribute('aria-label') || '') + ' ' +
         (el.getAttribute('title') || '') + ' ' +
         (el.className || '') + ' ' +
         (el.textContent || '')).trim().toLowerCase();
       if (!/favorite|favourite|bookmark/.test(sig)) return;
       if (/my favorites|my favourites|my bookmarks|favorites list|bookmarks list/.test(sig)) return;
+      // §1239 DLE shape: doFavorites('<id>','plus'|'minus')
+      // on the img inside an a[doaction=add|del]; §1214
+      // only knew doAdd/doDel and took the first
+      // unknown-state nav/card link, blocking the real
+      // toggle forever. Known state wins, own id wins.
+      var m = onclick.toLowerCase().match(/dofavorites\(\s*'(\d+)'\s*,\s*'(plus|minus)'/);
       var active = null;
-      if (/dodel|del-favorites|remove from|unfavorite|unfavourite/.test(sig)) active = true;
-      else if (/doadd|add-favorites|add to favorites|add to favourites|add to bookmarks|add favorite|add favourite/.test(sig)) active = false;
-      found = {el: el, active: active};
+      if (m) active = m[2] === 'minus';
+      else if (/doaction=del|dodel|del-favorites|remove from|unfavorite|unfavourite/.test(sig)) active = true;
+      else if (/doaction=add|doadd|add-favorites|add to favorites|add to favourites|add to bookmarks|add favorite|add favourite/.test(sig)) active = false;
+      var id = m ? parseInt(m[1], 10) : null;
+      if (id === null) {
+        var hm = href.match(/[?&]id=(\d+)/);
+        if (hm && /doaction=(add|del)/.test(href)) id = parseInt(hm[1], 10);
+      }
+      if (wantId !== null && id !== null && id !== wantId) return;
+      if (active !== null) { if (!known) known = {el: el, active: active}; }
+      else if (!unknown) unknown = {el: el, active: null};
     });
-    return found;
+    return known || unknown;
   };
   var clicked = false;
   var poll = function(){
@@ -745,12 +766,26 @@ Future<void> batCaveSetFavorite(
       'Reconnect it in Edit account and retry.',
     );
   }
-  final String text = await runner(
-    pageUrl: '$batCaveBaseUrl/$newsId-$slug.html',
-    script: batCaveToggleScript(favorite: favorite),
-    seedCookies: hiddenSeedCookies(sessionHeaders),
-    seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-  ).timeout(const Duration(seconds: 30));
+  final String text;
+  try {
+    text = await runner(
+      pageUrl: '$batCaveBaseUrl/$newsId-$slug.html',
+      script: batCaveToggleScript(favorite: favorite, newsId: newsId),
+      seedCookies: hiddenSeedCookies(sessionHeaders),
+      seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+    ).timeout(const Duration(seconds: 30));
+  } on Object catch (error) {
+    _logger.info(
+      'BatCaveLike leg=hidden '
+      'outcome=${hiddenSessionFailureOutcome(error)} '
+      'favorite=$favorite seeded=$seeded storage=$storage',
+    );
+    throw const BatCaveException(
+      'BatCave did not confirm the favourite change; '
+      'reconnect the website session in Edit account '
+      'and retry. Your saved session was not deleted.',
+    );
+  }
   final Object? decoded = jsonDecode(text);
   final String outcome = decoded is Map
       ? '${decoded['outcome'] ?? 'error'}'
@@ -791,7 +826,12 @@ String batCaveFavoritesScript() => r"""
         if (link) return;
         var href = (a.getAttribute('href') || '').toLowerCase();
         var text = (a.textContent || '').trim().toLowerCase();
+        // §1239 DLE nav: index.php?do=favorites (no
+        // slash §1214 required); card toggles carry
+        // doaction=add|del and are never the list.
+        if (/doaction=(add|del)/.test(href)) return;
         if (/\/(favorites?|favourites?|bookmarks?)\b/.test(href) ||
+            /[?&]do=(favorites?|favourites?|bookmarks?)\b/.test(href) ||
             /^(my )?(favorites?|favourites?|bookmarks?)$/.test(text)) link = a;
       });
       if (link) { clicked = true; link.click(); }
@@ -839,21 +879,33 @@ Future<List<Post>> batCaveSearch(
       );
     }
     final int seeded = hiddenSeedCookies(sessionHeaders).length;
-    final int storage =
-        customHostWebStorageRawEntries(sessionHeaders).length;
-    final String text = await favRunner(
-      pageUrl: '$batCaveBaseUrl/',
-      script: batCaveFavoritesScript(),
-      seedCookies: hiddenSeedCookies(sessionHeaders),
-      seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-    ).timeout(const Duration(seconds: 30));
+    final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
+    final String text;
+    try {
+      text = await favRunner(
+        pageUrl: '$batCaveBaseUrl/',
+        script: batCaveFavoritesScript(),
+        seedCookies: hiddenSeedCookies(sessionHeaders),
+        seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+      ).timeout(const Duration(seconds: 30));
+    } on Object catch (error) {
+      _logger.info(
+        'BatCave leg leg=hidden '
+        'outcome=${hiddenSessionFailureOutcome(error)} '
+        'favorites=true seeded=$seeded storage=$storage',
+      );
+      throw const BatCaveException(
+        'BatCave favourites need a live website '
+        'session; reconnect it in Edit account and '
+        'confirm with the checkmark. Your saved '
+        'session was not deleted.',
+      );
+    }
     final Object? decoded = jsonDecode(text);
     final String outcome = decoded is Map
         ? '${decoded['outcome'] ?? 'error'}'
         : 'error';
-    final String favHtml = decoded is Map
-        ? '${decoded['html'] ?? ''}'
-        : '';
+    final String favHtml = decoded is Map ? '${decoded['html'] ?? ''}' : '';
     final List<Post> posts = [
       for (final Post post in parseBatCaveList(favHtml))
         post.copyWith(isFavorited: true),

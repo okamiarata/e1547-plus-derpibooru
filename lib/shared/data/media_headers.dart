@@ -417,8 +417,14 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // the same host (/content/<id>/t/<n>.webp thumbs,
     // /content/<id>/<n>.webp pages) were then requested
     // bare and walled the same way — the HentaiDB §1106
-    // / VerComicsPorno §1036 failure. Referer + browser
-    // UA below; guest-only, no cookie ever rides here.
+    // / VerComicsPorno §1036 failure. Referer only
+    // since §1238 (Okami 2026-12-30 16:27 CST, grid
+    // warnings otra vez con §1211 en la build): the
+    // browser UA §1211 added over the app TLS stack
+    // is the bot shape Cloudflare scores (§694/§1153
+    // e926, §1233 Kurosearch); ToonKotsu §823 keeps
+    // Referer-only for the same wall. Guest-only, no
+    // cookie ever rides here.
     fallback = 'https://nyiff.net/';
   } else if (host == 'rule34.xxx' || host.endsWith('.rule34.xxx')) {
     // §1148 (Okami 2026-12-28 12:32 CST): Kurosearch PC
@@ -426,9 +432,27 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // triangle. Preview/sample/file media on the
     // rule34.xxx CDN family (wimg/us/…) is only ever
     // hotlinked from kurosearch.com pages; bare grid
-    // requests are walled like §526/§1106. Referer +
-    // browser UA below; the API pair never rides here.
+    // requests are walled like §526/§1106. Referer
+    // only since §1233 (Okami 2026-12-30 16:13 CST,
+    // sesión confirmada, grid warnings otra vez): the
+    // browser UA §1148 added over the app TLS stack is
+    // the bot shape Cloudflare scores (§694/§1153
+    // e926); ToonKotsu §823 keeps Referer-only for the
+    // same wall. The API pair never rides here.
     fallback = 'https://kurosearch.com/';
+  } else if (host == 'picarto.tv' || host.endsWith('.picarto.tv')) {
+    // §1248 (Okami 2026-12-30 16:51 CST PC Streaming
+    // Picarto live «Stream could not play»): live HLS
+    // on edge*.picarto.tv (and recording-*.picarto.tv
+    // VOD playlists) is only ever hotlinked from
+    // picarto.tv pages; the direct playlist player
+    // sent it bare with a generic mobile agent.
+    // Referer + platform agent below (never the
+    // generic mobile agent VideoPlayer adds on PC),
+    // and the saved session cookie/token
+    // never rides to the edge (Picarto session is
+    // the reference, untouched).
+    fallback = 'https://picarto.tv/';
   } else if (host == 'preview.redd.it' ||
       host == 'i.redd.it' ||
       host == 'external-preview.redd.it' ||
@@ -511,10 +535,9 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
         fallback == 'https://vercomicsporno.com/' ||
         fallback == 'https://vermangasporno.com/' ||
         fallback == 'https://hentaidb.xyz/' ||
-        fallback == 'https://nyiff.net/' ||
-        fallback == 'https://kurosearch.com/' ||
         fallback == 'https://www.fanbox.cc/' ||
         (fallback?.startsWith('https://e-hentai.org/') ?? false) ||
+        fallback == 'https://picarto.tv/' ||
         (fallback?.startsWith('https://exhentai.org/') ?? false))
       'User-Agent': browserUserAgentForPlatform,
   };
@@ -671,6 +694,22 @@ String mediaCacheKeyForUrl(String url) {
 /// URL on inkbunny.net only; every other URL is unchanged
 /// and an existing sid is never duplicated.
 String resolveMediaUrl(String url) {
+  // §1248: a Picarto live HLS resolved/bookmarked by
+  // an older build carries golive%2B<channel>; the
+  // site player requests the
+  // literal golive+<channel>. Normalize only that
+  // live segment — a recording file name legitimately
+  // carries govod%2bgolive+… and stays byte-exact.
+  final Uri? picartoUri = Uri.tryParse(url.trim());
+  if (picartoUri != null &&
+      (picartoUri.host.toLowerCase() == 'picarto.tv' ||
+          picartoUri.host.toLowerCase().endsWith('.picarto.tv')) &&
+      (picartoUri.path.contains('/stream/hls/golive%2B') ||
+          picartoUri.path.contains('/stream/hls/golive%2b'))) {
+    url = url
+        .replaceFirst('/stream/hls/golive%2B', '/stream/hls/golive+')
+        .replaceFirst('/stream/hls/golive%2b', '/stream/hls/golive+');
+  }
   // §701: http(s) userinfo (WebDAV/Nextcloud Basic auth)
   // leaves the requested URL; mediaHttpHeaders(original)
   // carries it as an Authorization header instead.

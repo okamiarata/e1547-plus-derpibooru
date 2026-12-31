@@ -56,6 +56,7 @@ void main() {
       required String host,
       required String url,
       Map<String, String> seedCookies,
+      Map<String, String> seedWebStorage,
     })
     readDocument,
   ) => PostClient(
@@ -82,6 +83,7 @@ void main() {
       required host,
       required url,
       seedCookies = const {},
+      seedWebStorage = const {},
     }) async {
       seeded = seedCookies;
       return view;
@@ -105,6 +107,7 @@ void main() {
       required host,
       required url,
       seedCookies = const {},
+      seedWebStorage = const {},
     }) async {
       seeded = seedCookies;
       return view;

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test(
-    '§1211 Nyiff covers/pages carry own Referer + browser UA, no cookie',
+    '§1211/§1238 Nyiff covers/pages carry own Referer only, no UA/cookie',
     () {
       for (final String url in [
         'https://nyiff.net/content/13472/t/1.webp',
@@ -13,7 +13,7 @@ void main() {
       ]) {
         final Map<String, String>? headers = mediaHttpHeaders(url);
         expect(headers?['Referer'], 'https://nyiff.net/', reason: url);
-        expect(headers?['User-Agent'], contains('Mozilla/5.0'), reason: url);
+        expect(headers?.containsKey('User-Agent'), isFalse, reason: url);
         expect(headers?.containsKey('Cookie'), isFalse, reason: url);
       }
     },

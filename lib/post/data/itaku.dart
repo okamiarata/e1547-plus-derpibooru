@@ -399,12 +399,18 @@ class ItakuSearchQuery {
 /// §1192 (Okami 2026-12-30 11:55 CST, PC build
 /// §1162–§1189: «la home de itaku realmente no esta
 /// mostrando lo nuevo», app Video grid vs site Images
-/// Newest): the Home query drifted from the site's own
-/// Newest shape — `date_range` empty instead of
-/// `All time`, no explicit `by_following=false`/`text`,
-/// `is_video` absent on All, and every maturity fetched
-/// then filtered locally. Send the site shape verbatim;
-/// ordering stays `-date_added` (Newest), never score.
+/// Newest): ordering `-date_added` and maturity sent
+/// server-side (never fetch-newest-then-drop locally).
+/// §1225 (Okami 2026-12-30 14:49 CST, PC build
+/// §1190–§1221: «itaku ya no carga con sesión», Home
+/// All Failed 400): §1192 also sent the UI label
+/// `date_range: All time` plus empty `is_video`/`text`
+/// and explicit `by_following=false`; signed-in the
+/// API answers 400 to that shape. The proven API
+/// shape (gallery-dl extractor, pre-§1192 Home) is
+/// `date_range: ''` (= all time) with empty/absent
+/// filters omitted entirely — never send a filter
+/// with an empty value.
 Map<String, Object?> itakuImagesQueryParams(
   ItakuSearchQuery query, {
   required int pageSize,
@@ -412,19 +418,15 @@ Map<String, Object?> itakuImagesQueryParams(
   int? ownerId,
   int? starsOf,
 }) => {
-  'by_following': query.byFollowing ? 'true' : 'false',
-  'date_range': 'All time',
+  'date_range': '',
   'maturity_rating': query.maturityRatings,
   'ordering': starsOf != null ? '-like_date' : query.ordering,
-  'is_video': switch (query.contentType) {
-    'video' => 'true',
-    'image' => 'false',
-    _ => '',
-  },
-  'text': '',
+  if (query.contentType == 'video') 'is_video': 'true',
+  if (query.contentType == 'image') 'is_video': 'false',
   'visibility': const ['PUBLIC', 'PROFILE_ONLY'],
   'page': '1',
   'page_size': '$pageSize',
+  if (query.byFollowing) 'by_following': 'true',
   if (query.byFollowing) 'use_blacklist': 'true',
   if (cursor != null) 'cursor': cursor,
   if (query.requiredTags.isNotEmpty) 'required_tags': query.requiredTags,
@@ -433,6 +435,30 @@ Map<String, Object?> itakuImagesQueryParams(
   if (ownerId != null) 'owner': ownerId,
   if (starsOf != null) 'stars_of': starsOf,
   if (query.poolId != null) 'sections': query.poolId,
+};
+
+/// §1225: text-post leg, same proven shape as images
+/// (no `by_following=false`, no UI-label date_range);
+/// `owner` only when resolved — a null owner encoded
+/// as an empty filter is another 400 shape.
+Map<String, Object?> itakuPostsQueryParams(
+  ItakuSearchQuery query, {
+  required int pageSize,
+  String? cursor,
+  int? ownerId,
+}) => {
+  'date_range': '',
+  'maturity_rating': query.maturityRatings,
+  'ordering': query.ordering,
+  'page': '1',
+  'page_size': '$pageSize',
+  if (query.byFollowing) 'by_following': 'true',
+  if (query.byFollowing) 'use_blacklist': 'true',
+  if (cursor != null) 'cursor': cursor,
+  if (query.requiredTags.isNotEmpty) 'required_tags': query.requiredTags,
+  if (query.negativeTags.isNotEmpty) 'negative_tags': query.negativeTags,
+  if (query.optionalTags.isNotEmpty) 'optional_tags': query.optionalTags,
+  if (ownerId != null) 'owner': ownerId,
 };
 
 /// Translates the Gallery tag box to Itaku's public search.
@@ -652,30 +678,53 @@ Future<ItakuSearchPage> _itakuSearchPage(
     // Full page per leg, never half: half-pages pushed
     // newest images/text out of page 1 (first row was in
     // Newest, just not the newest).
+    // §1225: one leg answering 400 must never kill the
+    // whole Home — serve the surviving leg and mark
+    // the failed one exhausted; both failing rethrows.
+    ItakuException? legError;
+    Future<ItakuSearchPage?> leg(Future<ItakuSearchPage> run) async {
+      try {
+        return await run;
+      } on ItakuException catch (e) {
+        legError ??= e;
+        return null;
+      }
+    }
+
     final List<ItakuSearchPage?> pages = await Future.wait([
       if (imagesDone)
         Future<ItakuSearchPage?>.value()
       else
-        _itakuSearchPage(
-          dio,
-          query,
-          cursor: legs.images,
-          limit: pageSize,
-          cancelToken: cancelToken,
-          allowMerge: false,
+        leg(
+          _itakuSearchPage(
+            dio,
+            query,
+            cursor: legs.images,
+            limit: pageSize,
+            cancelToken: cancelToken,
+            allowMerge: false,
+          ),
         ),
       if (textDone)
         Future<ItakuSearchPage?>.value()
       else
-        _itakuSearchPage(
-          dio,
-          query.asTextPosts(),
-          cursor: legs.text,
-          limit: pageSize,
-          cancelToken: cancelToken,
-          allowMerge: false,
+        leg(
+          _itakuSearchPage(
+            dio,
+            query.asTextPosts(),
+            cursor: legs.text,
+            limit: pageSize,
+            cancelToken: cancelToken,
+            allowMerge: false,
+          ),
         ),
     ]);
+    if (pages[0] == null &&
+        pages[1] == null &&
+        legs.pending.isEmpty &&
+        legError != null) {
+      throw legError!;
+    }
     final List<Post> merged = itakuMergeAllPosts([
       ...legs.pending,
       ...?pages[0]?.posts,
@@ -694,25 +743,14 @@ Future<ItakuSearchPage> _itakuSearchPage(
     final Object? data = await itakuApi(
       dio,
       '/api/posts/',
-      query: {
-        'by_following': query.byFollowing ? 'true' : 'false',
-        'date_range': 'All time',
-        'maturity_rating': query.maturityRatings,
-        'ordering': query.ordering,
-        'page': '1',
-        'page_size': '$pageSize',
-        if (query.byFollowing) 'use_blacklist': 'true',
-        if (cursor != null) 'cursor': cursor,
-        if (query.requiredTags.isNotEmpty) 'required_tags': query.requiredTags,
-        if (query.negativeTags.isNotEmpty) 'negative_tags': query.negativeTags,
-        if (query.optionalTags.isNotEmpty) 'optional_tags': query.optionalTags,
-        if (query.username != null)
-          'owner': await itakuUserId(
-            dio,
-            query.username!,
-            cancelToken: cancelToken,
-          ),
-      },
+      query: itakuPostsQueryParams(
+        query,
+        pageSize: pageSize,
+        cursor: cursor,
+        ownerId: query.username == null
+            ? null
+            : await itakuUserId(dio, query.username!, cancelToken: cancelToken),
+      ),
       cancelToken: cancelToken,
     );
     return (

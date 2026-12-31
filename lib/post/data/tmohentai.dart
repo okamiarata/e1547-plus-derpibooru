@@ -128,6 +128,18 @@
 /// lands on the login page, through the hidden leg
 /// seeded cookies + Web Storage. Loli/shota block
 /// unchanged; guest gets the sign-in hint.
+/// §1246 (Okami 2026-12-30 16:47 CST, PC Manga build
+/// §1190–§1221, Favorites Failed/Try again: «Sigue
+/// sin mostrar favoritos en tmohentai»): §1212's
+/// plain hidden reader answers with the committed
+/// document, still wall/login shell on PC (and that
+/// build lacked the §1223 async predicate), while a
+/// non-403/503 Dio error rethrew raw as bare Failed.
+/// Reader wall/login/throw now falls to a seeded
+/// script runner waiting for real /library/ cards
+/// (MyGallery §1242 shape), any Dio error tries the
+/// hidden leg, and login HTML never counts usable.
+/// Loli/shota block unchanged.
 library;
 
 import 'dart:convert';
@@ -1017,6 +1029,7 @@ bool _looksLikeWall(String html) {
 bool tmoHentaiHtmlUsable(String html) {
   if (html.trim().isEmpty) return false;
   if (html.contains('/library/')) return true;
+  if (tmoHentaiLooksLikeLogin(html)) return false;
   final String lower = html.toLowerCase();
   return !_looksLikeWall(html) &&
       (lower.contains('tmohentai') || lower.contains('og:title'));
@@ -1032,14 +1045,184 @@ Future<String?> tmoHentaiHiddenDocument(
 }) async {
   if (!isTmoHentaiHost(Uri.tryParse(url)?.host ?? '')) return null;
   final WebsiteDocumentReader? reader = websiteDocumentReader;
-  if (reader == null) return null;
-  final String html = await reader(
-    host: tmoHentaiBaseUrl,
-    url: url,
+  if (reader != null) {
+    try {
+      final String html = await reader(
+        host: tmoHentaiBaseUrl,
+        url: url,
+        seedCookies: hiddenSeedCookies(sessionHeaders),
+        seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+      );
+      if (tmoHentaiHtmlUsable(html) && !tmoHentaiLooksLikeLogin(html)) {
+        return html;
+      }
+    } on Object {
+      // §1246: reader throw/shell is not final.
+    }
+  }
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  if (runner == null) return null;
+  final String text = await runner(
+    pageUrl: url,
+    script: tmoHentaiReadScript,
     seedCookies: hiddenSeedCookies(sessionHeaders),
     seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-  );
-  return tmoHentaiHtmlUsable(html) ? html : null;
+  ).timeout(const Duration(seconds: 35));
+  final Object? decoded = jsonDecode(text);
+  final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
+  final bool ok = decoded is Map && decoded['outcome'] == 'ok';
+  return ok && tmoHentaiHtmlUsable(html) && !tmoHentaiLooksLikeLogin(html)
+      ? html
+      : null;
+}
+
+/// §1246 seeded read script: waits for real work
+/// cards (or a settled favoritos page) without wall
+/// or login markers; shell/login never counts.
+const String tmoHentaiReadScript = r'''
+(() => {
+  const start = Date.now();
+  const deadline = start + 22000;
+  const poll = () => {
+    const html = document.documentElement?.outerHTML || '';
+    const lower = html.toLowerCase();
+    const wall = lower.includes('just a moment') ||
+      lower.includes('cf-challenge') ||
+      lower.includes('checking your browser');
+    const login = !!document.querySelector('input[type="password"]');
+    const cards = document.querySelectorAll('a[href*="/library/"]').length;
+    // §1246 enmienda log: /favoritos answered 404
+    // twice; a not-found page body is never a
+    // settled favoritos page.
+    const notFound = cards === 0 &&
+      (lower.includes('404') ||
+       lower.includes('not found') ||
+       lower.includes('no encontrada') ||
+       lower.includes('no encontrado'));
+    if (notFound) {
+      post(JSON.stringify({outcome: 'not-found', html: html}));
+      return;
+    }
+    const favPage = location.pathname.includes('favoritos') &&
+      !login && !wall && document.body &&
+      document.body.innerText.trim().length > 0 &&
+      Date.now() - start > 4000;
+    if (!wall && !login && (cards > 0 || favPage)) {
+      post(JSON.stringify({outcome: 'ok', html: html}));
+      return;
+    }
+    if (Date.now() > deadline) {
+      post(JSON.stringify({
+        outcome: wall ? 'wall' : login ? 'login' : notFound ? 'not-found' : 'empty',
+        html: html,
+      }));
+      return;
+    }
+    setTimeout(poll, 700);
+  };
+  poll();
+})();
+''';
+
+
+/// §1246 enmienda log (2026-12-30 16:48 CST):
+/// Dio GET /favoritos answered 404 twice and the
+/// hidden leg timed out at 40 s, so the hardcoded
+/// favoritos route is not proven live. Follow the
+/// favoritos link the site's own signed-in nav
+/// serves instead (Comix/MyGallery shape), fetch
+/// same-origin with credentials, never guess a
+/// route; no link = honest no-link.
+const String tmoHentaiFavoritesNavScript = r"""
+(() => {
+  const start = Date.now();
+  const deadline = start + 14000;
+  const poll = async () => {
+    const html = document.documentElement?.outerHTML || '';
+    const lower = html.toLowerCase();
+    const wall = lower.includes('just a moment') ||
+      lower.includes('cf-challenge') ||
+      lower.includes('checking your browser');
+    const login = !!document.querySelector('input[type="password"]');
+    if (!wall && !login) {
+      const links = [...document.querySelectorAll('a[href]')];
+      const link = links.find((a) => {
+        const href = (a.getAttribute('href') || '').toLowerCase();
+        const text = (a.textContent || '').trim().toLowerCase();
+        return (href.includes('favoritos') ||
+                href.includes('favorites') ||
+                text.includes('mis favoritos') ||
+                text === 'favoritos' ||
+                text === 'favorites') &&
+          !href.includes('/library/');
+      });
+      if (link) {
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 15000);
+          const res = await fetch(link.href, {
+            credentials: 'include',
+            signal: ctrl.signal,
+          });
+          clearTimeout(timer);
+          const body = await res.text();
+          post(JSON.stringify({
+            outcome: res.ok ? 'ok' : 'not-found',
+            html: body,
+          }));
+        } catch (e) {
+          post(JSON.stringify({outcome: 'error', html: ''}));
+        }
+        return;
+      }
+    }
+    if (Date.now() > deadline) {
+      post(JSON.stringify({
+        outcome: wall ? 'wall' : login ? 'login' : 'no-link',
+        html: html,
+      }));
+      return;
+    }
+    setTimeout(poll, 700);
+  };
+  poll();
+})();
+""";
+
+Future<String?> _hiddenFavoritesNavLeg({
+  Map<String, String>? sessionHeaders,
+}) async {
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  if (runner == null) return null;
+  final int seeded = hiddenSeedCookies(sessionHeaders).length;
+  final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
+  try {
+    final String text = await runner(
+      pageUrl: tmoHentaiBaseUrl,
+      script: tmoHentaiFavoritesNavScript,
+      seedCookies: hiddenSeedCookies(sessionHeaders),
+      seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+    ).timeout(const Duration(seconds: 35));
+    final Object? decoded = jsonDecode(text);
+    final String outcome = decoded is Map ? '${decoded['outcome'] ?? ''}' : '';
+    final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
+    final bool ok =
+        outcome == 'ok' &&
+        tmoHentaiHtmlUsable(html) &&
+        !tmoHentaiLooksLikeLogin(html);
+    _logger.info(
+      'TmoHentai leg=hidden outcome=favorites-nav-$outcome '
+      'seeded=$seeded storage=$storage',
+    );
+    return ok ? html : null;
+  } on Object catch (error) {
+    _logger.info(
+      'TmoHentai leg=hidden '
+      'outcome=favorites-nav-${hiddenSessionFailureOutcome(error)} '
+      'seeded=$seeded storage=$storage',
+    );
+    return null;
+  }
 }
 
 Future<String?> _hiddenLeg(
@@ -1058,7 +1241,8 @@ Future<String?> _hiddenLeg(
       'TmoHentai leg=hidden '
       'outcome=${hidden != null
           ? 'ok'
-          : websiteDocumentReader == null
+          : websiteDocumentReader == null &&
+                websitePageScriptRunner == null
           ? 'no-reader'
           : 'unusable'} '
       'status=$status seeded=$seeded storage=$storage',
@@ -1116,6 +1300,14 @@ Future<String> _fetchHtml(
       sessionHeaders: sessionHeaders,
     );
     if (hidden != null) return hidden;
+    // §1246 enmienda: /favoritos 404 in the log;
+    // follow the nav-served favoritos link.
+    if (url.contains('/favoritos')) {
+      final String? nav = await _hiddenFavoritesNavLeg(
+        sessionHeaders: sessionHeaders,
+      );
+      if (nav != null) return nav;
+    }
     throw TmoHentaiException(tmoHentaiWalledError(hasSession: hasSession));
   }
 
@@ -1162,10 +1354,10 @@ Future<String> _fetchHtml(
     _logger.info(
       'TmoHentai leg outcome=error status=${e.response?.statusCode}',
     );
-    if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
-      return hiddenOrThrow(e.response?.statusCode);
-    }
-    rethrow;
+    // §1246: any Dio failure (404/500/timeout too)
+    // tries the seeded hidden leg; raw rethrow was
+    // the bare Failed/Try again of the screenshot.
+    return hiddenOrThrow(e.response?.statusCode);
   }
 }
 

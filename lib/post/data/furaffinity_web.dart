@@ -144,11 +144,36 @@ abstract final class FurAffinityWebExecutor {
   }) async {
     final String result;
     if (philomenaDesktopWebView) {
+      // §1223: desktop posted outerHTML at once — readiness
+      // only proved not-challenge on a committed document,
+      // so a challenge that then solved/reloaded, or a page
+      // still settling after the apex -> www redirect, was
+      // read as the interstitial/login shell. Poll past the
+      // challenge like the mobile leg; real signed content
+      // wins over lingering markers (§106), and a settled
+      // login form answers honestly instead of burning the
+      // whole wait.
       const String script =
           '''
         (async () => {
           const post = (value) => window.desktopWebview.postMessage('${PhilomenaDesktopWebExecutor.channelName}', value);
+          const challenged = () => {
+            const html = document.documentElement.innerHTML.toLowerCase();
+            if (html.indexOf('loggedin_user_avatar') !== -1 ||
+                html.indexOf('/controls/') !== -1 ||
+                html.indexOf('/logout') !== -1 ||
+                html.indexOf('story_container') !== -1 ||
+                html.indexOf('pp-card') !== -1 ||
+                html.indexOf('/comics/') !== -1 ||
+                html.indexOf('/manga/') !== -1) {
+              return false;
+            }
+            return $cloudflareChallengeJs;
+          };
           try {
+            for (let i = 0; i < 24 && challenged(); i++) {
+              await new Promise((resolve) => setTimeout(resolve, 500));
+            }
             post('html:' + document.documentElement.outerHTML);
           } catch (e) {
             post('error:' + e);

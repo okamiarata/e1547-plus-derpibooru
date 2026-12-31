@@ -808,7 +808,11 @@ class FavoriteButton extends StatelessWidget {
                             isPixivHost(client.identity.host) ||
                             isInkbunnyHost(client.identity.host) ||
                             isItakuHost(client.identity.host) ||
-                            isNewgroundsHost(client.identity.host))
+                            isNewgroundsHost(client.identity.host) ||
+                            // §1224: Philomena detail (expired
+                            // session / status) was swallowed
+                            // by the generic toast on Furbooru.
+                            isPhilomenaHost(client.identity.host))
                         ? ''
                         : switch (error) {
                             UnsupportedError(:final message) =>

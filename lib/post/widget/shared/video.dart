@@ -534,6 +534,36 @@ class VideoFitWidthBox extends StatelessWidget {
   }
 }
 
+/// §1250 (Okami 2026-12-30 16:56 CST PC Picarto live:
+/// «El streaming se esta reproduciendo detras de la
+/// descripción y el boton de pantalla completa»): the
+/// direct-live detail column (stage + live bar) gave
+/// the stage unbounded height, so a wide column's
+/// 16:9 stage plus the bar overflowed the detail's
+/// capped media box and painted behind the
+/// description below and the fullscreen actions row
+/// pinned to the box bottom. Same containment the
+/// embed stage got in §852: the stage fits the
+/// height left after reserving the live bar, centered
+/// and uncropped; unbounded height (mobile portrait
+/// list) keeps the plain fit-width stage. Returns
+/// null when no containment is needed/possible.
+Size? directLiveDetailStageSize(
+  Size available, {
+  required double aspectRatio,
+  double barHeight = 52,
+}) {
+  if (!available.width.isFinite ||
+      !available.height.isFinite ||
+      available.height <= barHeight) {
+    return null;
+  }
+  return embeddedFullscreenBoxSize(
+    Size(available.width, available.height - barHeight),
+    aspectRatio: aspectRatio,
+  );
+}
+
 class PostVideoWidget extends StatelessWidget {
   const PostVideoWidget({
     super.key,
@@ -658,15 +688,16 @@ class PostVideoWidget extends StatelessWidget {
           stream: player.stream.videoParams,
           builder: (context, params) {
             final videoParams = params.data ?? player.state.videoParams;
+            final double stageAspect = videoDisplayAspectRatio(
+              fallback: post.safeAspectRatio,
+              width: player.state.width,
+              height: player.state.height,
+              displayWidth: videoParams.dw,
+              displayHeight: videoParams.dh,
+              aspect: videoParams.aspect,
+            );
             final Widget stage = VideoFitWidthBox(
-              aspectRatio: videoDisplayAspectRatio(
-                fallback: post.safeAspectRatio,
-                width: player.state.width,
-                height: player.state.height,
-                displayWidth: videoParams.dw,
-                displayHeight: videoParams.dh,
-                aspect: videoParams.aspect,
-              ),
+              aspectRatio: stageAspect,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -699,21 +730,45 @@ class PostVideoWidget extends StatelessWidget {
             // integrated stage's single row (§852)
             // never duplicates.
             if (!showLiveBar || !player.isLive) return stage;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                stage,
-                ColoredBox(
-                  color: Colors.black,
-                  child: VideoBar(
-                    player: player,
-                    showFullscreen: false,
-                    showPlayPause: true,
-                    foregroundColor: Colors.white,
-                    safeArea: false,
-                  ),
-                ),
-              ],
+            // §1250: contain stage + bar inside the
+            // detail's capped media box (see
+            // directLiveDetailStageSize) so the stream
+            // never paints behind the description or
+            // the fullscreen button row. ClipRect keeps
+            // the texture inside its stage box even
+            // while the real aspect is still settling.
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                final Size? box = directLiveDetailStageSize(
+                  constraints.biggest,
+                  aspectRatio: stageAspect,
+                );
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (box == null)
+                      ClipRect(child: stage)
+                    else
+                      Center(
+                        child: SizedBox(
+                          width: box.width,
+                          height: box.height,
+                          child: ClipRect(child: stage),
+                        ),
+                      ),
+                    ColoredBox(
+                      color: Colors.black,
+                      child: VideoBar(
+                        player: player,
+                        showFullscreen: false,
+                        showPlayPause: true,
+                        foregroundColor: Colors.white,
+                        safeArea: false,
+                      ),
+                    ),
+                  ],
+                );
+              },
             );
           },
         );

@@ -570,22 +570,31 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
       } catch (e) {}
       return [...new Set(found)].sort((a, b) => b.length - a.length);
     };
+    // §1226 (Okami 2026-12-30 14:52 CST: «pawpalz aun
+    // no funciona» PC, build §1190-§1221): readiness
+    // answers on the committed document, before the
+    // SPA writes its storage token, and one 1.5s
+    // re-scan still raced it. Poll bounded ~8s for a
+    // candidate; seeded storage answers instantly.
     let candidates = collect();
-    if (!candidates.length) {
-      await new Promise((r) => setTimeout(r, 1500));
+    for (let i = 0; i < 16 && !candidates.length; i++) {
+      await new Promise((r) => setTimeout(r, 500));
       candidates = collect();
     }
     const saved = ${jsonEncode(savedToken)};
-    // §1170: the saved token is guaranteed a try.
-    // It used to be appended after the live scan and
-    // then cut by slice(0, 6), so six long junk
-    // strings in storage meant the one token Dio
-    // already trusted never ran in the hidden leg.
-    // §1193: 6 candidates x 8s outlived the 30s
-    // runner timeout, so the saved token (last)
-    // never ran. Cap tries inside the budget.
-    const ordered = [...candidates.slice(0, 3)];
-    if (saved && !ordered.includes(saved)) ordered.push(saved);
+    // §1226: the saved token goes FIRST — it is the
+    // one Dio already trusted — then live-scan
+    // candidates. §1193 put it last behind three
+    // long junk strings, each burning its 6s abort,
+    // so the runner timeout could kill the leg
+    // before the real token ever ran. Cap total
+    // tries at 3 inside the budget.
+    const ordered = [];
+    if (saved) ordered.push(saved);
+    for (const c of candidates) {
+      if (ordered.length >= 3) break;
+      if (!ordered.includes(c)) ordered.push(c);
+    }
     let status = 0;
     let body = '';
     for (const token of ordered) {
@@ -744,8 +753,13 @@ String pawpalzLikeHiddenScript({
       // §1170: dedupe, bound the tries, and guarantee
       // the saved token one of them (feed twin above);
       // an unbounded scan could burn the whole leg.
-      const ordered = [...new Set(found)].slice(0, 3);
-      if (saved && !ordered.includes(saved)) ordered.push(saved);
+      // §1226: saved token first, cap 3 total (feed twin).
+      const ordered = [];
+      if (saved) ordered.push(saved);
+      for (const c of [...new Set(found)]) {
+        if (ordered.length >= 3) break;
+        if (!ordered.includes(c)) ordered.push(c);
+      }
       let lastStatus = 0;
       for (const token of ordered) {
         const ctl = new AbortController();

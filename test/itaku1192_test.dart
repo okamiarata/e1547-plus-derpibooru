@@ -11,10 +11,12 @@ void main() {
       pageSize: 30,
     );
     expect(params['ordering'], '-date_added');
-    expect(params['date_range'], 'All time');
-    expect(params['by_following'], 'false');
-    expect(params['text'], '');
-    expect(params['is_video'], '');
+    // §1225: proven API shape — '' is all time; empty
+    // filters omitted (the UI-label shape 400s signed-in).
+    expect(params['date_range'], '');
+    expect(params.containsKey('by_following'), isFalse);
+    expect(params.containsKey('text'), isFalse);
+    expect(params.containsKey('is_video'), isFalse);
     expect(params['visibility'], ['PUBLIC', 'PROFILE_ONLY']);
     expect(params['maturity_rating'], ['SFW', 'Questionable', 'NSFW']);
   });

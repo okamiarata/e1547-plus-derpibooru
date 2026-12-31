@@ -227,8 +227,24 @@ const String hiddenWebSessionSilenceJs = r"""
 /// as a dead leg; real JS errors still propagate.
 bool isAsyncScriptResultError(Object error) {
   final String text = error.toString();
-  return text.contains('javascript_error') &&
-      text.contains('Unsupported result type');
+  // §1223 log amendment (Okami 2026-12-30 14:45 CST):
+  // FurAffinity hidden leg seeded died failed-other in
+  // ~110 ms, stage=run-script, detail PlatformException
+  // (failed to evaluate javascript., Unsupported result
+  // type) — the headless plugin's real code is not
+  // javascript_error, so the §1216 predicate never
+  // matched and the leg died before the bridge answer.
+  // SessionDetect was ready a+b pageProof=true; Dio
+  // signed-out 200. Accept both plugin spellings.
+  // §1230 log (Okami 2026-12-30 15:52 CST): same
+  // spelling killed Derpibooru PhilomenaLike fave
+  // seeded=4, feed ok signed-in — not session/CSRF.
+  // §1236 (Okami 2026-12-30 16:22 CST): Sheezy.Art
+  // signed-in read on build §1190–§1221, same root;
+  // its runner leg now also falls to the reader.
+  return text.contains('Unsupported result type') &&
+      (text.contains('javascript_error') ||
+          text.contains('failed to evaluate javascript'));
 }
 
 String hiddenSessionJsErrorDetail(Object error) {

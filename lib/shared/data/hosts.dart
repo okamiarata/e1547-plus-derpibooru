@@ -828,7 +828,19 @@ String captureAdblockScript(String targetHost) {
       "} catch (e) { return true; } };"
       "const nativeOpen = window.open;"
       "window.open = function(url, ...rest) {"
-      "if (url && !ok(url)) return null;"
+      // §1245 (Okami 2026-12-30 16:46 CST PC nhentai
+      // sign-in: «no funciona bien el adblock, se
+      // abrieron varias veces paginas al intentar
+      // iniciar sesión»): the classic popunder opens
+      // about:blank (or no URL) first — ok() waved
+      // non-http through — then navigates that
+      // handle to the ad. An embedded capture never
+      // needs a blank popup: OAuth popups carry
+      // their real provider URL. Block blank/data/
+      // blob opens outright.
+      "if (!url || /^(about:|data:|blob:)/i.test(String(url)))"
+      " return null;"
+      "if (!ok(url)) return null;"
       // §1183: an OAuth provider opened as a popup has
       // no window to land in inside the embedded
       // desktop capture — the click dies and the page
@@ -841,6 +853,15 @@ String captureAdblockScript(String targetHost) {
       "const a = e.target && e.target.closest"
       " ? e.target.closest('a[href]') : null;"
       "if (a && a.href && !ok(a.href)) {"
+      "e.preventDefault(); e.stopPropagation(); }"
+      "}, true);"
+      // §1245: popunders also ride a form submit
+      // (target=_blank to an alien action), which
+      // the anchor click guard never saw.
+      "document.addEventListener('submit', (e) => {"
+      "const f = e.target;"
+      "const action = f && f.action ? f.action : '';"
+      "if (action && !ok(action)) {"
       "e.preventDefault(); e.stopPropagation(); }"
       "}, true);"
       "const sweep = () => {"

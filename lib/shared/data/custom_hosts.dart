@@ -1303,6 +1303,17 @@ JSON.stringify((() => {
     document.querySelectorAll('[aria-label], [title], img[alt]')
   ).map((e) => e.getAttribute('aria-label') || e.getAttribute('title') ||
     e.getAttribute('alt') || '').join(' ') + ' ' +
+    // §1222: VGen signed nav icons carry no aria-label;
+    // their names live in svg <title> / sr-only button
+    // text, which innerText+aria never carried, so the
+    // §1220 trio never reached the proof. Header/nav
+    // button text + svg titles + header img alts only,
+    // after the hrefs marker (visible text stays first).
+    Array.from(document.querySelectorAll(
+      'header button, nav button, header svg title, nav svg title'))
+      .map((e) => (e.textContent || '').trim()).join(' ') + ' ' +
+    'fluffyhoofs-header-imgs=' +
+    document.querySelectorAll('header img, nav img').length + ' ' +
     // §787: ToonKotsu's signed-in proof lives in
     // data-profile-button="in", which innerText/aria
     // labels never carried into the probe page.
@@ -2362,13 +2373,18 @@ bool customHostCaptureSessionReady({
         path.contains('register') ||
         html.contains('type="password"') ||
         html.contains("type='password'");
+    // §1222: guest prompt counts only in the visible
+    // segment (before the hrefs marker); hidden menu
+    // labels harvested after it must not veto a signed
+    // page (ToonKotsu §787 shape).
+    final String visible = html.split('fluffyhoofs-hrefs:').first;
     final bool guestPrompt =
-        html.contains('sign in') ||
-        html.contains('log in') ||
-        html.contains('sign up') ||
-        html.contains('create account') ||
-        html.contains('iniciar sesión') ||
-        html.contains('registrarse');
+        visible.contains('sign in') ||
+        visible.contains('log in') ||
+        visible.contains('sign up') ||
+        visible.contains('create account') ||
+        visible.contains('iniciar sesión') ||
+        visible.contains('registrarse');
     final bool logoutMarker =
         html.contains('logout') ||
         html.contains('log out') ||
@@ -2411,7 +2427,22 @@ bool customHostCaptureSessionReady({
       return false;
     }
     if (loginPage || (guestPrompt && !logoutMarker)) return false;
-    return (realCookie || token) && signedMarker;
+    // §1222: session may live in IndexedDB (no cookie/
+    // storage token readable); signed trio + header
+    // avatar img + no visible guest prompt also proves.
+    final int headerImgs =
+        int.tryParse(
+          RegExp(r'fluffyhoofs-header-imgs=(\d+)').firstMatch(html)?.group(1) ??
+              '',
+        ) ??
+        0;
+    // Logo alone is 1; signed nav adds the avatar.
+    final bool avatarMarker =
+        headerImgs >= 2 &&
+        html.contains('notifications') &&
+        html.contains('messages') &&
+        html.contains('baskets');
+    return ((realCookie || token) && signedMarker) || avatarMarker;
   }
   // §1037: MyHentaiGallery/MyMangaGallery false
   // negative (Okami 2026-12-25 20:27 CST: signed-in

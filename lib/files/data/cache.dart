@@ -54,8 +54,19 @@ bool nyiffMediaLogHost(String host) {
   return lower == 'nyiff.net' || lower.endsWith('.nyiff.net');
 }
 
+/// §1233 (Okami 2026-12-30 16:13 CST): Kurosearch
+/// sesión confirmada pero grid warnings — un fallo de
+/// media rule34 deja línea propia (host/status/tipo,
+/// sin URL ni valores) para que el próximo log
+/// distinga muro Cloudflare de otra cosa.
+bool kurosearchMediaLogHost(String host) {
+  final String lower = host.toLowerCase();
+  return lower == 'rule34.xxx' || lower.endsWith('.rule34.xxx');
+}
+
 class _MediaRefererInterceptor extends Interceptor {
   static final Logger _nyiffLogger = Logger('NyiffMedia');
+  static final Logger _kurosearchLogger = Logger('KurosearchMedia');
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
@@ -75,6 +86,14 @@ class _MediaRefererInterceptor extends Interceptor {
     final String host = err.requestOptions.uri.host;
     if (nyiffMediaLogHost(host)) {
       _nyiffLogger.warn('NyiffMedia leg', {
+        'outcome': 'error',
+        'host': host.toLowerCase(),
+        'status': err.response?.statusCode,
+        'error_type': err.type.name,
+      });
+    }
+    if (kurosearchMediaLogHost(host)) {
+      _kurosearchLogger.warn('KurosearchMedia leg', {
         'outcome': 'error',
         'host': host.toLowerCase(),
         'status': err.response?.statusCode,

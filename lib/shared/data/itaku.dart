@@ -175,9 +175,12 @@ Future<Object?> itakuApi(
     );
   }
   if (status != 200) {
+    // §1225: carry the status so callers/logs can name
+    // a 400 query refusal instead of a bare failure.
     throw ItakuException(
       'Itaku could not answer ($status). Check your '
       'connection and try again.',
+      status: status,
     );
   }
   return response.data;

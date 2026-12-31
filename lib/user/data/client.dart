@@ -1071,26 +1071,47 @@ class UserClient {
         return;
       }
       late Response response;
-      for (int attempt = 0; attempt < 2; attempt++) {
+      // §1234: a 404 on the HAR route retries once with
+      // only the saved session cookies — the profile
+      // subdomain GET can rotate a guest session cookie
+      // over the saved signed-in one in the merged jar,
+      // and the www write then lands guest. Values
+      // never logged.
+      bool useSavedCookie = false;
+      bool retried404 = false;
+      for (int attempt = 0; attempt < 3; attempt++) {
         final NewgroundsFollowForm form = found.form!;
-        final Options options = Options(
-          responseType: ResponseType.plain,
-          contentType: Headers.formUrlEncodedContentType,
-          headers: {
-            'Accept': 'text/html,application/xhtml+xml,application/json',
-            'Referer': found.link,
-            'Origin': Uri.parse(found.link).origin,
-            'X-Requested-With': 'XMLHttpRequest',
-            if (form.csrfToken != null) 'X-CSRF-TOKEN': form.csrfToken,
-            if (found.cookie != null) HttpHeaders.cookieHeader: found.cookie,
-          },
-          validateStatus: (status) => status != null && status < 500,
-        );
         // §1201 HAR: follow is POST and unfollow DELETE
         // on /favorites/users/<id>/follow, no body; the
         // desired state picks the verb so a misread
         // initial state still lands correctly.
         final bool harRoute = form.action.contains('/favorites/users/');
+        final String? submitCookie = useSavedCookie
+            ? customHostCookieHeader(identity.headers)
+            : found.cookie;
+        final Options options = Options(
+          responseType: ResponseType.plain,
+          // §1234: HAR shape for the route write — JSON
+          // Accept, www Origin, no form content-type on
+          // an empty body. Generic form keeps its shape.
+          contentType: harRoute
+              ? null
+              : Headers.formUrlEncodedContentType,
+          headers: {
+            'Accept': harRoute
+                ? 'application/json, text/javascript, */*; q=0.01'
+                : 'text/html,application/xhtml+xml,application/json',
+            'Referer': found.link,
+            'Origin': harRoute
+                ? Uri.parse(form.action).origin
+                : Uri.parse(found.link).origin,
+            'X-Requested-With': 'XMLHttpRequest',
+            if (form.csrfToken != null) 'X-CSRF-TOKEN': form.csrfToken,
+            if (submitCookie != null)
+              HttpHeaders.cookieHeader: submitCookie,
+          },
+          validateStatus: (status) => status != null && status < 500,
+        );
         final String verb = harRoute
             ? (follow ? 'POST' : 'DELETE')
             : form.method;
@@ -1107,7 +1128,21 @@ class UserClient {
                 data: harRoute ? null : form.fields,
                 options: options,
               );
-        if (response.statusCode != 419 || attempt == 1) break;
+        if (response.statusCode == 404 &&
+            harRoute &&
+            !retried404 &&
+            attempt < 2) {
+          retried404 = true;
+          useSavedCookie = true;
+          _newgroundsFollowLogger.info('NewgroundsFollow leg', {
+            'leg': 'follow',
+            'outcome': 'http-404-retry-saved',
+            'follow': follow,
+            'csrf': form.csrfToken == null ? 'none' : 'present',
+          });
+          continue;
+        }
+        if (response.statusCode != 419 || attempt == 2) break;
         _newgroundsFollowLogger.info('NewgroundsFollow leg', {
           'leg': 'follow',
           'outcome': 'http-419-retry',
@@ -1133,6 +1168,10 @@ class UserClient {
             : 'ok',
         'follow': follow,
         'status': status,
+        'csrf': found.form?.csrfToken == null ? 'none' : 'present',
+        'route': (found.form?.action.contains('/favorites/users/') ?? false)
+            ? 'har'
+            : 'generic',
       });
       if (status >= 400 || challenged) {
         throw UnsupportedError(

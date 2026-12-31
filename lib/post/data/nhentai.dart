@@ -231,15 +231,34 @@ String nhentaiCookieNames(String? cookie) {
   return names.join(',');
 }
 
-Options? _nhentaiFavoriteOptions(String? cookie, {int? galleryId}) {
+/// §1245 (Okami 2026-12-30 16:46 CST PC build
+/// §1190–§1221: «nhentai no muestra favoritos»):
+/// the Favorites Dio read rode plain options — no
+/// Referer/XHR shape — so the wall answered 403
+/// and the hidden leg (dead in that build by the
+/// §1223 async-predicate root, already local) never
+/// rescued it. Account reads take the same HAR XHR
+/// shape as the heart write, standing on
+/// /favorites/.
+Options? nhentaiFavoritesOptions(String? cookie) =>
+    _nhentaiFavoriteOptions(cookie, refererPath: '/favorites/');
+
+Options? _nhentaiFavoriteOptions(
+  String? cookie, {
+  int? galleryId,
+  String? refererPath,
+}) {
   if (cookie == null) return null;
   cookie = nhentaiDedupeCookie(cookie);
   final Map<String, String> headers = {
     'Cookie': cookie,
     'Origin': nhentaiBaseUrl,
+    'Accept': 'application/json',
     // §1164: HAR write stands on the gallery page;
     // root Referer was not the site XHR shape.
-    'Referer': galleryId == null
+    'Referer': refererPath != null
+        ? '$nhentaiBaseUrl$refererPath'
+        : galleryId == null
         ? '$nhentaiBaseUrl/'
         : '$nhentaiBaseUrl/g/$galleryId/',
     'X-Requested-With': 'XMLHttpRequest',
@@ -735,13 +754,14 @@ Future<Object?> _getJson(
   String? cookie,
   bool guestFallback = false,
   bool guest = false,
+  Options? options,
 }) async {
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
       '$nhentaiBaseUrl$path',
       queryParameters: query,
       cancelToken: cancelToken,
-      options: _nhentaiOptions(cookie, guest: guest),
+      options: options ?? _nhentaiOptions(cookie, guest: guest),
     );
     return response.data;
   } on DioException catch (e) {
@@ -1041,6 +1061,7 @@ Future<List<Post>> nhentaiFavorites(
       cancelToken: cancelToken,
       cookie: cookie,
       retryTransient: true,
+      options: nhentaiFavoritesOptions(cookie),
     );
   } on Object catch (e) {
     if (e is DioException && CancelToken.isCancel(e)) rethrow;
