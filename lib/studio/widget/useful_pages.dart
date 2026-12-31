@@ -31,15 +31,14 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
   Future<List<UsefulPage>> _load() async {
     await ensureUsefulSeed372(_repository.database);
     await ensureUsefulSeed1187(_repository.database);
+    await ensureDirectoryLinks1264(_repository.database);
     return _repository.all();
   }
 
   /// Effective-category filter (§175): built-in labels and the
   /// user's own categories share one filter row.
   String? _filter;
-  UsefulSectionKind _section = UsefulSectionKind.sites;
   UsefulAudience? _audience;
-  bool _sectionTouched = false;
   final TextEditingController _search = TextEditingController();
 
   @override
@@ -75,7 +74,7 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('Useful Sites / Pages'),
+          title: Text(context.tr('Useful Pages')),
           actions: [
             IconButton(
               icon: const Icon(Icons.playlist_add),
@@ -124,46 +123,26 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
               if ((snapshot.data ?? const []).isEmpty) {
                 return _emptyState();
               }
-              // Open on the shelf that has content until the
-              // user picks one (existing rows are Useful Pages).
-              final UsefulSectionKind section =
-                  !_sectionTouched &&
-                      !pages.any((p) => p.sectionKind == _section) &&
-                      pages.any((p) => p.sectionKind == UsefulSectionKind.pages)
-                  ? UsefulSectionKind.pages
-                  : _section;
-              final List<UsefulPage> inSection = pages
-                  .where((page) => page.sectionKind == section)
-                  .toList();
+              // §1265: Useful Sites and Useful Pages are one
+              // unified list — no shelf selector; both old
+              // kinds show together, Resources stays separate.
+              final List<UsefulPage> inSection = unifiedUsefulPages(pages);
               final List<UsefulPage> visible = inSection
                   .where(
                     (page) =>
                         (_filter == null ||
                             page.effectiveCategory == _filter) &&
-                        (section != UsefulSectionKind.pages ||
-                            _audience == null ||
-                            page.audience == _audience) &&
+                        (_audience == null || page.audience == _audience) &&
                         page.matches(_search.text),
                   )
                   .toList();
-              final List<String> present = section == UsefulSectionKind.pages
-                  ? [
-                      // §372: sections exactly as marked, in
-                      // snapshot order, even while empty. Tools
-                      // lives in Resources, not in this filter.
-                      for (final String name in usefulPageSections372)
-                        if (name != 'Tools') name,
-                      for (final String name
-                          in inSection
-                              .map((page) => page.effectiveCategory)
-                              .toSet())
-                        if (!usefulPageSections372.contains(name)) name,
-                    ]
-                  : (inSection
-                        .map((page) => page.effectiveCategory)
-                        .toSet()
-                        .toList()
-                      ..sort());
+              // §372 sections in snapshot order even while
+              // empty, plus every other category present on
+              // either old shelf (Directories included).
+              final List<String> present = unifiedUsefulCategories(
+                inSection,
+                usefulPageSections372,
+              );
               // A grid, not a list: one card per page, in the
               // gallery style (like the Custom Templates mosaic).
               return Padding(
@@ -173,62 +152,38 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    CategorySegmentedButton<UsefulSectionKind>(
+                    CategorySegmentedButton<UsefulAudience?>(
                       segments: [
                         (
-                          value: UsefulSectionKind.sites,
-                          label: 'Useful Sites',
-                          icon: Icons.language,
+                          value: null,
+                          label: context.tr('All'),
+                          icon: Icons.select_all,
                         ),
                         (
-                          value: UsefulSectionKind.pages,
-                          label: context.tr('Useful Pages'),
-                          icon: Icons.bookmark,
+                          value: UsefulAudience.furry,
+                          label: 'Furry',
+                          icon: Icons.pets,
+                        ),
+                        (
+                          value: UsefulAudience.brony,
+                          label: 'Brony',
+                          icon: Icons.auto_awesome,
+                        ),
+                        (
+                          value: UsefulAudience.general,
+                          label: 'General',
+                          icon: Icons.public,
                         ),
                       ],
-                      selected: section,
-                      onChanged: (value) => setState(() {
-                        _sectionTouched = true;
-                        _section = value;
-                        _filter = null;
-                        _audience = null;
-                      }),
+                      selected: _audience,
+                      onChanged: (value) => setState(() => _audience = value),
                     ),
                     const SizedBox(height: 8),
-                    if (section == UsefulSectionKind.pages) ...[
-                      CategorySegmentedButton<UsefulAudience?>(
-                        segments: [
-                          (
-                            value: null,
-                            label: context.tr('All'),
-                            icon: Icons.select_all,
-                          ),
-                          (
-                            value: UsefulAudience.furry,
-                            label: 'Furry',
-                            icon: Icons.pets,
-                          ),
-                          (
-                            value: UsefulAudience.brony,
-                            label: 'Brony',
-                            icon: Icons.auto_awesome,
-                          ),
-                          (
-                            value: UsefulAudience.general,
-                            label: 'General',
-                            icon: Icons.public,
-                          ),
-                        ],
-                        selected: _audience,
-                        onChanged: (value) => setState(() => _audience = value),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
                     TextField(
                       controller: _search,
                       decoration: InputDecoration(
                         prefixIcon: Icon(Icons.search),
-                        labelText: 'Search useful sites',
+                        labelText: 'Search useful pages',
                         hintText: context.tr('Title, category, tag…'),
                         border: OutlineInputBorder(),
                       ),
@@ -461,10 +416,11 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
   Future<void> _importList() async {
     await showTask6ImportDialog(
       context,
-      title: context.tr('Import useful sites / pages'),
+      title: context.tr('Import useful pages'),
       hint:
-          'Paste a JSON list (title/name, url, section: sites, '
-          'pages or resources, category/section_name, audience: '
+          'Paste a JSON list (title/name, url, section: pages '
+          'or resources — sites rows join the same unified '
+          'list — category/section_name, audience: '
           'furry, brony or general, tags, description, nsfw) or '
           'one site per line: '
           'Title | url | category | tags | description. '
@@ -541,8 +497,10 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
   );
   late UsefulPageCategory _category =
       widget.page?.category ?? UsefulPageCategory.other;
-  late UsefulSectionKind _sectionKind =
-      widget.page?.sectionKind ?? UsefulSectionKind.sites;
+  // §1265: no shelf picker — editing keeps the stored kind,
+  // a new page joins the unified list as a page.
+  late final UsefulSectionKind _sectionKind =
+      widget.page?.sectionKind ?? UsefulSectionKind.pages;
   late UsefulAudience _audience =
       widget.page?.audience ?? UsefulAudience.general;
   late final TextEditingController _sectionNameController =
@@ -706,27 +664,6 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
                 hintText: context.tr('Overrides the category above'),
                 border: OutlineInputBorder(),
               ),
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<UsefulSectionKind>(
-              initialValue: _sectionKind,
-              decoration: const InputDecoration(
-                labelText: 'Section',
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                DropdownMenuItem(
-                  value: UsefulSectionKind.sites,
-                  child: Text('Useful Sites'),
-                ),
-                DropdownMenuItem(
-                  value: UsefulSectionKind.pages,
-                  child: Text(context.tr('Useful Pages')),
-                ),
-              ],
-              onChanged: (value) {
-                if (value != null) setState(() => _sectionKind = value);
-              },
             ),
             const SizedBox(height: 12),
             TextField(

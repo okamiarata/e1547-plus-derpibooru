@@ -564,10 +564,26 @@ String myGalleryReadScript(String prefix) =>
 })();
 ''';
 
+/// §1261 (Okami 2026-12-30 19:39 CST, PC Manga
+/// build §1222–§1250: «No carga
+/// myhentaigallery», Home skeleton): the §1242
+/// plain reader leg had no bound at all — serial
+/// queue + navigation + challenge could hang it
+/// forever before the 35 s script leg even
+/// started, so Home never reached results or the
+/// honest walled error. Bound reader and runner
+/// like Weasyl §1258 / FurAffinity §1251;
+/// timeout is unusable, session never deleted.
+const Duration myGalleryReaderTimeout = Duration(seconds: 12);
+const Duration myGalleryRunnerTimeout = Duration(seconds: 35);
+
 Future<String?> myGalleryHiddenDocument(
   String host,
   String url, {
   Map<String, String>? sessionHeaders,
+  Duration readerTimeout = myGalleryReaderTimeout,
+  Duration runnerTimeout = myGalleryRunnerTimeout,
+  String? script,
 }) async {
   final config = myGalleryConfig(host);
   if (!url.startsWith(config.base)) return null;
@@ -585,7 +601,7 @@ Future<String?> myGalleryHiddenDocument(
         url: url,
         seedCookies: hiddenSeedCookies(sessionHeaders),
         seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-      );
+      ).timeout(readerTimeout);
       if (myGalleryHtmlUsable(html)) return html;
     } on Object {
       // §1242: a reader throw (headless bridge,
@@ -596,10 +612,10 @@ Future<String?> myGalleryHiddenDocument(
   if (runner == null) return null;
   final String text = await runner(
     pageUrl: url,
-    script: myGalleryReadScript(config.prefix),
+    script: script ?? myGalleryReadScript(config.prefix),
     seedCookies: hiddenSeedCookies(sessionHeaders),
     seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-  ).timeout(const Duration(seconds: 35));
+  ).timeout(runnerTimeout);
   final Object? decoded = jsonDecode(text);
   final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
   // §1242 log amendment: the script deadline can
@@ -634,8 +650,7 @@ Future<String?> _hiddenLeg(
       'MyGallery leg=hidden '
       'outcome=${hidden != null
           ? 'ok'
-          : websiteDocumentReader == null &&
-                websitePageScriptRunner == null
+          : websiteDocumentReader == null && websitePageScriptRunner == null
           ? 'no-reader'
           : 'unusable'} '
       'host=${myGalleryConfig(host).name} '
@@ -967,10 +982,14 @@ Future<List<String>> myGalleryTagSuggestions(
 /// the site's real artist filter and resolves
 /// like `tag:` below.
 bool myGalleryHasUnprovenAccountTerm(String tags) =>
-    RegExp(r'(?:^|\s)(?:uploader|user):\S+', caseSensitive: false)
-        .hasMatch(tags) ||
-    RegExp(r'(?:^|\s)fav:(?!me(?:\s|$))\S+', caseSensitive: false)
-        .hasMatch(tags);
+    RegExp(
+      r'(?:^|\s)(?:uploader|user):\S+',
+      caseSensitive: false,
+    ).hasMatch(tags) ||
+    RegExp(
+      r'(?:^|\s)fav:(?!me(?:\s|$))\S+',
+      caseSensitive: false,
+    ).hasMatch(tags);
 
 List<String> myGalleryArtistTerms(String tags) {
   final List<String> terms = [];
@@ -1064,6 +1083,7 @@ Future<List<Post>> myGallerySearch(
   int page = 1,
   CancelToken? cancelToken,
   Map<String, String>? sessionHeaders,
+  String? username,
 }) async {
   // §1215: account favourites. No favourites route
   // was ever HAR-proven for this family and
@@ -1074,6 +1094,84 @@ Future<List<Post>> myGallerySearch(
   if (tags.trim() == 'fav:me') {
     if (page > 1) return const [];
     final config = myGalleryConfig(host);
+    // §1262 (Okami 2026-12-30 19:41 CST, PC Manga
+    // build §1222–§1250: «mymangagallery si carga
+    // pero sus favoritos no», Favorites skeleton):
+    // Favorites only ran the hidden script runner
+    // whose 22 s link poll + 15 s fetch could
+    // outlive its own 35 s bound behind the serial
+    // queue, while Home already loads over Dio.
+    // Dio leg first: read the home the session
+    // already loads, follow the favourites link
+    // its nav serves (never guessed, never the
+    // /modify/ toggle), parse that page. The
+    // seeded runner stays as wall fallback.
+    String? favUrl = myGalleryFavoritesProfileUrl(config.base, username);
+    try {
+      if (favUrl == null) {
+        final String home = await _fetchHtml(
+          dio,
+          host,
+          '${config.base}/',
+          cancelToken: cancelToken,
+          sessionHeaders: sessionHeaders,
+        );
+        favUrl = myGalleryFavoritesLink(home, config.base);
+      }
+      if (favUrl != null) {
+        final String favHtml = await _fetchHtml(
+          dio,
+          host,
+          favUrl,
+          cancelToken: cancelToken,
+          sessionHeaders: sessionHeaders,
+        ).timeout(const Duration(seconds: 8));
+        final List<Post> posts = [
+          for (final Post post in parseMyGalleryList(
+            myGalleryFavoritesSection(favHtml),
+            host,
+          ))
+            post.copyWith(isFavorited: true),
+        ];
+        final bool login =
+            RegExp(
+              r'sign in|log in|login',
+              caseSensitive: false,
+            ).hasMatch(favHtml) &&
+            favHtml.toLowerCase().contains('type="password"');
+        _logger.info(
+          'MyGallery leg leg=dio '
+          'outcome=${login
+              ? 'login'
+              : posts.isEmpty
+              ? 'empty'
+              : 'ok'} '
+          'favorites=true posts=${posts.length}',
+        );
+        // Profile tab may render favourites only
+        // after JS activates #favorites; empty
+        // server HTML falls to seeded runner on
+        // that exact page, never honest-empty yet.
+        if (!login && posts.isNotEmpty) return posts;
+        if (!login && favUrl.contains('#favorites')) {
+          _logger.info(
+            'MyGallery leg leg=dio outcome=profile-tab '
+            'favorites=true posts=0',
+          );
+        } else if (!login)
+          return posts;
+      } else {
+        _logger.info(
+          'MyGallery leg leg=dio outcome=no-link favorites=true posts=0',
+        );
+      }
+    } on Object catch (error) {
+      _logger.info(
+        'MyGallery leg leg=dio '
+        'outcome=${hiddenSessionFailureOutcome(error)} '
+        'favorites=true posts=0',
+      );
+    }
     final WebsitePageScriptRunner? favRunner = websitePageScriptRunner;
     if (favRunner == null) {
       throw MyGalleryException(
@@ -1091,7 +1189,7 @@ Future<List<Post>> myGallerySearch(
     final String text;
     try {
       text = await favRunner(
-        pageUrl: '${config.base}/',
+        pageUrl: favUrl ?? '${config.base}/',
         script: myGalleryFavoritesScript(config.prefix),
         seedCookies: hiddenSeedCookies(sessionHeaders),
         seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
@@ -1115,7 +1213,10 @@ Future<List<Post>> myGallerySearch(
         : 'error';
     final String favHtml = decoded is Map ? '${decoded['html'] ?? ''}' : '';
     final List<Post> posts = [
-      for (final Post post in parseMyGalleryList(favHtml, host))
+      for (final Post post in parseMyGalleryList(
+        myGalleryFavoritesSection(favHtml),
+        host,
+      ))
         post.copyWith(isFavorited: true),
     ];
     _logger.info(
@@ -1272,6 +1373,226 @@ Future<Post> myGalleryRandom(
   return detail.post;
 }
 
+/// §1262 enmienda (Okami 2026-12-30 19:41 CST):
+/// favourites live on the account profile tab
+/// `/user/<username>/profile#favorites` (shape
+/// Okami named; username from saved identity,
+/// never hardcoded). Fragment never reaches
+/// server, so Dio reads profile and Dart keeps
+/// only #favorites section; seeded runner opens
+/// that exact page and activates tab.
+String? myGalleryFavoritesProfileUrl(String base, String? username) {
+  final String name = (username ?? '').trim();
+  if (name.isEmpty || name.contains(RegExp(r'[\s/]'))) return null;
+  return '$base/user/${Uri.encodeComponent(name)}/profile#favorites';
+}
+
+/// Only #favorites section when profile tabs are
+/// server-rendered, so Uploads cards on same
+/// profile never pass as favourites (§1243).
+String myGalleryFavoritesSection(String html) {
+  final Document doc = parse(html);
+  final Element? section =
+      doc.querySelector('#favorites') ?? doc.querySelector('#favourites');
+  return section?.innerHtml ?? html;
+}
+
+/// §1262: the favourites link the site's own nav
+/// serves, resolved same-host; the /modify/
+/// toggle and off-host links never count. Same
+/// pattern as the §1244 script, for the Dio leg.
+String? myGalleryFavoritesLink(String html, String base) {
+  final Uri baseUri = Uri.parse(base);
+  for (final Element a in parse(html).querySelectorAll('a[href]')) {
+    final String href = (a.attributes['href'] ?? '').trim();
+    final String lower = href.toLowerCase();
+    if (href.isEmpty || lower.contains('/modify/')) continue;
+    final String text = a.text.trim().toLowerCase();
+    final bool match =
+        RegExp(
+          r'[/\#](favorites?|favourites?|bookmarks?)(/|\?|#|$)',
+        ).hasMatch(lower) ||
+        RegExp(
+          r'[?&](do|page|section)=(favorites?|favourites?|bookmarks?)\b',
+        ).hasMatch(lower) ||
+        RegExp(r'\b(my )?(favorites?|favourites?|bookmarks?)\b').hasMatch(text);
+    if (!match) continue;
+    final Uri resolved = baseUri.resolve(href);
+    if (resolved.host == baseUri.host) return resolved.toString();
+  }
+  return null;
+}
+
+/// §1261/§1262 enmienda (Okami 2026-12-30
+/// 19:43 CST): «Esos son mis follows» —
+/// `/user/following` on MyHentaiGallery, same
+/// shape on sister MyMangaGallery. Account page,
+/// never guest, never a guessed variant.
+String myGalleryFollowingUrl(String base) => '$base/user/following';
+
+class MyGalleryFollow {
+  const MyGalleryFollow({required this.username, this.avatarUrl});
+  final String username;
+  final String? avatarUrl;
+}
+
+/// Followed artists from `/user/following`: profile
+/// links `/user/<name>[/profile]`, deduped, own
+/// account and account chrome excluded.
+List<MyGalleryFollow> parseMyGalleryFollowing(
+  String html,
+  String host, {
+  String? exclude,
+}) {
+  final config = myGalleryConfig(host);
+  final Uri base = Uri.parse(config.base);
+  const Set<String> chrome = {
+    'following',
+    'followers',
+    'favorites',
+    'favourites',
+    'profile',
+    'login',
+    'logout',
+    'register',
+    'settings',
+    'notifications',
+    'messages',
+    'upload',
+    'uploads',
+  };
+  final Map<String, MyGalleryFollow> found = {};
+  for (final Element a in parse(html).querySelectorAll('a[href]')) {
+    final Uri? uri = Uri.tryParse(a.attributes['href'] ?? '');
+    if (uri == null) continue;
+    final Uri resolved = base.resolveUri(uri);
+    if (resolved.host != base.host) continue;
+    final List<String> seg = resolved.pathSegments
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (seg.length < 2 || seg.first != 'user') continue;
+    if (seg.length > 2 && seg[2] != 'profile') continue;
+    final String name = Uri.decodeComponent(seg[1]).trim();
+    final String key = name.toLowerCase();
+    if (name.isEmpty || chrome.contains(key)) continue;
+    if (key == (exclude ?? '').trim().toLowerCase()) continue;
+    final Element? img =
+        a.querySelector('img') ?? a.parent?.querySelector('img');
+    String? avatar = img?.attributes['src'] ?? img?.attributes['data-src'];
+    if (avatar != null && avatar.isNotEmpty) {
+      avatar = base.resolve(avatar).toString();
+    } else {
+      avatar = null;
+    }
+    final MyGalleryFollow? old = found[key];
+    if (old == null || (old.avatarUrl == null && avatar != null)) {
+      found[key] = MyGalleryFollow(username: name, avatarUrl: avatar);
+    }
+  }
+  return found.values.toList();
+}
+
+String myGalleryFollowingScript() =>
+    '(function(){'
+    'var deadline = Date.now() + 12000;'
+    'var poll = function(){'
+    'var html = document.documentElement ? document.documentElement.outerHTML : "";'
+    'var body = (document.body && document.body.innerText || "").toLowerCase();'
+    'var wall = /just a moment|checking your browser|verify you are human|cf-challenge|attention required/.test(body + " " + html.toLowerCase());'
+    'var login = /sign in|log in|login/.test(body) && html.toLowerCase().indexOf(\'type="password"\') !== -1;'
+    r'var users = /\/user\/(?!following|followers|favorites|login|register|settings)[^\/\"<]+/.test(html);'
+    'if (users && !wall && !login) { post(JSON.stringify({outcome: "ok", html: html})); return; }'
+    'if (Date.now() > deadline) { post(JSON.stringify({outcome: wall ? "wall" : login ? "login" : "empty", html: html})); return; }'
+    'setTimeout(poll, 700);'
+    '}; poll(); })();';
+
+/// Dio first (Home already loads that way §1262),
+/// seeded hidden page as wall/login fallback;
+/// bounded, session never deleted.
+Future<List<MyGalleryFollow>> myGalleryFollows(
+  Dio dio,
+  String host, {
+  CancelToken? cancelToken,
+  Map<String, String>? sessionHeaders,
+  String? username,
+}) async {
+  final config = myGalleryConfig(host);
+  final String url = myGalleryFollowingUrl(config.base);
+  bool loginPage(String html) =>
+      RegExp(r'sign in|log in|login', caseSensitive: false).hasMatch(html) &&
+      html.toLowerCase().contains('type="password"');
+  try {
+    final String html = await _fetchHtml(
+      dio,
+      host,
+      url,
+      cancelToken: cancelToken,
+      sessionHeaders: sessionHeaders,
+    ).timeout(const Duration(seconds: 8));
+    final List<MyGalleryFollow> follows = parseMyGalleryFollowing(
+      html,
+      host,
+      exclude: username,
+    );
+    _logger.info(
+      'MyGallery leg leg=dio '
+      'outcome=${loginPage(html)
+          ? 'login'
+          : follows.isEmpty
+          ? 'empty'
+          : 'ok'} '
+      'following=true follows=${follows.length} host=${config.name}',
+    );
+    if (!loginPage(html) && follows.isNotEmpty) return follows;
+    if (!loginPage(html) && html.toLowerCase().contains('following')) {
+      return follows;
+    }
+  } on Object catch (error) {
+    _logger.info(
+      'MyGallery leg leg=dio '
+      'outcome=${hiddenSessionFailureOutcome(error)} '
+      'following=true follows=0 host=${config.name}',
+    );
+  }
+  String? hidden;
+  try {
+    hidden = await myGalleryHiddenDocument(
+      host,
+      url,
+      sessionHeaders: sessionHeaders,
+      script: myGalleryFollowingScript(),
+    );
+  } on Object {
+    hidden = null;
+  }
+  if (hidden != null && !loginPage(hidden)) {
+    final List<MyGalleryFollow> follows = parseMyGalleryFollowing(
+      hidden,
+      host,
+      exclude: username,
+    );
+    _logger.info(
+      'MyGallery leg leg=hidden outcome=ok following=true '
+      'follows=${follows.length} host=${config.name} '
+      'seeded=${hiddenSeedCookies(sessionHeaders).length} '
+      'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
+    );
+    return follows;
+  }
+  _logger.info(
+    'MyGallery leg leg=hidden outcome=unusable following=true '
+    'follows=0 host=${config.name} '
+    'seeded=${hiddenSeedCookies(sessionHeaders).length} '
+    'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
+  );
+  throw MyGalleryException(
+    'Tus follows de ${config.name} necesitan una '
+    'sesión web viva; reconéctala en Editar cuenta '
+    'y confirma con la palomita. Tu sesión guardada '
+    'no se borró.',
+  );
+}
+
 /// §1215: follow the favourites link the site's
 /// own navigation serves (never a guessed route),
 /// then hand back the rendered page for the Dart
@@ -1280,15 +1601,36 @@ Future<Post> myGalleryRandom(
 String myGalleryFavoritesScript(String prefix) =>
     '''
 (function(){
-  var deadline = Date.now() + 22000;
+  var deadline = Date.now() + 12000;
+  var tabClicked = false;
   var poll = function(){
+    var section = document.querySelector('#favorites') ||
+      document.querySelector('#favourites');
+    if (section || location.hash === '#favorites') {
+      if (!tabClicked) {
+        tabClicked = true;
+        var tab = document.querySelector('a[href\$="#favorites"]') ||
+          document.querySelector('[data-target="#favorites"]') ||
+          document.querySelector('[data-bs-target="#favorites"]');
+        if (tab) tab.click();
+      }
+      var scope = section ? section.innerHTML : document.body.innerHTML;
+      var cards = new RegExp('/$prefix/[0-9]+').test(scope);
+      if (cards) {
+        post(JSON.stringify({outcome: 'ok', html: scope})); return;
+      }
+      if (Date.now() > deadline) {
+        post(JSON.stringify({outcome: 'empty', html: scope})); return;
+      }
+      setTimeout(poll, 700); return;
+    }
     var link = null;
     document.querySelectorAll('a[href]').forEach(function(a){
       if (link) return;
       var href = (a.getAttribute('href') || '').toLowerCase();
       var text = (a.textContent || '').trim().toLowerCase();
       if (href.indexOf('/modify/') !== -1) return;
-      if (/\\/(favorites?|favourites?|bookmarks?)(\\/|\\?|#|\$)/.test(href) ||
+      if (/[\/#](favorites?|favourites?|bookmarks?)(\/|\?|#|\$)/.test(href) ||
           /[?&](do|page|section)=(favorites?|favourites?|bookmarks?)\\b/.test(href) ||
           /\\b(my )?(favorites?|favourites?|bookmarks?)\\b/.test(text)) link = a;
     });
@@ -1305,7 +1647,7 @@ String myGalleryFavoritesScript(String prefix) =>
     // Failed on PC. Never a guessed route: the
     // href is the one the site's nav served.
     var ctrl = new AbortController();
-    var timer = setTimeout(function(){ ctrl.abort(); }, 15000);
+    var timer = setTimeout(function(){ ctrl.abort(); }, 10000);
     fetch(link.href, {credentials: 'include',
       headers: {'Accept': 'text/html,*/*'}, signal: ctrl.signal})
     .then(function(r){

@@ -506,17 +506,26 @@ Future<String?> weasylHiddenDocument(
   String url, {
   Map<String, String>? identityHeaders,
   bool Function(String html)? usable,
+  Duration timeout = const Duration(seconds: 40),
 }) async {
   if (!isWeasylHost(Uri.tryParse(url)?.host ?? '')) return null;
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   if (reader == null) return null;
   try {
+    // §1258 (Okami 2026-12-30 19:29 CST, PC build
+    // §1222–§1250): «Mis favoritos de weasyl no cargan» —
+    // skeleton forever. The hidden leg §1228 added behind
+    // an empty Dio page had no total bound (serial queue +
+    // navigation + challenge poll), so Favorites never
+    // reached results, honest empty or error. Bound it
+    // like FurAffinity §1251; timeout is unusable, never
+    // a deleted session.
     final String document = await reader(
       host: weasylBaseUrl,
       url: url,
       seedCookies: hiddenSeedCookies(identityHeaders),
       seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
-    );
+    ).timeout(timeout);
     final String lower = document.toLowerCase();
     final bool wall =
         document.trim().isEmpty ||
@@ -582,10 +591,22 @@ Future<WeasylSearchPage> weasylFavorites(
   // §1228: an empty Dio page with a saved session is not
   // honest empty yet — guest rating filtering can empty it
   // while the seeded page carries the favorites.
+  // §1258: a Dio page that itself proves signed-in
+  // (own favorites/following nav or sign-out) with no
+  // ids is honest empty — waiting on the hidden leg
+  // only skeletoned it. Guest-filtered empty (Sign in
+  // nav, §1228) still falls to the seeded leg.
+  final bool dioSignedInEmpty =
+      html != null &&
+      weasylFavoritesHtml(html).isEmpty &&
+      (weasylOwnLoginFromHtml(html) != null ||
+          html.toLowerCase().contains('sign out') ||
+          html.toLowerCase().contains('/signout'));
   final bool dioEmptyWithSession =
       html != null &&
       weasylFavoritesHtml(html).isEmpty &&
-      hasWeasylSession(identityHeaders);
+      hasWeasylSession(identityHeaders) &&
+      !dioSignedInEmpty;
   if (html == null || dioEmptyWithSession) {
     final WebsiteDocumentReader? reader = websiteDocumentReader;
     final Map<String, String> seed = hiddenSeedCookies(identityHeaders);

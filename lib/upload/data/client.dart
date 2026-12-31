@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart' show furAffinityCanonicalBase;
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/upload/data/bluesky.dart';
 import 'package:e1547/upload/data/deviantart.dart';
@@ -502,10 +503,13 @@ class UploadClient {
     // PostyBirb sends the site's own submit-page URL as the
     // referer on the form posts; the upload form lives on www.
     const String referer = 'https://www.furaffinity.net/submit/';
+    // §1253: canonical www directly; relative paths resolved
+    // against the apex baseUrl redirect and drop Cookie.
+    final String faBase = furAffinityCanonicalBase(identity.host);
     try {
       // Step 1: the upload form's key.
       final Response<dynamic> formResponse = await dio.get(
-        '/submit/',
+        '$faBase/submit/',
         options: Options(
           responseType: ResponseType.plain,
           headers: {'Referer': referer},
@@ -534,7 +538,7 @@ class UploadClient {
       // needs longer than the default 30 second send timeout to
       // leave the device.
       final Response<dynamic> uploadResponse = await dio.post(
-        '/submit/upload',
+        '$faBase/submit/upload',
         data: FormData.fromMap({
           'key': key,
           'submission_type': 'submission',
@@ -596,7 +600,7 @@ class UploadClient {
           'folder_ids%5B%5D=${Uri.encodeQueryComponent(folderId)}',
       ].join('&');
       final Response<dynamic> finalizeResponse = await dio.post(
-        '/submit/finalize',
+        '$faBase/submit/finalize',
         data: body,
         options: Options(
           responseType: ResponseType.plain,
@@ -626,7 +630,7 @@ class UploadClient {
       }
       return FurAffinityUploadResult(
         submissionId: id,
-        url: Uri.parse('${normalizeHostUrl(identity.host)}/view/$id/'),
+        url: Uri.parse('$faBase/view/$id/'),
       );
     } on DioException catch (e) {
       if (CancelToken.isCancel(e)) rethrow;

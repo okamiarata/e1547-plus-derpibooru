@@ -1482,18 +1482,31 @@ Future<({int count, bool wished})> boothAddToWishList(
       options: Options(
         responseType: ResponseType.plain,
         headers: {
-          'Accept': 'application/json',
+          // §1259: Rails UJS XHR shape of the site's own
+          // wish button; the bare JSON POST answered 422
+          // (authenticity/session) on PC.
+          'Accept': 'application/json, text/javascript, */*; q=0.01',
           'X-CSRF-Token': csrf,
+          'X-Requested-With': 'XMLHttpRequest',
+          'Origin': boothBaseUrl,
           'Referer': boothItemUrl(id),
+          'sec-fetch-dest': 'empty',
+          'sec-fetch-mode': 'cors',
+          'sec-fetch-site': 'same-origin',
         },
         validateStatus: (status) => status != null && status < 500,
       ),
     );
     if (response.statusCode != 200) {
+      _logger.info(
+        'BoothLike leg=dio outcome=failed '
+        'status=${response.statusCode}',
+      );
       throw BoothException(
         'BOOTH wish list did not answer (HTTP '
         '${response.statusCode}). Reconnect the BOOTH '
         'website session (its own link in Edit account).',
+        statusCode: response.statusCode,
       );
     }
     final Object? decoded = jsonDecode(response.data?.toString() ?? '');
@@ -1525,7 +1538,8 @@ String boothWishHiddenScript(int id) =>
     "if(!csrf){post(JSON.stringify({outcome:'no-csrf'}));return;}"
     "var r=await fetch('/items/$id/wish_list',"
     "{method:'POST',credentials:'include',"
-    "headers:{'Accept':'application/json','X-CSRF-Token':csrf}});"
+    "headers:{'Accept':'application/json, text/javascript, */*; q=0.01',"
+    "'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':csrf}});"
     'var t=await r.text();var j=null;'
     'try{j=JSON.parse(t);}catch(e){}'
     "post(JSON.stringify({outcome:(r.ok&&j&&j.wished===true)?'ok':'failed',"
@@ -1533,7 +1547,7 @@ String boothWishHiddenScript(int id) =>
     'wished:!!(j&&j.wished)}));'
     "}catch(e){post(JSON.stringify({outcome:'error'}));}})();";
 
-({String outcome, int count, bool wished}) boothWishHiddenOutcome(
+({String outcome, int count, bool wished, int? status}) boothWishHiddenOutcome(
   String envelope,
 ) {
   try {
@@ -1543,12 +1557,13 @@ String boothWishHiddenScript(int id) =>
         outcome: '${decoded['outcome'] ?? 'failed'}',
         count: (decoded['count'] as num?)?.toInt() ?? 0,
         wished: decoded['wished'] == true,
+        status: (decoded['status'] as num?)?.toInt(),
       );
     }
   } on Object {
     // fall through
   }
-  return (outcome: 'failed', count: 0, wished: false);
+  return (outcome: 'failed', count: 0, wished: false, status: null);
 }
 
 /// One BOOTH item by its link, for the shared publication

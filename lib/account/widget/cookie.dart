@@ -1868,7 +1868,11 @@ Future<void> clearCloudflareCookiesForHost(String host) async {
 /// `Cookie` header value [existing], returning the value to persist
 /// — or `null` when nothing persistable changed.
 ///
-/// Only a `cf_clearance` change persists: `__cf_bm` rotates
+/// §1253 amendment: a live `a` + `b` pair also persists (both
+/// or neither — a lone `b` is the anonymous login mint). The
+/// window can hold a rotated pair while stored reading keeps
+/// the stale copy and re-offers sign-in over a saved account.
+/// Only a `cf_clearance` or session-pair change persists: `__cf_bm` rotates
 /// constantly, and persisting it would rebuild the whole client on
 /// every page (the same exclusion as the Dio fold, see
 /// `_furAffinitySessionCookiesChanged` in `client/data/dio.dart`).
@@ -1882,10 +1886,18 @@ String? mergeFurAffinityWebViewCookies({
 }) {
   final Map<String, String> jar = parseCookieHeader(existing);
   bool clearanceChanged = false;
+  final bool livePair =
+      (live['a']?.isNotEmpty ?? false) && (live['b']?.isNotEmpty ?? false);
   for (final MapEntry<String, String> entry in live.entries) {
+    if (furAffinitySessionCookieNames.contains(entry.key) && !livePair) {
+      continue;
+    }
     if (jar[entry.key] != entry.value) {
       jar[entry.key] = entry.value;
-      if (entry.key == 'cf_clearance') clearanceChanged = true;
+      if (entry.key == 'cf_clearance' ||
+          furAffinitySessionCookieNames.contains(entry.key)) {
+        clearanceChanged = true;
+      }
     }
   }
   if (!clearanceChanged) return null;
@@ -1897,10 +1909,8 @@ String? mergeFurAffinityWebViewCookies({
 /// headers, so Dio's frozen copy of `cf_clearance` follows the live
 /// browser session instead of going stale on its own.
 ///
-/// Only transport cookies are copied, never `a` + `b`: the
-/// clearance is bound to the browser that solved it, not to the
-/// account, so it is safe to refresh from any live WebView load —
-/// while the session cookies stay exactly as captured. Nothing is
+/// Transport cookies and a complete live `a` + `b` pair are
+/// copied (§1253 amendment); a lone `b` never is. Nothing is
 /// persisted when the WebView holds no clearance (a challenged or
 /// logged-out load) or when nothing changed — and a `__cf_bm`-only
 /// rotation never persists (see [mergeFurAffinityWebViewCookies]).
@@ -1915,7 +1925,9 @@ Future<void> syncFurAffinityCloudflareCookiesFromWebView(
   for (final String url in captureUrlsForHost(identity.host)) {
     try {
       for (final Cookie cookie in await cookieManager.getCookies(url)) {
-        if (cookie.name == 'cf_clearance' || cookie.name == '__cf_bm') {
+        if (cookie.name == 'cf_clearance' ||
+            cookie.name == '__cf_bm' ||
+            furAffinitySessionCookieNames.contains(cookie.name)) {
           live[cookie.name] = cookie.value;
         }
       }

@@ -1,5 +1,8 @@
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Variable;
 import 'package:e1547/app/data/storage.dart';
+import 'package:e1547/logs/logs.dart';
+import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/task6.dart';
 import 'package:e1547/studio/data/useful_page.dart';
@@ -609,34 +612,13 @@ List<UsefulPage> usefulSeedPages1187() => [
   ),
 ];
 
-/// §1187 Resources entries: GoFurry Games as one directory
-/// entry in Games (never its 203 games copied), marked NSFW
-/// for the same adult-mode reason, and Tool4Furry sharing
-/// the exact Useful Sites card (same description and tags).
+/// §1187 Resources entries: Tool4Furry sharing the exact
+/// Useful Sites card (same description and tags). §1264:
+/// GoFurry games are NOT one directory card here — Okami
+/// asked for the games list itself in Resources/Games, so
+/// each game lands as its own entry via
+/// [ensureGoFurryGames1264] below.
 List<StudioResource> usefulSeedResources1187() => const [
-  StudioResource(
-    kind: ResourceKind.game,
-    title: 'GoFurry Games — Directorio de juegos',
-    url: 'https://go-furry.com/games',
-    category: 'Games',
-    audience: UsefulAudience.furry,
-    nsfw: true,
-    description:
-        'Directorio de juegos furry para descubrir títulos '
-        'por género y colección, sin copiar su catálogo: '
-        'cada juego que te guste se agrega a Resources/Games '
-        'con su enlace oficial o de tienda, descripción '
-        'reescrita y tu curaduría. Marcado NSFW porque '
-        'incluye entradas adultas tras su interruptor.',
-    tags: [
-      'directorio',
-      'descubrimiento',
-      'games',
-      'juegos',
-      'generos',
-      'semilla',
-    ],
-  ),
   StudioResource(
     kind: ResourceKind.tool,
     title: 'Tool4Furry',
@@ -720,5 +702,547 @@ Future<void> ensureUsefulSeed1187(AppDatabase database) async {
     'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
     'VALUES (?, ?)',
     [usefulSeed1187Version, DateTime.now().toIso8601String()],
+  );
+}
+
+/// §1264 GoFurry games list (Okami 2026-12-30 19:53 CST:
+/// «Pusiste el enlace de gofurry en vez de la lista de
+/// juegos que estaba en la pagina»). The §1187 single
+/// directory card was the wrong variant: Okami's recorded
+/// decision (2026-12-29) is every game on the page as its
+/// own Resources/Games entry. The list is read from the
+/// public static page itself at seed time — title, genre
+/// tags, cover and the game's own GoFurry profile link,
+/// never copied descriptions — so the adult-marked games
+/// the site's SFW switch hides still arrive, each with
+/// its NSFW mark for the app switch. Insert-only by URL:
+/// Okami's edits and deletions stick, and the untouched
+/// §1187 directory card is removed once the list lands
+/// (an edited card is Okami's and stays). A failed fetch
+/// or empty parse marks nothing and retries next open,
+/// keeping the directory card until the list replaces it.
+const String goFurryGames1264Version = 'gofurry-games-1264-2026-12-30';
+const String goFurryGames1264PageUrl = 'https://go-furry.com/games';
+
+final Logger _goFurryGamesLogger = Logger('GoFurryGames');
+
+String _decodeHtml1264(String text) => text
+    .replaceAll('&amp;', '&')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&apos;', "'")
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&nbsp;', ' ')
+    .trim();
+
+List<String> _textChunks1264(String html) => [
+  for (final String chunk
+      in html.replaceAll(RegExp(r'<[^>]+>'), '\n').split('\n'))
+    if (_decodeHtml1264(chunk).isNotEmpty) _decodeHtml1264(chunk),
+];
+
+/// Parses the game cards of the GoFurry games page: one
+/// anchor per game (`/games/<id>`), collections excluded.
+/// Pure, so the shape is unit-tested without the network.
+List<StudioResource> parseGoFurryGames1264(String html) {
+  final RegExp anchor = RegExp(
+    r'''<a\b([^>]*?)href\s*=\s*["']([^"']*?/games/(\d+)[^"']*?)["']([^>]*?)>(.*?)</a>''',
+    dotAll: true,
+    caseSensitive: false,
+  );
+  final Map<String, StudioResource> byUrl = {};
+  for (final RegExpMatch m in anchor.allMatches(html)) {
+    final String attrs = '${m.group(1)} ${m.group(4)}';
+    final String inner = m.group(5)!;
+    final String url = 'https://go-furry.com/games/${m.group(3)}';
+    if (byUrl.containsKey(url)) continue;
+    final List<String> chunks = _textChunks1264(inner);
+    String title = '';
+    final RegExpMatch? heading = RegExp(
+      r'<(?:h[1-6]|strong)\b[^>]*>(.*?)</(?:h[1-6]|strong)>',
+      dotAll: true,
+      caseSensitive: false,
+    ).firstMatch(inner);
+    if (heading != null) {
+      title = _textChunks1264(heading.group(1)!).join(' ');
+    }
+    if (title.isEmpty && chunks.isNotEmpty) title = chunks.first;
+    if (title.isEmpty) continue;
+    final String haystack = '$attrs $inner'.toLowerCase();
+    final bool nsfw =
+        RegExp(
+          r'data-(?:nsfw|adult|mature)\s*=\s*["'
+          "'"
+          r'](?:true|1|yes)',
+        ).hasMatch(haystack) ||
+        RegExp(
+          r'data-rating\s*=\s*["'
+          "'"
+          r'](?:adult|nsfw|mature|r-?18)',
+        ).hasMatch(haystack) ||
+        RegExp(
+          r'(?:class|id)\s*=\s*["'
+          "'"
+          r'][^"'
+          "'"
+          r']*(?:nsfw|adult|mature)',
+        ).hasMatch(haystack) ||
+        chunks.any(
+          (c) => RegExp(
+            r'^(?:nsfw|18\+|adult(?: only)?|r-?18)$',
+            caseSensitive: false,
+          ).hasMatch(c),
+        );
+    final List<String> tags =
+        [
+              for (final String chunk in chunks)
+                if (chunk != title &&
+                    !RegExp(
+                      r'^(?:nsfw|sfw|18\+|adult(?: only)?|r-?18)$',
+                      caseSensitive: false,
+                    ).hasMatch(chunk))
+                  ...chunk.split(RegExp(r'\s*[·•|,]\s*|\s{2,}')),
+            ]
+            .map((t) => t.trim().toLowerCase())
+            .where((t) => t.isNotEmpty)
+            .toSet()
+            .take(8)
+            .toList();
+    // Hard block, no unlock: a minor signal with sexual or
+    // adult context never lands, whatever the page says.
+    final String signals = '$title ${tags.join(' ')}';
+    if (hasMinorSignal(signals) && (nsfw || hasSexualSignal(signals))) {
+      continue;
+    }
+    String cover = '';
+    final RegExpMatch? img = RegExp(
+      r'''<img\b[^>]*?(?:data-src|src)\s*=\s*["']([^"']+)["']''',
+      caseSensitive: false,
+    ).firstMatch(inner);
+    if (img != null) {
+      cover = _decodeHtml1264(img.group(1)!);
+      if (cover.startsWith('//')) cover = 'https:$cover';
+      if (cover.startsWith('/')) cover = 'https://go-furry.com$cover';
+    }
+    byUrl[url] = StudioResource(
+      kind: ResourceKind.game,
+      title: title,
+      url: url,
+      category: 'Games',
+      audience: UsefulAudience.furry,
+      nsfw: nsfw,
+      imageUrl: cover,
+      description:
+          'Juego de la lista de GoFurry Games; abre su ficha '
+          'para descripción, tienda y enlaces oficiales. '
+          'Descripción y curaduría finales tuyas.',
+      tags: [...tags, 'gofurry', 'semilla'],
+    );
+  }
+  return byUrl.values.toList();
+}
+
+/// Applies §1264 once. [fetchPage] is injectable for tests;
+/// the real leg is one bounded guest GET of the public
+/// page, no cookies or account.
+Future<void> ensureGoFurryGames1264(
+  AppDatabase database, {
+  Future<String> Function()? fetchPage,
+}) async {
+  await database.customStatement(
+    'CREATE TABLE IF NOT EXISTS useful_seed_state '
+    '(seed_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
+  );
+  final rows = await database
+      .customSelect(
+        'SELECT seed_key FROM useful_seed_state WHERE seed_key = ?',
+        variables: [Variable.withString(goFurryGames1264Version)],
+      )
+      .get();
+  if (rows.isNotEmpty) return;
+  List<StudioResource> games;
+  try {
+    final String html =
+        await (fetchPage ??
+            () async {
+              final Response<String> response = await Dio(
+                BaseOptions(
+                  connectTimeout: const Duration(seconds: 10),
+                  receiveTimeout: const Duration(seconds: 20),
+                  responseType: ResponseType.plain,
+                ),
+              ).get<String>(goFurryGames1264PageUrl);
+              return response.data ?? '';
+            })();
+    games = parseGoFurryGames1264(html);
+  } on Object catch (_) {
+    _goFurryGamesLogger.info(
+      'GoFurryGames leg outcome=fetch-error games=0 nsfw=0',
+    );
+    return;
+  }
+  if (games.isEmpty) {
+    _goFurryGamesLogger.info(
+      'GoFurryGames leg outcome=empty-parse games=0 nsfw=0',
+    );
+    return;
+  }
+  final Task6Repository repo = Task6Repository(database: database);
+  final List<StudioResource> existing = await repo.allResources();
+  final Set<String> urls = {
+    for (final StudioResource r in existing) usefulSeed1187NormalizeUrl(r.url),
+  };
+  int added = 0;
+  for (final StudioResource game in games) {
+    if (!urls.add(usefulSeed1187NormalizeUrl(game.url))) continue;
+    await repo.saveResource(game);
+    added++;
+  }
+  // The list replaces the §1187 directory card only while
+  // it is still the untouched seed; an edited card stays.
+  for (final StudioResource r in existing) {
+    if (usefulSeed1187NormalizeUrl(r.url) ==
+            usefulSeed1187NormalizeUrl(goFurryGames1264PageUrl) &&
+        r.title.startsWith('GoFurry Games') &&
+        r.tags.contains('directorio') &&
+        r.id != null) {
+      await repo.deleteResource(r.id!);
+    }
+  }
+  await database.customStatement(
+    'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
+    'VALUES (?, ?)',
+    [goFurryGames1264Version, DateTime.now().toIso8601String()],
+  );
+  _goFurryGamesLogger.info(
+    'GoFurryGames leg outcome=ok games=${games.length} '
+    'added=$added nsfw=${games.where((g) => g.nsfw).length}',
+  );
+}
+
+/// §1264/§1265 amendment (Okami 2026-12-30 19:57 CST: «Con
+/// furry guides hiciste lo mismo, no obtuviste los enlaces
+/// que guardan los directorios, pusiste directamente los
+/// directorios»). Same wrong variant as GoFurry games: the
+/// links the directories store land as their own Useful
+/// entries in Okami's sections, read once from the public
+/// category pages (guest, bounded) — GoFurry's eight site
+/// categories (`/site/<id>` profile cards) and FurryGuides'
+/// makers/stores/artists/creators/apps (heading anchors to
+/// the official link where the page serves it, profile
+/// anchors otherwise). Descriptions are never copied: own
+/// Spanish draft, seed tags, Okami's curation final.
+/// Adult-marked entries keep their NSFW mark for the app
+/// switch; hard minor block intact. Insert-only by
+/// normalized URL per source version key: edits/deletions
+/// stick, a failed/empty leg marks nothing and retries on
+/// reopen. The untouched §1187 directory cards (FurryGuides
+/// creators, GoFurry) are removed once their links land; an
+/// edited card is Okami's and stays. FurryGuides
+/// conventions index and the Mexican conventions stay as
+/// seeded (dates confirmed on the official site).
+const String goFurrySites1264Version = 'gofurry-sites-1264-2026-12-30';
+const String furryGuidesLinks1264Version = 'furryguides-links-1264-2026-12-30';
+
+final Logger _directoryLinksLogger = Logger('DirectoryLinks');
+
+/// §1264 amendment (Okami 2026-12-30 19:58 CST: «No solo en
+/// resources games, recuerda que tiene muchas categorias»):
+/// all eight GoFurry site categories, each landing in its
+/// Useful section — Communities, Art Sites, Writing /
+/// Reading, Tools, Markets / Shops, News, Games (the
+/// gaming sites, distinct from the games list itself in
+/// Resources/Games) and Conventions. Seeded on opening
+/// Useful Pages or Resources, once per version key.
+const Map<String, String> goFurrySiteCategories1264 = {
+  'community': 'Communities',
+  'gallery': 'Art Sites',
+  'literature': 'Writing / Reading',
+  'resources': 'Tools',
+  'marketplace': 'Markets / Shops',
+  'knowledge': 'News',
+  'gaming': 'Games',
+  'events': 'Conventions',
+};
+
+const Map<String, String> furryGuidesCategories1264 = {
+  'makers': 'Makers',
+  'stores': 'Markets / Shops',
+  'artists': 'Artists',
+  'creators': 'Artists',
+  'apps': 'Tools',
+};
+
+bool _adultSignal1264(String text) => RegExp(
+  r'\b(?:nsfw|18\+|adult(?:s)?(?:[- ]only| content| toys?)?|'
+  r'r-?18|erotic|porn\w*|yiff)\b',
+  caseSensitive: false,
+).hasMatch(text);
+
+UsefulPage? _directoryPage1264({
+  required String title,
+  required String url,
+  required String section,
+  required String source,
+  required bool nsfw,
+}) {
+  final String signals = '$title $url';
+  if (hasMinorSignal(signals) && (nsfw || hasSexualSignal(signals))) {
+    return null;
+  }
+  return UsefulPage(
+    title: title,
+    url: url,
+    category: UsefulPageCategory.furry,
+    sectionKind: UsefulSectionKind.sites,
+    sectionName: section,
+    audience: UsefulAudience.furry,
+    nsfw: nsfw,
+    description:
+        'Enlace guardado en el directorio de $source, en la '
+        'sección $section. Descripción y curaduría finales '
+        'tuyas; verifica el destino oficial antes de usarlo.',
+    tags: [source.toLowerCase(), 'semilla'],
+  );
+}
+
+/// Parses GoFurry site cards (`/site/<id>`, strong title).
+List<UsefulPage> parseGoFurrySites1264(String html, String section) {
+  final RegExp anchor = RegExp(
+    r'''<a\b([^>]*?)href\s*=\s*["']([^"']*?/site/(\d+)[^"']*?)["']([^>]*?)>(.*?)</a>''',
+    dotAll: true,
+    caseSensitive: false,
+  );
+  final Map<String, UsefulPage> byUrl = {};
+  for (final RegExpMatch m in anchor.allMatches(html)) {
+    final String url = 'https://go-furry.com/site/${m.group(3)}';
+    if (byUrl.containsKey(url)) continue;
+    final String inner = m.group(5)!;
+    final RegExpMatch? strong = RegExp(
+      r'<(?:strong|h[1-6])\b[^>]*>(.*?)</(?:strong|h[1-6])>',
+      dotAll: true,
+      caseSensitive: false,
+    ).firstMatch(inner);
+    final String title = strong == null
+        ? ''
+        : _textChunks1264(strong.group(1)!).join(' ');
+    if (title.isEmpty) continue;
+    final UsefulPage? page = _directoryPage1264(
+      title: title,
+      url: url,
+      section: section,
+      source: 'GoFurry',
+      nsfw: _adultSignal1264('${m.group(1)} ${m.group(4)} $inner'),
+    );
+    if (page != null) byUrl[url] = page;
+  }
+  return byUrl.values.toList();
+}
+
+/// Parses FurryGuides directory entries: heading anchors to
+/// the official link, or card anchors to a profile under
+/// `/directory/<kind>/<slug>`. Nav, featured spots and
+/// submit links never land.
+List<UsefulPage> parseFurryGuidesLinks1264(String html, String section) {
+  final RegExp anchor = RegExp(
+    r'''<a\b([^>]*?)href\s*=\s*["']([^"']+)["']([^>]*?)>(.*?)</a>''',
+    dotAll: true,
+    caseSensitive: false,
+  );
+  final Map<String, UsefulPage> byUrl = {};
+  for (final RegExpMatch m in anchor.allMatches(html)) {
+    String href = _decodeHtml1264(m.group(2)!);
+    final String inner = m.group(4)!;
+    final RegExpMatch? heading = RegExp(
+      r'<(?:h[1-6]|strong)\b[^>]*>(.*?)</(?:h[1-6]|strong)>',
+      dotAll: true,
+      caseSensitive: false,
+    ).firstMatch(inner);
+    String title = heading == null
+        ? ''
+        : _textChunks1264(heading.group(1)!).join(' ');
+    if (title.isEmpty) {
+      final RegExpMatch? alt = RegExp(
+        r'''<img\b[^>]*?alt\s*=\s*["']([^"']+)["']''',
+        caseSensitive: false,
+      ).firstMatch(inner);
+      if (alt != null) {
+        title = _decodeHtml1264(alt.group(1)!)
+            .replaceAll(
+              RegExp(
+                r'\s+(?:logo|official.*|profile.*|wordmark.*)$',
+                caseSensitive: false,
+              ),
+              '',
+            )
+            .trim();
+      }
+    }
+    if (title.isEmpty ||
+        RegExp(
+          r'^(?:featured|your .+ here|get a spot|submit.*|add .*|'
+          r'ask about.*|logo)$',
+          caseSensitive: false,
+        ).hasMatch(title)) {
+      continue;
+    }
+    final bool profile = RegExp(
+      r'^(?:https://furryguides\.com)?/directory/'
+      r'(?:makers|stores|artists|creators|apps)/[^/?#]+/?$',
+    ).hasMatch(href);
+    final bool external =
+        href.startsWith('http') &&
+        !href.contains('furryguides.com') &&
+        heading != null;
+    if (!profile && !external) continue;
+    if (href.startsWith('/')) href = 'https://furryguides.com$href';
+    if (byUrl.containsKey(href)) continue;
+    final int after = m.end;
+    final String tail = html.substring(
+      after,
+      after + 400 > html.length ? html.length : after + 400,
+    );
+    final UsefulPage? page = _directoryPage1264(
+      title: title,
+      url: href,
+      section: section,
+      source: 'FurryGuides',
+      nsfw: _adultSignal1264('$inner ${_textChunks1264(tail).join(' ')}'),
+    );
+    if (page != null) byUrl[href] = page;
+  }
+  return byUrl.values.toList();
+}
+
+Future<String> _fetchDirectoryPage1264(String url) async {
+  final Response<String> response = await Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 25),
+      responseType: ResponseType.plain,
+    ),
+  ).get<String>(url);
+  return response.data ?? '';
+}
+
+Future<void> _ensureDirectoryLeg1264(
+  AppDatabase database, {
+  required String version,
+  required String source,
+  required Map<String, String> categories,
+  required String Function(String slug) pageUrl,
+  required List<UsefulPage> Function(String html, String section) parse,
+  required String directoryCardUrl,
+  required Future<String> Function(String url)? fetchPage,
+}) async {
+  await database.customStatement(
+    'CREATE TABLE IF NOT EXISTS useful_seed_state '
+    '(seed_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
+  );
+  final rows = await database
+      .customSelect(
+        'SELECT seed_key FROM useful_seed_state WHERE seed_key = ?',
+        variables: [Variable.withString(version)],
+      )
+      .get();
+  if (rows.isNotEmpty) return;
+  final List<UsefulPage> entries = [];
+  for (final MapEntry<String, String> category in categories.entries) {
+    try {
+      final String html = await (fetchPage ?? _fetchDirectoryPage1264)(
+        pageUrl(category.key),
+      );
+      final List<UsefulPage> parsed = parse(html, category.value);
+      if (parsed.isEmpty) {
+        _directoryLinksLogger.info(
+          'DirectoryLinks leg source=$source outcome=empty-parse '
+          'category=${category.key} entries=0',
+        );
+        return;
+      }
+      entries.addAll(parsed);
+    } on Object catch (_) {
+      _directoryLinksLogger.info(
+        'DirectoryLinks leg source=$source outcome=fetch-error '
+        'category=${category.key} entries=0',
+      );
+      return;
+    }
+  }
+  final Set<String> urls = {
+    for (final row
+        in await database.customSelect('SELECT url FROM useful_pages').get())
+      usefulSeed1187NormalizeUrl(row.read<String>('url')),
+  };
+  int added = 0;
+  for (final UsefulPage page in entries) {
+    if (!urls.add(usefulSeed1187NormalizeUrl(page.url))) continue;
+    await database.customStatement(
+      'INSERT INTO useful_pages (title, url, category, '
+      'description, tags, custom_category, section_kind, '
+      'section_name, audience, nsfw, icon, created_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        page.title,
+        page.url,
+        page.category.name,
+        page.description,
+        encodeTagList(page.tags),
+        page.customCategory,
+        page.sectionKind.name,
+        page.sectionName,
+        page.audience.name,
+        if (page.nsfw) 1 else 0,
+        encodeNoteImageField(page.icon),
+        DateTime.now().toIso8601String(),
+      ],
+    );
+    added++;
+  }
+  // The stored links replace the untouched §1187 directory
+  // card; an edited card (no seed tags) is Okami's and stays.
+  await database.customStatement(
+    'DELETE FROM useful_pages WHERE url = ? AND tags LIKE ?',
+    [directoryCardUrl, '%directorio%'],
+  );
+  await database.customStatement(
+    'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
+    'VALUES (?, ?)',
+    [version, DateTime.now().toIso8601String()],
+  );
+  _directoryLinksLogger.info(
+    'DirectoryLinks leg source=$source outcome=ok '
+    'entries=${entries.length} added=$added '
+    'nsfw=${entries.where((e) => e.nsfw).length}',
+  );
+}
+
+/// Applies both directory-link legs once each. [fetchPage]
+/// is injectable for tests; real legs are bounded guest
+/// GETs of the public category pages, no cookies/account.
+Future<void> ensureDirectoryLinks1264(
+  AppDatabase database, {
+  Future<String> Function(String url)? fetchPage,
+}) async {
+  await _ensureDirectoryLeg1264(
+    database,
+    version: goFurrySites1264Version,
+    source: 'gofurry',
+    categories: goFurrySiteCategories1264,
+    pageUrl: (slug) => 'https://go-furry.com/categories/$slug',
+    parse: parseGoFurrySites1264,
+    directoryCardUrl: 'https://go-furry.com/',
+    fetchPage: fetchPage,
+  );
+  await _ensureDirectoryLeg1264(
+    database,
+    version: furryGuidesLinks1264Version,
+    source: 'furryguides',
+    categories: furryGuidesCategories1264,
+    pageUrl: (slug) => 'https://furryguides.com/directory/$slug',
+    parse: parseFurryGuidesLinks1264,
+    directoryCardUrl: 'https://furryguides.com/directory',
+    fetchPage: fetchPage,
   );
 }

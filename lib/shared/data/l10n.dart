@@ -1217,6 +1217,8 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'No artists here yet': 'Todavía no hay artistas aquí',
   'No artists listed': 'Sin artistas en la lista',
   'No artists match': 'Ningún artista coincide',
+  'No public Itaku artist with that username':
+      'Ningún artista público de Itaku con ese usuario',
   'No attendees yet — add a contact you already ':
       'Aún no hay asistentes — añade un contacto que ya ',
   'No blocks yet — add a text, image or link below.':

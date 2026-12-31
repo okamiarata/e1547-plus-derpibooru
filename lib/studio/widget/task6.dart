@@ -651,6 +651,14 @@ class _ResourcesPageState extends State<ResourcesPage> {
   Future<List<StudioResource>> _load() async {
     await ensureUsefulSeed372(_repository.database);
     await ensureUsefulSeed1187(_repository.database);
+    await ensureGoFurryGames1264(_repository.database);
+    // §1264 amendment (Okami 2026-12-30 19:58 CST: «No solo
+    // en resources games, recuerda que tiene muchas
+    // categorias»): GoFurry's eight site categories land in
+    // their Useful sections too, seeded from Resources as
+    // well as Useful Pages so opening either one lands all
+    // of them, not only the games list.
+    await ensureDirectoryLinks1264(_repository.database);
     return _repository.allResources();
   }
 

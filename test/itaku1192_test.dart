@@ -61,8 +61,9 @@ void main() {
 /// estan trayendo todso los posts» — All grid incomplete.
 void amendmentTests() {
   test('all merges images and text, chips stay single-leg', () {
-    expect(itakuSearchQuery('').allTypes, isTrue);
-    expect(itakuSearchQuery('type:all').allTypes, isTrue);
+    // §1255 supersedes: Home/All is Images feed only.
+    expect(itakuSearchQuery('').allTypes, isFalse);
+    expect(itakuSearchQuery('type:all').allTypes, isFalse);
     expect(itakuSearchQuery('type:image').allTypes, isFalse);
     expect(itakuSearchQuery('type:video').allTypes, isFalse);
     expect(itakuSearchQuery('type:reading').allTypes, isFalse);

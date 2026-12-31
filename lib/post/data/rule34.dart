@@ -332,6 +332,25 @@ Rule34SearchSelect rule34SearchSelect(String tags) {
   );
 }
 
+/// §1260: merged Kurosearch favourites page plan. Local
+/// app favourites (new likes) come first, then the
+/// account list fav:<id> through the API (old likes).
+/// Returns the local slice for this page plus where to
+/// start reading the account list to fill the page.
+({List<int> localSlice, int apiStart, int fill}) kurosearchFavouritePagePlan(
+  List<int> localIds, {
+  required int page,
+  required int perPage,
+}) {
+  final int offset = (page - 1) * perPage;
+  final List<int> localSlice =
+      localIds.skip(offset).take(perPage).toList();
+  final int fill = perPage - localSlice.length;
+  int apiStart = offset + localSlice.length - localIds.length;
+  if (apiStart < 0) apiStart = 0;
+  return (localSlice: localSlice, apiStart: apiStart, fill: fill);
+}
+
 /// §687 local Kurosearch favourites (kurosearch.com/
 /// favourites has no dedicated account: favourites live
 /// locally, Drive backup optional on the site). Stored

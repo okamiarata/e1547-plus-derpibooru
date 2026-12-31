@@ -24,6 +24,24 @@ import 'package:html/parser.dart' show parse;
 
 final _logger = Logger('FurAffinity');
 
+/// Canonical FurAffinity base for [host]: www, never the apex.
+///
+/// §1253 (Okami 2026-12-30 19:16 CST, PC build §1222–§1250:
+/// «cada cierto tiempo me pide volver a iniciar sesión»): the
+/// post client (§1223) and user client (§1252) already read
+/// www directly, but the availability probe and account read
+/// still asked the apex `/` — Dio drops Cookie on the apex->www
+/// redirect, the probe parsed signed-out, and every probe
+/// freshness window (5 min) re-offered sign-in over a live
+/// session. Every leg reads the canonical host directly.
+String furAffinityCanonicalBase(String host) {
+  Uri uri = Uri.parse(host);
+  if (uri.host.isEmpty && uri.path.isNotEmpty) uri = Uri.https(uri.path);
+  final String name = uri.host.toLowerCase();
+  if (name.isEmpty || name.startsWith('www.')) return uri.origin;
+  return uri.replace(host: 'www.$name').origin;
+}
+
 /// Whether [post] is only a FurAffinity list figure, not the full
 /// submission: list figures carry the thumbnail in sample/preview,
 /// no file, zero size and the epoch date. A full submission always

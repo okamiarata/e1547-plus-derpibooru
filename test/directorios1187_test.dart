@@ -60,14 +60,13 @@ void main() {
     expect(byTitle('Tool4Furry').nsfw, isFalse);
 
     final List<StudioResource> resources = await repo.allResources();
-    expect(resources.length, resources372 + 2);
-    final StudioResource games = resources.singleWhere(
-      (r) => r.title.startsWith('GoFurry Games'),
+    // §1264: no single GoFurry directory card; the games
+    // list itself lands via ensureGoFurryGames1264.
+    expect(resources.length, resources372 + 1);
+    expect(
+      resources.where((r) => r.url == 'https://go-furry.com/games'),
+      isEmpty,
     );
-    expect(games.category, 'Games');
-    expect(games.kind, ResourceKind.game);
-    expect(games.nsfw, isTrue);
-    expect(games.url, 'https://go-furry.com/games');
     // Tool4Furry is the same card in Tools and Resources.
     final StudioResource tool = resources.singleWhere(
       (r) => r.title == 'Tool4Furry',
@@ -81,7 +80,7 @@ void main() {
     await pages.delete(byTitle('GoFurry').id!);
     await ensureUsefulSeed1187(db);
     expect((await pages.all()).length, pages372 + 6);
-    expect((await repo.allResources()).length, resources372 + 2);
+    expect((await repo.allResources()).length, resources372 + 1);
   });
 
   test('§1187 dedupe keeps Okami entry, any URL spelling', () async {

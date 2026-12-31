@@ -210,8 +210,15 @@ class UserClient {
     return false;
   }
 
-  String get _furAffinityBase =>
-      Uri.parse(normalizeHostUrl(identity.host)).origin;
+  // §1252: canonical www like the post client §1223 — the
+  // apex redirect drops Cookie and an apex-seeded hidden
+  // leg is guest on www, so follows/profile skeletoned.
+  String get _furAffinityBase {
+    final Uri uri = Uri.parse(normalizeHostUrl(identity.host));
+    final String host = uri.host.toLowerCase();
+    if (host.isEmpty || host.startsWith('www.')) return uri.origin;
+    return uri.replace(host: 'www.$host').origin;
+  }
 
   /// §329 FurAffinity page read with the same transport as
   /// profile reads: Dio with the stored session first, hidden
@@ -221,7 +228,7 @@ class UserClient {
     Future<String> viaDio() async {
       try {
         final Response response = await dio.get(
-          path,
+          '$_furAffinityBase$path',
           options: Options(responseType: ResponseType.plain),
         );
         final String html = response.data as String? ?? '';
@@ -254,11 +261,12 @@ class UserClient {
       final String html;
       try {
         html = await FurAffinityWebExecutor.readDocument(
-          host: identity.host,
+          host: Uri.parse(_furAffinityBase).host,
           url: '$_furAffinityBase$path',
           // §1190: seeded like every other hidden leg.
           seedCookies: hiddenSeedCookies(identity.headers),
-        );
+          seedWebStorage: customHostWebStorageRawEntries(identity.headers),
+        ).timeout(const Duration(seconds: 40));
       } on Object {
         throw failure;
       }
@@ -365,6 +373,21 @@ class UserClient {
     return weasylFollowingHtml(html, exclude: own);
   }
 
+  /// §1261/§1262 enmienda: MyGallery follows from
+  /// the account page `/user/following` (both
+  /// sisters, own host each).
+  Future<List<MyGalleryFollow>> myGalleryFollowsList() {
+    if (!_isMyGallery) {
+      throw UnsupportedError('MyGallery follows need a MyGallery source.');
+    }
+    return myGalleryFollows(
+      dio,
+      identity.host,
+      sessionHeaders: identity.headers,
+      username: identity.username,
+    );
+  }
+
   void _requireItakuSession() {
     if (!hasItakuSession(identity.headers)) {
       throw const ItakuException(
@@ -388,6 +411,17 @@ class UserClient {
     if (own.isEmpty) throw const ItakuException('Sign in to Itaku first.');
     return itakuBookmarkedArtists(dio, own);
   }
+
+  /// §1256 Artists index (guest-complete, like
+  /// Pawchive's): newest profiles page, no session
+  /// required; follow state rides the saved session
+  /// when present.
+  Future<ItakuArtistsResult> itakuArtistsBrowsePage({int page = 1}) =>
+      itakuArtistsBrowse(dio, page: page);
+
+  /// §1256 exact-username artist search.
+  Future<ItakuFollow?> itakuArtistSearch(String username) =>
+      itakuArtistByUsername(dio, username);
 
   Future<String> _inkbunnyHtml(String path) async {
     final Response response = await dio.get(
@@ -1094,9 +1128,7 @@ class UserClient {
           // §1234: HAR shape for the route write — JSON
           // Accept, www Origin, no form content-type on
           // an empty body. Generic form keeps its shape.
-          contentType: harRoute
-              ? null
-              : Headers.formUrlEncodedContentType,
+          contentType: harRoute ? null : Headers.formUrlEncodedContentType,
           headers: {
             'Accept': harRoute
                 ? 'application/json, text/javascript, */*; q=0.01'
@@ -1107,8 +1139,7 @@ class UserClient {
                 : Uri.parse(found.link).origin,
             'X-Requested-With': 'XMLHttpRequest',
             if (form.csrfToken != null) 'X-CSRF-TOKEN': form.csrfToken,
-            if (submitCookie != null)
-              HttpHeaders.cookieHeader: submitCookie,
+            if (submitCookie != null) HttpHeaders.cookieHeader: submitCookie,
           },
           validateStatus: (status) => status != null && status < 500,
         );
@@ -3018,9 +3049,8 @@ class UserClient {
         try {
           html = await FurAffinityWebExecutor.readDocument(
             host: identity.host,
-            url: Uri.parse(
-              normalizeHostUrl(identity.host),
-            ).resolve('/user/$name/').toString(),
+            // §1253: canonical www seed/read, never apex.
+            url: '$_furAffinityBase/user/$name/',
             // §1190: seeded like every other hidden leg.
             seedCookies: hiddenSeedCookies(identity.headers),
           );

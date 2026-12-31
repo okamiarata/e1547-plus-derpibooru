@@ -1321,7 +1321,16 @@ Map<String, String> selectDesktopSessionCookies(
   required String identityHost,
 }) {
   final String host = _normalizedHost(identityHost);
-  final String exactHost = _exactHostName(identityHost);
+  // §1253 amendment (Okami 2026-12-30 19:17 CST: «la cuenta si
+  // esta guardada cuando se abre la ventana»): FurAffinity reads
+  // canonical www (§1223), but the identity host is the apex, so
+  // exact-host scoring preferred stale apex a/b and dropped the
+  // www cf_clearance the live window had just earned. The saved
+  // session then challenged on Dio and sign-in was re-offered
+  // over the signed-in window. Canonical www is exact here.
+  final String exactHost = isFurAffinityHost(identityHost)
+      ? 'www.furaffinity.net'
+      : _exactHostName(identityHost);
   final Map<String, String> selected = {};
   final Map<String, int> scores = {};
   for (final WebviewCookie cookie in cookies) {

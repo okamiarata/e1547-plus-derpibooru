@@ -272,6 +272,32 @@ bool fanboxPageSignedIn(String pageHtml) => RegExp(
   r'(?:&quot;|\\"|")isloggedin(?:&quot;|\\"|")\s*:\s*true',
 ).hasMatch(pageHtml.toLowerCase());
 
+/// §1259 (Okami 2026-12-30 19:33 CST, PC): BOOTH mints a
+/// guest plaza session on landing, exactly like FANBOX.
+/// Cookie presence alone lit Confirm on a home whose nav
+/// still said "Sign In", saved that guest jar, and the
+/// wish POST answered 422 while every reopening asked to
+/// sign in again — the session never persisted because it
+/// was never a signed session. The page itself must prove
+/// sign-in: an account-only href (wish list / library /
+/// following / sign out, routes verified in the BOOTH
+/// HARs) and no guest sign-in link in the nav.
+bool boothPageSignedIn(String pageHtml) {
+  final String lower = pageHtml.toLowerCase();
+  final bool guest =
+      lower.contains('accounts.booth.pm/sign_in') ||
+      lower.contains('booth.pm/sign_in') ||
+      lower.contains('/users/sign_in') ||
+      RegExp(r'(^|[\s>])sign in([\s<]|$)').hasMatch(lower);
+  if (guest) return false;
+  return lower.contains('accounts.booth.pm/wish_lists') ||
+      lower.contains('accounts.booth.pm/library') ||
+      lower.contains('accounts.booth.pm/following') ||
+      lower.contains('/sign_out') ||
+      lower.contains('sign out') ||
+      lower.contains('log out');
+}
+
 /// Small in-page probe for a Pixiv-family capture page:
 /// returns only the readiness markers (FANBOX isLoggedIn,
 /// Pixiv self id / signed-in markers, login-form vetoes)
@@ -292,6 +318,13 @@ const String pixivFamilyCaptureProbeScript = '''
   if (document.querySelector('input[type="password"]')) {
     parts.push('<input type="password">');
   }
+  // §1259 BOOTH: account-only / guest nav hrefs survive
+  // the innerText slice below.
+  Array.from(document.querySelectorAll('a')).forEach(function(a) {
+    var h = a.href || '';
+    if (/accounts\\.booth\\.pm\\/(wish_lists|library|following|sign_in)/.test(h) ||
+        /\\/(sign_out|users\\/sign_in)/.test(h)) parts.push(h);
+  });
   if (document.getElementById('login-form')) parts.push('login-form');
   if (document.getElementById('signup-form')) parts.push('signup-form');
   var text = document.body ? document.body.innerText.slice(0, 6000) : '';
@@ -824,9 +857,12 @@ bool pixivFamilyServiceCaptureReady({
       (cookies['FANBOXSESSID'] ?? '').isNotEmpty &&
           (host == 'fanbox.cc' || host.endsWith('.fanbox.cc')) &&
           fanboxPageSignedIn(pageHtml),
+    // §1259: guest plaza cookie + "Sign In" nav never
+    // lights Confirm; the page must prove sign-in.
     'booth' =>
       boothSessionCookieNames.any((name) => (cookies[name] ?? '').isNotEmpty) &&
-          (host == 'booth.pm' || host.endsWith('.booth.pm')),
+          (host == 'booth.pm' || host.endsWith('.booth.pm')) &&
+          boothPageSignedIn(pageHtml),
     _ => false,
   };
 }

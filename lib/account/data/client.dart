@@ -507,8 +507,12 @@ class AccountClient with Disposable {
       // not delete a clearance the browser still holds.
       final Response response;
       try {
+        // §1253: canonical www directly, never apex `/` (the
+        // redirect drops Cookie and the probe read signed-out
+        // over a live session, re-offering sign-in every probe
+        // freshness window).
         response = await dio.get(
-          '/',
+          '${furAffinityCanonicalBase(identity.host)}/',
           options: Options(responseType: ResponseType.plain),
         );
       } on DioException catch (e) {
@@ -553,10 +557,17 @@ class AccountClient with Disposable {
       // to check and keeps the old behavior: the host answering
       // is enough.
       if (identity.username != null &&
-          furAffinityLoggedInUser(
-                furAffinityParseHtml(response.data as String? ?? ''),
-              ) ==
-              null) {
+          !furAffinityCapturePageProvesLogin(response.data as String? ?? '')) {
+        // §1253: a signed-out Dio parse is not proof the saved
+        // session died (apex redirect, desktop nav without a
+        // named user link). The seeded hidden leg on canonical
+        // www gets its say before sign-in is re-offered; only
+        // both legs signed-out declares expiry. Saved session
+        // is never deleted either way.
+        if (await _faAvailableViaWebView()) {
+          furAffinityAvailable.value = true;
+          return;
+        }
         furAffinityAvailable.value = false;
         throw FurAffinitySessionExpiredException(
           requestOptions: response.requestOptions,
@@ -930,11 +941,12 @@ class AccountClient with Disposable {
     try {
       final String html = await FurAffinityWebExecutor.readDocument(
         host: identity.host,
-        url: normalizeHostUrl(identity.host),
+        // §1253: seed/read canonical www, never apex.
+        url: '${furAffinityCanonicalBase(identity.host)}/',
         // §1190: seeded like every other hidden leg.
         seedCookies: hiddenSeedCookies(identity.headers),
       );
-      return furAffinityLoggedInUser(furAffinityParseHtml(html)) != null;
+      return furAffinityCapturePageProvesLogin(html);
     } on Object {
       return false;
     }
@@ -1232,6 +1244,8 @@ class AccountClient with Disposable {
       String html;
       try {
         final Response response = await dio.get(
+          // §1253: canonical www, never apex redirect.
+          '${furAffinityCanonicalBase(identity.host)}'
           '/user/${identity.username}/',
           options: Options(responseType: ResponseType.plain),
           cancelToken: cancelToken,
@@ -1257,9 +1271,9 @@ class AccountClient with Disposable {
         }
         html = await FurAffinityWebExecutor.readDocument(
           host: identity.host,
-          url: Uri.parse(
-            normalizeHostUrl(identity.host),
-          ).resolve('/user/${identity.username}/').toString(),
+          url:
+              '${furAffinityCanonicalBase(identity.host)}'
+              '/user/${identity.username}/',
           seedCookies: hiddenSeedCookies(identity.headers),
         );
         if (isFurAffinityChallengeHtml(html)) throw failure;

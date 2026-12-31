@@ -495,6 +495,21 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
         _visibleInViewer(context) &&
         isPawchiveHost(context.watch<IdentityClient>().identity.host),
   ),
+  // §1256 Itaku Artists, like Pawchive's: its own
+  // artist search (/home/users on the site),
+  // contacts rows. Visible only in viewer mode
+  // while the active identity is Itaku.
+  NamedRouterDrawerDestination(
+    path: '/itaku/artists',
+    name: 'Artists',
+    icon: const Icon(Icons.people),
+    builder: (context) => const ItakuArtistsPage(),
+    unique: true,
+    group: _drawerDiscoveryGroup,
+    visible: (context) =>
+        _visibleInViewer(context) &&
+        isItakuHost(context.watch<IdentityClient>().identity.host),
+  ),
   NamedRouterDrawerDestination(
     path: '/profile',
     name: 'Profile',
@@ -812,6 +827,22 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     unique: true,
     group: _drawerDiscoveryGroup,
     visible: _visibleInManga,
+  ),
+  // §1261/§1262 enmienda (Okami 2026-12-30
+  // 19:43 CST): MyGallery follows live at
+  // `/user/following` (both sisters); Follows
+  // list only there, signed-in, contacts shape.
+  NamedRouterDrawerDestination(
+    path: '/manga/follows',
+    name: 'Follows',
+    icon: const Icon(Icons.people),
+    builder: (context) => const _MyGalleryFollowsPage(),
+    unique: true,
+    group: _drawerDiscoveryGroup,
+    visible: (context) =>
+        _visibleInManga(context) &&
+        _signedIn(context) &&
+        isMyGalleryHost(context.watch<IdentityClient>().identity.host),
   ),
   NamedRouterDrawerDestination(
     path: '/manga/status',
@@ -1821,6 +1852,7 @@ int _destinationRank(String? path) {
     '/r18-rankings' => 6,
     '/yerf/artists' => 7,
     '/pawchive/artists' => 7,
+    '/itaku/artists' => 7,
     '/search' => 8,
     '/profile' => 10,
     '/favorites' => 11,
@@ -2489,6 +2521,97 @@ class _FurAffinityFollowsPageState extends State<_FurAffinityFollowsPage> {
 
 /// §330 Weasyl Follows: artists followed on Weasyl itself,
 /// avatar + name, tap profile, Remove unfollows for real.
+/// §1261/§1262 enmienda: MyGallery Follows,
+/// contacts shape, tap opens the artist works.
+class _MyGalleryFollowsPage extends StatefulWidget {
+  const _MyGalleryFollowsPage();
+
+  @override
+  State<_MyGalleryFollowsPage> createState() => _MyGalleryFollowsPageState();
+}
+
+class _MyGalleryFollowsPageState extends State<_MyGalleryFollowsPage> {
+  List<MyGalleryFollow>? _follows;
+  String? _error;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_follows == null && _error == null) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final List<MyGalleryFollow> follows = await context
+          .read<Client>()
+          .users
+          .myGalleryFollowsList();
+      if (mounted) setState(() => _follows = follows);
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<MyGalleryFollow>? follows = _follows;
+    return Scaffold(
+      appBar: AppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
+      body: _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () {
+                        setState(() => _error = null);
+                        _load();
+                      },
+                      child: Text(context.tr('Retry')),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : follows == null
+          ? const Center(child: CircularProgressIndicator())
+          : follows.isEmpty
+          ? Center(child: Text(context.tr('No followed artists yet')))
+          : ListView.builder(
+              itemCount: follows.length,
+              itemBuilder: (context, index) {
+                final MyGalleryFollow follow = follows[index];
+                return ListTile(
+                  leading: CircleAvatar(
+                    radius: 24,
+                    foregroundImage: follow.avatarUrl == null
+                        ? null
+                        : _followAvatarImage(follow.avatarUrl!),
+                    child: Text(follow.username.characters.first.toUpperCase()),
+                  ),
+                  title: Text(
+                    follow.username,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => PostsPage(
+                        params: PostParams(tags: 'artist:${follow.username}'),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
 class _WeasylFollowsPage extends StatefulWidget {
   const _WeasylFollowsPage();
 

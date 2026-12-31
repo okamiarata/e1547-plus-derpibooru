@@ -8,5 +8,6 @@ export 'query.dart';
 export 'random_image.dart';
 export 'twitter.dart';
 export 'widget/widget.dart';
+export 'itaku_artists.dart';
 export 'pawchive_artists.dart';
 export 'yerf.dart';

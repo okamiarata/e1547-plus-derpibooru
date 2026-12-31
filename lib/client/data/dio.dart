@@ -1305,8 +1305,16 @@ bool _furAffinitySessionCookiesChanged(String? oldHeader, String newHeader) {
 }
 
 /// Whether [response] proves the stored FurAffinity session is
-/// signed in: its HTML names the logged-in user in the mobile
-/// navigation (see [furAffinityLoggedInUser]).
+/// signed in, with the same proof capture lights on (see
+/// [furAffinityCapturePageProvesLogin]: named user or strong
+/// signed nav).
+///
+/// §1253: this gate used to require a named user link with
+/// text; desktop pages whose top nav is avatar/controls only
+/// proved signed-in to capture but not here, so a rotated
+/// `b` folded in memory only and the next client rebuild
+/// reverted to the stored stale pair — sign-in re-offered
+/// periodically over a live session.
 ///
 /// A rotation is only persisted from such a response. On a dead
 /// session every page is the login form, and FA mints a fresh
@@ -1318,5 +1326,5 @@ bool _furAffinitySessionCookiesChanged(String? oldHeader, String newHeader) {
 bool _furAffinityResponseProvesSession(Response? response) {
   final Object? data = response?.data;
   if (data is! String || data.isEmpty) return false;
-  return furAffinityLoggedInUser(furAffinityParseHtml(data)) != null;
+  return furAffinityCapturePageProvesLogin(data);
 }

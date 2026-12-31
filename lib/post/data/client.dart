@@ -1367,6 +1367,10 @@ class PostClient {
             ? 'present'
             : 'absent',
       });
+      // §1252: an abandoned section load must not enter
+      // the serialized hidden queue and block the section
+      // the user actually opened next.
+      if (cancelToken?.isCancelled ?? false) throw failure;
       final String html;
       try {
         html =
@@ -1382,6 +1386,11 @@ class PostClient {
               // hidden browser even right after Reconnect.
               seedCookies: hiddenSeedCookies(identity.headers),
               seedWebStorage: customHostWebStorageRawEntries(identity.headers),
+            ).timeout(
+              // §1251: queue wait + navigate + challenge poll
+              // must end in the original honest failure, never
+              // an eternal scroll spinner.
+              const Duration(seconds: 40),
             );
       } on Object {
         // The helper could not run (not mounted, busy, no desktop
@@ -1664,9 +1673,14 @@ class PostClient {
     if (favUser != null) {
       _throwIfFurAffinityGuest('Server-side favorites');
       _throwIfFurAffinityNoSession('Server-side favorites');
+      // §1252: identity username first — resolving it fetched
+      // the home page through the same gated/hidden leg before
+      // favorites even started, doubling the skeleton wait.
       final String username = favUser == 'me'
-          ? await _furAffinitySessionUsername(cancelToken: cancelToken) ??
-                identity.username ??
+          ? identity.username ??
+                await _furAffinitySessionUsername(
+                  cancelToken: cancelToken,
+                ) ??
                 ''
           : favUser;
       final List<Post> posts = await _faPagedList(
@@ -1759,15 +1773,19 @@ class PostClient {
     // next raw page, so keep scanning (bounded) until fresh
     // posts appear or FA truly serves an empty page.
     int rawPage = max(searchPage, _faSearchNextRawPage[stateKey] ?? searchPage);
+    int duplicateScans = 0;
     for (int scanned = 0; scanned < 10; scanned++, rawPage++) {
       // The empty-q fallback is the recent-uploads page, which
       // ignores the type checkboxes: it may only own an untyped
       // feed (All/Home/Hot), never a typed chip — otherwise
       // every chip serves the same grid.
+      // §1252: Hot All skips the known-empty q=* wildcard —
+      // it cost a full gated fetch (hidden leg included)
+      // before the empty-q popularity page even started.
       final bool useFallback =
           typeFeed &&
           requestedTypes.isEmpty &&
-          _faSearchEmptyQueryFallback.contains(stateKey);
+          (isHot || _faSearchEmptyQueryFallback.contains(stateKey));
       Document doc = await fetchSearch(
         useFallback ? {...searchParams, 'q': ''} : searchParams,
         rawPage,
@@ -1835,9 +1853,20 @@ class PostClient {
       // as t-image figures. Keep every returned figure, with
       // its real parsed type/ext — never relabel, never drop.
       final List<Post> fresh = dedupeFaPosts(seen, parsedPosts);
+      Logger('FurAffinity').info('FurAffinity leg', {
+        'leg': 'search-page',
+        'outcome': fresh.isEmpty ? 'duplicate' : 'ok',
+        'page': searchPage,
+        'rawPage': rawPage,
+        'posts': parsedPosts.length,
+        'fresh': fresh.length,
+      });
       if (fresh.isNotEmpty) return fresh;
-      // Whole raw page duplicated: scan the next raw
-      // page instead of declaring the end of the feed.
+      // §1251: two fully-duplicate raw pages in a row mean
+      // the walk is not advancing (page ignored / window
+      // stuck); scanning ten slow gated pages was the
+      // eternal scroll spinner. End honestly instead.
+      if (++duplicateScans >= 2) return const [];
     }
     return const [];
   }
@@ -1930,6 +1959,7 @@ class PostClient {
         max(searchPage, nextByCat[cat ?? 0] ?? searchPage),
     ];
     Document? lastDoc;
+    int duplicateScans = 0;
     for (int scanned = 0; scanned < 10; scanned++) {
       final List<Post> merged = [];
       for (int i = 0; i < catSlots.length; i++) {
@@ -1972,6 +2002,7 @@ class PostClient {
       // category (cat=1 is All), so its All feed keeps only
       // image figures and the scan walks on if a page is all
       // writing/music.
+      final bool anyUnseen = merged.any((post) => !seen.contains(post.id));
       final List<Post> fresh = dedupeFaPosts(
         seen,
         imageOnly
@@ -1990,9 +2021,22 @@ class PostClient {
                   .toList()
             : merged,
       ).take(pageSize).toList();
+      Logger('FurAffinity').info('FurAffinity leg', {
+        'leg': 'browse-page',
+        'outcome': fresh.isNotEmpty
+            ? 'ok'
+            : anyUnseen
+            ? 'filtered'
+            : 'duplicate',
+        'page': searchPage,
+        'posts': merged.length,
+        'fresh': fresh.length,
+      });
       if (fresh.isNotEmpty) return fresh;
-      // Whole raw page duplicated: scan the next raw
-      // page instead of declaring the end of the feed.
+      // §1251: as the search walk — two fully-duplicate
+      // raw pages end the feed instead of ten slow gated
+      // fetches behind one scroll spinner.
+      if (!anyUnseen && ++duplicateScans >= 2) return const [];
     }
     return const [];
   }
@@ -3272,6 +3316,7 @@ class PostClient {
     bool keepCookie = false,
     bool omitFilter = false,
     int animatedFallbackStage = -1,
+    String? animatedFallbackBaseTags,
     CancelToken? cancelToken,
   }) async {
     final String tags = query?['tags'] ?? '';
@@ -3368,26 +3413,24 @@ class PostClient {
         // for the Video chip the other real field forms
         // (mime_type/original_format) in case the
         // `animated` boolean is not indexed on that host.
-        if (posts.isEmpty &&
-            guest &&
-            !omitFilter &&
-            _philomenaFilterId != null) {
-          final List<Post> unfiltered = await _searchPhilomena(
-            page: page,
-            limit: limit,
-            query: query,
-            rawQuery: rawQuery,
-            guest: true,
-            omitFilter: true,
-            animatedFallbackStage: animatedFallbackStage,
-            cancelToken: cancelToken,
-          );
-          if (unfiltered.isNotEmpty) return unfiltered;
-        }
-        if (posts.isEmpty && guest && omitFilter && !rawQuery) {
+        // §1254 (Okami, 2026-12-30 19:18 CST): Furbooru
+        // Video still No posts. The §1176 fallback only
+        // ever tried its first form: each recursion
+        // replaced animated:true with the form, so the
+        // next stage found no animated:true to replace
+        // and stopped; and it ran only without the
+        // Everything filter, whose absence hides the
+        // explicit videos the chip should show. Now the
+        // original animated query is carried as the
+        // base through every stage, forms are tried
+        // with the filter first, and only after they
+        // are exhausted does the no-filter leg run
+        // (resetting the stages for its own pass).
+        if (posts.isEmpty && guest && !rawQuery) {
+          final String baseTags = animatedFallbackBaseTags ?? tags;
           final int nextStage = animatedFallbackStage + 1;
           final String? fallbackTags = philomenaAnimatedFallbackTags(
-            tags,
+            baseTags,
             nextStage,
           );
           if (fallbackTags != null) {
@@ -3396,12 +3439,33 @@ class PostClient {
               limit: limit,
               query: {...?query, 'tags': fallbackTags},
               guest: true,
-              omitFilter: true,
+              omitFilter: omitFilter,
               animatedFallbackStage: nextStage,
+              animatedFallbackBaseTags: baseTags,
               cancelToken: cancelToken,
             );
             if (fallbackPosts.isNotEmpty) return fallbackPosts;
           }
+        }
+        if (posts.isEmpty &&
+            guest &&
+            !omitFilter &&
+            _philomenaFilterId != null) {
+          final List<Post> unfiltered = await _searchPhilomena(
+            page: page,
+            limit: limit,
+            // §1254: restart from the original animated
+            // query, not the exhausted fallback form.
+            query: {
+              ...?query,
+              'tags': animatedFallbackBaseTags ?? tags,
+            },
+            rawQuery: rawQuery,
+            guest: true,
+            omitFilter: true,
+            cancelToken: cancelToken,
+          );
+          if (unfiltered.isNotEmpty) return unfiltered;
         }
         // §454: artist uploads — `uploader:<name>` empty
         // (artist never uploaded here) falls back to the
@@ -4590,24 +4654,77 @@ class PostClient {
       );
       final int pageNumber = page ?? 1;
       final int perPage = (limit ?? 30).clamp(1, 100);
-      final List<int> slice = ids
-          .skip((pageNumber - 1) * perPage)
-          .take(perPage)
-          .toList();
+      // §1260: local list alone only holds new app likes;
+      // old likes live on the account list fav:<id> via
+      // the API. Merge local first, then account, deduped.
+      final plan = kurosearchFavouritePagePlan(
+        ids,
+        page: pageNumber,
+        perPage: perPage,
+      );
       final List<Post> posts = [];
-      for (final int id in slice) {
+      final Set<int> seen = {};
+      for (final int id in plan.localSlice) {
         try {
-          posts.add(
-            (await _getRule34(
-              id,
-              cancelToken: cancelToken,
-            )).copyWith(isFavorited: true),
-          );
+          final Post post = (await _getRule34(
+            id,
+            cancelToken: cancelToken,
+          )).copyWith(isFavorited: true);
+          if (!postIsProhibited(
+                host: identity.host,
+                post: post,
+                headers: identity.headers,
+              ) &&
+              seen.add(post.id)) {
+            posts.add(post);
+          }
         } on Object {
           // A deleted/unavailable favourite never breaks
           // the whole Favourites page.
         }
       }
+      final String? username = identity.username;
+      if (plan.fill > 0 && username != null && username.isNotEmpty) {
+        int apiStart = plan.apiStart;
+        for (int attempt = 0;
+            attempt < 3 && posts.length < perPage;
+            attempt++) {
+          final List<Post> account;
+          try {
+            account = await _rule34Posts(
+              'fav:$username',
+              page: apiStart ~/ perPage + 1,
+              limit: perPage,
+              cancelToken: cancelToken,
+            );
+          } on Object {
+            if (posts.isEmpty) rethrow;
+            break;
+          }
+          if (account.isEmpty) break;
+          for (final Post post
+              in account.skip(apiStart % perPage)) {
+            if (posts.length >= perPage) break;
+            if (ids.contains(post.id) ||
+                postIsProhibited(
+                  host: identity.host,
+                  post: post,
+                  headers: identity.headers,
+                )) {
+              continue;
+            }
+            if (seen.add(post.id)) {
+              posts.add(post.copyWith(isFavorited: true));
+            }
+          }
+          apiStart += perPage - (apiStart % perPage);
+          if (account.length < perPage) break;
+        }
+      }
+      Logger('Kurosearch').info(
+        'Kurosearch leg=favorites page=$pageNumber '
+        'local=${ids.length} posts=${posts.length}',
+      );
       return posts;
     }
     _throwIfFursuitDb('Server-side favorites');
@@ -4842,6 +4959,30 @@ class PostClient {
       return _searchPicarto(
         page: page,
         query: {'tags': 'fav:me'},
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isItaku) {
+      // §1257 (Okami 2026-12-30 19:27 CST PC Gallery
+      // Favorites Failed: «Ademas, sigue sin mostrar
+      // favoritos»): no Itaku branch here meant
+      // Favorites fell through to generic e621
+      // `/favorites.json` on itaku.ee (Weasyl §1195
+      // twin), although §1191 wired the starred leg
+      // behind fav:<username> search. Favorites are
+      // the signed-in account's starred images.
+      final String? username = identity.username;
+      if (username == null || username.isEmpty) {
+        throw UnsupportedError(
+          'Los favoritos de Itaku necesitan iniciar '
+          'sesión web en Editar cuenta y confirmar '
+          'con la palomita. Sin sesión usa Bookmarks.',
+        );
+      }
+      return _searchItaku(
+        page: page,
+        limit: limit,
+        query: {'tags': 'fav:$username'},
         cancelToken: cancelToken,
       );
     }
@@ -9259,6 +9400,7 @@ class PostClient {
         page: page ?? 1,
         cancelToken: cancelToken,
         sessionHeaders: identity.headers,
+        username: identity.username,
       );
     } on MyGalleryException catch (e) {
       throw UnsupportedError(e.message);
@@ -14262,10 +14404,11 @@ class PostClient {
         seedCookies: seed,
         seedWebStorage: storage,
       ).timeout(const Duration(seconds: 25));
-      final ({String outcome, int count, bool wished}) hidden =
+      final ({String outcome, int count, bool wished, int? status}) hidden =
           boothWishHiddenOutcome(envelope);
       logger.info(
         'BoothLike leg=hidden outcome=${hidden.outcome} '
+        'status=${hidden.status} '
         'seeded=${seed.length} storage=${storage.length}',
       );
       if (hidden.outcome != 'ok' || !hidden.wished) rethrow;
@@ -15035,12 +15178,18 @@ class PostClient {
             query?['tags'] ?? '',
           ).withMaturityRatings(const ['SFW', 'Questionable'])
         : itakuSearchQuery(query?['tags'] ?? '');
-    if (translated.postId != null) {
+    // §1257: fav:me is the signed-in account, never a
+    // public artist literally named "me".
+    final ItakuSearchQuery effective =
+        translated.favUsername?.toLowerCase() == 'me'
+        ? translated.withFavUsername(identity.username)
+        : translated;
+    if (effective.postId != null) {
       if (pageNumber > 1) return const [];
       try {
         final Post post = await itakuSubmission(
           dio,
-          translated.postId!,
+          effective.postId!,
           cancelToken: cancelToken,
         );
         return postIsProhibited(
@@ -15078,7 +15227,7 @@ class PostClient {
         final ItakuSearchPage earlier;
         try {
           earlier = await _itakuSearchPageLeg(
-            translated,
+            effective,
             cursor: cursor,
             limit: perPage,
             cancelToken: cancelToken,
@@ -15092,8 +15241,8 @@ class PostClient {
             'outcome': 'failed',
             'status': e.status,
             'page': pageNumber,
-            'ordering': translated.ordering,
-            'all': translated.allTypes,
+            'ordering': effective.ordering,
+            'all': effective.allTypes,
           });
           throw UnsupportedError(e.message);
         }
@@ -15122,7 +15271,7 @@ class PostClient {
       final ItakuSearchPage result;
       try {
         result = await _itakuSearchPageLeg(
-          translated,
+          effective,
           cursor: cursor,
           limit: perPage,
           cancelToken: cancelToken,
@@ -15134,8 +15283,8 @@ class PostClient {
           'outcome': 'failed',
           'status': e.status,
           'page': pageNumber,
-          'ordering': translated.ordering,
-          'all': translated.allTypes,
+          'ordering': effective.ordering,
+          'all': effective.allTypes,
         });
         throw UnsupportedError(e.message);
       }
@@ -15149,13 +15298,13 @@ class PostClient {
           filtered++;
           continue;
         }
-        if (translated.rating != null &&
-            post.rating.name != translated.rating) {
+        if (effective.rating != null &&
+            post.rating.name != effective.rating) {
           filtered++;
           continue;
         }
-        if (translated.contentType == 'music' ||
-            translated.contentType == 'web') {
+        if (effective.contentType == 'music' ||
+            effective.contentType == 'web') {
           filtered++;
           continue;
         }
@@ -15163,14 +15312,20 @@ class PostClient {
         // size — take(perPage) discarded those rows while
         // seen kept them, so they never appeared at all.
         if (collected.length >= perPage) break;
-        if (seen.add(post.id)) collected.add(post);
+        if (seen.add(post.id)) {
+          collected.add(
+            effective.favUsername != null && !post.isFavorited
+                ? post.copyWith(isFavorited: true)
+                : post,
+          );
+        }
       }
       if (cursor == null) break;
     }
     // §1192 orden: multiple fill attempts / merged legs
     // must still paint strictly newest-first; the first
     // row being merely in Newest is not enough.
-    if (translated.ordering == '-date_added') {
+    if (effective.ordering == '-date_added') {
       collected.sort((a, b) {
         final int byDate = b.createdAt.compareTo(a.createdAt);
         return byDate != 0 ? byDate : b.id.abs().compareTo(a.id.abs());
@@ -15184,8 +15339,8 @@ class PostClient {
       'hasCursor': cursor != null,
       // §1192: prove Newest on device — ordering sent and
       // first/last timestamps, no titles/ids needed.
-      'ordering': translated.ordering,
-      'all': translated.allTypes,
+      'ordering': effective.ordering,
+      'all': effective.allTypes,
       'filtered': filtered,
       'newest': collected.isEmpty
           ? 'none'

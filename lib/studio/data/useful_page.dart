@@ -2,11 +2,12 @@ import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/task6.dart' show decodeTagList, task6Matches;
 import 'package:flutter/foundation.dart';
 
-/// Which shelf a useful page sits on. `other` is the default
-/// for anything that is neither furry nor brony.
-/// §372: where a saved link belongs. Names of categories /
-/// sections inside each kind come from Okami's list (AppFlowy)
-/// and stay editable — never invented here.
+/// §1265: Useful Sites and Useful Pages are one unified list
+/// (Okami 2026-12-30: «unifica estas 2»). The stored kind is
+/// kept for old rows and imports (`sites` still parses), but
+/// both kinds show together; only Resources stays separate.
+/// Names of categories / sections come from Okami's list
+/// (AppFlowy) and stay editable — never invented here.
 enum UsefulSectionKind {
   sites('Useful Sites'),
   pages('Useful Pages'),
@@ -163,8 +164,14 @@ class UsefulPage {
 
   /// §495: where the page sits, for the exported document's
   /// subtitle — section, category and audience, deduplicated.
+  /// §1265: sites and pages export under the one unified
+  /// name; Resources keeps its own.
+  String get unifiedSectionLabel => sectionKind == UsefulSectionKind.resources
+      ? UsefulSectionKind.resources.label
+      : UsefulSectionKind.pages.label;
+
   String get exportSubtitle => {
-    sectionKind.label,
+    unifiedSectionLabel,
     effectiveCategory,
     audience.label,
   }.where((value) => value.trim().isNotEmpty).join(' · ');
@@ -173,7 +180,9 @@ class UsefulPage {
     title,
     url,
     effectiveCategory,
-    sectionKind.label,
+    // §1265: both old names still find every unified row.
+    UsefulSectionKind.sites.label,
+    UsefulSectionKind.pages.label,
     audience.label,
     description,
     ...tags,
@@ -240,4 +249,34 @@ String? usefulPageFaviconUrl(String url) {
   if (uri == null || !uri.hasAuthority || uri.host.isEmpty) return null;
   if (uri.scheme != 'http' && uri.scheme != 'https') return null;
   return '${uri.origin}/favicon.ico';
+}
+
+/// §1265: the unified Useful list — every sites/pages row
+/// together, Resources rows never mixed in.
+List<UsefulPage> unifiedUsefulPages(List<UsefulPage> pages) => [
+  for (final UsefulPage page in pages)
+    if (page.sectionKind != UsefulSectionKind.resources) page,
+];
+
+/// §1265: one category filter for the unified list: the
+/// marked sections in their order (Tools excluded — it lives
+/// in Resources), then any other category present on either
+/// old shelf (Directories, a Tools card seeded on the sites
+/// shelf, the user's own), alphabetical, deduplicated.
+List<String> unifiedUsefulCategories(
+  List<UsefulPage> pages,
+  List<String> knownSections,
+) {
+  final List<String> known = [
+    for (final String name in knownSections)
+      if (name != 'Tools') name,
+  ];
+  final List<String> extra =
+      unifiedUsefulPages(pages)
+          .map((page) => page.effectiveCategory)
+          .where((name) => name.isNotEmpty && !known.contains(name))
+          .toSet()
+          .toList()
+        ..sort();
+  return [...known, ...extra];
 }

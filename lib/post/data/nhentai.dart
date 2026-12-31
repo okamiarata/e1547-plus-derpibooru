@@ -29,6 +29,15 @@ import 'package:e1547/shared/shared.dart';
 final _logger = Logger('Nhentai');
 
 const String nhentaiBaseUrl = 'https://nhentai.net';
+
+/// §1263 amendment (Okami 2026-12-30 19:50 CST:
+/// «Esa era la pagina de favoritos»
+/// https://nhentai.net/user/favorites): the account
+/// favourites page the site serves is /user/favorites,
+/// not /favorites/. Dio Referer and the hidden leg's
+/// standing page both use this exact path; the HAR
+/// API route /api/v2/favorites is unchanged.
+const String nhentaiFavoritesPagePath = '/user/favorites';
 const String _thumbBase = 'https://t.nhentai.net';
 const String _pageBase = 'https://i.nhentai.net';
 
@@ -239,9 +248,9 @@ String nhentaiCookieNames(String? cookie) {
 /// §1223 async-predicate root, already local) never
 /// rescued it. Account reads take the same HAR XHR
 /// shape as the heart write, standing on
-/// /favorites/.
+/// /user/favorites (named by Okami §1263).
 Options? nhentaiFavoritesOptions(String? cookie) =>
-    _nhentaiFavoriteOptions(cookie, refererPath: '/favorites/');
+    _nhentaiFavoriteOptions(cookie, refererPath: nhentaiFavoritesPagePath);
 
 Options? _nhentaiFavoriteOptions(
   String? cookie, {
@@ -802,11 +811,15 @@ Future<Object?> _getJson(
         (status == 403 || status == 429 || (status ?? 0) >= 500)) {
       _logger.info('Nhentai leg outcome=retry status=$status');
       await Future<void>.delayed(const Duration(milliseconds: 900));
+      // §1263: retry keeps the caller's options — the
+      // Favorites XHR shape §1245 was dropped here, so
+      // the retry rode plain and walled again.
       return _getJson(
         dio,
         path,
         query: query,
         cancelToken: cancelToken,
+        options: options,
         cookie: cookie,
         guest: guest,
       );
@@ -1062,7 +1075,12 @@ Future<List<Post>> nhentaiFavorites(
       cookie: cookie,
       retryTransient: true,
       options: nhentaiFavoritesOptions(cookie),
-    );
+      // §1263 (Okami 2026-12-30 19:49 CST PC build
+      // §1222–§1250 Favorites skeleton): Dio leg had
+      // no total bound (receive + retry), skeleton
+      // before the hidden leg ever ran. Bound it;
+      // timeout falls to the seeded hidden leg.
+    ).timeout(const Duration(seconds: 20));
   } on Object catch (e) {
     if (e is DioException && CancelToken.isCancel(e)) rethrow;
     // §1063 (Okami 2026-12-25 23:27 CST Android,
@@ -1074,7 +1092,7 @@ Future<List<Post>> nhentaiFavorites(
     // the browser's live website session (where
     // Okami signed in and confirmed) still holds.
     // Second leg: the same HAR route fetched inside
-    // the hidden WebView standing on /favorites/,
+    // the hidden WebView standing on /user/favorites,
     // pattern HentaiDB §1045 / FANBOX §304. Only a
     // decoded list shape wins; a login wall or error
     // page falls through to the honest reconnect
@@ -1096,7 +1114,7 @@ Future<List<Post>> nhentaiFavorites(
           sessionHeaders,
         );
         final String body = await fetcher(
-          pageUrl: '$nhentaiBaseUrl/favorites/',
+          pageUrl: '$nhentaiBaseUrl$nhentaiFavoritesPagePath',
           url: '$nhentaiBaseUrl/api/v2/favorites?page=$page',
           headers: const {'Accept': 'application/json'},
           seedCookies: seedCookies,

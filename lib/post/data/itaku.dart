@@ -352,6 +352,25 @@ class ItakuSearchQuery {
   /// older SFW rows posing as the newest.
   final List<String> maturityRatings;
 
+  /// §1257: same query with another starred user
+  /// (fav:me resolved to the signed-in account),
+  /// preserving chip/ordering/maturity.
+  ItakuSearchQuery withFavUsername(String? name) => ItakuSearchQuery(
+    requiredTags: requiredTags,
+    negativeTags: negativeTags,
+    optionalTags: optionalTags,
+    username: username,
+    postId: postId,
+    poolId: poolId,
+    favUsername: name,
+    rating: rating,
+    contentType: contentType,
+    ordering: ordering,
+    textPosts: textPosts,
+    byFollowing: byFollowing,
+    maturityRatings: maturityRatings,
+  );
+
   ItakuSearchQuery withMaturityRatings(List<String> ratings) =>
       ItakuSearchQuery(
         requiredTags: requiredTags,
@@ -369,15 +388,27 @@ class ItakuSearchQuery {
         maturityRatings: ratings,
       );
 
-  /// §1192 enmienda (Okami 2026-12-30 11:57 CST, All):
-  /// All is images+videos+text posts; only the images
-  /// endpoint ran, so reading posts never appeared.
-  bool get allTypes =>
-      (contentType == null || contentType == 'all') &&
-      !textPosts &&
-      favUsername == null &&
-      poolId == null &&
-      postId == null;
+  /// §1255 (Okami 2026-12-30 19:20 CST, PC build
+  /// §1222–§1250: «En itaku ahora aparecen posts de
+  /// solo texto en home, osea que se esta usando la
+  /// feed principal»; enmienda 19:23 CST capturas
+  /// Feed/Images: «Deberia aparecer la sección de
+  /// imagenes con newest y el rating con nsfw, no
+  /// el contenido de la feed»): Gallery Home/All is
+  /// the site Images section — images+videos,
+  /// ordering `-date_added` (Newest), maturity
+  /// SFW+Questionable+NSFW server-side (narrowed to
+  /// SFW+Questionable only when the app NSFW switch
+  /// is off, §1192) — never the main Feed. Text
+  /// posts live only under Reading (`type:reading`);
+  /// the §1192 All merge of the text leg is retired.
+  /// Enmienda 19:24 CST: «Lo mismo para hot, solo
+  /// que en hot es usando trending» — Hot is the
+  /// same Images section with Trending ordering
+  /// (`-num_likes`, reached via the app Hot query
+  /// `order:rank`) and the same maturity incl.
+  /// NSFW, never the Feed either.
+  bool get allTypes => false;
 
   ItakuSearchQuery asTextPosts() => ItakuSearchQuery(
     requiredTags: requiredTags,
@@ -470,7 +501,11 @@ Map<String, Object?> itakuPostsQueryParams(
 /// - `id:` one image; `pool:<section id>` one section;
 ///   `fav:<username>` that user's starred images
 /// - `rating:s|q|e`, `type:image|video|reading` local/API
-/// - `order:date|score|hot`: `-date_added` / `-num_likes`
+/// - `order:date|score|hot|rank|trending`:
+///   `-date_added` / `-num_likes` (§1255: the app
+///   Hot section sends `order:rank`, which must land
+///   on the site Images Trending ordering, not fall
+///   back to Newest)
 ItakuSearchQuery itakuSearchQuery(String tags) {
   final List<String> required = [];
   final List<String> negative = [];
@@ -510,7 +545,12 @@ ItakuSearchQuery itakuSearchQuery(String tags) {
       byFollowing = true;
     } else if (lower.startsWith('order:')) {
       ordering = switch (lower.substring(6)) {
-        'score' || 'hot' || 'likes' || 'favs' => '-num_likes',
+        'score' ||
+        'hot' ||
+        'rank' ||
+        'trending' ||
+        'likes' ||
+        'favs' => '-num_likes',
         'date_asc' || 'oldest' => 'date_added',
         _ => '-date_added',
       };
@@ -639,14 +679,19 @@ Future<ItakuSearchPage> itakuSearchPage(
   String? cursor,
   int limit = 30,
   CancelToken? cancelToken,
-}) => _itakuSearchPage(
-  dio,
-  query,
-  cursor: cursor,
-  limit: limit,
-  cancelToken: cancelToken,
-  allowMerge: true,
-);
+}) {
+  // §1255: a stale §1192 composite cursor keeps only
+  // its images leg; text pending never re-enters Home.
+  final legs = itakuDecodeAllCursor(cursor);
+  return _itakuSearchPage(
+    dio,
+    query,
+    cursor: legs.composite && !query.textPosts ? legs.images : cursor,
+    limit: limit,
+    cancelToken: cancelToken,
+    allowMerge: true,
+  );
+}
 
 Future<ItakuSearchPage> _itakuSearchPage(
   Dio dio,
@@ -944,4 +989,89 @@ Future<List<ItakuFollow>> itakuBookmarkedArtists(
     all.addAll(rows.where((f) => seen.add(f.username.toLowerCase())));
   }
   return all;
+}
+
+/// §1256 (Okami 2026-12-30 19:26 CST:
+/// https://itaku.ee/home/users «Y recuerda que
+/// itaku tambien tiene buscador de artistas, como
+/// pawchive»): Artists index like Pawchive's —
+/// contacts rows, own search field, tap opens the
+/// artist. The proven route is the profiles list
+/// itself (`/api/user_profiles/`, HAR §333 shape:
+/// ordering/page/page_size, links.next), newest
+/// first, paginated by scroll. A partial-name
+/// server search parameter is NOT proven by any
+/// HAR, so none is invented: typing filters the
+/// loaded rows locally and submitting resolves the
+/// exact username through the proven profile route
+/// (`/api/user_profiles/<name>/`). Partial-name
+/// search stays HAR-conditional (capture typing in
+/// /home/users on the site).
+typedef ItakuArtistsResult = ({List<ItakuFollow> artists, bool hasNext});
+
+Future<ItakuArtistsResult> itakuArtistsBrowse(
+  Dio dio, {
+  int page = 1,
+  CancelToken? cancelToken,
+}) async {
+  final Object? data = await itakuApi(
+    dio,
+    '/api/user_profiles/',
+    query: {
+      'ordering': '-date_added',
+      'page': '$page',
+      'page_size': '30',
+    },
+    cancelToken: cancelToken,
+  );
+  return (
+    artists: itakuFollowsFromProfiles(data),
+    hasNext: _string(_map(_map(data)['links'])['next']) != null,
+  );
+}
+
+/// Exact-username artist lookup (§1256), or null
+/// when no public profile has that username.
+Future<ItakuFollow?> itakuArtistByUsername(
+  Dio dio,
+  String username, {
+  CancelToken? cancelToken,
+}) async {
+  final String name = username.trim().replaceFirst('@', '');
+  if (name.isEmpty) return null;
+  try {
+    final Object? data = await itakuApi(
+      dio,
+      '/api/user_profiles/${Uri.encodeComponent(name)}/',
+      cancelToken: cancelToken,
+    );
+    final Map<String, dynamic> row = _map(data);
+    final String owner = _string(row['owner_username']) ?? name;
+    return ItakuFollow(
+      username: owner,
+      displayName: _string(row['displayname']) ?? owner,
+      avatarUrl: _url(
+        row['avatar_md'] ?? row['avatar_sm'] ?? row['owner_avatar'],
+      ),
+      youFollow: row['you_follow'] == true,
+    );
+  } on ItakuException {
+    return null;
+  }
+}
+
+/// §1256 local filter over loaded artist rows
+/// (username + display name, case-insensitive).
+List<ItakuFollow> itakuFilterArtists(
+  List<ItakuFollow> artists,
+  String query,
+) {
+  final String needle = query.trim().toLowerCase().replaceFirst('@', '');
+  if (needle.isEmpty) return artists;
+  return [
+    for (final ItakuFollow artist in artists)
+      if (artist.username.toLowerCase().contains(needle) ||
+          artist.displayName.toLowerCase().contains(needle))
+        artist,
+  ];
 }
