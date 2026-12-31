@@ -598,6 +598,12 @@ Dio createDefaultDio(
   }
   if (isItakuHost(identity.host)) {
     // §287: Itaku website session only to itaku.ee/www.
+    // §1272: seed the saved SPA token (Web Storage,
+    // §1191) as Authorization on that host alone —
+    // stripping it read guest and the site capped
+    // maturity, so Home/Hot never showed NSFW (§1255)
+    // although the query asked for it. Off-host both
+    // cookie and token stay home; guest stays guest.
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) {
@@ -606,6 +612,13 @@ Dio createDefaultDio(
           final String host = options.uri.host.toLowerCase();
           if (host != 'itaku.ee' && host != 'www.itaku.ee') {
             options.headers.remove(HttpHeaders.cookieHeader);
+          } else {
+            final String? auth = itakuBearerAuthorization(
+              customHostBearerToken(identity.headers),
+            );
+            if (auth != null) {
+              options.headers[HttpHeaders.authorizationHeader] = auth;
+            }
           }
           handler.next(options);
         },

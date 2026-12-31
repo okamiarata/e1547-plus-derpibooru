@@ -10,6 +10,14 @@ import 'package:e1547/shared/shared.dart';
 import 'package:flutter/services.dart';
 import 'package:webkit_webview/webkit_webview.dart' as wk;
 
+// §1266: write script + retry helpers moved to shared
+// philomena.dart so Android runs the same seeded leg.
+export 'package:e1547/shared/data/philomena.dart'
+    show
+        philomenaWriteRetryFullSeed,
+        philomenaWriteRetryFullSeedOnThrow,
+        philomenaWriteScript;
+
 /// Runs Philomena website writes (fave/vote) on desktop inside a
 /// hidden native browser window instead of Dio — the desktop twin of
 /// [PhilomenaWebExecutor] (mobile).
@@ -43,121 +51,6 @@ import 'package:webkit_webview/webkit_webview.dart' as wk;
 /// writes then fail with the session message below. On a real
 /// machine (residential IP, real display) the challenge is expected
 /// to complete, but that is only proven by testing on one.
-
-/// §1216: Philomena write script. Readiness was only the CSRF
-/// meta, which a guest page also carries, so a hidden page
-/// that loaded signed-out (stale anonymous session seeded,
-/// §1216) fired the fave as guest and died generic. Wait
-/// bounded for CSRF + a signed-in marker (profile/logout
-/// link) or a settled guest page (login link), report
-/// 'guest' honestly, and retry once on 401/403/419 with a
-/// fresh CSRF read from a same-origin fetch of the root.
-String philomenaWriteScript({
-  required String path,
-  required String method,
-  Map<String, dynamic>? body,
-  required String channelName,
-}) {
-  final String bodyJs = body == null ? 'undefined' : jsonEncode(body);
-  return """
-      (async () => {
-        const post = (value) => window.desktopWebview?.postMessage('$channelName', value);
-        const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content;
-        const signedIn = () => !!document.querySelector(
-          'a[href*="/profiles/"], a[href*="/notifications"], ' +
-          'a[href*="/conversations"], a[href\$="/sessions"], ' +
-          'form[action\$="/sessions"]');
-        const guest = () => !!document.querySelector(
-          'a[href="/sessions/new"], a[href^="/registrations"]');
-        for (let i = 0; i < 24; i++) {
-          if (csrf() && (signedIn() || (guest() && document.readyState === 'complete'))) break;
-          await new Promise(r => setTimeout(r, 500));
-        }
-        if (!csrf()) { post('no-csrf'); return; }
-        if (!signedIn() && guest()) { post('guest'); return; }
-        const attempt = async (token) => fetch('$path', {
-          method: '$method',
-          redirect: 'manual',
-          headers: {
-            'x-csrf-token': token,
-            'x-requested-with': 'xmlhttprequest',
-            'content-type': 'application/json',
-          },
-          body: $bodyJs,
-        });
-        try {
-          let res = await attempt(csrf());
-          if ([401, 403, 419].includes(res.status)) {
-            const page = await fetch('/', {credentials: 'same-origin'});
-            const html = await page.text();
-            const fresh = new DOMParser().parseFromString(html, 'text/html')
-              .querySelector('meta[name="csrf-token"]')?.content;
-            // §1224: retry even when csrf is unchanged —
-            // the root fetch may have minted the signed
-            // session from remember-me (Set-Cookie) while
-            // the csrf token stayed the same.
-            if (fresh) res = await attempt(fresh);
-          }
-          if (res.type === 'opaqueredirect' || res.status === 0) {
-            post('redirected');
-          } else {
-            post('status:' + res.status);
-          }
-        } catch (e) {
-          post('error:' + e);
-        }
-      })();
-    """;
-}
-
-/// §1224 (Okami 2026-12-30 14:47 CST, Furbooru PC:
-/// «Los likes no funcionan en furbooru»): §1216 drops
-/// `_philomena_key` beside remember-me so a stale
-/// anonymous mint cannot load the page guest. But if
-/// that remember-me no longer mints a session while
-/// the stored session cookie itself is still alive,
-/// dropping it births the hidden page guest and the
-/// fave dies generic. Retry once with the full seed
-/// when the dropped-seed pass answers guest/expired.
-bool philomenaWriteRetryFullSeed(
-  String result,
-  Map<String, String> fullSeed,
-) {
-  if (!fullSeed.containsKey('user_remember_me') ||
-      !fullSeed.containsKey('_philomena_key')) {
-    return false;
-  }
-  return result == 'guest' ||
-      result == 'redirected' ||
-      result == 'no-csrf' ||
-      result == 'status:401' ||
-      result == 'status:403' ||
-      result == 'status:419' ||
-      // §1230 (Okami 2026-12-30 15:52 CST, Derpibooru
-      // PC build §1190–§1221: «No funcionan los likes
-      // en derpibooru»): a fetch that throws in-page
-      // answers 'error:…' — same dead first pass.
-      result.startsWith('error:');
-}
-
-/// §1230: the §1224 full-seed retry only fired on a
-/// result string. A first pass that throws instead —
-/// bot-check readiness, timeout, bridge error (the
-/// §1216/§1223 async-result death threw exactly like
-/// this) — never reached the retry, so Derpibooru's
-/// fave died generic on build §1190–§1221 even though
-/// the stored session cookie may still be alive.
-/// Retry once with the full seed on a thrown first
-/// pass too, only when the dropped seed actually
-/// differed (both cookies present).
-bool philomenaWriteRetryFullSeedOnThrow(
-  Map<String, String> fullSeed,
-  Map<String, String> droppedSeed,
-) {
-  return fullSeed.containsKey('user_remember_me') &&
-      fullSeed.containsKey('_philomena_key') &&
-      !droppedSeed.containsKey('_philomena_key');
-}
 
 class PhilomenaDesktopWebExecutor {
   // Concurrent operations queue instead of failing, like the
@@ -1092,16 +985,15 @@ class PhilomenaDesktopWebExecutor {
       channelName: channelName,
     );
     Future<String> runOnce(Map<String, String> seed) =>
-        (seed.isNotEmpty || seedWebStorage.isNotEmpty) &&
-                Platform.isLinux
-            ? navigateAndRun(
-                host: host,
-                url: normalizeHostUrl(host),
-                script: script,
-                seedCookies: seed,
-                seedWebStorage: seedWebStorage,
-              )
-            : run(host: host, script: script);
+        (seed.isNotEmpty || seedWebStorage.isNotEmpty) && Platform.isLinux
+        ? navigateAndRun(
+            host: host,
+            url: normalizeHostUrl(host),
+            script: script,
+            seedCookies: seed,
+            seedWebStorage: seedWebStorage,
+          )
+        : run(host: host, script: script);
     String result;
     try {
       // §1216 first pass drops a stale anonymous
@@ -1109,8 +1001,9 @@ class PhilomenaDesktopWebExecutor {
       // retries the full seed when that pass answers
       // guest/expired (remember-me dead, session alive).
       // §1230: a thrown first pass retries too.
-      final Map<String, String> droppedSeed =
-          philomenaWriteSeedCookies(seedCookies);
+      final Map<String, String> droppedSeed = philomenaWriteSeedCookies(
+        seedCookies,
+      );
       bool retriedFullSeed = false;
       try {
         result = await runOnce(droppedSeed);
@@ -1132,6 +1025,16 @@ class PhilomenaDesktopWebExecutor {
           'first': result,
         });
         result = await runOnce(seedCookies);
+      }
+      // §1267: 401/403/419 with stale clearance cookies
+      // seeded beside the session — retry navigating
+      // session-only so clearance re-mints fresh.
+      if (philomenaWriteRetrySessionOnly(result, seedCookies)) {
+        _logger.info('PhilomenaWrite leg=hidden-retry-session-only', {
+          'host': hiddenSessionHostKey(host),
+          'first': result,
+        });
+        result = await runOnce(philomenaWriteSessionOnlySeed(seedCookies));
       }
     } on TimeoutException {
       throw UnsupportedError(

@@ -225,8 +225,7 @@ class PhilomenaWebExecutor {
               ..domain = '.$host'
               ..path = '/'
               ..expires = DateTime.fromMillisecondsSinceEpoch(0),
-          for (final MapEntry<String, String> e
-              in seedCookies.entries)
+          for (final MapEntry<String, String> e in seedCookies.entries)
             Cookie(e.key, e.value)
               ..domain = host
               ..path = '/',
@@ -393,47 +392,83 @@ class PhilomenaWebExecutor {
 
   /// Performs one Philomena website write (`fave` or `vote` on the
   /// HTML endpoint) from inside the hidden WebView, exactly the way
-  /// the site's own JavaScript does it (`assets/js/utils/requests.ts`):
-  /// the CSRF token is read from the page's own meta tag and the
-  /// request is a `fetch` with `x-csrf-token` and
-  /// `x-requested-with: xmlhttprequest`. Redirects are not followed:
-  /// a redirect means the session expired and the site is sending us
-  /// to the login page.
+  /// the site's own JavaScript does it.
+  ///
+  /// §1266 (Okami 2026-12-31 00:29 CST, Derpibooru Android build
+  /// §1251–§1265: «Derpibooru da error en android ahora al dar
+  /// likw», toast session expired): the mobile leg was the only
+  /// Philomena write never seeded — desktop got the full-seed
+  /// two-pass leg in §1224/§1230, mobile ran the old script on
+  /// whatever page/cookies the standing hidden WebView happened
+  /// to hold, so a stale anonymous jar answered guest/redirect
+  /// and the toast blamed an expired session. Same leg as
+  /// desktop now: navigate seeded with the saved session
+  /// (domain twin expired in [_navigateAndRun]), dropped-seed
+  /// first pass (§1216), full-seed retry on guest/throw
+  /// (§1224/§1230), shared script waiting for a signed-in
+  /// marker. Sisters Furbooru/Tantabus/Ponybooru same executor.
   static Future<void> write({
+    required String host,
     required String path,
     required String method,
     Map<String, dynamic>? body,
+    Map<String, String> seedCookies = const {},
+    Map<String, String> seedWebStorage = const {},
   }) async {
-    final String script =
-        '''
-      (async () => {
-        const post = (value) => $channelName.postMessage(value);
-        const token = document.querySelector('meta[name="csrf-token"]')?.content;
-        if (!token) { post('no-csrf'); return; }
-        try {
-          const res = await fetch('$path', {
-            method: '$method',
-            redirect: 'manual',
-            headers: {
-              'x-csrf-token': token,
-              'x-requested-with': 'xmlhttprequest',
-              'content-type': 'application/json',
-            },
-            body: ${body == null ? 'undefined' : jsonEncode(body)},
-          });
-          if (res.type === 'opaqueredirect' || res.status === 0) {
-            post('redirected');
-          } else {
-            post('status:' + res.status);
-          }
-        } catch (e) {
-          post('error:' + e);
-        }
-      })();
-    ''';
+    final String script = philomenaWriteScript(
+      path: path,
+      method: method,
+      body: body,
+      channelName: channelName,
+      postBody: '$channelName.postMessage(value)',
+    );
+    final String url = host.startsWith('http') ? host : 'https://$host/';
+    Future<String> runOnce(Map<String, String> seed) =>
+        seed.isNotEmpty || seedWebStorage.isNotEmpty
+        ? navigateAndRun(
+            url,
+            script,
+            seedCookies: seed,
+            seedWebStorage: seedWebStorage,
+          )
+        : run(script);
     String result;
     try {
-      result = await run(script);
+      final Map<String, String> droppedSeed = philomenaWriteSeedCookies(
+        seedCookies,
+      );
+      bool retriedFullSeed = false;
+      try {
+        result = await runOnce(droppedSeed);
+      } on Object catch (e) {
+        if (!philomenaWriteRetryFullSeedOnThrow(seedCookies, droppedSeed)) {
+          rethrow;
+        }
+        _logger.info('PhilomenaWrite leg=hidden-retry-full-seed', {
+          'host': hiddenSessionHostKey(host),
+          'first': 'thrown:${e.runtimeType}',
+        });
+        retriedFullSeed = true;
+        result = await runOnce(seedCookies);
+      }
+      if (!retriedFullSeed &&
+          philomenaWriteRetryFullSeed(result, seedCookies)) {
+        _logger.info('PhilomenaWrite leg=hidden-retry-full-seed', {
+          'host': hiddenSessionHostKey(host),
+          'first': result,
+        });
+        result = await runOnce(seedCookies);
+      }
+      // §1267: 401/403/419 with stale clearance cookies
+      // seeded beside the session — retry navigating
+      // session-only so clearance re-mints fresh.
+      if (philomenaWriteRetrySessionOnly(result, seedCookies)) {
+        _logger.info('PhilomenaWrite leg=hidden-retry-session-only', {
+          'host': hiddenSessionHostKey(host),
+          'first': result,
+        });
+        result = await runOnce(philomenaWriteSessionOnlySeed(seedCookies));
+      }
     } on TimeoutException {
       throw UnsupportedError(
         'The site took too long to answer the like. '
@@ -441,15 +476,7 @@ class PhilomenaWebExecutor {
       );
     }
     _logger.debug('Website write answered', {'result': result});
-    if (result == 'no-csrf') {
-      throw UnsupportedError(
-        'Your website session has expired. '
-        'Connect the website session: open this account, tap Edit, '
-        'then "Website session", and sign in on the website '
-        '(tick "Remember me").',
-      );
-    }
-    if (result == 'redirected') {
+    if (result == 'no-csrf' || result == 'redirected' || result == 'guest') {
       throw UnsupportedError(
         'Your website session has expired. '
         'Connect the website session: open this account, tap Edit, '

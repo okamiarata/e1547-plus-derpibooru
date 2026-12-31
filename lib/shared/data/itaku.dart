@@ -43,6 +43,25 @@ bool isItakuHost(String host) {
 
 const String itakuLoginUrl = 'https://itaku.ee/';
 
+/// §1272 (Okami 2026-12-31 08:59 CST, PC build
+/// §1251–§1265: «Ademas sigue sin mostrar nsfw»):
+/// Home/Hot already sent maturity SFW+Questionable+NSFW
+/// server-side (§1255), but the Dio leg read guest —
+/// the interceptor stripped Authorization and the SPA
+/// token saved in Web Storage (§1191) never seeded the
+/// read, so the site capped maturity for a guest.
+/// Normalize the stored token to the Bearer <redacted>
+/// the hidden legs already use in-page; null stays
+/// guest, never invented.
+String? itakuBearerAuthorization(String? token) {
+  String value = (token ?? '').trim();
+  if (value.toLowerCase() == 'bearer') return null;
+  if (value.toLowerCase().startsWith('bearer ')) {
+    value = value.substring(7).trim();
+  }
+  return value.isEmpty ? null : 'Bearer $value';
+}
+
 /// Whether stored headers carry an Itaku website session
 /// (Django `sessionid` or an auth/token cookie; CSRF and
 /// preference cookies alone never count).
@@ -135,27 +154,100 @@ ItakuLink? parseItakuLink(String link) {
   return null;
 }
 
+/// §1270: `Retry-After` seconds from a 429 response
+/// (delta-seconds form; HTTP-date form is not proven
+/// for Itaku, so it is not invented), or null.
+int? itakuRetryAfterSeconds(Map<String, List<String>> headers) {
+  for (final MapEntry<String, List<String>> entry in headers.entries) {
+    if (entry.key.toLowerCase() != 'retry-after') continue;
+    for (final String value in entry.value) {
+      final int? seconds = int.tryParse(value.trim());
+      if (seconds != null && seconds >= 0) return seconds;
+    }
+  }
+  return null;
+}
+
 /// One JSON call. As guest no cookie rides; with a saved
 /// website session the dio layer sends it only to
 /// itaku.ee (never image/other hosts).
+/// §1270 (Okami 2026-12-31 01:23 CST, PC build
+/// §1251–§1265: «itaku muestra esto en hot, y en home
+/// tardan en cantar» (cargar), Hot Failed
+/// rate-limiting): a 429 threw at once, without even
+/// its status for the log, although the burst that
+/// trips the limit is often our own detail
+/// enrichment. A GET now waits out the site's
+/// `Retry-After` (default 2 s, then 5 s; never more
+/// than 10 s inside one call) and retries at most
+/// twice; a longer wait stays an honest error naming
+/// the seconds, status 429 in the log.
+/// Enmienda §1270 (log de Okami 2026-12-31 01:24 CST,
+/// `2026-12-31-01-23-43-542.jsonl`): Home pages 1–5
+/// answered 30 posts each but 3.6–7.9 s apart, Home
+/// 1–2 repeated, then Hot (`-num_likes`) failed four
+/// times and Home page 3 once inside ~5 s, status
+/// null (the old 429 carried none) — parallel legs
+/// kept hammering while limited. The cooldown is
+/// therefore shared: one 429 pauses every later
+/// Itaku GET until it lapses (waited inline only up
+/// to 10 s, longer stays an honest 429 without
+/// spending another request).
+DateTime? _itakuRateLimitUntil;
+
+/// Test seam: clear the shared §1270 cooldown.
+void itakuResetRateLimitCooldown() => _itakuRateLimitUntil = null;
+
 Future<Object?> itakuApi(
   Dio dio,
   String path, {
   Map<String, Object?> query = const {},
   Map<String, String> headers = const {},
   CancelToken? cancelToken,
+  Future<void> Function(Duration)? rateLimitWait,
+  DateTime Function()? rateLimitNow,
 }) async {
-  final Response<Object?> response = await dio.request<Object?>(
-    '$itakuBaseUrl$path',
-    queryParameters: query.isEmpty ? null : query,
-    options: Options(
-      method: 'GET',
-      headers: {'Accept': 'application/json', ...headers},
-      validateStatus: (_) => true,
-      responseType: ResponseType.json,
-    ),
-    cancelToken: cancelToken,
-  );
+  final DateTime Function() now = rateLimitNow ?? DateTime.now;
+  final Future<void> Function(Duration) wait =
+      rateLimitWait ?? Future<void>.delayed;
+  final DateTime? until = _itakuRateLimitUntil;
+  if (until != null) {
+    final Duration remaining = until.difference(now());
+    if (remaining > Duration.zero) {
+      if (remaining > const Duration(seconds: 10)) {
+        throw ItakuException(
+          'Itaku is rate-limiting requests. Wait '
+          '${remaining.inSeconds + 1} seconds and try again.',
+          status: 429,
+        );
+      }
+      await wait(remaining);
+    }
+  }
+  Response<Object?> response;
+  for (int attempt = 0; ; attempt++) {
+    response = await dio.request<Object?>(
+      '$itakuBaseUrl$path',
+      queryParameters: query.isEmpty ? null : query,
+      options: Options(
+        method: 'GET',
+        headers: {'Accept': 'application/json', ...headers},
+        validateStatus: (_) => true,
+        responseType: ResponseType.json,
+      ),
+      cancelToken: cancelToken,
+    );
+    if (response.statusCode != 429) {
+      _itakuRateLimitUntil = null;
+      break;
+    }
+    final int? retryAfter = itakuRetryAfterSeconds(response.headers.map);
+    final int waitSeconds = retryAfter ?? (attempt == 0 ? 2 : 5);
+    _itakuRateLimitUntil = now().add(Duration(seconds: waitSeconds));
+    if (attempt >= 2 || waitSeconds > 10) break;
+    await wait(Duration(seconds: waitSeconds));
+    if (cancelToken?.isCancelled ?? false) break;
+  }
   final int status = response.statusCode ?? 0;
   if (status == 404) {
     throw const ItakuException('That Itaku content was not found.');
@@ -169,9 +261,14 @@ Future<Object?> itakuApi(
     );
   }
   if (status == 429) {
-    throw const ItakuException(
-      'Itaku is rate-limiting requests. Wait a moment and '
-      'try again.',
+    final int? retryAfter = itakuRetryAfterSeconds(response.headers.map);
+    throw ItakuException(
+      retryAfter == null
+          ? 'Itaku is rate-limiting requests. Wait a moment '
+                'and try again.'
+          : 'Itaku is rate-limiting requests. Wait '
+                '$retryAfter seconds and try again.',
+      status: 429,
     );
   }
   if (status != 200) {

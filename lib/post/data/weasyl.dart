@@ -540,6 +540,15 @@ Future<String?> weasylHiddenDocument(
   }
 }
 
+/// §1273 enmienda (Okami 2026-12-31 09:04 CST):
+/// «Recuerda que asi son los favoritos de weasyl» —
+/// `https://www.weasyl.com/favorites/<login>`, con el
+/// login real resuelto de la nav firmada (§1228), nunca
+/// el nombre visible ni la cuenta hardcodeada.
+String weasylFavoritesUrl(String username, {int? nextId}) =>
+    '$weasylBaseUrl/favorites/${Uri.encodeComponent(username)}'
+    '${nextId != null ? '?nextid=$nextId' : ''}';
+
 /// §1195 one page of [username]'s favorites: Dio HTML
 /// first (the saved website cookie rides only to
 /// weasyl.com, §330), and when Dio answers a wall/login
@@ -558,9 +567,7 @@ Future<WeasylSearchPage> weasylFavorites(
   Map<String, String>? identityHeaders,
   CancelToken? cancelToken,
 }) async {
-  final String url =
-      '$weasylBaseUrl/favorites/${Uri.encodeComponent(username)}'
-      '${nextId != null ? '?nextid=$nextId' : ''}';
+  final String url = weasylFavoritesUrl(username, nextId: nextId);
   String? html;
   int status = 0;
   try {
@@ -591,22 +598,20 @@ Future<WeasylSearchPage> weasylFavorites(
   // §1228: an empty Dio page with a saved session is not
   // honest empty yet — guest rating filtering can empty it
   // while the seeded page carries the favorites.
-  // §1258: a Dio page that itself proves signed-in
-  // (own favorites/following nav or sign-out) with no
-  // ids is honest empty — waiting on the hidden leg
-  // only skeletoned it. Guest-filtered empty (Sign in
-  // nav, §1228) still falls to the seeded leg.
-  final bool dioSignedInEmpty =
-      html != null &&
-      weasylFavoritesHtml(html).isEmpty &&
-      (weasylOwnLoginFromHtml(html) != null ||
-          html.toLowerCase().contains('sign out') ||
-          html.toLowerCase().contains('/signout'));
+  // §1273 (Okami 2026-12-31 09:01 CST, PC build
+  // §1251–§1265): «weasyl sigue sin tener favoritos» —
+  // No posts. The §1258 signed-in-empty shortcut skipped
+  // the seeded leg whenever the Dio page carried own
+  // nav/sign-out, but a signed-in page can still be
+  // rating-filtered empty (SFW toggle state rides the
+  // seeded cookies, not the Dio leg), so it painted
+  // false No posts. Empty + session always tries the
+  // hidden leg, bounded 40 s by §1258; only its empty
+  // answer is honest empty.
   final bool dioEmptyWithSession =
       html != null &&
       weasylFavoritesHtml(html).isEmpty &&
-      hasWeasylSession(identityHeaders) &&
-      !dioSignedInEmpty;
+      hasWeasylSession(identityHeaders);
   if (html == null || dioEmptyWithSession) {
     final WebsiteDocumentReader? reader = websiteDocumentReader;
     final Map<String, String> seed = hiddenSeedCookies(identityHeaders);

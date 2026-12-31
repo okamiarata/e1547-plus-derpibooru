@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:e1547/app/app.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -28,10 +30,28 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
 
   late Future<List<UsefulPage>> _pagesFuture = _load();
 
+  bool _seedStarted1269 = false;
+
   Future<List<UsefulPage>> _load() async {
     await ensureUsefulSeed372(_repository.database);
     await ensureUsefulSeed1187(_repository.database);
-    await ensureDirectoryLinks1264(_repository.database);
+    // §1269: same non-blocking directory seeding as
+    // Resources — stored pages paint now, seeded links
+    // land with one refresh, single-flight behind.
+    if (!_seedStarted1269) {
+      _seedStarted1269 = true;
+      unawaited(
+        Future<void>(() async {
+          try {
+            await ensureDirectoryLinks1264(_repository.database);
+          } on Object catch (_) {
+            // Seed legs log their own outcome; page stays.
+          } finally {
+            if (mounted) _refresh();
+          }
+        }),
+      );
+    }
     return _repository.all();
   }
 

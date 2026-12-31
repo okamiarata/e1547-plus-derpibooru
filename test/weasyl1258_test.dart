@@ -41,7 +41,9 @@ void main() {
       expect(doc, isNull);
     });
 
-    test('signed-in empty Dio page skips hidden leg', () async {
+    // §1273 superseded the §1258 signed-in-empty shortcut:
+    // empty + session always tries the bounded seeded leg.
+    test('signed-in empty Dio page tries hidden leg', () async {
       bool called = false;
       websiteDocumentReader =
           ({
@@ -65,7 +67,7 @@ void main() {
         identityHeaders: const {'cookie': 'session=abc'},
       );
       expect(page.posts, isEmpty);
-      expect(called, isFalse);
+      expect(called, isTrue);
     });
   });
 }

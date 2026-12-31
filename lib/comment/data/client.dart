@@ -459,12 +459,19 @@ class CommentClient {
           ),
         );
       } else {
+        // §1266 sister: mobile comment write seeded
+        // like the fave leg, never born guest.
         await PhilomenaWebExecutor.write(
+          host: identity.host,
           path: '/images/$postId/comments',
           method: 'POST',
           body: {
             'comment': {'body': content},
           },
+          seedCookies: hiddenSeedCookies(identity.headers),
+          seedWebStorage: customHostWebStorageRawEntries(
+            identity.headers,
+          ),
         );
       }
     } on Object catch (error) {

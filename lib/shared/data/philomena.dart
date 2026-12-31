@@ -35,6 +35,7 @@
 /// with a key — anonymous it is a 400 (verified live).
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -427,14 +428,166 @@ bool hasPhilomenaWebSession(Map<String, String>? headers) {
 /// drop `_philomena_key` so the site mints a signed session
 /// from remember-me itself. Without remember-me the stored
 /// session cookie is the whole login and stays.
-Map<String, String> philomenaWriteSeedCookies(
-  Map<String, String> seed,
-) {
+Map<String, String> philomenaWriteSeedCookies(Map<String, String> seed) {
   if (!seed.containsKey('user_remember_me')) return seed;
   return {
     for (final MapEntry<String, String> e in seed.entries)
       if (e.key != '_philomena_key') e.key: e.value,
   };
+}
+
+/// §1216: Philomena write script. Readiness was only the CSRF
+/// meta, which a guest page also carries, so a hidden page
+/// that loaded signed-out (stale anonymous session seeded,
+/// §1216) fired the fave as guest and died generic. Wait
+/// bounded for CSRF + a signed-in marker (profile/logout
+/// link) or a settled guest page (login link), report
+/// 'guest' honestly, and retry once on 401/403/419 with a
+/// fresh CSRF read from a same-origin fetch of the root.
+String philomenaWriteScript({
+  required String path,
+  required String method,
+  Map<String, dynamic>? body,
+  required String channelName,
+  // §1266: bridge differs per platform (desktop
+  // window.desktopWebview vs mobile JavaScriptChannel);
+  // the write itself is one shared script.
+  String? postBody,
+}) {
+  final String bodyJs = body == null ? 'undefined' : jsonEncode(body);
+  return """
+      (async () => {
+        const post = (value) => ${postBody ?? "window.desktopWebview?.postMessage('$channelName', value)"};
+        const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content;
+        const signedIn = () => !!document.querySelector(
+          'a[href*="/profiles/"], a[href*="/notifications"], ' +
+          'a[href*="/conversations"], a[href\$="/sessions"], ' +
+          'form[action\$="/sessions"]');
+        const guest = () => !!document.querySelector(
+          'a[href="/sessions/new"], a[href^="/registrations"]');
+        for (let i = 0; i < 24; i++) {
+          if (csrf() && (signedIn() || (guest() && document.readyState === 'complete'))) break;
+          await new Promise(r => setTimeout(r, 500));
+        }
+        if (!csrf()) { post('no-csrf'); return; }
+        if (!signedIn() && guest()) { post('guest'); return; }
+        const attempt = async (token) => fetch('$path', {
+          method: '$method',
+          redirect: 'manual',
+          headers: {
+            'x-csrf-token': token,
+            'x-requested-with': 'xmlhttprequest',
+            'content-type': 'application/json',
+          },
+          body: $bodyJs,
+        });
+        try {
+          let res = await attempt(csrf());
+          if ([401, 403, 419].includes(res.status)) {
+            const page = await fetch('/', {credentials: 'same-origin'});
+            const html = await page.text();
+            const fresh = new DOMParser().parseFromString(html, 'text/html')
+              .querySelector('meta[name="csrf-token"]')?.content;
+            // §1224: retry even when csrf is unchanged —
+            // the root fetch may have minted the signed
+            // session from remember-me (Set-Cookie) while
+            // the csrf token stayed the same.
+            if (fresh) res = await attempt(fresh);
+          }
+          if (res.type === 'opaqueredirect' || res.status === 0) {
+            post('redirected');
+          } else {
+            post('status:' + res.status);
+          }
+        } catch (e) {
+          post('error:' + e);
+        }
+      })();
+    """;
+}
+
+/// §1224 (Okami 2026-12-30 14:47 CST, Furbooru PC:
+/// «Los likes no funcionan en furbooru»): §1216 drops
+/// `_philomena_key` beside remember-me so a stale
+/// anonymous mint cannot load the page guest. But if
+/// that remember-me no longer mints a session while
+/// the stored session cookie itself is still alive,
+/// dropping it births the hidden page guest and the
+/// fave dies generic. Retry once with the full seed
+/// when the dropped-seed pass answers guest/expired.
+bool philomenaWriteRetryFullSeed(String result, Map<String, String> fullSeed) {
+  if (!fullSeed.containsKey('user_remember_me') ||
+      !fullSeed.containsKey('_philomena_key')) {
+    return false;
+  }
+  return result == 'guest' ||
+      result == 'redirected' ||
+      result == 'no-csrf' ||
+      result == 'status:401' ||
+      result == 'status:403' ||
+      result == 'status:419' ||
+      // §1230 (Okami 2026-12-30 15:52 CST, Derpibooru
+      // PC build §1190–§1221: «No funcionan los likes
+      // en derpibooru»): a fetch that throws in-page
+      // answers 'error:…' — same dead first pass.
+      result.startsWith('error:');
+}
+
+/// §1230: the §1224 full-seed retry only fired on a
+/// result string. A first pass that throws instead —
+/// bot-check readiness, timeout, bridge error (the
+/// §1216/§1223 async-result death threw exactly like
+/// this) — never reached the retry, so Derpibooru's
+/// fave died generic on build §1190–§1221 even though
+/// the stored session cookie may still be alive.
+/// Retry once with the full seed on a thrown first
+/// pass too, only when the dropped seed actually
+/// differed (both cookies present).
+bool philomenaWriteRetryFullSeedOnThrow(
+  Map<String, String> fullSeed,
+  Map<String, String> droppedSeed,
+) {
+  return fullSeed.containsKey('user_remember_me') &&
+      fullSeed.containsKey('_philomena_key') &&
+      !droppedSeed.containsKey('_philomena_key');
+}
+
+/// §1267 (Okami 2026-12-31 00:35 CST, Furbooru Android
+/// build §1251–§1265: «Tambien furbooru da error en
+/// android, la unica de philomena que no da error al
+/// dar like en android es Tantabus», toast status 403):
+/// Derpibooru answered guest (§1266, unseeded mobile
+/// leg) and Furbooru 403, while Tantabus — the sister
+/// without the Anubis wall — worked. A 403 after the
+/// seeded passes can be the stored jar's stale bot
+/// clearance (Anubis/Cloudflare cookies seeded beside
+/// the session) denying the write fetch. Retry once
+/// navigating with only the session cookies, so the
+/// top-level navigation re-mints fresh clearance;
+/// only when clearance cookies were actually seeded
+/// (a genuinely different pass) and a session cookie
+/// remains. Success first pass (Tantabus) never
+/// reaches it.
+Map<String, String> philomenaWriteSessionOnlySeed(
+  Map<String, String> seed,
+) => {
+  for (final MapEntry<String, String> e in seed.entries)
+    if (philomenaSessionCookieNames.contains(e.key)) e.key: e.value,
+};
+
+bool philomenaWriteRetrySessionOnly(
+  String result,
+  Map<String, String> fullSeed,
+) {
+  if (result != 'status:401' &&
+      result != 'status:403' &&
+      result != 'status:419') {
+    return false;
+  }
+  final Map<String, String> sessionOnly = philomenaWriteSessionOnlySeed(
+    fullSeed,
+  );
+  return sessionOnly.isNotEmpty && sessionOnly.length != fullSeed.length;
 }
 
 Map<String, String> philomenaSessionCookies(Map<String, String>? headers) {

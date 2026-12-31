@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -648,17 +649,33 @@ class _ResourcesPageState extends State<ResourcesPage> {
   late final Task6Repository _repository = _repo(context);
   late Future<List<StudioResource>> _future = _load();
 
+  bool _seedStarted1269 = false;
+
   Future<List<StudioResource>> _load() async {
     await ensureUsefulSeed372(_repository.database);
     await ensureUsefulSeed1187(_repository.database);
-    await ensureGoFurryGames1264(_repository.database);
-    // §1264 amendment (Okami 2026-12-30 19:58 CST: «No solo
-    // en resources games, recuerda que tiene muchas
-    // categorias»): GoFurry's eight site categories land in
-    // their Useful sections too, seeded from Resources as
-    // well as Useful Pages so opening either one lands all
-    // of them, not only the games list.
-    await ensureDirectoryLinks1264(_repository.database);
+    // §1269 (Okami 2026-12-31 01:18 CST: «Se trabo la
+    // version de pc al abrirla»): network directory seeds
+    // (GoFurry games + eight categories, FurryGuides) run
+    // behind the page, single-flight in useful_seed.dart,
+    // never blocking first paint on 14 sequential fetches.
+    // Stored resources paint now; one refresh lands the
+    // seeded entries when the legs finish.
+    if (!_seedStarted1269) {
+      _seedStarted1269 = true;
+      unawaited(
+        Future<void>(() async {
+          try {
+            await ensureGoFurryGames1264(_repository.database);
+            await ensureDirectoryLinks1264(_repository.database);
+          } on Object catch (_) {
+            // Seed legs log their own outcome; page stays.
+          } finally {
+            if (mounted) _refresh();
+          }
+        }),
+      );
+    }
     return _repository.allResources();
   }
 
@@ -864,26 +881,36 @@ class _ResourcesPageState extends State<ResourcesPage> {
             Expanded(
               child: ColoredBox(
                 color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                child: Center(
-                  // §601: chosen icon (file / URL / post)
-                  // wins; none keeps the automatic favicon.
-                  child: r.iconImage == null
-                      ? SiteLinkFavicon(
-                          url: r.url,
-                          size: 64,
-                          fallbackIcon: resourceKindIcon(r.kind),
-                          fallbackSize: 48,
-                        )
-                      : SizedBox(
-                          width: 64,
-                          height: 64,
-                          child: CoverImage(
-                            image: r.iconImage!,
-                            interactive: false,
-                            fit: BoxFit.contain,
-                          ),
+                // §1275: a game cover fills the tile; it is
+                // not a 64px icon centered in empty space.
+                child: r.coverFillsCard1275
+                    ? SizedBox.expand(
+                        child: CoverImage(
+                          image: r.iconImage!,
+                          interactive: false,
+                          fit: BoxFit.cover,
                         ),
-                ),
+                      )
+                    : Center(
+                        // §601: chosen icon (file / URL / post)
+                        // wins; none keeps the automatic favicon.
+                        child: r.iconImage == null
+                            ? SiteLinkFavicon(
+                                url: r.url,
+                                size: 64,
+                                fallbackIcon: resourceKindIcon(r.kind),
+                                fallbackSize: 48,
+                              )
+                            : SizedBox(
+                                width: 64,
+                                height: 64,
+                                child: CoverImage(
+                                  image: r.iconImage!,
+                                  interactive: false,
+                                  fit: BoxFit.contain,
+                                ),
+                              ),
+                      ),
               ),
             ),
             Padding(
@@ -1023,6 +1050,22 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
             context,
           ).padding.add(defaultActionListPadding),
           children: [
+            // §1275: game cover full width in the detail too,
+            // never only the 40px header icon.
+            if (r.coverFillsCard1275) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: CoverImage(
+                    image: r.iconImage!,
+                    interactive: false,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Row(
               children: [
                 if (r.iconImage == null)

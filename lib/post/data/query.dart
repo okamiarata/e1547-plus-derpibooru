@@ -32,6 +32,26 @@ Future<List<int>> retryEmptyFirstPostPage(
   return second;
 }
 
+/// §1271 (Okami 2026-12-31 08:44 CST, PC build
+/// §1251–§1265: «Revise itaku, la feed de home y hot
+/// no se actualiza»): a stored Itaku infinite query
+/// revalidates by refetching *every* loaded page in
+/// sequence (cached_query InfiniteFetch), each page
+/// a list call plus detail enrichment — the burst
+/// that trips Itaku's 429 (§1270 log: Home pages
+/// 1–5, then Hot failed). When that refetch fails,
+/// the error keeps the stored pages painted, so
+/// Home/Hot look frozen on last night's posts. An
+/// Itaku refresh therefore keeps only the fresh
+/// first page and drops the stored rest; scrolling
+/// re-pages from the fresh cursor (§1169), and one
+/// page is the whole refresh burst.
+InfiniteQueryData<List<int>, int>? itakuFirstPageOnlyRefetch(
+  List<int> page,
+  InfiniteQueryData<List<int>, int> currentResult,
+  InfiniteQueryData<List<int>, int> cachedData,
+) => currentResult.pages.length == 1 ? currentResult : null;
+
 extension PostQuerying on PostClient {
   static const queryDomain = 'posts';
 
@@ -360,17 +380,24 @@ extension PostQuerying on PostClient {
     // §1192: Itaku Home showed stale rows instead of the
     // site's Newest; a distinct key keeps the stored
     // (1-day) page from posing as the newest Home.
+    // §1271: key bumped again — pages stored by the
+    // §1251–§1265 build (whose all-pages refetch died
+    // on 429 and kept painting them) must not pose as
+    // the current Home/Hot feed either.
     final bool itakuNewest = isItakuHost(identity.host);
     return InfiniteQuery<List<int>, int>(
       cache: queryCache,
       key: [
         ...queryKey,
         if (faRecent) 'fa-recent',
-        if (itakuNewest) 'itaku-newest-1192',
+        if (itakuNewest) 'itaku-feed-1271',
         _nsfwCacheKey,
         query,
       ],
       getNextArg: (state) => state.nextPage,
+      // §1271: refresh = fresh first page only, never
+      // an all-pages burst into the rate limit.
+      onPageRefetched: itakuNewest ? itakuFirstPageOnlyRefetch : null,
       config: pagedIdConfig(),
       queryFn: (page) => retryEmptyFirstPostPage(
         page,
@@ -398,6 +425,11 @@ extension PostQuerying on PostClient {
     cache: queryCache,
     key: [...queryKey, 'favorites', _nsfwCacheKey],
     getNextArg: (state) => state.nextPage,
+    // §1271: same first-page-only refresh on Itaku
+    // Favorites (sibling of Home/Hot, same 429 burst).
+    onPageRefetched: isItakuHost(identity.host)
+        ? itakuFirstPageOnlyRefetch
+        : null,
     config: pagedIdConfig(),
     queryFn: (page) => retryEmptyFirstPostPage(
       page,

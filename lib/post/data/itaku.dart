@@ -861,9 +861,13 @@ Future<ItakuSearchPage> _itakuSearchPage(
     for (int i = 0; i < rows.length; i++)
       if (painted[i] != null && !complete(painted[i])) i,
   ];
-  for (int start = 0; start < missing.length; start += 15) {
+  // §1270: chunks of 15 detail calls in parallel were
+  // the burst tripping Itaku's rate limit (Hot 429,
+  // Home slow behind retries); 4 at a time keeps the
+  // page moving without hammering the API.
+  for (int start = 0; start < missing.length; start += 4) {
     await Future.wait([
-      for (final int i in missing.skip(start).take(15))
+      for (final int i in missing.skip(start).take(4))
         () async {
           try {
             painted[i] = await itakuSubmission(

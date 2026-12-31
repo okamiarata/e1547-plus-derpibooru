@@ -65,7 +65,11 @@ void main() {
     // retry (§1224/§1230) lives in the shared write().
     expect(desktop, contains('isAsyncScriptResultError(error)'));
     expect(desktop, contains('philomenaWriteRetryFullSeedOnThrow'));
-    expect(desktop, contains('philomenaWriteSeedCookies(seedCookies)'));
+    // §1266: seed/retry helpers live in shared philomena.dart
+    // so the Android leg runs the same two passes.
+    final shared =
+        File('lib/shared/data/philomena.dart').readAsStringSync();
+    expect(shared, contains('philomenaWriteSeedCookies('));
   });
 
   test('§1231 write script host-agnostic markers', () {

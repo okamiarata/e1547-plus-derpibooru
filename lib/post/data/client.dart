@@ -2222,11 +2222,31 @@ class PostClient {
       );
       rethrow;
     }
-    await PhilomenaWebExecutor.write(
-      path: '/images/$id/$action',
-      method: method,
-      body: data,
-    );
+    // §1266: mobile seeded like desktop (host + saved
+    // session); unseeded it died guest/expired on Android.
+    try {
+      await PhilomenaWebExecutor.write(
+        host: identity.host,
+        path: '/images/$id/$action',
+        method: method,
+        body: data,
+        seedCookies: seed,
+        seedWebStorage: storage,
+      );
+      Logger('PhilomenaLike').info(
+        'PhilomenaLike leg=hidden outcome=ok action=$action '
+        'method=$method seeded=${seed.length} '
+        'storage=${storage.length}',
+      );
+    } on Object catch (e) {
+      Logger('PhilomenaLike').info(
+        'PhilomenaLike leg=hidden outcome=failed action=$action '
+        'method=$method seeded=${seed.length} '
+        'error=${e.runtimeType} '
+        'detail=${hiddenSessionJsErrorDetail(e)}',
+      );
+      rethrow;
+    }
   }
 
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
@@ -14411,7 +14431,20 @@ class PostClient {
         'status=${hidden.status} '
         'seeded=${seed.length} storage=${storage.length}',
       );
-      if (hidden.outcome != 'ok' || !hidden.wished) rethrow;
+      if (hidden.outcome != 'ok' || !hidden.wished) {
+        // §1268: name the real fix instead of the generic
+        // Failed toast — a guest plaza jar (§1259) can
+        // never wish; reconnecting BOOTH's own link with
+        // the §1268 capture proof saves the signed jar.
+        throw UnsupportedError(
+          'BOOTH did not confirm the wish'
+          '${hidden.status == null ? '' : ' (HTTP ${hidden.status})'}'
+          '${hidden.outcome == 'guest' ? ': the saved BOOTH session is not signed in' : ''}. '
+          'Reconnect the BOOTH website session (its own '
+          'link in Edit account), then try again. Your '
+          'saved session was not deleted.',
+        );
+      }
       result = (count: hidden.count, wished: hidden.wished);
     }
     if (!result.wished) {
@@ -15341,6 +15374,10 @@ class PostClient {
       // first/last timestamps, no titles/ids needed.
       'ordering': effective.ordering,
       'all': effective.allTypes,
+      // §1272: prove NSFW on device — maturity asked
+      // and e-rated rows served, counts only.
+      'maturity': effective.maturityRatings.join('+'),
+      'nsfw': collected.where((post) => post.rating == Rating.e).length,
       'filtered': filtered,
       'newest': collected.isEmpty
           ? 'none'

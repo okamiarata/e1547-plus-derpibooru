@@ -7,6 +7,30 @@ import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/task6.dart';
 import 'package:e1547/studio/data/useful_page.dart';
 
+/// §1269 single-flight for network directory seeds: opening
+/// Resources/Useful (and every version bump while seeding)
+/// must never start a second fetch/insert leg for the same
+/// database+key while the first is still running.
+final Expando<Map<String, Future<void>>> _seedInFlight1269 =
+    Expando<Map<String, Future<void>>>('seedInFlight1269');
+
+Future<void> _singleFlight1269(
+  AppDatabase database,
+  String key,
+  Future<void> Function() run,
+) {
+  final Map<String, Future<void>> flights = _seedInFlight1269[database] ??=
+      <String, Future<void>>{};
+  final Future<void>? existing = flights[key];
+  if (existing != null) return existing;
+  late final Future<void> flight;
+  flight = run().whenComplete(() {
+    if (identical(flights[key], flight)) flights.remove(key);
+  });
+  flights[key] = flight;
+  return flight;
+}
+
 /// §372 snapshot supplied by Okami as a PDF export of the
 /// AppFlowy list on 2026-12-14. It is not the final list:
 /// links, descriptions, tags and NSFW marks will be updated
@@ -849,6 +873,15 @@ List<StudioResource> parseGoFurryGames1264(String html) {
 Future<void> ensureGoFurryGames1264(
   AppDatabase database, {
   Future<String> Function()? fetchPage,
+}) => _singleFlight1269(
+  database,
+  goFurryGames1264Version,
+  () => _ensureGoFurryGames1264(database, fetchPage: fetchPage),
+);
+
+Future<void> _ensureGoFurryGames1264(
+  AppDatabase database, {
+  Future<String> Function()? fetchPage,
 }) async {
   await database.customStatement(
     'CREATE TABLE IF NOT EXISTS useful_seed_state '
@@ -896,7 +929,7 @@ Future<void> ensureGoFurryGames1264(
   int added = 0;
   for (final StudioResource game in games) {
     if (!urls.add(usefulSeed1187NormalizeUrl(game.url))) continue;
-    await repo.saveResource(game);
+    await repo.saveResource(game, notify: false);
     added++;
   }
   // The list replaces the §1187 directory card only while
@@ -907,7 +940,7 @@ Future<void> ensureGoFurryGames1264(
         r.title.startsWith('GoFurry Games') &&
         r.tags.contains('directorio') &&
         r.id != null) {
-      await repo.deleteResource(r.id!);
+      await repo.deleteResource(r.id!, notify: false);
     }
   }
   await database.customStatement(
@@ -915,6 +948,7 @@ Future<void> ensureGoFurryGames1264(
     'VALUES (?, ?)',
     [goFurryGames1264Version, DateTime.now().toIso8601String()],
   );
+  Task6Repository.version.value++;
   _goFurryGamesLogger.info(
     'GoFurryGames leg outcome=ok games=${games.length} '
     'added=$added nsfw=${games.where((g) => g.nsfw).length}',
@@ -980,12 +1014,30 @@ bool _adultSignal1264(String text) => RegExp(
   caseSensitive: false,
 ).hasMatch(text);
 
+/// §1274: the card's own icon image, absolutized against
+/// the directory host. Without it the card favicon falls
+/// back to the directory origin (GoFurry's icon on a
+/// WildDream card, Okami 2026-12-31 09:14 CST).
+String? _directoryIcon1274(String inner, String host) {
+  final RegExpMatch? img = RegExp(
+    r'''<img\b[^>]*?src\s*=\s*["']([^"']+)["']''',
+    caseSensitive: false,
+  ).firstMatch(inner);
+  if (img == null) return null;
+  String src = _decodeHtml1264(img.group(1)!).trim();
+  if (src.isEmpty || src.startsWith('data:')) return null;
+  if (src.startsWith('//')) src = 'https:$src';
+  if (src.startsWith('/')) src = 'https://$host$src';
+  return src.startsWith('http') ? src : null;
+}
+
 UsefulPage? _directoryPage1264({
   required String title,
   required String url,
   required String section,
   required String source,
   required bool nsfw,
+  String? iconUrl,
 }) {
   final String signals = '$title $url';
   if (hasMinorSignal(signals) && (nsfw || hasSexualSignal(signals))) {
@@ -1004,6 +1056,7 @@ UsefulPage? _directoryPage1264({
         'sección $section. Descripción y curaduría finales '
         'tuyas; verifica el destino oficial antes de usarlo.',
     tags: [source.toLowerCase(), 'semilla'],
+    icon: iconUrl == null ? null : NoteImage.url(iconUrl),
   );
 }
 
@@ -1034,6 +1087,7 @@ List<UsefulPage> parseGoFurrySites1264(String html, String section) {
       section: section,
       source: 'GoFurry',
       nsfw: _adultSignal1264('${m.group(1)} ${m.group(4)} $inner'),
+      iconUrl: _directoryIcon1274(inner, 'go-furry.com'),
     );
     if (page != null) byUrl[url] = page;
   }
@@ -1109,6 +1163,7 @@ List<UsefulPage> parseFurryGuidesLinks1264(String html, String section) {
       section: section,
       source: 'FurryGuides',
       nsfw: _adultSignal1264('$inner ${_textChunks1264(tail).join(' ')}'),
+      iconUrl: _directoryIcon1274(inner, 'furryguides.com'),
     );
     if (page != null) byUrl[href] = page;
   }
@@ -1218,10 +1273,205 @@ Future<void> _ensureDirectoryLeg1264(
   );
 }
 
+/// §1274 (Okami 2026-12-31 09:14 CST: «En useful pages hay
+/// enlaces que aparecen duplicados, y ademas en vez de
+/// venir con el icono de wilddream y su enlace, viene con
+/// el de go furry y el enlace de go furry»). The §1264
+/// card stored the GoFurry profile URL with no icon, so
+/// the card showed GoFurry's favicon and opened the
+/// profile, not the site; and the pre-§1269 concurrent
+/// seeding inserted untouched seed rows more than once
+/// (`useful_pages.url` is not unique). The profile page
+/// serves the official link («Visit website») and the
+/// site's own icon; both land on the seed row.
+({String? officialUrl, String? iconUrl}) parseGoFurryProfile1274(String html) {
+  String? officialUrl;
+  for (final RegExpMatch m in RegExp(
+    r'''<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>''',
+    dotAll: true,
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final String text = _textChunks1264(m.group(2)!).join(' ');
+    if (!RegExp(
+      r'visit (?:the )?website|official site',
+      caseSensitive: false,
+    ).hasMatch(text)) {
+      continue;
+    }
+    String href = _decodeHtml1264(m.group(1)!).trim();
+    if (href.contains('go-furry.com')) continue;
+    if (href.startsWith('//')) href = 'https:$href';
+    if (!href.startsWith('http')) href = 'https://$href';
+    officialUrl = href;
+    break;
+  }
+  final RegExpMatch? icon = RegExp(
+    r'''<img\b[^>]*?src\s*=\s*["']([^"']*?/media/site/[^"']+)["']''',
+    caseSensitive: false,
+  ).firstMatch(html);
+  String? iconUrl;
+  if (icon != null) {
+    iconUrl = _decodeHtml1264(icon.group(1)!).trim();
+    if (iconUrl.startsWith('/')) iconUrl = 'https://go-furry.com$iconUrl';
+  }
+  return (officialUrl: officialUrl, iconUrl: iconUrl);
+}
+
+const String directoryRepair1274Version = 'directory-repair-1274-2026-12-31';
+
+bool _untouchedSeed1274(String tags, String description) =>
+    tags.contains('semilla') &&
+    (tags.contains('gofurry') || tags.contains('furryguides')) &&
+    description.startsWith('Enlace guardado en el directorio de');
+
+/// §1274 one-time repair, after the §1264 legs: untouched
+/// seed duplicates collapse to the first row, a seed row
+/// duplicating one of Okami's own entries goes, and each
+/// GoFurry seed profile resolves to the site's official
+/// link + own icon (batches of 4, background leg; a
+/// collision with an existing entry deletes the seed row,
+/// never Okami's). Edited rows are never touched. Any
+/// profile fetch failure marks nothing and retries on
+/// reopen.
+Future<void> _ensureDirectoryRepair1274(
+  AppDatabase database, {
+  required Future<String> Function(String url)? fetchPage,
+}) async {
+  await database.customStatement(
+    'CREATE TABLE IF NOT EXISTS useful_seed_state '
+    '(seed_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
+  );
+  final applied = await database
+      .customSelect(
+        'SELECT seed_key FROM useful_seed_state WHERE seed_key = ?',
+        variables: [Variable.withString(directoryRepair1274Version)],
+      )
+      .get();
+  if (applied.isNotEmpty) return;
+  final rows = await database
+      .customSelect(
+        'SELECT id, url, tags, description, icon FROM useful_pages '
+        'ORDER BY id',
+      )
+      .get();
+  final Set<String> ownUrls = {
+    for (final row in rows)
+      if (!_untouchedSeed1274(
+        row.readNullable<String>('tags') ?? '',
+        row.readNullable<String>('description') ?? '',
+      ))
+        usefulSeed1187NormalizeUrl(row.read<String>('url')),
+  };
+  final Map<String, int> seedKept = {};
+  final List<({int id, String url})> profiles = [];
+  int deduped = 0;
+  for (final row in rows) {
+    final int id = row.read<int>('id');
+    final String url = row.read<String>('url');
+    final String normalized = usefulSeed1187NormalizeUrl(url);
+    final bool seed = _untouchedSeed1274(
+      row.readNullable<String>('tags') ?? '',
+      row.readNullable<String>('description') ?? '',
+    );
+    if (!seed) continue;
+    if (ownUrls.contains(normalized) || seedKept.containsKey(normalized)) {
+      await database.customStatement('DELETE FROM useful_pages WHERE id = ?', [
+        id,
+      ]);
+      deduped++;
+      continue;
+    }
+    seedKept[normalized] = id;
+    if (RegExp(r'^https://go-furry\.com/site/\d+$').hasMatch(url)) {
+      profiles.add((id: id, url: url));
+    }
+  }
+  int rewritten = 0;
+  int icons = 0;
+  bool failed = false;
+  for (int i = 0; i < profiles.length; i += 4) {
+    final chunk = profiles.skip(i).take(4).toList();
+    final results = await Future.wait([
+      for (final profile in chunk)
+        () async {
+          try {
+            final String html = await (fetchPage ?? _fetchDirectoryPage1264)(
+              profile.url,
+            );
+            return parseGoFurryProfile1274(html);
+          } on Object catch (_) {
+            return null;
+          }
+        }(),
+    ]);
+    for (int j = 0; j < chunk.length; j++) {
+      final parsed = results[j];
+      if (parsed == null) {
+        failed = true;
+        continue;
+      }
+      final profile = chunk[j];
+      final String? official = parsed.officialUrl;
+      if (official != null) {
+        final String normalized = usefulSeed1187NormalizeUrl(official);
+        final int? keptId = seedKept[normalized];
+        if (ownUrls.contains(normalized) ||
+            (keptId != null && keptId != profile.id)) {
+          await database.customStatement(
+            'DELETE FROM useful_pages WHERE id = ?',
+            [profile.id],
+          );
+          deduped++;
+          continue;
+        }
+        seedKept.remove(usefulSeed1187NormalizeUrl(profile.url));
+        seedKept[normalized] = profile.id;
+        await database.customStatement(
+          'UPDATE useful_pages SET url = ? WHERE id = ?',
+          [official, profile.id],
+        );
+        rewritten++;
+      }
+      if (parsed.iconUrl != null) {
+        await database.customStatement(
+          'UPDATE useful_pages SET icon = ? WHERE id = ?',
+          [encodeNoteImageField(NoteImage.url(parsed.iconUrl!)), profile.id],
+        );
+        icons++;
+      }
+    }
+  }
+  if (failed) {
+    _directoryLinksLogger.info(
+      'DirectoryLinks leg source=repair1274 outcome=fetch-error '
+      'deduped=$deduped rewritten=$rewritten icons=$icons',
+    );
+    return;
+  }
+  await database.customStatement(
+    'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
+    'VALUES (?, ?)',
+    [directoryRepair1274Version, DateTime.now().toIso8601String()],
+  );
+  _directoryLinksLogger.info(
+    'DirectoryLinks leg source=repair1274 outcome=ok '
+    'deduped=$deduped rewritten=$rewritten icons=$icons',
+  );
+}
+
 /// Applies both directory-link legs once each. [fetchPage]
 /// is injectable for tests; real legs are bounded guest
 /// GETs of the public category pages, no cookies/account.
 Future<void> ensureDirectoryLinks1264(
+  AppDatabase database, {
+  Future<String> Function(String url)? fetchPage,
+}) => _singleFlight1269(
+  database,
+  'directory-links-1264',
+  () => _ensureDirectoryLinks1264(database, fetchPage: fetchPage),
+);
+
+Future<void> _ensureDirectoryLinks1264(
   AppDatabase database, {
   Future<String> Function(String url)? fetchPage,
 }) async {
@@ -1245,4 +1495,5 @@ Future<void> ensureDirectoryLinks1264(
     directoryCardUrl: 'https://furryguides.com/directory',
     fetchPage: fetchPage,
   );
+  await _ensureDirectoryRepair1274(database, fetchPage: fetchPage);
 }

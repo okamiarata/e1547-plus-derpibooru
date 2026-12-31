@@ -89,6 +89,11 @@ void main() {
       fetchPage: (url) async {
         if (!url.contains('go-furry.com')) return _furryGuides;
         final String slug = url.split('/').last;
+        // §1274 repair also fetches each /site/<id> profile;
+        // only category pages count here.
+        if (!goFurrySiteCategories1264.containsKey(slug)) {
+          return '<p>Profile.</p>';
+        }
         requested.add(slug);
         final int id = 1000 + requested.length;
         return '<a href="/site/$id"><strong>Site $slug</strong>'

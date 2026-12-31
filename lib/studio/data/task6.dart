@@ -208,6 +208,15 @@ class StudioResource {
   /// (bare URL for URL icons, NoteImage JSON otherwise).
   NoteImage? get iconImage => decodeNoteImageField(imageUrl);
 
+  /// §1275 (Okami 2026-12-31 09:17 CST: «En resources las
+  /// imagenes de los juegos salen super pequeñas»): a game's
+  /// stored image is its cover (seeded §1264 from the
+  /// directory page), not a 64px icon — the card paints it
+  /// filling the tile. Other kinds keep the §601 chosen
+  /// icon / automatic favicon at icon size.
+  bool get coverFillsCard1275 =>
+      kind == ResourceKind.game && iconImage != null;
+
   StudioResource copyWith({
     int? id,
     ResourceKind? kind,
@@ -644,7 +653,7 @@ class Task6Repository {
     return rows.map((r) => StudioResource.fromRow(r.data)).toList();
   }
 
-  Future<int> saveResource(StudioResource r) async {
+  Future<int> saveResource(StudioResource r, {bool notify = true}) async {
     final String now = DateTime.now().toIso8601String();
     final List<Object?> values = [
       r.kind.name,
@@ -673,7 +682,7 @@ class Task6Repository {
       final QueryRow row = await database
           .customSelect('SELECT last_insert_rowid() AS id')
           .getSingle();
-      version.value++;
+      if (notify) version.value++;
       return row.read<int>('id');
     }
     await database.customStatement(
@@ -685,16 +694,16 @@ class Task6Repository {
       'WHERE id = ?',
       [...values, now, r.id],
     );
-    version.value++;
+    if (notify) version.value++;
     return r.id!;
   }
 
-  Future<void> deleteResource(int id) async {
+  Future<void> deleteResource(int id, {bool notify = true}) async {
     await database.customStatement(
       'DELETE FROM studio_resources_table WHERE id = ?',
       [id],
     );
-    version.value++;
+    if (notify) version.value++;
   }
 
   /// Imports resources incrementally (§372): a known URL (or

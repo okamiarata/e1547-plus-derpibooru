@@ -284,10 +284,14 @@ bool fanboxPageSignedIn(String pageHtml) => RegExp(
 /// HARs) and no guest sign-in link in the nav.
 bool boothPageSignedIn(String pageHtml) {
   final String lower = pageHtml.toLowerCase();
+  // §1268: only the VISIBLE nav label vetoes. A sign_in
+  // href alone also rides signed pages (footer/switch
+  // account payload), and vetoing on it kept Confirm dark
+  // after a real Android sign-in, so the signed jar was
+  // never saved and likes/Favorites ran on the guest
+  // plaza jar §1259 diagnosed. Guest home still shows
+  // the visible "Sign In" label (PC capture §1259).
   final bool guest =
-      lower.contains('accounts.booth.pm/sign_in') ||
-      lower.contains('booth.pm/sign_in') ||
-      lower.contains('/users/sign_in') ||
       RegExp(r'(^|[\s>])sign in([\s<]|$)').hasMatch(lower);
   if (guest) return false;
   return lower.contains('accounts.booth.pm/wish_lists') ||

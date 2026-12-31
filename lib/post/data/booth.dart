@@ -1387,12 +1387,67 @@ Future<List<Post>> boothWishListPosts(
   );
 }
 
+/// §1268: wish-list XHR script — stands on the
+/// wish_lists page (HAR booth-my-likes shape: that page's
+/// CSRF + XHR JSON), instead of navigating straight to
+/// the JSON document, which Android answered with a
+/// sign-in redirect shell while Favorites sat skeleton.
+String boothWishListHiddenScript(int page) =>
+    '(async()=>{try{'
+    'var m=document.querySelector("meta[name=csrf-token]");'
+    "var csrf=m?m.getAttribute('content'):'';"
+    "var guest=/\\bsign in\\b/i.test(document.body?document.body.innerText:'');"
+    "if(guest){post(JSON.stringify({outcome:'guest'}));return;}"
+    "var r=await fetch('/wish_list_name_items.json?page=$page',"
+    "{credentials:'include',headers:{'Accept':'application/json',"
+    "'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':csrf}});"
+    'var t=await r.text();var j=null;'
+    'try{j=JSON.parse(t);}catch(e){}'
+    "post(JSON.stringify({outcome:(r.ok&&j)?'ok':'failed',"
+    'status:r.status,json:j}));'
+    "}catch(e){post(JSON.stringify({outcome:'error'}));}})();";
+
 Future<List<Post>?> _boothWishListWebView(
   int page, {
   required Duration timeout,
   Map<String, String> seedCookies = const {},
   Map<String, String> seedWebStorage = const {},
 }) async {
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  if (runner != null && timeout > Duration.zero) {
+    try {
+      final String envelope = await runner(
+        pageUrl: 'https://accounts.booth.pm/wish_lists',
+        script: boothWishListHiddenScript(page),
+        waitForLoad: true,
+        seedCookies: seedCookies,
+        seedWebStorage: seedWebStorage,
+      ).timeout(timeout);
+      final Object? decoded = jsonDecode(envelope);
+      if (decoded is Map) {
+        _logger.info(
+          'BoothFeed leg=hidden outcome=${decoded['outcome']} '
+          'status=${decoded['status']} favorites=true page=$page '
+          'seeded=${seedCookies.length} '
+          'storage=${seedWebStorage.length}',
+        );
+        if (decoded['outcome'] == 'ok') {
+          return boothPostsFromItemListJson(
+            decoded['json'],
+            favorited: true,
+          );
+        }
+        if (decoded['outcome'] == 'guest') return null;
+      }
+    } on Object catch (error) {
+      _logger.info(
+        'BoothFeed leg=hidden '
+        'outcome=${hiddenSessionFailureOutcome(error)} '
+        'favorites=true page=$page seeded=${seedCookies.length} '
+        'storage=${seedWebStorage.length}',
+      );
+    }
+  }
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   if (reader == null || timeout <= Duration.zero) return null;
   try {
@@ -1536,6 +1591,8 @@ String boothWishHiddenScript(int id) =>
     'var m=document.querySelector("meta[name=csrf-token]");'
     "var csrf=m?m.getAttribute('content'):'';"
     "if(!csrf){post(JSON.stringify({outcome:'no-csrf'}));return;}"
+    "if(/\\bsign in\\b/i.test(document.body?document.body.innerText:''))"
+    "{post(JSON.stringify({outcome:'guest'}));return;}"
     "var r=await fetch('/items/$id/wish_list',"
     "{method:'POST',credentials:'include',"
     "headers:{'Accept':'application/json, text/javascript, */*; q=0.01',"
