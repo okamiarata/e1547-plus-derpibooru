@@ -46,7 +46,7 @@ void main() {
     final String query = File(
       'lib/post/data/query.dart',
     ).readAsStringSync();
-    expect(query, contains("'itaku-feed-1271'"));
+    expect(query, contains("'itaku-feed-1276'"));
     expect(query, isNot(contains('itaku-newest-1192')));
     expect(
       'onPageRefetched: itakuNewest ? itakuFirstPageOnlyRefetch : null'

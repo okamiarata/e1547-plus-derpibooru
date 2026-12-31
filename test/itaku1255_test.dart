@@ -93,7 +93,7 @@ void main() {
       containsAll(<String>['SFW', 'Questionable', 'NSFW']),
     );
     expect(homeQuery.containsKey('is_video'), isFalse);
-    expect(homeQuery.containsKey('by_following'), isFalse);
+    expect(homeQuery['by_following'], 'false'); // §1276 HAR shape
     // Enmienda 19:24: app Hot sends order:rank; it
     // must read Images Trending (-num_likes) with
     // NSFW maturity, never Feed/text leg, and All

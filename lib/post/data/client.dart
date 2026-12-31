@@ -331,6 +331,12 @@ class PostClient {
   /// §1188 Nyiff furry comic reader (guest only).
   bool get _isNyiff => isNyiffHost(identity.host);
 
+  /// §1280 LionWebsite furry comics (guest only).
+  bool get _isLionWebsite => isLionWebsiteHost(identity.host);
+
+  /// §1280 Yiff Party furry image board (guest only).
+  bool get _isYiffParty => isYiffPartyHost(identity.host);
+
   /// §997 TMOHentai manga adult Spanish.
   bool get _isTmoHentai => isTmoHentaiHost(identity.host);
 
@@ -952,6 +958,26 @@ class PostClient {
     }
   }
 
+  void _throwIfLionWebsite(String action) {
+    if (_isLionWebsite) {
+      throw UnsupportedError(
+        '$action is not supported on LionWebsite: '
+        'guest reads only in the app. Use local '
+        'bookmarks.',
+      );
+    }
+  }
+
+  void _throwIfYiffParty(String action) {
+    if (_isYiffParty) {
+      throw UnsupportedError(
+        '$action is not supported on Yiff Party: '
+        'guest reads only in the app. Use local '
+        'bookmarks.',
+      );
+    }
+  }
+
   void _throwIfNhentai(String action) {
     if (_isNhentai) {
       throw UnsupportedError(
@@ -1375,23 +1401,26 @@ class PostClient {
       try {
         html =
             await (furAffinityWebReadDocument ??
-                FurAffinityWebExecutor.readDocument)(
-              // §1223: seed on the canonical www host the page
-              // actually serves on, not the apex identity host.
-              host: Uri.parse(_faBaseUrl).host,
-              url: _faAbsoluteUrl(path, queryParameters),
-              // §1190: the hidden leg never received the §1161
-              // seeding — it was born guest on PC, so a Dio
-              // challenge/signed-out read died again in the
-              // hidden browser even right after Reconnect.
-              seedCookies: hiddenSeedCookies(identity.headers),
-              seedWebStorage: customHostWebStorageRawEntries(identity.headers),
-            ).timeout(
-              // §1251: queue wait + navigate + challenge poll
-              // must end in the original honest failure, never
-              // an eternal scroll spinner.
-              const Duration(seconds: 40),
-            );
+                    FurAffinityWebExecutor.readDocument)(
+                  // §1223: seed on the canonical www host the page
+                  // actually serves on, not the apex identity host.
+                  host: Uri.parse(_faBaseUrl).host,
+                  url: _faAbsoluteUrl(path, queryParameters),
+                  // §1190: the hidden leg never received the §1161
+                  // seeding — it was born guest on PC, so a Dio
+                  // challenge/signed-out read died again in the
+                  // hidden browser even right after Reconnect.
+                  seedCookies: hiddenSeedCookies(identity.headers),
+                  seedWebStorage: customHostWebStorageRawEntries(
+                    identity.headers,
+                  ),
+                )
+                .timeout(
+                  // §1251: queue wait + navigate + challenge poll
+                  // must end in the original honest failure, never
+                  // an eternal scroll spinner.
+                  const Duration(seconds: 40),
+                );
       } on Object {
         // The helper could not run (not mounted, busy, no desktop
         // WebView runtime): the original failure stands.
@@ -1678,9 +1707,7 @@ class PostClient {
       // favorites even started, doubling the skeleton wait.
       final String username = favUser == 'me'
           ? identity.username ??
-                await _furAffinitySessionUsername(
-                  cancelToken: cancelToken,
-                ) ??
+                await _furAffinitySessionUsername(cancelToken: cancelToken) ??
                 ''
           : favUser;
       final List<Post> posts = await _faPagedList(
@@ -2300,6 +2327,20 @@ class PostClient {
       }
       return post;
     }
+    if (_isLionWebsite) {
+      final Post post = await _getLionWebsite(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
+    if (_isYiffParty) {
+      final Post post = await _getYiffParty(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
     if (_isHentaiDb) {
       final Post post = await _getHentaiDb(id, cancelToken: cancelToken);
       if (postIsProhibited(host: identity.host, post: post)) {
@@ -2857,6 +2898,8 @@ class PostClient {
         _isVerMangaPorno ||
         _isNhentai ||
         _isNyiff ||
+        _isLionWebsite ||
+        _isYiffParty ||
         _isTmoHentai ||
         _isComix ||
         _isBatCave ||
@@ -2945,6 +2988,20 @@ class PostClient {
     }
     if (_isNyiff) {
       return _searchNyiff(page: page, query: query, cancelToken: cancelToken);
+    }
+    if (_isLionWebsite) {
+      return _searchLionWebsite(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isYiffParty) {
+      return _searchYiffParty(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
     }
     if (_isHentaiDb) {
       return _searchHentaiDb(
@@ -3476,10 +3533,7 @@ class PostClient {
             limit: limit,
             // §1254: restart from the original animated
             // query, not the exhausted fallback form.
-            query: {
-              ...?query,
-              'tags': animatedFallbackBaseTags ?? tags,
-            },
+            query: {...?query, 'tags': animatedFallbackBaseTags ?? tags},
             rawQuery: rawQuery,
             guest: true,
             omitFilter: true,
@@ -3770,6 +3824,50 @@ class PostClient {
       final List<Post> resolved = [
         for (final int id in ids)
           if (nyiffKnownPost(id) case final Post post) post,
+      ];
+      resolved.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
+      return resolved.isEmpty ? found : resolved;
+    }
+    if (_isLionWebsite) {
+      final List<Post> found = [];
+      for (final int id in ids) {
+        final Post? known = lionWebsiteKnownPost(id);
+        if (known != null && known.relationships.children.isNotEmpty) {
+          found.add(known);
+          continue;
+        }
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      final List<Post> resolved = [
+        for (final int id in ids)
+          if (lionWebsiteKnownPost(id) case final Post post) post,
+      ];
+      resolved.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
+      return resolved.isEmpty ? found : resolved;
+    }
+    if (_isYiffParty) {
+      final List<Post> found = [];
+      for (final int id in ids) {
+        final Post? known = yiffPartyKnownPost(id);
+        if (known != null && !isYiffPartyPartialPost(known)) {
+          found.add(known);
+          continue;
+        }
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      final List<Post> resolved = [
+        for (final int id in ids)
+          if (yiffPartyKnownPost(id) case final Post post) post,
       ];
       resolved.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
       return resolved.isEmpty ? found : resolved;
@@ -4435,6 +4533,8 @@ class PostClient {
     _throwIfVerMangaPorno('Editing posts');
     _throwIfNhentai('Editing posts');
     _throwIfNyiff('Editing posts');
+    _throwIfLionWebsite('Editing posts');
+    _throwIfYiffParty('Editing posts');
     _throwIfTmoHentai('Editing posts');
     _throwIfHentaiDb('Editing posts');
     _throwIfMyGallery('Editing posts');
@@ -4477,6 +4577,19 @@ class PostClient {
     _throwIfVerMangaPorno('Voting');
     _throwIfNhentai('Voting');
     _throwIfNyiff('Voting');
+    // §1280: Yiff Party guest upvote (HAR react
+    // LIKE); downvote was not captured, never
+    // invented.
+    if (_isYiffParty) {
+      if (!upvote) {
+        throw UnsupportedError(
+          'Downvoting is not supported on Yiff Party '
+          'in the app yet.',
+        );
+      }
+      return yiffPartyUpvote(dio, id).then((_) {});
+    }
+    _throwIfLionWebsite('Voting');
     _throwIfTmoHentai('Voting');
     _throwIfHentaiDb('Voting');
     _throwIfMyGallery('Voting');
@@ -4527,6 +4640,11 @@ class PostClient {
   }
 
   String? _faSessionUsername;
+
+  /// §1284: Kurosearch site favourites (IndexedDB in
+  /// the web-session profile) sync into the app list
+  /// once per client; later pages reuse the merge.
+  bool _kurosearchFavouritesSynced = false;
 
   /// The username the saved FurAffinity session actually
   /// belongs to, read from the signed-in navigation of the
@@ -4669,9 +4787,52 @@ class PostClient {
       // §687 Kurosearch favourites are local in the app
       // (kurosearch.com/favourites, no dedicated account):
       // newest first, posts refetched by id with the pair.
-      final List<int> ids = await KurosearchFavourites.instance.ids(
+      // §1284: the site's own favourites live in its
+      // IndexedDB store in the web-session profile (Drive
+      // backup manual), never on the rule34 account list
+      // §1260 read — sync those ids in once per client
+      // through the seeded hidden session on /favourites.
+      // A failed/empty sync never clears the app list and
+      // the §1260 account fill below stays as fallback.
+      List<int> ids = await KurosearchFavourites.instance.ids(
         identity.username,
       );
+      if (!_kurosearchFavouritesSynced) {
+        _kurosearchFavouritesSynced = true;
+        final WebsitePageScriptRunner? runner =
+            websitePageScriptRunner;
+        String outcome = 'no-runner';
+        int siteCount = 0;
+        if (runner != null) {
+          try {
+            final String text = await runner(
+              pageUrl: rule34KurosearchFavouritesUrl,
+              script: kurosearchFavouritesSyncScript,
+              seedCookies: hiddenSeedCookies(identity.headers),
+              seedWebStorage: customHostWebStorageRawEntries(
+                identity.headers,
+              ),
+            ).timeout(const Duration(seconds: 25));
+            final parsed = kurosearchFavouritesSyncParse(
+              jsonDecode(text),
+            );
+            outcome = parsed.outcome;
+            siteCount = parsed.ids.length;
+            if (parsed.ids.isNotEmpty) {
+              ids = await KurosearchFavourites.instance
+                  .mergeSiteIds(identity.username, parsed.ids);
+            }
+          } on Object catch (error) {
+            outcome = hiddenSessionFailureOutcome(error);
+          }
+        }
+        Logger('Kurosearch').info(
+          'Kurosearch leg=favorites-sync outcome=$outcome '
+          'site=$siteCount local=${ids.length} '
+          'seeded=${hiddenSeedCookies(identity.headers).length} '
+          'storage=${customHostWebStorageRawEntries(identity.headers).length}',
+        );
+      }
       final int pageNumber = page ?? 1;
       final int perPage = (limit ?? 30).clamp(1, 100);
       // §1260: local list alone only holds new app likes;
@@ -4706,9 +4867,11 @@ class PostClient {
       final String? username = identity.username;
       if (plan.fill > 0 && username != null && username.isNotEmpty) {
         int apiStart = plan.apiStart;
-        for (int attempt = 0;
-            attempt < 3 && posts.length < perPage;
-            attempt++) {
+        for (
+          int attempt = 0;
+          attempt < 3 && posts.length < perPage;
+          attempt++
+        ) {
           final List<Post> account;
           try {
             account = await _rule34Posts(
@@ -4722,8 +4885,7 @@ class PostClient {
             break;
           }
           if (account.isEmpty) break;
-          for (final Post post
-              in account.skip(apiStart % perPage)) {
+          for (final Post post in account.skip(apiStart % perPage)) {
             if (posts.length >= perPage) break;
             if (ids.contains(post.id) ||
                 postIsProhibited(
@@ -5378,6 +5540,8 @@ class PostClient {
     _throwIfVerComicsPorno('Adding server-side favorites');
     _throwIfVerMangaPorno('Adding server-side favorites');
     _throwIfNyiff('Adding server-side favorites');
+    _throwIfLionWebsite('Adding server-side favorites');
+    _throwIfYiffParty('Adding server-side favorites');
     if (_isNhentai) return _nhentaiSetFavorite(postId, favorite: true);
     if (_isTmoHentai) return _tmoHentaiSetFavorite(postId, favorite: true);
     _throwIfHentaiDb('Adding server-side favorites');
@@ -5487,6 +5651,8 @@ class PostClient {
     _throwIfVerComicsPorno('Removing server-side favorites');
     _throwIfVerMangaPorno('Removing server-side favorites');
     _throwIfNyiff('Removing server-side favorites');
+    _throwIfLionWebsite('Removing server-side favorites');
+    _throwIfYiffParty('Removing server-side favorites');
     if (_isNhentai) return _nhentaiSetFavorite(postId, favorite: false);
     if (_isTmoHentai) return _tmoHentaiSetFavorite(postId, favorite: false);
     _throwIfHentaiDb('Removing server-side favorites');
@@ -9159,6 +9325,93 @@ class PostClient {
     }
   }
 
+  Future<List<Post>> _searchLionWebsite({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final RegExpMatch? pool = RegExp(r'pool:(\d+)').firstMatch(tags);
+    if (pool != null) {
+      if ((page ?? 1) > 1) return const [];
+      final Post comic = await _getLionWebsite(
+        int.parse(pool.group(1)!),
+        cancelToken: cancelToken,
+      );
+      return [
+        comic,
+        for (final int child in comic.relationships.children)
+          if (lionWebsiteKnownPost(child) case final Post p) p,
+      ];
+    }
+    try {
+      return await lionWebsiteSearch(
+        dio,
+        tags: tags,
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+    } on LionWebsiteException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<Post> _getLionWebsite(int id, {CancelToken? cancelToken}) async {
+    final Post? known = lionWebsiteKnownPost(id);
+    if (known != null && known.relationships.parentId != null) {
+      return known;
+    }
+    final int comicId = lionWebsiteComicIdForPage(id) ?? id;
+    try {
+      final detail = await lionWebsiteDetail(
+        dio,
+        comicId,
+        cancelToken: cancelToken,
+      );
+      return id == detail.post.id
+          ? detail.post
+          : (lionWebsiteKnownPost(id) ?? detail.post);
+    } on LionWebsiteException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Post>> _searchYiffParty({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      return await yiffPartySearch(
+        dio,
+        tags: query?['tags'] ?? '',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+    } on YiffPartyException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<Post> _getYiffParty(int id, {CancelToken? cancelToken}) async {
+    final Post? known = yiffPartyKnownPost(id);
+    if (known != null && !isYiffPartyPartialPost(known)) {
+      return known;
+    }
+    final String? slug = yiffPartySlugForId(id);
+    if (slug == null) {
+      throw UnsupportedError(
+        'Abre este post desde el listado de Yiff '
+        'Party primero.',
+      );
+    }
+    try {
+      return await yiffPartyDetail(dio, slug, cancelToken: cancelToken);
+    } on YiffPartyException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
   Future<List<Post>> _searchVerComicsPorno({
     int? page,
     QueryMap? query,
@@ -11486,8 +11739,9 @@ class PostClient {
         );
       }
       final int seeded = hiddenSeedCookies(identity.headers).length;
-      final int storage =
-          customHostWebStorageRawEntries(identity.headers).length;
+      final int storage = customHostWebStorageRawEntries(
+        identity.headers,
+      ).length;
       final String text;
       try {
         text = await runner(
@@ -11871,9 +12125,10 @@ class PostClient {
           final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
           if (fetcher != null) {
             leg = 'hidden';
-            final Map<String, String> seed = hiddenSeedCookies(
-              identity.headers,
-            );
+            // §1285: transport cookies stripped
+            // (§1278 twin), session/storage intact.
+            final Map<String, String> seed =
+                hiddenSeedCookiesWithoutTransport(identity.headers);
             final Map<String, String> storage = customHostWebStorageRawEntries(
               identity.headers,
             );
@@ -15115,13 +15370,99 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     try {
-      return await itakuSearchPage(
+      final ItakuSearchPage page = await itakuSearchPage(
         dio,
         translated,
         cursor: cursor,
         limit: limit,
         cancelToken: cancelToken,
       );
+      // §1276 (Okami 2026-12-31 09:51 CST, PC build
+      // §1266–§1275: «itaku si muestra newest en home
+      // pero no nsfw»): newest (§1271) landed and the
+      // token seeding (§1272) is in, yet no NSFW — a
+      // saved token can be expired or the wrong stored
+      // entry, so Dio still reads guest and the site
+      // caps maturity. When NSFW was asked, a session
+      // is saved and Dio served zero e-rated rows,
+      // retry once in the hidden website session
+      // seeded cookies + Web Storage (Favorites §1191
+      // leg, token scanned in-page); its page wins
+      // only if it actually carries NSFW.
+      final bool nsfwAsked = translated.maturityRatings.contains('NSFW');
+      final bool sessionSaved =
+          customHostBearerToken(identity.headers) != null ||
+          hasItakuSession(identity.headers);
+      if (!nsfwAsked ||
+          !sessionSaved ||
+          translated.favUsername != null ||
+          translated.textPosts ||
+          translated.username != null ||
+          page.posts.any((post) => post.rating == Rating.e)) {
+        return page;
+      }
+      final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+      if (runner == null) return page;
+      final Map<String, String> seed = hiddenSeedCookies(identity.headers);
+      final Map<String, String> storage = customHostWebStorageRawEntries(
+        identity.headers,
+      );
+      try {
+        final String envelope = await runner(
+          pageUrl: itakuBaseUrl,
+          script: itakuStarredHiddenScript(
+            itakuImagesUrl(
+              itakuImagesQueryParams(
+                translated,
+                pageSize: limit.clamp(1, 30),
+                cursor: cursor,
+              ),
+            ),
+          ),
+          waitForLoad: true,
+          seedCookies: seed,
+          seedWebStorage: storage,
+        ).timeout(const Duration(seconds: 25));
+        final ({String outcome, int status, Object? data}) hidden =
+            itakuStarredHiddenOutcome(envelope);
+        final List<Post> posts = [
+          if (hidden.data is Map)
+            for (final Object? row
+                in (hidden.data as Map)['results'] as List? ?? const [])
+              if (row is Map &&
+                  itakuPostFromImage(
+                        row.map((k, v) => MapEntry(k.toString(), v)),
+                      ) !=
+                      null)
+                itakuPostFromImage(
+                  row.map((k, v) => MapEntry(k.toString(), v)),
+                )!,
+        ];
+        final int nsfw = posts.where((post) => post.rating == Rating.e).length;
+        Logger('ItakuFeed').info(
+          'ItakuFeed leg=hidden outcome=nsfw-${hidden.outcome} '
+          'status=${hidden.status} nsfw=$nsfw '
+          'seeded=${seed.length} storage=${storage.length}',
+        );
+        if (nsfw == 0) return page;
+        final Object? links = hidden.data is Map
+            ? (hidden.data as Map)['links']
+            : null;
+        final String? next = links is Map ? links['next']?.toString() : null;
+        return (
+          posts: posts,
+          nextCursor: next == null
+              ? null
+              : Uri.tryParse(next)?.queryParameters['cursor'],
+        );
+      } on Object catch (err) {
+        Logger('ItakuFeed').info(
+          'ItakuFeed leg=hidden '
+          'outcome=nsfw-${hiddenSessionFailureOutcome(err)} '
+          'seeded=${seed.length} storage=${storage.length}',
+        );
+        return page;
+      }
     } on ItakuException catch (e) {
       if (translated.favUsername == null ||
           (e.status != 401 && e.status != 403)) {
@@ -15331,8 +15672,7 @@ class PostClient {
           filtered++;
           continue;
         }
-        if (effective.rating != null &&
-            post.rating.name != effective.rating) {
+        if (effective.rating != null && post.rating.name != effective.rating) {
           filtered++;
           continue;
         }
@@ -15377,6 +15717,13 @@ class PostClient {
       // §1272: prove NSFW on device — maturity asked
       // and e-rated rows served, counts only.
       'maturity': effective.maturityRatings.join('+'),
+      // §1276: session seeded or guest, counts only —
+      // separates encoding from auth on device.
+      'seeded':
+          customHostBearerToken(identity.headers) != null ||
+              hasItakuSession(identity.headers)
+          ? 1
+          : 0,
       'nsfw': collected.where((post) => post.rating == Rating.e).length,
       'filtered': filtered,
       'newest': collected.isEmpty
@@ -20384,7 +20731,10 @@ class PostClient {
     // §1206: seed cookies + Web Storage (poster gained
     // storage seeding; cookie-only could run guest,
     // §1181 shape) and log counts only.
-    final Map<String, String> seed = hiddenSeedCookies(identity.headers);
+    // §1278: session-only seed — the full family jar
+    // carried an accounts-minted clearance www
+    // challenges (see pixivHiddenSeedCookies).
+    final Map<String, String> seed = pixivHiddenSeedCookies(identity.headers);
     final Map<String, String> storage = customHostWebStorageRawEntries(
       identity.headers,
     );
@@ -20405,6 +20755,8 @@ class PostClient {
               : {'bookmark_id': bookmarkId.toString()},
         ),
         csrfTokenFromPage: true,
+        // §1278: site XHR shape, like other write legs.
+        headers: const {'x-requested-with': 'XMLHttpRequest'},
         seedCookies: seed,
         seedWebStorage: storage,
       ).timeout(const Duration(seconds: 25));
@@ -20470,6 +20822,8 @@ class PostClient {
               'Referer': '$pixivBaseUrl/artworks/$illustId',
               'Origin': pixivBaseUrl,
               'x-csrf-token': token,
+
+              'x-requested-with': 'XMLHttpRequest',
             },
             validateStatus: (status) => status != null && status < 500,
           ),
@@ -20502,6 +20856,8 @@ class PostClient {
             'Referer': '$pixivBaseUrl/artworks/$illustId',
             'Origin': pixivBaseUrl,
             'x-csrf-token': token,
+
+            'x-requested-with': 'XMLHttpRequest',
           },
           validateStatus: (status) => status != null && status < 500,
         ),

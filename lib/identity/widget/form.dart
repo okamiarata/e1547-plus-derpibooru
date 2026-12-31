@@ -648,7 +648,9 @@ class _AccountFormState extends State<AccountForm> {
                 // §1042: no sign-in exists on either site.
                 if (isVerComicsPornoHost(hostController.text) ||
                     isVerMangaPornoHost(hostController.text) ||
-                    isNyiffHost(hostController.text)) {
+                    isNyiffHost(hostController.text) ||
+                    isLionWebsiteHost(hostController.text) ||
+                    isYiffPartyHost(hostController.text)) {
                   return const _VerGuestAddInfoCard();
                 }
                 final String? method = customHostSignInMethod(

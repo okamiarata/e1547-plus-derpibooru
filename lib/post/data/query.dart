@@ -176,6 +176,14 @@ extension PostQuerying on PostClient {
               isNyiffPartialPost(incoming) && !isNyiffPartialPost(existing)
               ? existing
               : incoming
+        // §1280: a LionWebsite card (no pages) must
+        // never overwrite the detail already cached.
+        : isLionWebsiteHost(identity.host)
+        ? (existing, incoming) =>
+              isLionWebsitePartialPost(incoming) &&
+                  !isLionWebsitePartialPost(existing)
+              ? existing
+              : incoming
         // §1097: a Hanimu list card must never
         // overwrite the detail already cached.
         : isHanimuHost(identity.host)
@@ -253,6 +261,10 @@ extension PostQuerying on PostClient {
       // §1188: Nyiff list cards carry no tags;
       // detail fetches on open, never the card.
       isNyiffHost(identity.host) ||
+      // §1280: LionWebsite cards carry no pages.
+      isLionWebsiteHost(identity.host) ||
+      // §1280: Yiff Party cards carry no tags.
+      isYiffPartyHost(identity.host) ||
       // §1072: HentaiDB manga list cards carry no
       // tags/description/pages; detail fetches on open.
       isHentaiDbHost(identity.host) ||
@@ -384,13 +396,16 @@ extension PostQuerying on PostClient {
     // §1251–§1265 build (whose all-pages refetch died
     // on 429 and kept painting them) must not pose as
     // the current Home/Hot feed either.
+    // §1276: bumped once more — §1266–§1275 pages
+    // served no NSFW and must not pose as the
+    // NSFW-inclusive feed.
     final bool itakuNewest = isItakuHost(identity.host);
     return InfiniteQuery<List<int>, int>(
       cache: queryCache,
       key: [
         ...queryKey,
         if (faRecent) 'fa-recent',
-        if (itakuNewest) 'itaku-feed-1271',
+        if (itakuNewest) 'itaku-feed-1276',
         _nsfwCacheKey,
         query,
       ],

@@ -593,6 +593,53 @@ String? pixivSessionOnlyCookieHeader(String? header) {
   return 'PHPSESSID=$session';
 }
 
+/// §1278 (Okami 2026-12-31 10:00 CST, PC build
+/// §1266–§1275: «Y los likes aun no funcionan en
+/// pixiv, igual hay que checar por que dejaron de
+/// funcionar desde hace varias builds», bot check
+/// toast): seed map for the hidden Pixiv write leg.
+/// §1139/§1161/§1206 seeded the whole family jar —
+/// including a `cf_clearance` minted on
+/// accounts.pixiv.net, which the transport notes
+/// above prove Cloudflare answers with a fresh bot
+/// check on www, plus FANBOX/BOOTH cookies www
+/// never issued. Dio reads already retry
+/// session-only for exactly this; the hidden leg
+/// never did, so it stood on the interstitial and
+/// the Dio bot-check error resurfaced. Seed only
+/// the signed session (normalized); the top-level
+/// navigation mints its own www clearance.
+Map<String, String> pixivHiddenSeedCookies(
+  Map<String, String>? headers,
+) {
+  final String? session = pixivSessionCookie(headers);
+  if (!isSignedPixivSessionCookieValue(session)) return const {};
+  return {'PHPSESSID': session!};
+}
+
+/// §1279 (Okami 2026-12-31 10:08 CST, PC build
+/// §1266–§1275: Pixiv/BOOTH failing, FANBOX New/
+/// Follows also Reconnect while Recommended guest
+/// loads): seed map for the hidden FANBOX legs.
+/// The signed reads ran the hidden fetcher/reader
+/// with NO seed at all — on PC that window is born
+/// guest (§1161), so New/Follows fell to Reconnect
+/// whenever the Dio cookie was missing/rejected,
+/// while guest Recommended/search kept loading.
+/// Writes seeded the whole family jar (§1278 twin:
+/// accounts clearance + Pixiv/BOOTH cookies FANBOX
+/// never issued). Seed only FANBOXSESSID; the
+/// top-level navigation mints its own clearance.
+/// Guest/missing seeds nothing, never invented.
+Map<String, String> fanboxHiddenSeedCookies(
+  Map<String, String>? headers,
+) {
+  final String? session =
+      _parseCookieHeader(_storedCookieHeader(headers))['FANBOXSESSID'];
+  if (session == null || session.isEmpty) return const {};
+  return {'FANBOXSESSID': session};
+}
+
 /// [header] without the Cloudflare transport cookies, or null
 /// when it carries none (nothing to strip). The session cookie
 /// and every other cookie stay exactly as stored.

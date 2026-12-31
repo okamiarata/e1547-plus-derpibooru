@@ -1337,6 +1337,12 @@ Future<List<Post>> boothWishListPosts(
       favorited: true,
     );
     if (posts.isNotEmpty) return posts;
+    // §1277: an empty JSON on a page that itself proves
+    // sign-in (§1259/§1268 markers) is a legitimate empty
+    // wish list; empty without that proof is the guest
+    // plaza jar answering, never proof (PC 2026-12-31:
+    // "wish list is empty" while favorites exist).
+    if (boothPageSignedIn(html)) return const [];
     // §1175 (Okami, 2026-12-29 23:48 CST, PC): Favorites
     // said the wish list was empty with the BOOTH session
     // saved. An empty Dio answer is not proof: a guest/
@@ -1392,19 +1398,34 @@ Future<List<Post>> boothWishListPosts(
 /// CSRF + XHR JSON), instead of navigating straight to
 /// the JSON document, which Android answered with a
 /// sign-in redirect shell while Favorites sat skeleton.
+/// §1277 (Okami, 2026-12-31 09:58 CST, PC): the guest
+/// early-exit also skipped the direct JSON document leg
+/// that carried the reference build 49009385220
+/// (§132–§136, profile/Favorites loading on Android),
+/// and an empty XHR from a guest plaza jar was accepted
+/// as a legitimate empty wish list. The script now
+/// always fetches and reports the page's own sign-in
+/// proof (account hrefs, no visible Sign In label —
+/// boothPageSignedIn in-page); only empty+signed is
+/// legitimate, everything else falls to the document leg.
 String boothWishListHiddenScript(int page) =>
     '(async()=>{try{'
     'var m=document.querySelector("meta[name=csrf-token]");'
     "var csrf=m?m.getAttribute('content'):'';"
-    "var guest=/\\bsign in\\b/i.test(document.body?document.body.innerText:'');"
-    "if(guest){post(JSON.stringify({outcome:'guest'}));return;}"
+    "var text=document.body?document.body.innerText:'';"
+    "var hrefs=Array.from(document.querySelectorAll('a'))"
+    ".map(function(a){return a.href;}).join(' ');"
+    "var guest=/(^|\\s)sign in(\\s|\$)/i.test(text);"
+    'var signed=!guest&&(/accounts\\.booth\\.pm\\/'
+    '(wish_lists|library|following)/.test(hrefs)||'
+    "/\\/sign_out/.test(hrefs)||/sign out|log out/i.test(text));"
     "var r=await fetch('/wish_list_name_items.json?page=$page',"
     "{credentials:'include',headers:{'Accept':'application/json',"
     "'X-Requested-With':'XMLHttpRequest','X-CSRF-Token':csrf}});"
     'var t=await r.text();var j=null;'
     'try{j=JSON.parse(t);}catch(e){}'
     "post(JSON.stringify({outcome:(r.ok&&j)?'ok':'failed',"
-    'status:r.status,json:j}));'
+    'status:r.status,signed:signed,json:j}));'
     "}catch(e){post(JSON.stringify({outcome:'error'}));}})();";
 
 Future<List<Post>?> _boothWishListWebView(
@@ -1425,19 +1446,24 @@ Future<List<Post>?> _boothWishListWebView(
       ).timeout(timeout);
       final Object? decoded = jsonDecode(envelope);
       if (decoded is Map) {
+        final List<Post> scriptPosts = decoded['outcome'] == 'ok'
+            ? boothPostsFromItemListJson(decoded['json'], favorited: true)
+            : const [];
         _logger.info(
           'BoothFeed leg=hidden outcome=${decoded['outcome']} '
-          'status=${decoded['status']} favorites=true page=$page '
+          'status=${decoded['status']} signed=${decoded['signed']} '
+          'posts=${scriptPosts.length} favorites=true page=$page '
           'seeded=${seedCookies.length} '
           'storage=${seedWebStorage.length}',
         );
-        if (decoded['outcome'] == 'ok') {
-          return boothPostsFromItemListJson(
-            decoded['json'],
-            favorited: true,
-          );
+        if (scriptPosts.isNotEmpty) return scriptPosts;
+        // §1277: empty is legitimate only with the page's
+        // own sign-in proof; guest/failed/empty-unproven
+        // falls through to the direct JSON document leg
+        // of the reference build, never returns early.
+        if (decoded['outcome'] == 'ok' && decoded['signed'] == true) {
+          return const [];
         }
-        if (decoded['outcome'] == 'guest') return null;
       }
     } on Object catch (error) {
       _logger.info(
@@ -1458,13 +1484,21 @@ Future<List<Post>?> _boothWishListWebView(
       seedWebStorage: seedWebStorage,
     ).timeout(timeout);
     final Object? json = boothJsonFromDocument(document);
+    final List<Post> documentPosts = json == null
+        ? const []
+        : boothPostsFromItemListJson(json, favorited: true);
     _logger.info(
       'BoothFeed leg=hidden outcome=${json == null ? 'unusable' : 'ok'} '
+      'posts=${documentPosts.length} '
       'favorites=true page=$page seeded=${seedCookies.length} '
       'storage=${seedWebStorage.length}',
     );
-    if (json == null) return null;
-    return boothPostsFromItemListJson(json, favorited: true);
+    if (documentPosts.isNotEmpty) return documentPosts;
+    // §1277: the bare JSON document carries no sign-in
+    // proof, so its empty answer is unproven (guest jar
+    // reads empty too) — null lets the caller name the
+    // reconnect instead of a false empty wish list.
+    return null;
   } on Object catch (error) {
     _logger.info(
       'BoothFeed leg=hidden '

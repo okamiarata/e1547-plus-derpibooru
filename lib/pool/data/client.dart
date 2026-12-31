@@ -83,6 +83,8 @@ class PoolClient {
 
   bool get _isNyiff => isNyiffHost(identity.host);
 
+  bool get _isLionWebsite => isLionWebsiteHost(identity.host);
+
   bool get _isTmoHentai => isTmoHentaiHost(identity.host);
 
   bool get _isComix => isComixHost(identity.host);
@@ -243,6 +245,9 @@ class PoolClient {
     }
     if (_isNyiff) {
       return _getNyiffPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isLionWebsite) {
+      return _getLionWebsitePool(id: id, cancelToken: cancelToken);
     }
     if (_isTmoHentai) {
       return _getTmoHentaiPool(id: id, cancelToken: cancelToken);
@@ -428,6 +433,13 @@ class PoolClient {
     }
     if (_isNyiff) {
       return _pageNyiffPools(
+        page: page,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isLionWebsite) {
+      return _pageLionWebsitePools(
         page: page,
         query: query,
         cancelToken: cancelToken,
@@ -664,6 +676,7 @@ class PoolClient {
         _isVerMangaPorno ||
         _isNhentai ||
         _isNyiff ||
+        _isLionWebsite ||
         _isTmoHentai ||
         _isComix ||
         _isBatCave ||
@@ -1844,6 +1857,55 @@ class PoolClient {
         for (final Post c in comics) _nyiffPool(c, [c]),
       ];
     } on NyiffException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §1280 LionWebsite pool: one comic, pages in order.
+  Pool _lionWebsitePool(Post comic, List<Post> pages) => Pool(
+    id: comic.id,
+    name: comic.description.split('\n').first,
+    createdAt: comic.createdAt,
+    updatedAt: comic.createdAt,
+    description: comic.sources.firstOrNull ?? '',
+    postIds: [for (final Post p in pages) p.id],
+    postCount: pages.length,
+    active: true,
+  );
+
+  Future<Pool> _getLionWebsitePool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final detail = await lionWebsiteDetail(
+        dio,
+        id,
+        cancelToken: cancelToken,
+        preferCache: true,
+      );
+      return _lionWebsitePool(detail.post, detail.pages);
+    } on LionWebsiteException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<List<Pool>> _pageLionWebsitePools({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final List<Post> comics = await lionWebsiteSearch(
+        dio,
+        tags: query?['search[name_matches]'] ?? query?['tags'] ?? '',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return [
+        for (final Post c in comics) _lionWebsitePool(c, [c]),
+      ];
+    } on LionWebsiteException catch (e) {
       throw UnsupportedError(e.message);
     }
   }

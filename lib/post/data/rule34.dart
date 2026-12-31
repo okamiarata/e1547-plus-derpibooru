@@ -404,4 +404,108 @@ class KurosearchFavourites {
       // In-memory state still applies this run.
     }
   }
+
+  /// §1284: merge ids read from the site's own
+  /// favourites store into the app list (newest app
+  /// likes first, then site ids not already held),
+  /// persisted like [setFavourite]. Returns merged.
+  Future<List<int>> mergeSiteIds(
+    String? userId,
+    List<int> siteIds,
+  ) async {
+    final List<int> current = await ids(userId);
+    final Set<int> seen = current.toSet();
+    for (final int id in siteIds) {
+      if (id > 0 && seen.add(id)) current.add(id);
+    }
+    _cache[_key(userId)] = current;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_key(userId), jsonEncode(current));
+    } on Object {
+      // In-memory state still applies this run.
+    }
+    return List.of(current);
+  }
+}
+
+/// §1284 (Okami 2026-12-31 10:25 CST: «En kurosearch
+/// aun no se sincronizan los favourites, recuerda que
+/// son esos», kurosearch.com/favourites): Kurosearch
+/// has no dedicated account — its favourites live in
+/// the browser profile's IndexedDB `kurosearch` store
+/// `favourite_posts` (prior HAR home chunks:
+/// getAll/put/delete on that store, Drive backup
+/// manual on /account), NOT on the rule34.xxx account
+/// list §1260 read as fav:<id>. Okami's HAR
+/// 2026-12-31 10:27 CST (kurosearch-favourites-
+/// 5b72e158.har, sanitized) confirms it: opening
+/// /favourites fires no account/API request at all —
+/// only SPA assets plus media — and the page chunk
+/// renders the local store's posts/ids directly, so
+/// there is no server list to sync from. Honest
+/// limit: this reads the app web-session profile's
+/// store; favourites held only in an external
+/// browser profile reach it only via the site's own
+/// backup/restore into that profile. This script runs
+/// in the seeded hidden web session standing on
+/// /favourites and answers the stored ids, newest
+/// (indexedAt) first; no values beyond ids leave.
+const String kurosearchFavouritesSyncScript = r'''
+(function(){
+  var done = false;
+  var finish = function(outcome, ids){
+    if (done) return; done = true;
+    post(JSON.stringify({outcome: outcome, ids: ids || []}));
+  };
+  setTimeout(function(){ finish('timeout', []); }, 15000);
+  try {
+    var open = indexedDB.open('kurosearch');
+    open.onerror = function(){ finish('error', []); };
+    open.onsuccess = function(){
+      var db = open.result;
+      try {
+        if (!db.objectStoreNames.contains('favourite_posts')) {
+          finish('no-store', []); return;
+        }
+        var req = db.transaction('favourite_posts', 'readonly')
+          .objectStore('favourite_posts').getAll();
+        req.onerror = function(){ finish('error', []); };
+        req.onsuccess = function(){
+          var rows = (req.result || []).filter(function(r){
+            return r && Number(r.id) > 0;
+          });
+          rows.sort(function(a, b){
+            var ta = a.indexedAt ? new Date(a.indexedAt).getTime() : 0;
+            var tb = b.indexedAt ? new Date(b.indexedAt).getTime() : 0;
+            return tb - ta;
+          });
+          finish(rows.length ? 'ok' : 'empty',
+            rows.map(function(r){ return Number(r.id); }));
+        };
+      } catch (e) { finish('error', []); }
+    };
+  } catch (e) { finish('error', []); }
+})();
+''';
+
+/// §1284: ids from a [kurosearchFavouritesSyncScript]
+/// answer; anything malformed is no sync, never a
+/// guessed list.
+({String outcome, List<int> ids}) kurosearchFavouritesSyncParse(
+  Object? decoded,
+) {
+  if (decoded is! Map) return (outcome: 'error', ids: const []);
+  final Object? raw = decoded['ids'];
+  final List<int> ids = [];
+  final Set<int> seen = {};
+  if (raw is List) {
+    for (final Object? value in raw) {
+      final int id = value is int
+          ? value
+          : int.tryParse('${value ?? ''}') ?? 0;
+      if (id > 0 && seen.add(id)) ids.add(id);
+    }
+  }
+  return (outcome: '${decoded['outcome'] ?? 'error'}', ids: ids);
 }

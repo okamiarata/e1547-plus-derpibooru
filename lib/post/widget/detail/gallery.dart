@@ -104,6 +104,10 @@ bool postNeedsDetailFetch(Client? client, Post post) {
       (isHanimuHost(host) && isHanimuPartialPost(post)) ||
       // §1188: same for Nyiff — list card no tags.
       (isNyiffHost(host) && isNyiffPartialPost(post)) ||
+      // §1280: same for LionWebsite — card has no pages.
+      (isLionWebsiteHost(host) && isLionWebsitePartialPost(post)) ||
+      // §1280: same for Yiff Party — card has no tags.
+      (isYiffPartyHost(host) && isYiffPartyPartialPost(post)) ||
       // DeviantArt list items carry no tags: the detail fetch
       // (oEmbed/metadata) fills them, so never render the seeded
       // list post.

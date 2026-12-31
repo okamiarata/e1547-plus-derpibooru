@@ -8,11 +8,13 @@ import 'package:dio/dio.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/data/actions.dart';
 import 'package:e1547/post/data/furaffinity.dart';
+import 'package:e1547/post/data/inkbunny.dart';
 import 'package:e1547/post/data/local_bookmarks.dart';
 import 'package:e1547/post/data/pixiv.dart';
 import 'package:e1547/post/data/post.dart';
 import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/post/data/sofurry.dart';
+import 'package:e1547/post/data/weasyl.dart';
 import 'package:e1547/post/data/wilddream.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -119,7 +121,46 @@ const String linpxSource = 'linpx';
 
 const String linpxSourceLabel = 'Linpx';
 
+/// §1282 Inkbunny Writing (submission type 12): search and
+/// link import through its API, reusing the saved Gallery
+/// sid when present, guest otherwise.
+const String inkbunnySource = 'inkbunny';
+
+const String inkbunnySourceLabel = 'Inkbunny';
+
+/// §1283 Weasyl literary submissions (subtype literary,
+/// ext txt in the Gallery mapping): search and link import
+/// through the public web search + official API, reusing
+/// the saved Gallery API key when present, guest otherwise.
+const String weasylSource = 'weasyl';
+
+const String weasylSourceLabel = 'Weasyl';
+
 final Logger _linpxLogger = Logger('Linpx');
+
+/// §1281: the one searchable fanfic source list, in menu
+/// order. The Fiction/Stories source picker and the All
+/// search both read this — §1218 wired Linpx search/import
+/// into the client but the picker kept its own copy without
+/// it, so Linpx never appeared in Fanfic sources.
+const Set<String> fanficSearchSources = {
+  fimfictionSource,
+  deviantArtSource,
+  soFurrySource,
+  furAffinitySource,
+  wildDreamSource,
+  furrySearchEngineSource,
+  mlpFictionsSource,
+  ao3Source,
+  iwiftpSource,
+  linpxSource,
+  // §1282: Pixiv novels and Inkbunny Writing were importable
+  // (Pixiv) / readable in Gallery (Inkbunny) but missing here.
+  pixivSource,
+  inkbunnySource,
+  // §1283: Weasyl literary writings, same omission class.
+  weasylSource,
+};
 
 const String mlpFictionsSourceLabel = 'MLP Fictions';
 
@@ -156,6 +197,8 @@ String fanficSourceLabel(String? source) {
     pixivSource => pixivSourceLabel,
     iwiftpSource => iwiftpSourceLabel,
     linpxSource => linpxSourceLabel,
+    inkbunnySource => inkbunnySourceLabel,
+    weasylSource => weasylSourceLabel,
     furrySearchEngineSource => 'Furry Search Engine',
     'epub' => 'EPUB',
     'pdf' => 'PDF',
@@ -188,6 +231,9 @@ class FanficSessions {
     this.furAffinityUsername,
     this.fListHeaders,
     this.pixivHeaders,
+    this.inkbunnyHeaders,
+    this.weasylHeaders,
+    this.weasylUsername,
     this.wildDreamHeaders,
     this.flush,
   });
@@ -211,6 +257,16 @@ class FanficSessions {
   /// import (cookies only to pixiv.net).
   final Map<String, String>? pixivHeaders;
 
+  /// Saved Gallery Inkbunny identity headers (sid reused
+  /// only to inkbunny.net API calls).
+  final Map<String, String>? inkbunnyHeaders;
+
+  /// Saved Gallery Weasyl identity headers + username; the
+  /// API key inside is reused only to weasyl.com (§680: a
+  /// named identity only, never a guest identity's stale key).
+  final Map<String, String>? weasylHeaders;
+  final String? weasylUsername;
+
   /// Saved Gallery WildDream identity headers, reused for
   /// article search/import (cookie only to www.wilddream.net,
   /// filtered in the transport; phone 2026-12-11: guest
@@ -225,6 +281,9 @@ class FanficSessions {
       soFurryWebsiteCookie != null && soFurryWebsiteCookie!.isNotEmpty;
   bool get furAffinitySignedIn => hasFurAffinitySession(furAffinityHeaders);
   bool get pixivSignedIn => hasPixivSession(pixivHeaders);
+  bool get inkbunnySignedIn => inkbunnySidFromHeaders(inkbunnyHeaders) != null;
+  bool get weasylSignedIn =>
+      weasylApiKeyForIdentity(weasylUsername, weasylHeaders) != null;
   bool get wildDreamSignedIn => hasWildDreamSession(wildDreamHeaders);
 }
 
@@ -2024,6 +2083,168 @@ FanficStory pixivNovelFanficStory(Map<String, dynamic> json) {
   );
 }
 
+/// §1282 Inkbunny submission id in [input] (`/s/<id>`), or null.
+String? parseInkbunnyWritingId(String input) {
+  final InkbunnyLink? link = parseInkbunnyLink(input.trim());
+  return link != null && link.kind == 'post' && link.postId != null
+      ? '${link.postId}'
+      : null;
+}
+
+/// §1282 Pixiv novel search item → Fiction result. Tags ride
+/// complete so the hard block sees them before painting.
+FanficSearchResult? pixivNovelSearchResult(Object? value) {
+  final Post? post = pixivNovelFromListItem(value);
+  if (post == null) return null;
+  final int? novelId = pixivDecodeNovelPostId(post.id);
+  if (novelId == null) return null;
+  final List<String> tags = [
+    for (final List<String> group in post.tags.values) ...group,
+  ];
+  return FanficSearchResult(
+    source: pixivSource,
+    externalId: '$novelId',
+    url: pixivNovelUrl(novelId),
+    title: post.description.split('\n').first.trim().isEmpty
+        ? 'Pixiv novel'
+        : post.description.split('\n').first.trim(),
+    author: post.uploaderName ?? '',
+    coverUrl: post.preview ?? post.sample,
+    rating: post.rating == Rating.e ? 'Adult' : 'Everyone',
+    nsfw: post.rating == Rating.e,
+    synopsis: post.description,
+    tags: normalizeFanficTags(tags),
+  );
+}
+
+/// §1282 Inkbunny Writing post → Fiction result / story.
+/// Only type-12 writing (ext txt from the API mapping) enters;
+/// other submission kinds never pose as stories.
+FanficSearchResult? inkbunnyWritingSearchResult(Post post) {
+  if (post.ext != 'txt') return null;
+  final List<String> tags = [
+    for (final List<String> group in post.tags.values) ...group,
+  ];
+  final String firstLine = post.description.split('\n').first.trim();
+  return FanficSearchResult(
+    source: inkbunnySource,
+    externalId: '${post.id}',
+    url: inkbunnyPostUrl(post.id),
+    title: firstLine.isEmpty ? 'Inkbunny writing' : firstLine,
+    author: post.uploaderName ?? '',
+    coverUrl: post.preview ?? post.sample,
+    rating: post.rating == Rating.e ? 'Adult' : 'Everyone',
+    nsfw: post.rating == Rating.e,
+    synopsis: post.description,
+    tags: normalizeFanficTags(tags),
+  );
+}
+
+FanficStory inkbunnyWritingStory(Post post) {
+  final FanficSearchResult result = inkbunnyWritingSearchResult(post)!;
+  // Description body is title + description + writing text
+  // (§209 mapping); blocks keep the whole readable body.
+  final List<JournalBlock> blocks = fanficBlocksFromText(post.description);
+  return FanficStory(
+    externalId: result.externalId,
+    title: result.title,
+    author: result.author,
+    source: inkbunnySource,
+    sourceUrl: result.url,
+    rating: result.rating,
+    ratingValue: result.nsfw ? 2 : 0,
+    synopsis: result.synopsis,
+    description: result.synopsis,
+    coverUrl: result.coverUrl,
+    tags: result.tags,
+    chapters: [
+      FanficChapterMeta(
+        externalId: result.externalId,
+        title: result.title,
+        link: result.url,
+        blocks: blocks,
+      ),
+    ],
+    contentNote: blocks.isEmpty
+        ? 'Inkbunny did not serve readable writing text; '
+              'it imports as metadata + link.'
+        : null,
+  );
+}
+
+/// §1283 Weasyl submission id in [input], or null.
+String? parseWeasylWritingId(String input) {
+  final WeasylLink? link = parseWeasylLink(input.trim());
+  return link != null && link.kind == 'post' && link.postId != null
+      ? '${link.postId}'
+      : null;
+}
+
+/// §1283 Weasyl literary post → Fiction result / story.
+/// Only literary writing (ext txt from the API mapping)
+/// enters; visual/multimedia never pose as stories.
+FanficSearchResult? weasylWritingSearchResult(Post post) {
+  if (post.ext != 'txt') return null;
+  final List<String> tags = [
+    for (final List<String> group in post.tags.values) ...group,
+  ];
+  final String firstLine = post.description.split('\n').first.trim();
+  return FanficSearchResult(
+    source: weasylSource,
+    externalId: '${post.id}',
+    url: weasylPostUrl(post.id),
+    title: firstLine.isEmpty ? 'Weasyl writing' : firstLine,
+    author: post.uploaderName ?? '',
+    coverUrl: post.preview ?? post.sample,
+    rating: post.rating == Rating.e
+        ? 'Adult'
+        : post.rating == Rating.q
+        ? 'Mature'
+        : 'Everyone',
+    nsfw: post.rating != Rating.s,
+    synopsis: post.description,
+    tags: normalizeFanficTags(tags),
+  );
+}
+
+FanficStory weasylWritingStory(Post post, {String? documentText}) {
+  final FanficSearchResult result = weasylWritingSearchResult(post)!;
+  final String body = (documentText ?? '').trim().isNotEmpty
+      ? documentText!.trim()
+      : post.description.split('\n').skip(1).join('\n').trim();
+  final List<JournalBlock> blocks = fanficBlocksFromText(body);
+  return FanficStory(
+    externalId: result.externalId,
+    title: result.title,
+    author: result.author,
+    authorUrl: result.author.isEmpty ? null : weasylUserUrl(result.author),
+    source: weasylSource,
+    sourceUrl: result.url,
+    rating: result.rating,
+    ratingValue: post.rating == Rating.e
+        ? 2
+        : post.rating == Rating.q
+        ? 1
+        : 0,
+    synopsis: result.synopsis,
+    description: result.synopsis,
+    coverUrl: result.coverUrl,
+    tags: result.tags,
+    chapters: [
+      FanficChapterMeta(
+        externalId: result.externalId,
+        title: result.title,
+        link: result.url,
+        blocks: blocks,
+      ),
+    ],
+    contentNote: blocks.isEmpty
+        ? 'Weasyl did not serve readable writing text; '
+              'it imports as metadata + link.'
+        : null,
+  );
+}
+
 /// True when [input] is a fanfic link/ID the importer accepts.
 bool isFanficImportInput(String input) =>
     parseFimfictionStoryId(input) != null ||
@@ -2037,7 +2258,9 @@ bool isFanficImportInput(String input) =>
     parseMlpFictionsStoryUrl(input) != null ||
     parseFurrySearchEngineStoryId(input) != null ||
     parseFListThreadId(input) != null ||
-    parsePixivNovelId(input) != null;
+    parsePixivNovelId(input) != null ||
+    parseInkbunnyWritingId(input) != null ||
+    parseWeasylWritingId(input) != null;
 
 /// The stored identity of a Gallery writing import: the
 /// [source] + [externalId] pair [importFanfic] dedupes by,
@@ -2081,6 +2304,22 @@ GalleryWritingImportIdentity? galleryWritingImportIdentityForUrl(String input) {
       sourceUrl: pixivNovelUrl(int.parse(pixivNovelId)),
     );
   }
+  final String? inkbunnyId = parseInkbunnyWritingId(input);
+  if (inkbunnyId != null) {
+    return (
+      source: inkbunnySource,
+      externalId: inkbunnyId,
+      sourceUrl: inkbunnyPostUrl(int.parse(inkbunnyId)),
+    );
+  }
+  final String? weasylId = parseWeasylWritingId(input);
+  if (weasylId != null) {
+    return (
+      source: weasylSource,
+      externalId: weasylId,
+      sourceUrl: weasylPostUrl(int.parse(weasylId)),
+    );
+  }
   final String? furAffinityId = parseFurAffinitySubmissionId(input);
   if (furAffinityId != null) {
     return (
@@ -2105,13 +2344,16 @@ GalleryWritingImportIdentity? galleryWritingImportIdentityForUrl(String input) {
 /// and that hold real favourites: DeviantArt literature/
 /// journals, SoFurry Writing, FurAffinity story/poetry,
 /// Pixiv novels and WildDream articles. Writing sources
-/// without an exact Stories importer (Inkbunny, Weasyl,
-/// Itaku…) are never offered here — no fake import.
+/// without an exact Stories importer (Itaku…) are never
+/// offered here — no fake import. §1282 Inkbunny Writing
+/// and §1283 Weasyl literary joined with exact importers.
 bool isWritingGalleryImportHost(String host) =>
     isDeviantArtHost(host) ||
     isSoFurryHost(host) ||
     isFurAffinityHost(host) ||
     isPixivHost(host) ||
+    isInkbunnyHost(host) ||
+    isWeasylHost(host) ||
     isWildDreamHost(host);
 
 /// §357: one writing post offered for Stories import from
@@ -3131,6 +3373,10 @@ class FanficClient {
     if (linpxId != null) return _fetchLinpx(linpxId);
     final String? pixivNovelId = parsePixivNovelId(input);
     if (pixivNovelId != null) return _fetchPixivNovel(pixivNovelId);
+    final String? inkbunnyId = parseInkbunnyWritingId(input);
+    if (inkbunnyId != null) return _fetchInkbunnyWriting(inkbunnyId);
+    final String? weasylId = parseWeasylWritingId(input);
+    if (weasylId != null) return _fetchWeasylWriting(weasylId);
     // §267: a detail link on a user-declared fanfic JSON host.
     await JsonSourceSpecs.instance.load();
     final Uri? inputUri = Uri.tryParse(input.trim());
@@ -3161,7 +3407,7 @@ class FanficClient {
     final int? id = parseFimfictionStoryId(input);
     if (id == null) {
       throw const FanficException(
-        'Paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, Pixiv novel, Linpx, MLP '
+        'Paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, Pixiv novel, Inkbunny writing, Weasyl writing, Linpx, MLP '
         'Fictions, Furry Search Engine, F-List group thread or IWIFTP text/PDF/ebook file URL.',
       );
     }
@@ -3205,6 +3451,8 @@ class FanficClient {
       ao3Source => _fetchAo3(externalId.split('#').first),
       fListSource => _fetchFListThread(externalId.split('#').first),
       pixivSource => _fetchPixivNovel(externalId.split('#').first),
+      inkbunnySource => _fetchInkbunnyWriting(externalId.split('#').first),
+      weasylSource => _fetchWeasylWriting(externalId.split('#').first),
       linpxSource => _fetchLinpx(externalId.split('#').first),
       _ => fetchStory(externalId),
     };
@@ -4291,18 +4539,7 @@ class FanficClient {
   ///   account.
   Future<FanficSearchPage> search(
     String query, {
-    Set<String> sources = const {
-      fimfictionSource,
-      deviantArtSource,
-      soFurrySource,
-      furAffinitySource,
-      wildDreamSource,
-      furrySearchEngineSource,
-      mlpFictionsSource,
-      ao3Source,
-      iwiftpSource,
-      linpxSource,
-    },
+    Set<String> sources = fanficSearchSources,
     int page = 1,
   }) async {
     final String text = query.trim();
@@ -4357,6 +4594,9 @@ class FanficClient {
     await run(ao3Source, () => _searchAo3(forSource(ao3Source), page));
     await run(iwiftpSource, () => _searchIwiftp(text, page));
     await run(linpxSource, () => _searchLinpx(text, page));
+    await run(pixivSource, () => _searchPixivNovels(text, page));
+    await run(inkbunnySource, () => _searchInkbunnyWriting(text, page));
+    await run(weasylSource, () => _searchWeasylWriting(text, page));
     // §267: user-declared fanfic JSON sources join search.
     await JsonSourceSpecs.instance.load();
     for (final JsonSourceSpec spec in JsonSourceSpecs.instance.ofKind(
@@ -4377,6 +4617,220 @@ class FanficClient {
           soFurryIds.contains(result.externalId),
     );
     return FanficSearchPage(results: results, errors: errors, hasMore: hasMore);
+  }
+
+  InkbunnyGuestSession get _inkbunnySession => InkbunnyGuestSession(
+    _dio,
+    sid: inkbunnySidFromHeaders(sessions.inkbunnyHeaders),
+    userId: inkbunnyUserIdFromHeaders(sessions.inkbunnyHeaders),
+  );
+
+  /// §1282 Inkbunny Writing import by submission id.
+  Future<FanficStory> _fetchInkbunnyWriting(String id) async {
+    final int? parsed = int.tryParse(id);
+    if (parsed == null) {
+      throw const FanficException('That Inkbunny link has no submission id.');
+    }
+    try {
+      final List<Post> posts = await inkbunnySubmissionPosts(
+        _inkbunnySession,
+        parsed,
+      );
+      final Post post = posts.first;
+      if (post.ext != 'txt') {
+        throw const FanficException(
+          'That Inkbunny submission is not Writing; '
+          'open it in Gallery instead.',
+        );
+      }
+      if (postIsProhibited(host: inkbunnyBaseUrl, post: post)) {
+        throw const FanficException(
+          'That Inkbunny writing is blocked by the '
+          'prohibited-content rule.',
+        );
+      }
+      return inkbunnyWritingStory(post);
+    } on FanficException {
+      rethrow;
+    } on Object catch (error) {
+      throw FanficException('Inkbunny writing could not be read: $error');
+    }
+  }
+
+  /// §1282 Inkbunny Writing search (type 12 only), enriched
+  /// keywords before painting; prohibited rows never surface.
+  Future<({List<FanficSearchResult> results, bool hasMore})>
+  _searchInkbunnyWriting(String query, int page) async {
+    try {
+      final InkbunnySearchPage result = await inkbunnySearchPage(
+        _inkbunnySession,
+        InkbunnySearchQuery(
+          kind: InkbunnyQueryKind.list,
+          text: query,
+          types: const [12],
+        ),
+        page: page,
+        limit: 30,
+      );
+      final List<FanficSearchResult> results = [
+        for (final Post post in result.posts)
+          if (!postIsProhibited(host: inkbunnyBaseUrl, post: post))
+            if (inkbunnyWritingSearchResult(post) case final r?) r,
+      ];
+      return (results: results, hasMore: page < result.pagesCount);
+    } on Object catch (error) {
+      throw FanficException('Inkbunny search did not answer: $error');
+    }
+  }
+
+  String? get _weasylApiKey =>
+      weasylApiKeyForIdentity(sessions.weasylUsername, sessions.weasylHeaders);
+
+  /// §1283 Weasyl literary import by submission id. The
+  /// document file (txt/md) is read when the API serves it;
+  /// otherwise the description body carries the text, and an
+  /// empty body imports as honest metadata + link.
+  Future<FanficStory> _fetchWeasylWriting(String id) async {
+    final int? parsed = int.tryParse(id);
+    if (parsed == null) {
+      throw const FanficException('That Weasyl link has no submission id.');
+    }
+    try {
+      final Post post = await weasylSubmission(
+        _dio,
+        parsed,
+        apiKey: _weasylApiKey,
+      );
+      if (post.ext != 'txt') {
+        throw const FanficException(
+          'That Weasyl submission is not literary writing; '
+          'open it in Gallery instead.',
+        );
+      }
+      if (postIsProhibited(host: weasylBaseUrl, post: post)) {
+        throw const FanficException(
+          'That Weasyl writing is blocked by the '
+          'prohibited-content rule.',
+        );
+      }
+      String? documentText;
+      final String? file = post.file;
+      if (file != null &&
+          file.startsWith('http') &&
+          RegExp(r'\.(txt|md)(\?|$)').hasMatch(file.toLowerCase())) {
+        try {
+          final Response<String> response = await _dio.get<String>(
+            file,
+            options: Options(
+              responseType: ResponseType.plain,
+              sendTimeout: const Duration(seconds: 10),
+              receiveTimeout: const Duration(seconds: 20),
+            ),
+          );
+          if ((response.statusCode ?? 200) < 400) {
+            documentText = response.data;
+          }
+        } on Object {
+          documentText = null;
+        }
+      }
+      return weasylWritingStory(post, documentText: documentText);
+    } on FanficException {
+      rethrow;
+    } on Object catch (error) {
+      throw FanficException('Weasyl writing could not be read: $error');
+    }
+  }
+
+  /// §1283 Weasyl literary search: public web search (§257)
+  /// enriched through the official API, filtered to literary
+  /// before painting; prohibited rows never surface. The
+  /// site cursor is walked for [page] (bounded), since the
+  /// web search has no page number.
+  Future<({List<FanficSearchResult> results, bool hasMore})>
+  _searchWeasylWriting(String query, int page) async {
+    try {
+      int? nextId;
+      WeasylSearchPage? current;
+      for (int walk = 1; walk <= page.clamp(1, 10); walk++) {
+        current = await weasylWebSearch(
+          _dio,
+          query,
+          nextId: nextId,
+          apiKey: _weasylApiKey,
+        );
+        nextId = current.nextId;
+        if (nextId == null && walk < page) break;
+      }
+      final List<FanficSearchResult> results = [
+        for (final Post post in current?.posts ?? const <Post>[])
+          if (!postIsProhibited(host: weasylBaseUrl, post: post))
+            if (weasylWritingSearchResult(post) case final r?) r,
+      ];
+      return (results: results, hasMore: nextId != null);
+    } on Object catch (error) {
+      throw FanficException('Weasyl search did not answer: $error');
+    }
+  }
+
+  /// §1282 Pixiv novel search, same ajax route Gallery
+  /// Reading uses; saved session seeded by pixivAjaxGet
+  /// headers, guest reads all-ages.
+  Future<({List<FanficSearchResult> results, bool hasMore})> _searchPixivNovels(
+    String query,
+    int page,
+  ) async {
+    try {
+      final Map<String, String>? stored = sessions.pixivHeaders;
+      final Dio dio = Dio(
+        BaseOptions(
+          headers: {
+            HttpHeaders.userAgentHeader: AppInfo.instance.userAgent,
+            if (stored != null)
+              for (final MapEntry<String, String> entry in stored.entries)
+                if (entry.key.toLowerCase() == 'cookie') 'Cookie': entry.value,
+          },
+          connectTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+      final Map<String, dynamic> json = await pixivAjaxGet(
+        dio,
+        '/ajax/search/novels/${Uri.encodeComponent(query)}',
+        queryParameters: {
+          'word': query,
+          'order': 'date_d',
+          'mode': 'all',
+          'p': page,
+          's_mode': 's_tag',
+          'lang': 'en',
+        },
+      );
+      final Map<String, dynamic> novel =
+          (json['body'] is Map && (json['body'] as Map)['novel'] is Map)
+          ? ((json['body'] as Map)['novel'] as Map).map(
+              (k, v) => MapEntry(k.toString(), v),
+            )
+          : const {};
+      final List<dynamic> data = novel['data'] is List
+          ? novel['data'] as List
+          : const [];
+      final int total = int.tryParse('${novel['total'] ?? ''}') ?? data.length;
+      final List<FanficSearchResult> results = [
+        for (final Object? item in data)
+          if (pixivNovelSearchResult(item) case final r?) r,
+      ];
+      return (
+        results: results,
+        hasMore: data.isNotEmpty && page * data.length < total,
+      );
+    } on Object catch (error) {
+      throw FanficException(
+        error is PixivException
+            ? error.message
+            : 'Pixiv novel search did not answer: $error',
+      );
+    }
   }
 
   /// §1218 Linpx guest detail: full tags + chapter text

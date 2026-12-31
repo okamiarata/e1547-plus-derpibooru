@@ -426,6 +426,18 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // Referer-only for the same wall. Guest-only, no
     // cookie ever rides here.
     fallback = 'https://nyiff.net/';
+  } else if (host == 'lionwebsite.xyz' || host.endsWith('.lionwebsite.xyz')) {
+    // §1280: LionWebsite covers/pages live on
+    // images.lionwebsite.xyz, hotlinked from
+    // h.lionwebsite.xyz pages (HAR). Referer only,
+    // guest-only, no cookie ever rides here.
+    fallback = 'https://h.lionwebsite.xyz/';
+  } else if (host == 'yiff-party.com' || host.endsWith('.yiff-party.com')) {
+    // §1280: Yiff Party media lives on
+    // cdn.yiff-party.com, hotlinked from
+    // yiff-party.com pages (HAR). Referer only,
+    // guest-only, no cookie ever rides here.
+    fallback = 'https://yiff-party.com/';
   } else if (host == 'rule34.xxx' || host.endsWith('.rule34.xxx')) {
     // §1148 (Okami 2026-12-28 12:32 CST): Kurosearch PC
     // Home posts/authors loaded, every cover a warning

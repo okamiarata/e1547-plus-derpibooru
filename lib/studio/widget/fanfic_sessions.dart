@@ -184,6 +184,19 @@ Future<FanficSessions> resolveFanficSessions(BuildContext context) async {
     hasPixivSession,
     activeId,
   );
+  final Identity? inkbunnyIdentity = _choose(
+    all,
+    isInkbunnyHost,
+    (headers) => inkbunnySidFromHeaders(headers) != null,
+    activeId,
+  );
+  final Identity? weasylIdentity = _choose(
+    all,
+    isWeasylHost,
+    // §1283: named identity with its own API key (§680).
+    (headers) => headers?[weasylApiKeyHeader]?.trim().isNotEmpty ?? false,
+    activeId,
+  );
 
   return FanficSessions(
     deviantArt: deviantArtStore,
@@ -192,6 +205,9 @@ Future<FanficSessions> resolveFanficSessions(BuildContext context) async {
     furAffinityUsername: furAffinityIdentity?.username,
     fListHeaders: fListIdentity?.headers,
     pixivHeaders: pixivIdentity?.headers,
+    inkbunnyHeaders: inkbunnyIdentity?.headers,
+    weasylHeaders: weasylIdentity?.headers,
+    weasylUsername: weasylIdentity?.username,
     wildDreamHeaders: wildDreamIdentity?.headers,
     deviantArtUsername:
         deviantArtStore?.session?.username ?? deviantArtIdentity?.username,

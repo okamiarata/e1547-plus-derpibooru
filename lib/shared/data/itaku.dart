@@ -231,6 +231,10 @@ Future<Object?> itakuApi(
       queryParameters: query.isEmpty ? null : query,
       options: Options(
         method: 'GET',
+        // §1276: repeated parameters explicitly, the
+        // shape itakuStarredUrl builds with Uri.https;
+        // never the `key[]=` compatible form.
+        listFormat: ListFormat.multi,
         headers: {'Accept': 'application/json', ...headers},
         validateStatus: (_) => true,
         responseType: ResponseType.json,
@@ -452,6 +456,24 @@ String itakuStarredUrl({
   if (contentType == 'video') 'is_video': 'true',
   if (contentType == 'image') 'is_video': 'false',
 }).toString();
+
+/// §1276 (Okami 2026-12-31 09:51 CST, PC build
+/// §1266–§1275: «itaku si muestra newest en home pero
+/// no nsfw»): §1271 newest and §1272 token seeding
+/// landed, yet Home still served no NSFW — the Dio
+/// leg's saved token can be expired or the wrong
+/// stored entry, reading guest while the site caps
+/// maturity. The proven leg is the hidden website
+/// session (Favorites §1191/like §1143): cookies +
+/// Web Storage seeded, token scanned in-page. Build
+/// the same images URL for that leg.
+String itakuImagesUrl(Map<String, Object?> params) =>
+    Uri.https('itaku.ee', '/api/galleries/images/', {
+      for (final MapEntry<String, Object?> e in params.entries)
+        e.key: e.value is List
+            ? [for (final Object? v in e.value as List) '$v']
+            : '${e.value}',
+    }).toString();
 
 String itakuStarredHiddenScript(String url) =>
     '''

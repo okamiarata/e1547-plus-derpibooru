@@ -189,6 +189,13 @@ class _TagDisplayState extends State<TagDisplay> {
                         }.contains(tag)
                       ? 'service:$tag'
                       : 'tag:${tag.replaceAll(' ', '_')}'
+                : isYiffPartyHost(host)
+                // §1280: tap searches the genre page.
+                ? yiffPartyTagSearchTag(entry.key, tag)
+                : isLionWebsiteHost(host)
+                // §1280: tap searches the exact
+                // namespaced site tag.
+                ? lionWebsiteTagSearchTag(entry.key, tag)
                 : isNyiffHost(host)
                 // §1188: every category lives under
                 // /tag/<tag> on the site.

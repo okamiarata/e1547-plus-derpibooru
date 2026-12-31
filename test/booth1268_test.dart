@@ -34,7 +34,10 @@ void main() {
     expect(script, contains('/wish_list_name_items.json?page=2'));
     expect(script, contains('X-CSRF-Token'));
     expect(script, contains('XMLHttpRequest'));
-    expect(script, contains("outcome:'guest'"));
+    // §1277: no guest early-exit skipping the reference
+    // document leg; signed proof rides the envelope.
+    expect(script, contains('signed:signed'));
+    expect(script, isNot(contains("outcome:'guest'")));
   });
 
   test('§1268 wish script reports guest nav honestly', () {

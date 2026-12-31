@@ -136,7 +136,11 @@ class UserClient {
       isVerComicsPornoHost(identity.host) ||
       isVerMangaPornoHost(identity.host) ||
       // §1188: Nyiff guest-only, no user endpoint.
-      isNyiffHost(identity.host);
+      isNyiffHost(identity.host) ||
+      // §1280: LionWebsite guest-only, no user endpoint.
+      isLionWebsiteHost(identity.host) ||
+      // §1280: Yiff Party guest-only, no user endpoint.
+      isYiffPartyHost(identity.host);
 
   /// §1185 log amendment: Tumblr has no e621-shaped
   /// user endpoint either.

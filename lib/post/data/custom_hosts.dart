@@ -1419,6 +1419,11 @@ for (let i = 0; i < 30; i++) {
   const text = (document.body ? document.body.innerText : '')
     .toLowerCase();
   if (text.indexOf('sign in to sheezy') !== -1 && i > 4) break;
+  // §1285: a Cloudflare interstitial never paints
+  // cards; break early so the reader leg (transport
+  // cookies stripped) runs instead of burning 15 s.
+  if (i > 4 && (text.indexOf('just a moment') !== -1 ||
+      text.indexOf('checking your browser') !== -1)) break;
   await new Promise((resolve) => setTimeout(resolve, 500));
 }
 post('html:' + document.documentElement.outerHTML);
@@ -1455,7 +1460,7 @@ Future<String?> sheezyHiddenDocument(
         pageUrl: url,
         script: sheezyHiddenReadScript,
         waitForLoad: true,
-        seedCookies: hiddenSeedCookies(identityHeaders),
+        seedCookies: hiddenSeedCookiesWithoutTransport(identityHeaders),
         // §1181 log: capture ready with only cf_clearance
         // in the jar — Sheezy's session lives in Web
         // Storage, so cookie seeding alone ran guest.
@@ -1480,7 +1485,7 @@ Future<String?> sheezyHiddenDocument(
   final String html = await reader(
     host: 'https://sheezy.art',
     url: url,
-    seedCookies: hiddenSeedCookies(identityHeaders),
+    seedCookies: hiddenSeedCookiesWithoutTransport(identityHeaders),
     seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
   );
   return sheezyHtmlUsable(html) ? html : null;

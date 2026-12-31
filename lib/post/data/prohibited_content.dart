@@ -328,7 +328,10 @@ bool prohibitedSignals({
       // and this keeps the streaming face blocked too.
       isHanimuHost(host) ||
       bare.contains('hentaihaven') ||
-      bare.contains('hentaidb');
+      bare.contains('hentaidb') ||
+      // §1280: Yiff Party adult Gallery, same hard
+      // block on every surface, no unlock.
+      isYiffPartyHost(host);
   if (!pixiv &&
       !fList &&
       !inkbunny &&
@@ -357,7 +360,8 @@ bool prohibitedSignals({
   // this host only, so downloads/bookmarks block
   // it too, not only the Nyiff client.
   final bool nyiffYoung =
-      isNyiffHost(host) && tagList.any((tag) => _tokens(tag).contains('young'));
+      (isNyiffHost(host) || isYiffPartyHost(host)) &&
+      tagList.any((tag) => _tokens(tag).contains('young'));
   final bool minor =
       nyiffYoung ||
       tagList.any((tag) => hasMinorSignal(tag)) ||

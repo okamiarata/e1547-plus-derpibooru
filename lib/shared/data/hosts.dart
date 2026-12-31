@@ -34,6 +34,8 @@ const Set<String> faviconHosts = {
   'vermangasporno.com',
   'nhentai.net',
   'nyiff.net',
+  'lionwebsite.xyz',
+  'yiff-party.com',
   'comix.ws',
   'comix.li',
   'comix.st',
@@ -261,6 +263,8 @@ const Set<String> knownNonBooruDomains = {
   'vermangasporno.com',
   'nhentai.net',
   'nyiff.net',
+  'lionwebsite.xyz',
+  'yiff-party.com',
   'comix.ws',
   'comix.li',
   'comix.st',
@@ -479,6 +483,18 @@ bool isNhentaiHost(String input) => _isDomainFamily(input, ['nhentai.net']);
 /// API key, Bookmarks not likes).
 bool isNyiffHost(String input) => _isDomainFamily(input, ['nyiff.net']);
 
+/// §1280 LionWebsite host (furry NSFW comics,
+/// Manga/Series only, guest-only: no sign-in or
+/// favourite proven by HAR, Bookmarks not likes).
+bool isLionWebsiteHost(String input) =>
+    _isDomainFamily(input, ['lionwebsite.xyz']);
+
+/// §1280 Yiff Party host (furry NSFW image board,
+/// Gallery only, guest-only: no sign-in, no API
+/// key, Bookmarks not likes).
+bool isYiffPartyHost(String input) =>
+    _isDomainFamily(input, ['yiff-party.com']);
+
 /// §1049: the saved nhentai website session only
 /// travels to nhentai.net/www, never the t/i media
 /// CDNs or linked hosts.
@@ -534,6 +550,7 @@ bool isAdultMangaArchiveHost(String input) =>
     isVerMangaPornoHost(input) ||
     isNhentaiHost(input) ||
     isNyiffHost(input) ||
+    isLionWebsiteHost(input) ||
     isHentaiDbHost(input) ||
     isHanimuHost(input) ||
     isTmoHentaiHost(input) ||
@@ -561,6 +578,7 @@ String mangaSourceDisplayName(String input) {
   if (isHentaiDbHost(input)) return 'HentaiDB';
   if (isNhentaiHost(input)) return 'nhentai';
   if (isNyiffHost(input)) return 'Nyiff';
+  if (isLionWebsiteHost(input)) return 'LionWebsite';
   if (isComixHost(input)) return 'Comix';
   if (isTmoHentaiHost(input)) return 'TMOHentai';
   if (isMyHentaiGalleryHost(input)) return 'MyHentaiGallery';

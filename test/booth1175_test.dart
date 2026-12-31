@@ -76,21 +76,30 @@ void main() {
       expect(seenSeed, {'_plaza_session_nktz7u': 'b'});
     });
 
-    test('hidden empty is legitimate empty', () async {
+    // §1277 supersedes: bare document empty carries no
+    // sign-in proof (guest plaza jar reads empty too), so
+    // it names the reconnect instead of a false empty.
+    // Signed empty legitimacy lives in booth1277_test.
+    test('hidden document empty unproven names reconnect', () async {
       final Dio dio = Dio(BaseOptions(baseUrl: 'https://booth.pm'))
         ..httpClientAdapter = _EmptyWishAdapter();
       final WebsiteDocumentReader? previous = websiteDocumentReader;
+      final WebsitePageScriptRunner? prevRunner = websitePageScriptRunner;
+      websitePageScriptRunner = null;
       websiteDocumentReader =
           ({required host, required url, seedCookies = const {}, seedWebStorage = const {}}) async =>
               '<pre>{"items":[],"pagination":{}}</pre>';
-      addTearDown(() => websiteDocumentReader = previous);
-      expect(
-        await boothWishListPosts(
+      addTearDown(() {
+        websiteDocumentReader = previous;
+        websitePageScriptRunner = prevRunner;
+      });
+      await expectLater(
+        boothWishListPosts(
           dio,
           page: 1,
           seedCookies: const {'_plaza_session_nktz7u': 'b'},
         ),
-        isEmpty,
+        throwsA(isA<BoothException>()),
       );
     });
   });

@@ -337,6 +337,29 @@ Map<String, String> hiddenSeedCookies(Map<String, String>? headers) {
   return out;
 }
 
+/// §1285 (Okami 2026-12-31 10:31 CST, PC build
+/// §1266–§1275: «sheezy art y tumblr aun no
+/// cargan», tras §1236/§1237): seed map without
+/// Cloudflare transport cookies. §1278 proved a
+/// stored cf_clearance minted in the sign-in
+/// context answers a fresh bot check when seeded
+/// into the hidden window; Sheezy's jar was only
+/// cf_clearance (session in Web Storage, §1181)
+/// and Tumblr seeded its whole 23-cookie jar.
+/// Session/storage seed intact; the top-level
+/// navigation mints its own clearance.
+const Set<String> transportSeedCookieNames = {
+  'cf_clearance',
+  '__cf_bm',
+};
+
+Map<String, String> hiddenSeedCookiesWithoutTransport(
+  Map<String, String>? headers,
+) => hiddenSeedCookies(headers)
+  ..removeWhere(
+    (name, value) => transportSeedCookieNames.contains(name),
+  );
+
 /// §1161: site XHR write headers shared by Dio like
 /// legs (Itaku §1159 pattern): Referer/Origin of the
 /// site's own page, X-Requested-With, and the CSRF

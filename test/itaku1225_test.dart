@@ -69,10 +69,13 @@ void main() {
     expect(params['date_range'], '');
     expect(params['ordering'], '-date_added');
     expect(params.containsKey('is_video'), isFalse);
-    expect(params.containsKey('text'), isFalse);
-    expect(params.containsKey('by_following'), isFalse);
+    // §1276 HAR shape supersedes the omitted-empties guess.
+    expect(params['text'], '');
+    expect(params['by_following'], 'false');
+    expect(params['liked_status'], '');
+    expect(params['use_blacklist'], 'true');
     expect(params['maturity_rating'], ['SFW', 'Questionable', 'NSFW']);
-    expect(params['visibility'], ['PUBLIC', 'PROFILE_ONLY']);
+    expect(params['visibility'], ['PUBLIC']);
     final Map<String, Object?> video = itakuImagesQueryParams(
       itakuSearchQuery('type:video'),
       pageSize: 30,
@@ -106,10 +109,11 @@ void main() {
       itakuSearchQuery(''),
     );
     expect(page.posts.map((post) => post.id), [7]);
-    // No request carried the §1192 400 shape.
+    // No request carried the §1192 400 shape (UI-label
+    // date_range); §1276 HAR proves text='' is site shape.
     for (final RequestOptions request in adapter.requests) {
       expect(request.uri.queryParameters['date_range'], '');
-      expect(request.uri.queryParameters.containsKey('text'), isFalse);
+      expect(request.uri.queryParameters['text'], '');
     }
   });
 

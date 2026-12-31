@@ -46,6 +46,11 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // §1188: Nyiff guest-only, no favourite on the
     // site; no heart, Bookmarks.
     !isNyiffHost(host) &&
+    // §1280: LionWebsite guest-only, no heart.
+    !isLionWebsiteHost(host) &&
+    // §1280: Yiff Party guest-only, no heart
+    // (upvote is the site vote, Bookmarks save).
+    !isYiffPartyHost(host) &&
     // §1062: TMOHentai heart = the account Favorito
     // status toggle the detail itself serves
     // (Okami 2026-12-25 23:19 CST: «no muestra los

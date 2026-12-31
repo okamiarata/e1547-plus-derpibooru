@@ -223,6 +223,16 @@ class SourcePreset {
   /// Manga/Series only, guest-only (no sign-in or
   /// favourite on the site), NSFW always, read-only.
   bool get isNyiff => isNyiffHost(host);
+
+  /// LionWebsite (§1280): furry NSFW comics,
+  /// Manga/Series only, guest-only (no sign-in or
+  /// favourite proven by HAR), NSFW always.
+  bool get isLionWebsite => isLionWebsiteHost(host);
+
+  /// Yiff Party (§1280): furry NSFW image board,
+  /// Gallery only, guest-only (no sign-in or
+  /// account favourite proven by HAR), NSFW always.
+  bool get isYiffParty => isYiffPartyHost(host);
 }
 
 /// The sites offered in the picker, in picker order.
@@ -467,6 +477,21 @@ const List<SourcePreset> sourcePresets = [
   // key, NSFW always, read-only, Bookmarks not
   // likes, hard minor block (child/young/cub).
   SourcePreset(name: 'Nyiff', host: 'https://nyiff.net'),
+  // LionWebsite (§1280, Okami, HAR 2026-12-30):
+  // furry NSFW comics beside Nyiff. Manga/Series
+  // only (never Gallery), guest-only (no sign-in/
+  // favourite proven), no API key, NSFW always,
+  // read-only, Bookmarks not likes, hard minor
+  // block (shotacon/lolicon vocabulary).
+  SourcePreset(name: 'LionWebsite', host: 'https://h.lionwebsite.xyz'),
+  // Yiff Party (§1280, Okami, HAR 2026-12-30):
+  // furry NSFW image board. Gallery only (never
+  // Manga), guest-only (no sign-in/account
+  // favourite proven; anonymous upvote is the
+  // site's vote, not a favourite), no API key,
+  // NSFW always, read-only, Bookmarks not likes,
+  // premium blur never painted, hard minor block.
+  SourcePreset(name: 'Yiff Party', host: 'https://yiff-party.com'),
 ];
 
 /// §660 guest matrix (Okami rule): a source whose sign-in
@@ -522,7 +547,10 @@ bool sourceGuestOnly(String host) =>
     isVerComicsPornoHost(host) ||
     isVerMangaPornoHost(host) ||
     // §1188: Nyiff has no sign-in either.
-    isNyiffHost(host);
+    isNyiffHost(host) ||
+    // §1280: LionWebsite/Yiff Party guest-only by HAR.
+    isLionWebsiteHost(host) ||
+    isYiffPartyHost(host);
 
 /// §673 verified auth matrix (Okami: Hanime also asked for
 /// an API, but Hanime has no API). A mode is offered only
@@ -730,6 +758,9 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   'aryion.com': SourceCategory.furry,
   'yiff.life': SourceCategory.furry,
   'nyiff.net': SourceCategory.furry,
+  'lionwebsite.xyz': SourceCategory.furry,
+  'h.lionwebsite.xyz': SourceCategory.furry,
+  'yiff-party.com': SourceCategory.furry,
   'snootbooru.com': SourceCategory.furry,
   // FurTrack is fursuit photos, not commissions (Okami 2026-12-12).
   'furtrack.com': SourceCategory.furry,
@@ -791,8 +822,19 @@ String _bareHost(String host) {
 
 /// The one category a source belongs to; unknown/custom hosts
 /// fall back to General.
-SourceCategory sourceCategoryForHost(String host) =>
-    _sourceCategoriesByHost[_bareHost(host)] ?? SourceCategory.general;
+SourceCategory sourceCategoryForHost(String host) {
+  final String bare = _bareHost(host);
+  final SourceCategory? direct = _sourceCategoriesByHost[bare];
+  if (direct != null) return direct;
+  // §1280: preset subdomains (h.lionwebsite.xyz)
+  // inherit their parent domain's category.
+  final int dot = bare.indexOf('.');
+  if (dot > 0) {
+    return _sourceCategoriesByHost[bare.substring(dot + 1)] ??
+        SourceCategory.general;
+  }
+  return SourceCategory.general;
+}
 
 /// Default state of the NSFW checkbox (§119): on only for
 /// the exclusively-NSFW sources, F-List entirely and Pixiv
@@ -818,6 +860,9 @@ bool isNsfwClassifiedSourceHost(String host) =>
     _bareHost(host) == 'nhentai.net' ||
     // §1188: adult archive, NSFW by default.
     _bareHost(host) == 'nyiff.net' ||
+    // §1280: adult archives, NSFW by default.
+    isLionWebsiteHost(host) ||
+    isYiffPartyHost(host) ||
     // §997: adult doujinshi, NSFW by default.
     _bareHost(host) == 'tmohentai.app' ||
     // §1008: adult archives, NSFW by default.
@@ -967,6 +1012,7 @@ bool isMangaSeriesSource(String host, {Map<String, String>? headers}) {
       isVerMangaPornoHost(host) ||
       isNhentaiHost(host) ||
       isNyiffHost(host) ||
+      isLionWebsiteHost(host) ||
       isTmoHentaiHost(host) ||
       isComixHost(host) ||
       isBatCaveHost(host) ||

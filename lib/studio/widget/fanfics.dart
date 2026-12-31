@@ -377,7 +377,7 @@ class _FanficImportFormState extends State<FanficImportForm> {
           controller: _controller,
           decoration: const InputDecoration(
             labelText:
-                'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions, FSE, Linpx)',
+                'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions, FSE, Linpx, Pixiv, Inkbunny)',
             hintText: 'https://sofurry.com/s/…',
             border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.link),
@@ -1105,7 +1105,7 @@ class _FanficsTabState extends State<FanficsTab> {
       children: [
         Text(
           context.tr(
-            'Search fanfics by title, author or tag, or paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions, Furry Search Engine or Linpx link. Chapter text and tags import when the source serves them; DeviantArt and SoFurry reuse your saved Gallery session.',
+            'Search fanfics by title, author or tag, or paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions, Furry Search Engine, Linpx, Pixiv novel or Inkbunny writing link. Chapter text and tags import when the source serves them; DeviantArt and SoFurry reuse your saved Gallery session.',
           ),
         ),
         SizedBox(height: 16),
@@ -1707,15 +1707,9 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
   /// and the All search both read this one list, including the
   /// §267 user-declared fanfic JSON sources.
   List<String> get _availableSources => [
-    fimfictionSource,
-    deviantArtSource,
-    soFurrySource,
-    furAffinitySource,
-    wildDreamSource,
-    furrySearchEngineSource,
-    mlpFictionsSource,
-    ao3Source,
-    iwiftpSource,
+    // §1281: shared list — Linpx (§1218) was searchable in
+    // the client but missing from this picker copy.
+    ...fanficSearchSources,
     for (final JsonSourceSpec spec in JsonSourceSpecs.instance.ofKind(
       JsonSourceKind.fanfic,
     ))
@@ -1739,6 +1733,10 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
       mlpFictionsSource => 'mlpfictions.com',
       ao3Source => 'archiveofourown.org',
       iwiftpSource => 'iwiftp.yerf.org',
+      linpxSource => 'linpx.ink',
+      pixivSource => 'www.pixiv.net',
+      inkbunnySource => 'inkbunny.net',
+      weasylSource => 'www.weasyl.com',
       _ => source,
     };
   }

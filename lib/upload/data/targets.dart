@@ -35,6 +35,10 @@ bool isUploadTargetListed(Identity identity) =>
     !isVerMangaPornoHost(identity.host) &&
     // §1188: Nyiff only reads in the app.
     !isNyiffHost(identity.host) &&
+    // §1280: LionWebsite only reads in the app.
+    !isLionWebsiteHost(identity.host) &&
+    // §1280: Yiff Party only reads in the app.
+    !isYiffPartyHost(identity.host) &&
     // §995: Comix only reads in the app.
     !isComixHost(identity.host) &&
     // §1011: BatCave only reads in the app.

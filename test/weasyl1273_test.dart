@@ -21,10 +21,11 @@ class _Adapter implements HttpClientAdapter {
     Future<void>? cancel,
   ) async {
     if (options.uri.path.startsWith('/api/submissions/')) {
+      final int id = int.parse(options.uri.pathSegments[2]);
       return ResponseBody.fromString(
-        '{"submitid": 42, "title": "Fav", "owner_login": "artist",'
+        '{"submitid": $id, "title": "Fav", "owner_login": "artist",'
         ' "rating": "general", "tags": ["fox"],'
-        ' "media": {"submission": [{"url": "https://cdn.weasyl.com/42.jpg"}]}}',
+        ' "media": {"submission": [{"url": "https://cdn.weasyl.com/$id.jpg"}]}}',
         200,
         headers: {
           Headers.contentTypeHeader: ['application/json'],
@@ -85,6 +86,62 @@ void main() {
         ),
         'okamiarata',
       );
+    });
+
+    // §1273 enmienda HAR (Okami 2026-12-31 09:56 CST,
+    // weasyl-favorites.har): navigating
+    // `/favorites/<login>` lands on the canonical
+    // `/favorites?userid=<id>&feature=submit` document
+    // (referer = the login form), signed-in nav with
+    // «sfw off» / log out, «Favorite Submissions» heading
+    // and a thumbnail-grid whose items link
+    // `/~<artist>/submissions/<id>/<slug>` — 5 favorites,
+    // no Next anchor. That exact shape must parse and
+    // enrich, never paint No posts.
+    test('HAR favorites grid shape parses and enriches', () async {
+      bool hiddenCalled = false;
+      websiteDocumentReader =
+          ({
+            required String host,
+            required String url,
+            Map<String, String> seedCookies = const {},
+            Map<String, String> seedWebStorage = const {},
+          }) async {
+            hiddenCalled = true;
+            return '';
+          };
+      addTearDown(() => websiteDocumentReader = null);
+      final String items = [
+        for (int i = 0; i < 5; i++)
+          '<li class="item"><figure class="thumb">'
+          '<a class="thumb-bounds" '
+          'href="/~artist$i/submissions/${2641000 + i}/slug-$i">'
+          '<img src="https://cdn.weasyl.com/thumb$i.webp" /></a>'
+          '<figcaption><h6 class="title">'
+          '<a href="/~artist$i/submissions/${2641000 + i}/slug-$i">'
+          'Fav $i</a></h6></figcaption></figure></li>',
+      ].join();
+      final String html =
+          '<html><title>Okami Arata\'s favorites — Weasyl</title>'
+          '<a href="/favorites/okamiarata">Favorites</a>'
+          '<button class="link-button nsfw">sfw off</button>'
+          '<form method="post" action="/signout">'
+          '<button>log out</button></form>'
+          '<h3>Favorite Submissions</h3>'
+          '<ul class="thumbnail-grid">$items</ul></html>';
+      expect(weasylFavoritesHtmlUsable(html), isTrue);
+      expect(weasylFavoritesHtml(html), hasLength(5));
+      expect(weasylSearchHtml(html).nextId, isNull);
+      final Dio dio = Dio()..httpClientAdapter = _Adapter(html);
+      final WeasylSearchPage page = await weasylFavorites(
+        dio,
+        'okamiarata',
+        identityHeaders: const {'cookie': 'session=abc'},
+      );
+      expect(hiddenCalled, isFalse);
+      expect(page.posts, hasLength(5));
+      expect(page.posts.every((post) => post.isFavorited), isTrue);
+      expect(page.nextId, isNull);
     });
 
     test('empty Dio and empty seeded page is honest empty', () async {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/feed.dart';
 
@@ -339,7 +340,20 @@ Future<Object?> _fanboxGet(
 /// FANBOX itself), then the API document, parsed with the
 /// same parsers. Nothing auto-saves; a guest WebView
 /// returns null and the honest sign-in error stands.
-Future<Object?> _fanboxWebViewJson(String path) async {
+Future<Object?> _fanboxWebViewJson(
+  String path, {
+  Map<String, String>? headers,
+}) async {
+  // §1279: seed only FANBOXSESSID + saved storage;
+  // unseeded, the PC hidden window ran guest and
+  // New/Follows fell to Reconnect (see pixiv.dart).
+  final Map<String, String> seed = fanboxHiddenSeedCookies(headers);
+  final Map<String, String> storage =
+      customHostWebStorageRawEntries(headers);
+  Logger('FanboxFeed').info(
+    'FanboxFeed leg=hidden path=$path '
+    'seeded=${seed.length} storage=${storage.length}',
+  );
   // §304 (HAR 2026-12-13 fanbox-followed/recomended):
   // the signed surfaces answer the site's own XHR from
   // www.fanbox.cc (Origin/Referer www, cors mode,
@@ -357,6 +371,8 @@ Future<Object?> _fanboxWebViewJson(String path) async {
       final String text = await fetcher(
         pageUrl: 'https://www.fanbox.cc/',
         url: 'https://api.fanbox.cc$path',
+        seedCookies: seed,
+        seedWebStorage: storage,
       ).timeout(const Duration(seconds: 20));
       final Object? payload = fanboxJsonFromDocument(text);
       if (payload != null) return payload;
@@ -370,6 +386,8 @@ Future<Object?> _fanboxWebViewJson(String path) async {
     final String home = await reader(
       host: 'www.fanbox.cc',
       url: 'https://www.fanbox.cc/',
+      seedCookies: seed,
+      seedWebStorage: storage,
     ).timeout(const Duration(seconds: 15));
     if (!RegExp(r'isLoggedIn(?:&quot;|\\"|")?\s*[:=]\s*true').hasMatch(home)) {
       return null;
@@ -377,6 +395,8 @@ Future<Object?> _fanboxWebViewJson(String path) async {
     final String document = await reader(
       host: 'api.fanbox.cc',
       url: 'https://api.fanbox.cc$path',
+      seedCookies: seed,
+      seedWebStorage: storage,
     ).timeout(const Duration(seconds: 15));
     return fanboxJsonFromDocument(document);
   } on Object {
@@ -476,7 +496,7 @@ Future<List<FeedItem>> _fetchFanboxFeed(
     Object? payload;
     if (cookie == null) {
       // §137: same missing-cookie WebView read as Follows.
-      payload = await _fanboxWebViewJson('/post.listHome?limit=10');
+      payload = await _fanboxWebViewJson('/post.listHome?limit=10', headers: headers);
       if (payload == null) {
         throw const FanboxException(
           'The FANBOX home needs a FANBOX sign-in: '
@@ -494,7 +514,7 @@ Future<List<FeedItem>> _fetchFanboxFeed(
           headers: headers,
         );
       } on FanboxException {
-        payload = await _fanboxWebViewJson('/post.listHome?limit=10');
+        payload = await _fanboxWebViewJson('/post.listHome?limit=10', headers: headers);
         if (payload == null) rethrow;
       }
     }
@@ -502,6 +522,7 @@ Future<List<FeedItem>> _fetchFanboxFeed(
     if (items.isEmpty) {
       final Object? webPayload = await _fanboxWebViewJson(
         '/post.listHome?limit=10',
+        headers: headers,
       );
       if (webPayload != null) {
         payload = webPayload;
@@ -713,7 +734,7 @@ Future<List<FanboxCreator>> fetchFanboxFollowing({
     // still hold the live signed session, so it reads
     // before the sign-in error stands (§123 only ran on
     // a Dio rejection, never on a missing cookie).
-    payload = await _fanboxWebViewJson('/creator.listFollowing');
+    payload = await _fanboxWebViewJson('/creator.listFollowing', headers: headers);
     if (payload == null) {
       throw const FanboxException(
         'Your followed FANBOX creators need a FANBOX '
@@ -729,7 +750,7 @@ Future<List<FanboxCreator>> fetchFanboxFollowing({
         headers: headers,
       );
     } on FanboxException {
-      payload = await _fanboxWebViewJson('/creator.listFollowing');
+      payload = await _fanboxWebViewJson('/creator.listFollowing', headers: headers);
       if (payload == null) rethrow;
     }
   }
@@ -741,6 +762,7 @@ Future<List<FanboxCreator>> fetchFanboxFollowing({
   if (body is! Map || body['creators'] is! List) {
     final Object? webPayload = await _fanboxWebViewJson(
       '/creator.listFollowing',
+      headers: headers,
     );
     final Object? webBody = webPayload is Map ? webPayload['body'] : null;
     if (webBody is Map && webBody['creators'] is List) {
@@ -1057,7 +1079,7 @@ Future<void> _fanboxPost(
         url: 'https://api.fanbox.cc$path',
         body: body,
         csrfTokenFromPage: true,
-        seedCookies: hiddenSeedCookies(headers),
+        seedCookies: fanboxHiddenSeedCookies(headers),
         // §1206 sibling: same poster, same storage seed.
         seedWebStorage: customHostWebStorageRawEntries(headers),
       ).timeout(const Duration(seconds: 25));
@@ -1251,9 +1273,9 @@ Future<List<FeedItem>> searchFanboxPosts(
               ((body['items'] as List?)?.isEmpty ?? true) &&
               ((body['posts'] as List?)?.isEmpty ?? true));
       if (!empty) return payload;
-      return await _fanboxWebViewJson(webPath) ?? payload;
+      return await _fanboxWebViewJson(webPath, headers: headers) ?? payload;
     } on FanboxException {
-      final Object? webPayload = await _fanboxWebViewJson(webPath);
+      final Object? webPayload = await _fanboxWebViewJson(webPath, headers: headers);
       if (webPayload == null) rethrow;
       return webPayload;
     }

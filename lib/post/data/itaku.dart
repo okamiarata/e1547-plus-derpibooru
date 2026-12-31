@@ -442,6 +442,26 @@ class ItakuSearchQuery {
 /// `date_range: ''` (= all time) with empty/absent
 /// filters omitted entirely — never send a filter
 /// with an empty value.
+/// §1276 enmienda HAR (Okami 2026-12-31 09:53 CST,
+/// `itaku-ratings.har`: «Te mando un har activando
+/// los ratings de itaku»): the site Images request
+/// itself, toggling ratings on Home, is
+/// `by_following=false&ordering=-date_added&
+/// date_range=&maturity_rating=SFW[&…Questionable]
+/// [&…NSFW]&liked_status=&text=&use_blacklist=true&
+/// page=1&page_size=30&visibility=PUBLIC` — 200 with
+/// 30 SFW, then 27+3 Questionable, then 19 SFW +
+/// 2 Questionable + 9 NSFW. So the §1225 400 was
+/// the UI-label date_range, not these empties: the
+/// app omitted by_following/liked_status/text, sent
+/// use_blacklist only for Following and added
+/// PROFILE_ONLY the site Home never sends. Public
+/// feed (Home/Hot/search) now sends the HAR shape
+/// verbatim; scoped artist/Favorites/pool legs keep
+/// PROFILE_ONLY so profile-only works stay visible
+/// there. HAR is sanitized (no Cookie/Authorization
+/// headers to inspect), so auth mode stays as
+/// §1272/§1276 seeded it.
 Map<String, Object?> itakuImagesQueryParams(
   ItakuSearchQuery query, {
   required int pageSize,
@@ -449,16 +469,25 @@ Map<String, Object?> itakuImagesQueryParams(
   int? ownerId,
   int? starsOf,
 }) => {
+  'by_following': query.byFollowing ? 'true' : 'false',
+  'ordering': starsOf != null ? '-like_date' : query.ordering,
   'date_range': '',
   'maturity_rating': query.maturityRatings,
-  'ordering': starsOf != null ? '-like_date' : query.ordering,
+  'liked_status': '',
+  'text': '',
+  'use_blacklist': 'true',
   if (query.contentType == 'video') 'is_video': 'true',
   if (query.contentType == 'image') 'is_video': 'false',
-  'visibility': const ['PUBLIC', 'PROFILE_ONLY'],
+  'visibility':
+      ownerId != null ||
+          starsOf != null ||
+          query.username != null ||
+          query.favUsername != null ||
+          query.poolId != null
+      ? const ['PUBLIC', 'PROFILE_ONLY']
+      : const ['PUBLIC'],
   'page': '1',
   'page_size': '$pageSize',
-  if (query.byFollowing) 'by_following': 'true',
-  if (query.byFollowing) 'use_blacklist': 'true',
   if (cursor != null) 'cursor': cursor,
   if (query.requiredTags.isNotEmpty) 'required_tags': query.requiredTags,
   if (query.negativeTags.isNotEmpty) 'negative_tags': query.negativeTags,

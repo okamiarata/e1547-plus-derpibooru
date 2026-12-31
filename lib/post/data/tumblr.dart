@@ -634,6 +634,12 @@ String? tumblrSessionCookie(Map<String, String>? headers) {
           () => pair.substring(i + 1).trim(),
         );
       }
+      // §1285: never replay Cloudflare transport
+      // cookies on the Dio leg either (§1278 twin);
+      // session cookies stay exactly as stored.
+      jar.removeWhere(
+        (name, value) => transportSeedCookieNames.contains(name),
+      );
       if (jar.isNotEmpty) {
         return jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
       }
@@ -647,6 +653,13 @@ String? tumblrSessionCookie(Map<String, String>? headers) {
 /// token the dashboard page embeds as `csrfToken`.
 String? tumblrCsrfTokenFromHtml(String html) =>
     RegExp(r'"csrfToken"\s*:\s*"([^"]+)"').firstMatch(html)?.group(1) ??
+    // §1285: dashboard state can carry the token
+    // JSON-escaped inside a script string, which
+    // the plain pattern never matches — the poll
+    // burned 8 s and fetched csrf-less.
+    RegExp(
+      r'\\"csrfToken\\"\s*:\s*\\"([^"\\]+)',
+    ).firstMatch(html)?.group(1) ??
     RegExp(
       r'&quot;csrfToken&quot;\s*:\s*&quot;([^&]+)&quot;',
     ).firstMatch(html)?.group(1) ??
@@ -674,6 +687,7 @@ String tumblrLikeHiddenScript({
     try {
       const html = document.documentElement.innerHTML;
       const m = html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
+        html.match(/\\"csrfToken\\"\\s*:\\s*\\"([^"\\\\]+)/) ||
         html.match(/csrf-token"[^>]*content="([^"]+)"/);
       if (!m) { post(JSON.stringify({outcome:'no-csrf',status:0})); return; }
       const res = await fetch('/api/v2/user/${like ? 'like' : 'unlike'}', {
@@ -713,6 +727,7 @@ String tumblrFeedHiddenScript(String url) {
       for (let i = 0; i < 16 && !m; i++) {
         const html = document.documentElement.innerHTML;
         m = html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
+          html.match(/\\"csrfToken\\"\\s*:\\s*\\"([^"\\\\]+)/) ||
           html.match(/csrf-token"[^>]*content="([^"]+)"/);
         if (!m) await new Promise((r) => setTimeout(r, 500));
       }
