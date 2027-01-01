@@ -572,7 +572,21 @@ String? pawpalzXsrfTokenFromHeaders(Map<String, String>? headers) {
     }
   }
   if (candidates.isEmpty) return null;
-  candidates.sort((a, b) => b.length.compareTo(a.length));
+  // §1399 (Okami 2027-01-01 15:14 CST Android, build
+  // §1376–§1394: Failed to load posts, SessionDetect
+  // ready): longest-wins let longer junk twins shadow
+  // the real token. The HAR x-xsrf-token is 340 chars;
+  // rank long candidates by closeness to that shape,
+  // short cookie token last (§984 lone-short stays).
+  candidates.sort((a, b) {
+    final bool aLong = a.length >= 100;
+    final bool bLong = b.length >= 100;
+    if (aLong != bLong) return aLong ? -1 : 1;
+    if (aLong) {
+      return (a.length - 340).abs().compareTo((b.length - 340).abs());
+    }
+    return b.length.compareTo(a.length);
+  });
   return candidates.first;
 }
 
@@ -610,7 +624,17 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
       for (const store of [window.localStorage, window.sessionStorage]) {
         try {
           for (let i = 0; i < store.length; i++) {
-            scan(store.getItem(store.key(i) || ''), 0);
+            const key = store.key(i) || '';
+            // §1399: name-aware storage scan (Dart twin
+            // §1389) — refresh/dateExpired/fcm twins in
+            // storage crowded the try cap ahead of the
+            // real token; the cookie scan was fixed
+            // §1357, storage never was.
+            const lower = key.toLowerCase();
+            if (lower.includes('refresh') ||
+                lower.includes('dateexpired') ||
+                lower.includes('fcm')) continue;
+            scan(store.getItem(key), 0);
           }
         } catch (e) {}
       }
@@ -635,7 +659,8 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
           scan(decodeURIComponent(part.slice(eq + 1)), 0);
         }
       } catch (e) {}
-      return [...new Set(found)].sort((a, b) => b.length - a.length);
+      return [...new Set(found)].sort((a, b) =>
+        Math.abs(a.length - 340) - Math.abs(b.length - 340));
     };
     // §1226 (Okami 2026-12-30 14:52 CST: «pawpalz aun
     // no funciona» PC, build §1190-§1221): readiness
@@ -661,7 +686,7 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
     const ordered = [];
     if (saved) ordered.push(saved);
     for (const c of candidates) {
-      if (ordered.length >= 4) break;
+      if (ordered.length >= 6) break;
       if (!ordered.includes(c)) ordered.push(c);
     }
     let status = 0;
@@ -729,10 +754,10 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
       // new one token-only as it appears. Worst case
       // 8 fetches x 4 s + 10 s poll + include fits
       // the 55 s runner bound (§1381).
-      for (let i = 0; i < 20 && !dataCount && tries < 7; i++) {
+      for (let i = 0; i < 20 && !dataCount && tries < 8; i++) {
         await new Promise((r) => setTimeout(r, 500));
         for (const c of collect()) {
-          if (tries >= 7) break;
+          if (tries >= 8) break;
           if (ordered.includes(c)) continue;
           rotated = true;
           ordered.push(c);
@@ -879,7 +904,13 @@ String pawpalzLikeHiddenScript({
         if (typeof v === 'object') for (const k of Object.keys(v)) scan(v[k], d + 1);
       };
       for (const store of [window.localStorage, window.sessionStorage]) {
-        try { for (let i = 0; i < store.length; i++) scan(store.getItem(store.key(i) || ''), 0); } catch(e) {}
+        try { for (let i = 0; i < store.length; i++) {
+          const key = store.key(i) || '';
+          const lower = key.toLowerCase();
+          if (lower.includes('refresh') || lower.includes('dateexpired') ||
+              lower.includes('fcm')) continue;
+          scan(store.getItem(key), 0);
+        } } catch(e) {}
       }
       try {
         for (const part of document.cookie.split(';')) {
@@ -901,8 +932,9 @@ String pawpalzLikeHiddenScript({
       // §1226: saved token first, cap 3 total (feed twin).
       const ordered = [];
       if (saved) ordered.push(saved);
-      for (const c of [...new Set(found)]) {
-        if (ordered.length >= 3) break;
+      for (const c of [...new Set(found)].sort((a, b) =>
+          Math.abs(a.length - 340) - Math.abs(b.length - 340))) {
+        if (ordered.length >= 4) break;
         if (!ordered.includes(c)) ordered.push(c);
       }
       let lastStatus = 0;

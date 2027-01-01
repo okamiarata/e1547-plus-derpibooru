@@ -19,6 +19,7 @@
 /// tag id/name, never a navigable category.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -48,7 +49,18 @@ const String nhentaiFavoritesPagePath = '/user/favorites';
 /// dying without running (§1306 class, unswept
 /// here; detail/like 25 s twins). Caller bounds
 /// cover readiness + script.
-const Duration nhentaiHiddenRunnerTimeout = Duration(seconds: 45);
+const Duration nhentaiHiddenRunnerTimeout = Duration(seconds: 75);
+
+/// §1405 (Okami 2027-01-01 15:34 CST Android build
+/// §1376–§1394: Home ok con bloqueo, like/Favorites
+/// Dio 401 token=unknown-1-len43, sin línea oculta
+/// en el extracto): the runner calls never named a
+/// budget to the executor, so the mobile executor's
+/// hardcoded 40 s total (navigation + seed + load +
+/// 8 s rotation poll §1388 + retries) killed the
+/// hidden leg unnamed — class §1400 Tumblr, unswept
+/// here. Name 60 s to the executor; caller waits 75.
+const Duration nhentaiHiddenExecutorTimeout = Duration(seconds: 60);
 const String _thumbBase = 'https://t.nhentai.net';
 const String _pageBase = 'https://i.nhentai.net';
 
@@ -1348,6 +1360,7 @@ Future<List<Post>> nhentaiFavorites(
                 pageUrl: '$nhentaiBaseUrl$nhentaiFavoritesPagePath',
                 script: nhentaiFavoritesHiddenScript(page: page),
                 waitForLoad: true,
+                timeout: nhentaiHiddenExecutorTimeout,
                 seedCookies: seedCookies,
                 seedWebStorage: seedStorage,
               ).timeout(nhentaiHiddenRunnerTimeout);
@@ -1399,9 +1412,10 @@ Future<List<Post>> nhentaiFavorites(
               'refreshed=$refreshed candidates=$candidateCount '
               'token=${nhentaiTokenState(cookie)}',
             );
-          } on Object {
+          } on Object catch (error) {
             _logger.info(
               'Nhentai leg leg=hidden outcome=favorites-error '
+              'kind=${error is TimeoutException ? 'failed-timeout' : 'error'} '
               'attempt=$attempt seeded=${seedCookies.length}',
             );
           }
@@ -1453,9 +1467,13 @@ String nhentaiFavoritesHiddenScript({required int page}) =>
     let signed = !!document.querySelector('a[href*="logout"]');
     let refreshed = false;
     const accessCookie = () => {
-      const part = document.cookie.split(';')
+      // §1405: last twin wins (§1388 Dart merge);
+      // .find kept the stale first twin, so a rotated
+      // token appended later never read as refreshed.
+      const parts = document.cookie.split(';')
         .map((item) => item.trim())
-        .find((item) => item.startsWith('access_token='));
+        .filter((item) => item.startsWith('access_token='));
+      const part = parts.length ? parts[parts.length - 1] : '';
       return part ? part.slice('access_token='.length) : '';
     };
     try {
@@ -1483,7 +1501,7 @@ String nhentaiFavoritesHiddenScript({required int page}) =>
           await new Promise((r) => setTimeout(r, 500));
           signed = !!document.querySelector('a[href*="logout"]');
           if (accessCookie() !== before) { refreshed = true; break; }
-          if (signed && i >= 4) break;
+          if (signed && i >= 10) break; // §1405: signed alone at 2.5 s raced refresh
         }
         res = await fetch(url, { credentials: 'include', headers: headers });
         status = res.status;
@@ -1492,9 +1510,11 @@ String nhentaiFavoritesHiddenScript({required int page}) =>
       }
       if (status === 401 || status === 403) {
         const candidates = [];
-        const cookieToken = document.cookie.split(';')
+        const cookieParts = document.cookie.split(';')
           .map((part) => part.trim())
-          .find((part) => part.startsWith('access_token='));
+          .filter((part) => part.startsWith('access_token='));
+        const cookieToken = cookieParts.length
+          ? cookieParts[cookieParts.length - 1] : '';
         if (cookieToken) {
           // §1352: opaque access_token is cookie auth
           // (HAR sends no Authorization); only a
@@ -1561,9 +1581,13 @@ String nhentaiFavoriteHiddenScript({
     let signed = !!document.querySelector('a[href*="logout"]');
     let refreshed = false;
     const accessCookie = () => {
-      const part = document.cookie.split(';')
+      // §1405: last twin wins (§1388 Dart merge);
+      // .find kept the stale first twin, so a rotated
+      // token appended later never read as refreshed.
+      const parts = document.cookie.split(';')
         .map((item) => item.trim())
-        .find((item) => item.startsWith('access_token='));
+        .filter((item) => item.startsWith('access_token='));
+      const part = parts.length ? parts[parts.length - 1] : '';
       return part ? part.slice('access_token='.length) : '';
     };
     try {
@@ -1598,7 +1622,7 @@ String nhentaiFavoriteHiddenScript({
           await new Promise((r) => setTimeout(r, 500));
           signed = !!document.querySelector('a[href*="logout"]');
           if (accessCookie() !== before) { refreshed = true; break; }
-          if (signed && i >= 4) break;
+          if (signed && i >= 10) break; // §1405: signed alone at 2.5 s raced refresh
         }
         res = await fetch(url, {
           method: method,
@@ -1621,9 +1645,11 @@ String nhentaiFavoriteHiddenScript({
         const candidates = [];
         // §1308: JWT jar — access_token cookie first
         // (in-page only, never in the envelope).
-        const cookieToken = document.cookie.split(';')
+        const cookieParts = document.cookie.split(';')
           .map((part) => part.trim())
-          .find((part) => part.startsWith('access_token='));
+          .filter((part) => part.startsWith('access_token='));
+        const cookieToken = cookieParts.length
+          ? cookieParts[cookieParts.length - 1] : '';
         if (cookieToken) {
           // §1352: opaque access_token is cookie auth
           // (HAR sends no Authorization); only a
@@ -1799,6 +1825,7 @@ Future<void> nhentaiSetFavorite(
             favorite: favorite,
           ),
           waitForLoad: true,
+          timeout: nhentaiHiddenExecutorTimeout,
           seedCookies: attempts[attempt],
           // §1210: §1098 script scans Web Storage for
           // the JWT, but storage was never seeded, so
@@ -1859,8 +1886,11 @@ Future<void> nhentaiSetFavorite(
         'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
       );
       if (state == favorite) return;
-    } on Object {
-      _logger.info('NhentaiLike leg=hidden outcome=error status=0');
+    } on Object catch (error) {
+      _logger.info(
+        'NhentaiLike leg=hidden outcome=error status=0 '
+        'kind=${error is TimeoutException ? 'failed-timeout' : 'error'}',
+      );
       if (cancelToken?.isCancelled ?? false) rethrow;
     }
   }

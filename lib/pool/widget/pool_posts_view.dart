@@ -102,7 +102,7 @@ class _PoolPostsViewState extends State<PoolPostsView> {
     if (!mounted || entry == null) return;
     setState(() {
       _entry = entry;
-      _banner = entry.pageIndex > 0 || entry.finished;
+      _banner = entry.finished;
     });
     _maybeResume();
   }
@@ -112,7 +112,9 @@ class _PoolPostsViewState extends State<PoolPostsView> {
     if (entry == null || _resumed || widget.mode == ComicViewMode.grid) {
       return;
     }
-    if (!_autoResume) return;
+    // §1396: reabrir en lectura regresa directo (§1085
+    // solo auto desde History; Okami pidió siempre).
+    if (!_autoResume && !readingAutoResume(entry)) return;
     _resumed = true;
     _jumpToEntry(entry);
   }

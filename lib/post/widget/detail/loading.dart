@@ -67,7 +67,11 @@ class PostLoadingPage extends StatelessWidget {
                 (isLionWebsiteHost(client.identity.host) &&
                     isLionWebsitePartialPost(data)) ||
                 (isYiffPartyHost(client.identity.host) &&
-                    isYiffPartyPartialPost(data)));
+                    isYiffPartyPartialPost(data)) ||
+                // §1395: Ver listing card is a partial.
+                ((isVerComicsPornoHost(client.identity.host) ||
+                        isVerMangaPornoHost(client.identity.host)) &&
+                    isVerPartialPost(data)));
         final Object? error = state.error;
         // Hard prohibited category (Okami, 2026-12-12): a
         // direct link is denied soberly, with no image and
@@ -207,7 +211,11 @@ class PostFullscreenLoadingPage extends StatelessWidget {
                 (isLionWebsiteHost(client.identity.host) &&
                     isLionWebsitePartialPost(data)) ||
                 (isYiffPartyHost(client.identity.host) &&
-                    isYiffPartyPartialPost(data)));
+                    isYiffPartyPartialPost(data)) ||
+                // §1395: Ver listing card is a partial.
+                ((isVerComicsPornoHost(client.identity.host) ||
+                        isVerMangaPornoHost(client.identity.host)) &&
+                    isVerPartialPost(data)));
         if (data != null &&
             postIsProhibited(host: client.identity.host, post: data)) {
           return const Scaffold(

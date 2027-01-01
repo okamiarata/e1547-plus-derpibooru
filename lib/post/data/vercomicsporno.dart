@@ -89,9 +89,34 @@ final Map<int, String> _slugById = {};
 final Map<int, _Site> _siteById = {};
 final Map<int, Post> _knownPosts = {};
 
+/// §1395 (Okami 2027-01-01 14:53 CST, Android:
+/// «En ver comics porno no estan los tags», detalle
+/// «no artist» sin tags con el sitio mostrando chips
+/// #Artist/#Furry…): the listing card is a partial
+/// (title/cover, card chips at best, never pages);
+/// Ver sisters were missing from the partial gate
+/// nhentai §1065/HentaiDB §1072/Nyiff §1188 wired,
+/// so the grid tap painted the seeded card straight
+/// as detail and the detail fetch never ran. Detail
+/// comic carries page children, page posts carry
+/// their parent — neither is partial, so a loaded
+/// detail with no tags never skeletons forever
+/// (§1090).
+bool isVerPartialPost(Post post) =>
+    post.relationships.parentId == null &&
+    post.relationships.children.isEmpty;
+
 void _register(_Site site, Post post, String slug) {
   _slugById[post.id] = slug;
   _siteById[post.id] = site;
+  // §1395: a listing partial re-seen after the detail
+  // loaded must never overwrite the tagged detail.
+  final Post? existing = _knownPosts[post.id];
+  if (existing != null &&
+      isVerPartialPost(post) &&
+      !isVerPartialPost(existing)) {
+    return;
+  }
   _knownPosts[post.id] = post;
 }
 
@@ -478,6 +503,14 @@ List<Post> parseVerMangaPornoList(String html) => _parseList(_manga, html);
     if (inRelatedCard(a)) continue;
     addTag(a.text);
   }
+  // §1395: current PanelPress chips can be plain
+  // button/span pills, not anchors.
+  for (final Element chip in doc.querySelectorAll(
+    '.pp-tag, .pp-chip, [class*="tag-chip"]',
+  )) {
+    if (inRelatedCard(chip)) continue;
+    addTag(chip.text);
+  }
   for (final Element a in doc.querySelectorAll('a[href]')) {
     if (inRelatedCard(a)) continue;
     final List<String> seg =
@@ -486,12 +519,17 @@ List<Post> parseVerMangaPornoList(String html) => _parseList(_manga, html);
         )?.pathSegments.where((s) => s.isNotEmpty).toList() ??
         const [];
     if (seg.length >= 2 &&
-        (seg.first == 'tags' || seg.first == 'etiquetas' || seg.first == 'tag')) {
+        (seg.first == 'tags' ||
+            seg.first == 'etiquetas' ||
+            seg.first == 'etiqueta' ||
+            seg.first == 'tag')) {
       addTag(a.text.trim().isEmpty ? seg[1].replaceAll('-', ' ') : a.text);
     }
     if (seg.length >= 2 &&
         (seg.first == 'artistas' ||
             seg.first == 'artista' ||
+            seg.first == 'autor' ||
+            seg.first == 'autores' ||
             seg.first == 'artist' ||
             seg.first == 'author')) {
       final String label = a.text.trim().replaceFirst(RegExp(r'^#'), '').trim();

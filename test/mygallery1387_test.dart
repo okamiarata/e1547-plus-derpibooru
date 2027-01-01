@@ -16,7 +16,7 @@ void main() {
     websitePageScriptRunner = null;
   });
 
-  test('§1387 warm runner retry after wall, reader once', () async {
+  test('§1387 warm runner retry after wall, §1404 reader skipped', () async {
     int reads = 0;
     int runs = 0;
     websiteDocumentReader =
@@ -42,7 +42,8 @@ void main() {
       sessionHeaders: const {'cookie': 'a=1; b=2; c=3'},
     );
     expect(html, contains('/a/7'));
-    expect(reads, 1);
+    // §1404: runner supersets reader.
+    expect(reads, 0);
     expect(runs, 2);
   });
 

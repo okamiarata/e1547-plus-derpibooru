@@ -3244,6 +3244,53 @@ bool linpxTagsProhibited(List<String> tags, {String title = ''}) {
   return _linpxNsfw(tags) || tags.any(hasSexualSignal);
 }
 
+/// §1406 (Okami 2027-01-01 15:38 CST): imported Linpx
+/// story had no cover and its browse link was the bare
+/// /pixiv/novel/ index. HAR detail coverUrl is a raw
+/// i.pximg.net URL the site itself never hotlinks: every
+/// cover in the captures loads through its own
+/// pximg.linpx.ink/?url=…&w=… proxy. Cache payloads may
+/// also nest/rename the cover. Extract served variants
+/// only and route pximg through the site proxy (w=600,
+/// the HAR detail size family), never invent a cover.
+String? linpxCoverUrl(Map<String, dynamic> json) {
+  String? raw;
+  for (final String key in const [
+    'coverUrl',
+    'cover',
+    'imageUrl',
+    'thumbnailUrl',
+    'thumbnail',
+  ]) {
+    final Object? value = json[key];
+    if (value is String && value.trim().isNotEmpty) {
+      raw = value.trim();
+      break;
+    }
+    if (value is Map) {
+      for (final String inner in const ['url', 'src', 'coverUrl']) {
+        final Object? nested = value[inner];
+        if (nested is String && nested.trim().isNotEmpty) {
+          raw = nested.trim();
+          break;
+        }
+      }
+      if (raw != null) break;
+    }
+  }
+  if (raw == null) return null;
+  if (raw.startsWith('//')) raw = 'https:$raw';
+  final Uri? uri = Uri.tryParse(raw);
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return null;
+  }
+  if (uri.host == 'i.pximg.net' || uri.host.endsWith('.pximg.net')) {
+    return 'https://pximg.linpx.ink/?url='
+        '${Uri.encodeComponent(raw)}&w=600';
+  }
+  return raw;
+}
+
 FanficSearchResult? linpxSearchResultFromJson(Map<String, dynamic> json) {
   final String id = '${json['id'] ?? ''}';
   if (id.isEmpty) return null;
@@ -3259,7 +3306,7 @@ FanficSearchResult? linpxSearchResultFromJson(Map<String, dynamic> json) {
     url: 'https://linpx.ink/pixiv/novel/$id',
     title: title.isEmpty ? 'Linpx novel $id' : title,
     author: '${json['userName'] ?? ''}',
-    coverUrl: json['coverUrl'] as String?,
+    coverUrl: linpxCoverUrl(json),
     rating: nsfw ? 'R-18' : '',
     nsfw: nsfw,
     wordCount: (json['length'] as num?)?.toInt() ?? 0,
@@ -3271,7 +3318,10 @@ FanficSearchResult? linpxSearchResultFromJson(Map<String, dynamic> json) {
 /// §1218: one Linpx novel detail payload -> story with
 /// full guest chapter text. Throws on prohibited tags:
 /// the work never enters, no unlock.
-FanficStory linpxStoryFromJson(Map<String, dynamic> payload) {
+FanficStory linpxStoryFromJson(
+  Map<String, dynamic> payload, {
+  String? fallbackId,
+}) {
   // §1375: the public /cache detail may wrap the novel
   // (novel/data/result); §1342 read only the top level,
   // so a wrapped payload imported title/content-empty.
@@ -3284,7 +3334,11 @@ FanficStory linpxStoryFromJson(Map<String, dynamic> payload) {
       break;
     }
   }
-  final String id = '${json['id'] ?? ''}';
+  // §1406: cache/hidden payloads may omit id (or name it
+  // novelId); the requested id is canonical, so sourceUrl/
+  // chapter link never degrade to bare /pixiv/novel/.
+  String id = '${json['id'] ?? json['novelId'] ?? ''}'.trim();
+  if (id.isEmpty || id == 'null') id = fallbackId ?? '';
   final List<String> tags = normalizeFanficTags(
     (json['tags'] as List?) ?? const [],
   );
@@ -3332,7 +3386,7 @@ FanficStory linpxStoryFromJson(Map<String, dynamic> payload) {
     rating: nsfw ? 'R-18' : '',
     ratingValue: nsfw ? 2 : 0,
     synopsis: '${json['desc'] ?? ''}',
-    coverUrl: json['coverUrl'] as String?,
+    coverUrl: linpxCoverUrl(json),
     wordCount: (json['length'] as num?)?.toInt() ?? content.length,
     tags: tags,
     nsfwOverride: nsfw,
@@ -5002,7 +5056,10 @@ class FanficClient {
             'Linpx did not return that novel as guest.',
           );
         }
-        final FanficStory story = linpxStoryFromJson(decoded);
+        final FanficStory story = linpxStoryFromJson(
+          decoded,
+          fallbackId: id,
+        );
         if (!story.hasChapterText) {
           // §1383: cache text=absent is not success; keep
           // metadata for hard-block/merge, then hidden leg.
@@ -5051,11 +5108,15 @@ class FanficClient {
           if (kind == 'api' && envelope['body'] is String) {
             final Object? decoded = jsonDecode(envelope['body'] as String);
             if (decoded is Map<String, dynamic>) {
-              final FanficStory story = linpxStoryFromJson(decoded);
+              final FanficStory story = linpxStoryFromJson(
+          decoded,
+          fallbackId: id,
+        );
               _linpxLogger.info(
                 'Linpx leg=detail outcome=ok variant=hidden-api '
                 'status=$status '
-                'text=${story.hasChapterText ? 'present' : 'absent'}',
+                'text=${story.hasChapterText ? 'present' : 'absent'} '
+            'cover=${story.coverUrl == null ? 'absent' : 'present'}',
               );
               if (story.hasChapterText) return story;
             }
@@ -6631,7 +6692,7 @@ CharacterStory storyFromFanfic(FanficStory fanfic, {CharacterStory? existing}) {
     finished: fanfic.finished,
     nsfw: fanfic.nsfw,
     kind: CharacterStoryKind.fanfic,
-    cover: fanfic.coverUrl == null
+    cover: fanfic.coverUrl == null || fanfic.coverUrl!.trim().isEmpty
         ? existing?.cover
         : NoteImage.url(fanfic.coverUrl!),
     tags: tags,

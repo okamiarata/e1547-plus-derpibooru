@@ -176,6 +176,14 @@ extension PostQuerying on PostClient {
               isNyiffPartialPost(incoming) && !isNyiffPartialPost(existing)
               ? existing
               : incoming
+        // §1395: a Ver listing card must never
+        // overwrite the detail already cached.
+        : isVerComicsPornoHost(identity.host) ||
+              isVerMangaPornoHost(identity.host)
+        ? (existing, incoming) =>
+              isVerPartialPost(incoming) && !isVerPartialPost(existing)
+              ? existing
+              : incoming
         // §1280: a LionWebsite card (no pages) must
         // never overwrite the detail already cached.
         : isLionWebsiteHost(identity.host)

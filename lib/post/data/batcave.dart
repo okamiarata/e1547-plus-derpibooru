@@ -533,6 +533,7 @@ Future<String?> _hiddenLeg(
   Map<String, String>? sessionHeaders,
   String variant = 'seeded',
 }) async {
+  final Stopwatch watch = Stopwatch()..start();
   final int seeded = hiddenSeedCookies(sessionHeaders).length;
   final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
   try {
@@ -553,14 +554,16 @@ Future<String?> _hiddenLeg(
       // there, so a styled 404 no longer reads as a
       // loaded Home in the log.
       'content=${hidden != null && batCaveHtmlHasContent(hidden)} '
-      'variant=$variant status=$status seeded=$seeded storage=$storage',
+      'variant=$variant status=$status seeded=$seeded storage=$storage '
+      'ms=${watch.elapsedMilliseconds}',
     );
     return hidden;
   } on Object catch (error) {
     _logger.info(
       'BatCave leg=hidden '
       'outcome=${hiddenSessionFailureOutcome(error)} '
-      'variant=$variant status=$status seeded=$seeded storage=$storage',
+      'variant=$variant status=$status seeded=$seeded storage=$storage '
+      'ms=${watch.elapsedMilliseconds}',
     );
     return null;
   }
@@ -669,16 +672,29 @@ String batCaveNavScript({required bool characters}) => """
       return;
     }
     if (!clicked) {
-      var link = null;
+      // §1401: exact nav form wins over any href merely
+      // containing the segment (pagination/footer links
+      // could be clicked first on Android's DOM order).
+      var exact = null, loose = null;
       document.querySelectorAll('a[href]').forEach(function(a){
-        if (link) return;
         var href = (a.getAttribute('href') || '').toLowerCase();
         var text = (a.textContent || '').trim().toLowerCase();
         if (/doaction=(add|del)/.test(href)) return;
-        if (href.indexOf('/' + want) >= 0 ||
-            text === want || text === 'comics') link = a;
+        var path = href.replace(/^https?:\/\/[^/]+/, '').split(/[?#]/)[0];
+        if (!exact && (path === '/' + want + '/' ||
+            path === '/' + want + '/page/1/' ||
+            text === want || text === 'comics')) exact = a;
+        else if (!loose && path.indexOf('/' + want + '/') === 0) loose = a;
       });
+      var link = exact || loose;
       if (link) { clicked = true; link.click(); }
+      else if (cards) {
+        // §1401: root itself is the listing and serves
+        // no nav link — its real cards count, never a
+        // no-link failure over a loaded Home.
+        post(JSON.stringify({outcome: 'ok', path: location.pathname, html: html}));
+        return;
+      }
       else if (Date.now() > deadline) {
         post(JSON.stringify({outcome: 'no-link', path: location.pathname, html: ''}));
         return;
@@ -717,7 +733,7 @@ Future<String?> _hiddenNavLeg(
         characters: url.contains('/characters'),
       ),
       waitForLoad: true,
-      timeout: const Duration(seconds: 30),
+      timeout: const Duration(seconds: 35),
       seedCookies: hiddenSeedCookies(sessionHeaders),
       seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
     ).timeout(const Duration(seconds: 45));
@@ -744,9 +760,42 @@ Future<String?> _hiddenNavLeg(
   }
 }
 
-/// §1359: hidden content legs in order — seeded
-/// form, seeded alternate, guest form, guest
-/// alternate, root seeded, root guest. Only real
+/// §1401 (Okami 2027-01-01 15:22 CST, Android
+/// build §1376–§1394, log Dio /comix/page/1/ 404):
+/// §1392's eight legs ran strictly in series on
+/// the one mobile hidden queue — seeded/alt, then
+/// the same two guest, root seeded/guest, nav
+/// seeded/guest — each reader leg up to its 20 s
+/// executor budget, so root/nav (the distinct
+/// routes) sat behind four repeats of forms PC
+/// already proved 404, and with no saved session
+/// seeded and guest were literally the same leg
+/// run twice. Distinct routes first with the
+/// session, guest repeats last, identical legs
+/// deduped when there is no seed at all.
+List<String> batCaveHiddenLegPlan(
+  String url, {
+  required bool hasSession,
+}) {
+  final bool firstPage = batCaveAlternateFirstPageUrl(url) != null;
+  if (!firstPage) return const ['seeded'];
+  final bool comix = batCaveRootFallbackUrl(url) != null;
+  return [
+    'seeded',
+    'seeded-alt',
+    if (comix) 'root',
+    'nav',
+    if (hasSession) ...[
+      'guest',
+      'guest-alt',
+      if (comix) 'root-guest',
+      'nav-guest',
+    ],
+  ];
+}
+
+/// §1359/§1392/§1401: hidden content legs in
+/// [batCaveHiddenLegPlan] order. Only real
 /// content counts, never a styled 404.
 Future<String?> _hiddenContentLegs(
   String url,
@@ -755,41 +804,37 @@ Future<String?> _hiddenContentLegs(
 }) async {
   final String? alternate = batCaveAlternateFirstPageUrl(url);
   final String? root = batCaveRootFallbackUrl(url);
-  final List<({String url, Map<String, String>? headers, String variant})>
-  legs = [
-    (url: url, headers: sessionHeaders, variant: 'seeded'),
-    if (alternate != null)
-      (url: alternate, headers: sessionHeaders, variant: 'seeded-alt'),
-    (url: url, headers: null, variant: 'guest'),
-    if (alternate != null)
-      (url: alternate, headers: null, variant: 'guest-alt'),
-    if (root != null) (url: root, headers: sessionHeaders, variant: 'root'),
-    if (root != null) (url: root, headers: null, variant: 'root-guest'),
-  ];
-  for (final leg in legs) {
-    final String? hidden = await _hiddenLeg(
-      leg.url,
-      status,
-      sessionHeaders: leg.headers,
-      variant: leg.variant,
-    );
-    if (hidden != null && batCaveHtmlHasContent(hidden)) return hidden;
-  }
-  // §1392: follow the site's own nav link from
-  // the root, seeded then guest, before the HAR.
-  if (alternate != null) {
-    for (final leg in [
-      (headers: sessionHeaders, variant: 'nav'),
-      (headers: null, variant: 'nav-guest'),
-    ]) {
-      final String? hidden = await _hiddenNavLeg(
+  final bool hasSession =
+      hiddenSeedCookies(sessionHeaders).isNotEmpty ||
+      customHostWebStorageRawEntries(sessionHeaders).isNotEmpty;
+  for (final String variant in batCaveHiddenLegPlan(
+    url,
+    hasSession: hasSession,
+  )) {
+    final bool guest = variant.contains('guest');
+    final Map<String, String>? headers = guest ? null : sessionHeaders;
+    final String? hidden;
+    if (variant.startsWith('nav')) {
+      hidden = await _hiddenNavLeg(
         url,
         status,
-        sessionHeaders: leg.headers,
-        variant: leg.variant,
+        sessionHeaders: headers,
+        variant: variant,
       );
-      if (hidden != null) return hidden;
+    } else {
+      final String legUrl = variant.startsWith('root')
+          ? root!
+          : variant.endsWith('-alt')
+          ? alternate!
+          : url;
+      hidden = await _hiddenLeg(
+        legUrl,
+        status,
+        sessionHeaders: headers,
+        variant: variant,
+      );
     }
+    if (hidden != null && batCaveHtmlHasContent(hidden)) return hidden;
   }
   return null;
 }
@@ -1060,9 +1105,10 @@ Future<void> batCaveSetFavorite(
     text = await runner(
       pageUrl: '$batCaveBaseUrl/$newsId-$slug.html',
       script: batCaveToggleScript(favorite: favorite, newsId: newsId),
+      timeout: const Duration(seconds: 35),
       seedCookies: hiddenSeedCookies(sessionHeaders),
       seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-    ).timeout(const Duration(seconds: 30));
+    ).timeout(const Duration(seconds: 45));
   } on Object catch (error) {
     _logger.info(
       'BatCaveLike leg=hidden '
@@ -1174,9 +1220,10 @@ Future<List<Post>> batCaveSearch(
       text = await favRunner(
         pageUrl: '$batCaveBaseUrl/',
         script: batCaveFavoritesScript(),
+        timeout: const Duration(seconds: 35),
         seedCookies: hiddenSeedCookies(sessionHeaders),
         seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-      ).timeout(const Duration(seconds: 30));
+      ).timeout(const Duration(seconds: 45));
     } on Object catch (error) {
       _logger.info(
         'BatCave leg leg=hidden '

@@ -16,13 +16,15 @@ void main() {
   });
   test('§1392 nav legs after root, variant logged, content only', () {
     final String src = File('lib/post/data/batcave.dart').readAsStringSync();
-    expect(src, contains("variant: 'nav'"));
-    expect(src, contains("variant: 'nav-guest'"));
-    expect(src, contains('_hiddenNavLeg('));
-    expect(
-      src.indexOf("variant: 'root-guest'"),
-      lessThan(src.indexOf("variant: 'nav'")),
+    // §1401: nav/root distinct routes before guest
+    // repeats; variants live in the leg plan.
+    final List<String> plan = batCaveHiddenLegPlan(
+      'https://batcave.biz/comix/page/1/',
+      hasSession: true,
     );
+    expect(plan, containsAll(['nav', 'nav-guest']));
+    expect(src, contains('_hiddenNavLeg('));
+    expect(plan.indexOf('nav'), lessThan(plan.indexOf('nav-guest')));
     expect(batCaveHtmlHasContent('<title>404 BatCave</title>'), isFalse);
     expect(batCaveFirstPage404Error(), contains('navegación'));
     expect(batCaveFirstPage404Error(), contains('HAR sanitizado'));

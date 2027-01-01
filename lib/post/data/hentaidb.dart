@@ -912,11 +912,41 @@ bool hentaiDbHiddenWarmRetry(Object error) {
       kind == 'failed-state';
 }
 
+/// §1402 (Okami 2027-01-01 15:27 CST, Android build
+/// §1376–§1394): api-hidden standing=comics timed
+/// out at the caller's 40 s, standing=home burned
+/// another 40 s, the sorted-listing hidden leg a
+/// third 40 s — then plain Dio /comics answered
+/// 60 posts in ~0.3 s (plain-retry) and enrichment
+/// burst Dio detail 403s. A hidden timeout is the
+/// host/queue, not the standing: the abandoned leg
+/// may still occupy the serial queue, so every
+/// repeat listing leg queued behind it and timed
+/// out in turn (§1385 queue class, unswept across
+/// standings/fallbacks). One timeout stamp: repeat
+/// LISTING legs skip the hidden leg for 60 s and
+/// fall through to the cheap plain-Dio retry at
+/// once; a user-opened detail/reader never skips.
+/// Guest only.
+DateTime? _hentaiDbHiddenTimeoutUntil;
+
+bool get _hentaiDbHiddenTimedOut =>
+    _hentaiDbHiddenTimeoutUntil != null &&
+    DateTime.now().isBefore(_hentaiDbHiddenTimeoutUntil!);
+
+void _noteHentaiDbHiddenTimeout() {
+  _hentaiDbHiddenTimeoutUntil = DateTime.now().add(const Duration(seconds: 60));
+}
+
+bool hentaiDbHiddenTimeout(Object error) =>
+    hiddenSessionFailureOutcome(error) == 'failed-timeout';
+
 Future<String> _fetchHtml(
   Dio dio,
   String url, {
   CancelToken? cancelToken,
   bool hiddenLeg = true,
+  bool listing = false,
 }) async {
   if (_hentaiDbDioWalled && !hiddenLeg) {
     // §1385: wall already proven this run —
@@ -975,9 +1005,13 @@ Future<String> _fetchHtml(
   // never occupies the hidden queue; the detail and
   // reader the user actually opened keep the hidden
   // leg, alone in the queue.
-  final WebsiteDocumentReader? reader = hiddenLeg
+  final WebsiteDocumentReader? reader =
+      hiddenLeg && !(listing && _hentaiDbHiddenTimedOut)
       ? websiteDocumentReader
       : null;
+  if (hiddenLeg && listing && _hentaiDbHiddenTimedOut) {
+    _logger.info('HentaiDb leg leg=hidden outcome=skipped-timeout');
+  }
   if (reader != null) {
     for (int attempt = 0; attempt < 2; attempt++) {
       final Stopwatch watch = Stopwatch()..start();
@@ -1007,6 +1041,9 @@ Future<String> _fetchHtml(
           'kind=${hiddenSessionFailureOutcome(error)} '
           'attempt=$attempt ms=${watch.elapsedMilliseconds}',
         );
+        if (hentaiDbHiddenTimeout(error)) {
+          _noteHentaiDbHiddenTimeout();
+        }
         if (attempt == 0 && hentaiDbHiddenWarmRetry(error)) continue;
         break;
       }
@@ -1216,7 +1253,12 @@ Future<String> _fetchApi(
   // §1045: same hidden guest leg for the JSON API,
   // standing on the face page (Comics for manga, home
   // for video) so the XHR carries the site shape.
-  final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+  final WebsiteJsonFetcher? fetcher = _hentaiDbHiddenTimedOut
+      ? null
+      : websiteJsonFetcher;
+  if (_hentaiDbHiddenTimedOut) {
+    _logger.info('HentaiDb leg leg=api-hidden outcome=skipped-timeout');
+  }
   if (fetcher != null) {
     // §1069 (Okami 2026-12-26 00:49 CST: «Hentaidb no
     // funciona en manga» while Streaming home loaded):
@@ -1259,10 +1301,18 @@ Future<String> _fetchApi(
             'status=${hentaiDbApiHiddenStatus(error)} '
             'ms=${watch.elapsedMilliseconds}',
           );
+          if (hentaiDbHiddenTimeout(error)) {
+            // §1402: timeout is host/queue, not the
+            // standing — the home repeat only queues
+            // behind the abandoned leg.
+            _noteHentaiDbHiddenTimeout();
+            break;
+          }
           if (attempt == 0 && hentaiDbHiddenWarmRetry(error)) continue;
           break;
         }
       }
+      if (_hentaiDbHiddenTimedOut) break;
     }
   }
   throw const HentaiDbException(_wallMessage);
@@ -1385,9 +1435,15 @@ Future<Map<String, String>> _fetchEnrichHtml(
     // first 403 could break the circuit — exactly
     // the ~8 detail 403s in Okami's log. Fan out
     // only after the probe answers.
+    // §1402: the probe answered, then 8 parallel
+    // detail reads burst 403 anyway (rate wall
+    // the probe alone never trips). Three workers
+    // keep enrichment moving without the burst;
+    // the first 403 still breaks the circuit and
+    // the rest go to the one hidden batch.
     await worker(single: true);
     if (!walled && next < pending.length) {
-      await Future.wait([for (int i = 0; i < 8; i++) worker()]);
+      await Future.wait([for (int i = 0; i < 3; i++) worker()]);
     }
   }
   final List<String> remaining = [
@@ -1647,6 +1703,7 @@ Future<List<Post>> hentaiDbMangaSearch(
           dio,
           uri.toString(),
           cancelToken: cancelToken,
+          listing: true,
         );
         posts = [
           for (final HentaiDbCard card in parseHentaiDbCards(html))
@@ -1703,6 +1760,7 @@ Future<List<Post>> hentaiDbMangaSearch(
           dio,
           uri.toString(),
           cancelToken: cancelToken,
+          listing: true,
         );
         posts = parseHentaiDbMangaList(html);
       } on Object {
@@ -1716,6 +1774,7 @@ Future<List<Post>> hentaiDbMangaSearch(
           dio,
           '$hentaiDbBaseUrl/comics',
           cancelToken: cancelToken,
+          listing: true,
         );
         posts = parseHentaiDbMangaList(html);
         _logger.info(
@@ -1836,6 +1895,7 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
         dio,
         animeUri.toString(),
         cancelToken: cancelToken,
+        listing: true,
       );
       cards.addAll(
         parseHentaiDbVideoList(
@@ -1914,6 +1974,7 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
           dio,
           uriR34.toString(),
           cancelToken: cancelToken,
+          listing: true,
         );
         // Video face only: /r34/<id> galleries carry
         // no duration signal and stay out (§1009).
@@ -2001,6 +2062,7 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
           dio,
           uri3d.toString(),
           cancelToken: cancelToken,
+          listing: true,
         );
         cards.addAll(
           parseHentaiDbVideoList(

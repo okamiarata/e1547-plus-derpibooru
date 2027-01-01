@@ -55,6 +55,14 @@ MediaKind postMediaKind(PostSummary post) {
       : kind;
 }
 
+String _tileHost(BuildContext context) {
+  try {
+    return context.read<Client>().identity.host;
+  } on Object {
+    return '';
+  }
+}
+
 class PostImageTile extends StatelessWidget {
   const PostImageTile({
     super.key,
@@ -281,6 +289,21 @@ class PostImageTile extends StatelessWidget {
                 if (bottomBar != null && !clean) bottomBar!,
               ],
             ),
+            // §1398: barra de progreso abajo de la portada
+            // en videos/música ya empezados (misma que pools).
+            if (!clean &&
+                (post.type == PostType.video || post.type == PostType.audio))
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: MediaProgressCoverBar(
+                  progressKey: mediaProgressKey(
+                    actionClient?.identity.host ?? _tileHost(context),
+                    post.id,
+                  ),
+                ),
+              ),
             if (!clean)
               Positioned(top: 4, right: 4, child: PostImageTag(post: post)),
             if (prominentVideo && postMediaKind(post) == MediaKind.video)

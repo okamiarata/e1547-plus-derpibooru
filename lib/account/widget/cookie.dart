@@ -1064,7 +1064,14 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
               // §1097: Hanimu's SPA can keep loading
               // after /api/me already proved the
               // session; the proof is complete evidence.
-              (isHanimuHost(host) && html != null));
+              (isHanimuHost(host) && html != null) ||
+              // §1403: MangaDex's SPA home (ads, covers)
+              // can keep loading subresources after the
+              // signed-in avatar + token proof (§1393/
+              // §1403, which vetoes guest/login pages);
+              // the proof itself is complete evidence,
+              // like Comix/nhentai above.
+              (isMangaDexHost(host) && html != null));
       if (mounted && ready != _sessionReady) {
         // §1037: named detection leg, no values (the
         // §969 streaming twin), so a check that stays

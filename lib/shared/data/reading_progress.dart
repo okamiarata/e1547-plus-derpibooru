@@ -55,8 +55,19 @@ class ReadingProgressEntry {
   final bool nsfw;
   final DateTime updatedAt;
 
-  double get percent =>
-      total <= 0 ? 0 : ((furthestIndex + 1) / total).clamp(0.0, 1.0);
+  double get percent => percentFor(total);
+
+  /// §1397: porcentaje contra el total ACTUAL del pool:
+  /// si se agregaron páginas, la barra baja sola; si se
+  /// quitaron, se acota a 1.
+  double percentFor(int currentTotal) => currentTotal <= 0
+      ? 0
+      : ((furthestIndex + 1) / currentTotal).clamp(0.0, 1.0);
+
+  /// §1397: terminado contra el total actual — páginas
+  /// nuevas tras el punto más lejos desterminan.
+  bool finishedFor(int currentTotal) =>
+      currentTotal > 0 && furthestIndex >= currentTotal - 1;
 
   String get label =>
       'pág. ${pageIndex + 1}/$total · ${(percent * 100).round()} %';
@@ -138,8 +149,9 @@ class ReadingProgressEntry {
 /// superficie (pool, pool sintético) para el lector
 /// compartido. [autoResume] = viene de History/Continuar:
 /// regreso directo; si no, aviso con botón.
+// ignore: must_be_immutable
 class ReadingProgressScope extends InheritedWidget {
-  const ReadingProgressScope({
+  ReadingProgressScope({
     super.key,
     required this.progressKey,
     required this.host,
@@ -159,6 +171,13 @@ class ReadingProgressScope extends InheritedWidget {
   final String? poolTag;
   final bool autoResume;
 
+  /// §1396: página visible del lector vertical (pastilla)
+  /// y llaves por página para regreso exacto con
+  /// ensureVisible; posición para el salto por fracción.
+  final ValueNotifier<int?> visibleIndex = ValueNotifier(null);
+  final Map<int, GlobalKey> pageKeys = {};
+  ScrollPosition? scrollPosition;
+
   static ReadingProgressScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ReadingProgressScope>();
 
@@ -170,6 +189,12 @@ class ReadingProgressScope extends InheritedWidget {
 
 class ReadingProgressStore {
   static List<ReadingProgressEntry>? _cache;
+
+  /// §1397: las portadas de Pools escuchan esto para
+  /// pintar/actualizar su barra al volver de leer.
+  static final ValueNotifier<int> version = ValueNotifier(0);
+
+  static void _bump() => version.value++;
 
   static Future<List<ReadingProgressEntry>> load() async {
     if (_cache != null) return _cache!;
@@ -229,8 +254,15 @@ class ReadingProgressStore {
     final int index = pageIndex.clamp(0, total - 1);
     final List<ReadingProgressEntry> entries = await load();
     final ReadingProgressEntry? old = await get(key);
+    // §1397: releer no destermina (§1085), pero páginas
+    // nuevas más allá del punto más lejos sí: hay lectura
+    // pendiente otra vez.
+    final bool grewBeyond =
+        old != null && total > old.total && total - 1 > old.furthestIndex;
     final bool finished =
-        (old?.finished ?? false) || index >= total - 1 || fraction >= 0.995;
+        (!grewBeyond && (old?.finished ?? false)) ||
+        index >= total - 1 ||
+        fraction >= 0.995;
     final ReadingProgressEntry entry = ReadingProgressEntry(
       key: key,
       host: host,
@@ -256,6 +288,7 @@ class ReadingProgressStore {
         if (e.key != key) e,
     ].take(readingProgressCap).toList();
     await _save();
+    _bump();
     return entry;
   }
 
@@ -272,6 +305,7 @@ class ReadingProgressStore {
         if (e.key != key) e,
     ];
     await _save();
+    _bump();
   }
 
   static Future<void> remove(String key) async {
@@ -280,16 +314,51 @@ class ReadingProgressStore {
         if (e.key != key) e,
     ];
     await _save();
+    _bump();
   }
 
   static Future<void> clear() async {
     _cache = [];
     await _save();
+    _bump();
+  }
+
+  /// §1397: el pool creció/encogió desde la marca (la
+  /// portada conoce el conteo actual): actualiza total y
+  /// terminado sin mover página ni reordenar Continuar.
+  static Future<void> refreshTotal(String key, int currentTotal) async {
+    if (currentTotal <= 0) return;
+    final ReadingProgressEntry? old = await get(key);
+    if (old == null || old.total == currentTotal) return;
+    _cache = [
+      for (final ReadingProgressEntry e in await load())
+        if (e.key == key)
+          e.copyWith(total: currentTotal, finished: e.finishedFor(currentTotal))
+        else
+          e,
+    ];
+    await _save();
+    _bump();
   }
 
   /// Solo para tests.
   static void resetCacheForTest() => _cache = null;
 }
+
+/// §1396 (Okami 2027-01-01): al reabrir un pool en modo
+/// lectura se regresa directo a la página guardada, sin
+/// banner intermedio; terminado conserva aviso Releer.
+/// En grid nunca (la marca es de lectura, §1085).
+bool readingAutoResume(ReadingProgressEntry? entry) =>
+    entry != null && !entry.finished && entry.pageIndex > 0;
+
+/// La página guardada aún no cargó (paginación): pedir la
+/// siguiente página hasta alcanzarla, no saltar a medias.
+bool readingResumeNeedsFetch(
+  ReadingProgressEntry? entry,
+  int loaded,
+  bool hasNextPage,
+) => readingAutoResume(entry) && entry!.pageIndex >= loaded && hasNextPage;
 
 /// Índice de regreso: por id de página si sigue existiendo;
 /// si no, el número guardado acotado (la más cercana).
@@ -308,16 +377,22 @@ class ReadingProgressOverlay extends StatelessWidget {
     required this.index,
     required this.total,
     this.finished = false,
+    this.fraction,
   });
 
   final int index;
   final int total;
   final bool finished;
 
+  /// §1396: fracción real de scroll vertical para la barra
+  /// (la pastilla sigue nombrando página/total).
+  final double? fraction;
+
   @override
   Widget build(BuildContext context) {
     if (total <= 0) return const SizedBox.shrink();
-    final double value = ((index + 1) / total).clamp(0.0, 1.0);
+    final double value = (fraction ?? (index + 1) / total).clamp(0.0, 1.0);
+    final double pageValue = ((index + 1) / total).clamp(0.0, 1.0);
     final Color accent = Theme.of(context).colorScheme.primary;
     return IgnorePointer(
       child: Column(
@@ -337,7 +412,7 @@ class ReadingProgressOverlay extends StatelessWidget {
                   finished && index >= total - 1
                       ? 'Terminado ✓'
                       : 'pág. ${index + 1}/$total · '
-                            '${(value * 100).round()} %',
+                            '${(pageValue * 100).round()} %',
                 ),
               ),
             ),
@@ -349,6 +424,64 @@ class ReadingProgressOverlay extends StatelessWidget {
             backgroundColor: accent.withValues(alpha: 0.25),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// §1397 (Okami 2027-01-01): fracción para la barra de la
+/// portada en Pools, o null si aún no se empieza (sin
+/// marca, o solo se abrió la primera página). Denominador
+/// = total actual: páginas nuevas bajan la barra.
+double? readingCoverProgress(ReadingProgressEntry? entry, int currentTotal) {
+  if (entry == null || currentTotal <= 0) return null;
+  if (entry.furthestIndex <= 0 && !entry.finishedFor(currentTotal)) {
+    return null;
+  }
+  return entry.percentFor(currentTotal);
+}
+
+/// §1397: la misma barra del lector (§1396) abajo de la
+/// portada del pool, solo en pools ya empezados. Al ver
+/// un conteo distinto al guardado refresca la marca
+/// (total/terminado) sin mover la página.
+class ReadingProgressCoverBar extends StatelessWidget {
+  const ReadingProgressCoverBar({
+    super.key,
+    required this.progressKey,
+    required this.currentTotal,
+  });
+
+  final String progressKey;
+  final int currentTotal;
+
+  @override
+  Widget build(BuildContext context) {
+    if (currentTotal <= 0) return const SizedBox.shrink();
+    return ValueListenableBuilder<int>(
+      valueListenable: ReadingProgressStore.version,
+      builder: (context, _, _) => FutureBuilder<ReadingProgressEntry?>(
+        future: ReadingProgressStore.get(progressKey),
+        builder: (context, snapshot) {
+          final ReadingProgressEntry? entry = snapshot.data;
+          final double? value = readingCoverProgress(entry, currentTotal);
+          if (entry != null && entry.total != currentTotal) {
+            WidgetsBinding.instance.addPostFrameCallback(
+              (_) =>
+                  ReadingProgressStore.refreshTotal(progressKey, currentTotal),
+            );
+          }
+          if (value == null) return const SizedBox.shrink();
+          final Color accent = Theme.of(context).colorScheme.primary;
+          return IgnorePointer(
+            child: LinearProgressIndicator(
+              value: value,
+              minHeight: 4,
+              color: accent,
+              backgroundColor: accent.withValues(alpha: 0.25),
+            ),
+          );
+        },
       ),
     );
   }

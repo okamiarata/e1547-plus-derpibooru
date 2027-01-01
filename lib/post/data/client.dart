@@ -12114,6 +12114,9 @@ class PostClient {
 
   final Map<String, List<String?>> _tumblrNextHrefs = {};
   String? _tumblrCsrf;
+  // §1400: signed marker of the dashboard the csrf
+  // came from; guest csrf also reads present.
+  bool _tumblrCsrfSigned = false;
 
   /// §1376: dashboard csrf for the Dio feed leg,
   /// cached per client; a 401 forces one refresh
@@ -12141,6 +12144,10 @@ class PostClient {
         cancelToken: cancelToken,
       );
       _tumblrCsrf = tumblrCsrfTokenFromHtml(dash.data.toString());
+      _tumblrCsrfSigned = tumblrDashboardSigned(
+        sessionCookie: sessionCookie,
+        html: dash.data.toString(),
+      );
     } on Object {
       if (force) _tumblrCsrf = null;
     }
@@ -12199,7 +12206,18 @@ class PostClient {
       final TumblrOAuthSession? session = await _tumblrOAuth(
         forceRefresh: attempt > 0,
       );
-      if (session == null) return null;
+      if (session == null) {
+        // §1400: this return was silent, so Okami's
+        // Android log could not tell a dead grant
+        // from no OAuth on that identity at all.
+        Logger('TumblrFeed').info(
+          'TumblrFeed leg=oauth outcome=no-session '
+          'route=${api?.path ?? route.path} page=$pageNumber '
+          'oauth=${hasTumblrOAuth(identity.headers) ? 'present' : 'absent'} '
+          'refreshDead=${tumblrOAuthSession.refreshDead}',
+        );
+        return null;
+      }
       try {
         final Response response = await dio.get(
           cursorUrl ?? 'https://api.tumblr.com/v2/${api!.path}',
@@ -12571,9 +12589,18 @@ class PostClient {
               'route=${route.path} page=$pageNumber '
               'attempt=$attempt '
               'csrf=${csrf != null ? 'present' : 'none'} '
+              'signed=$_tumblrCsrfSigned '
               'cookie=${sessionCookie != null ? 'present' : 'none'}',
             );
-            if (e.response?.statusCode != 401 || csrf == null) break;
+            // §1400: a guest dashboard re-mints the
+            // same guest csrf on force-refresh; only
+            // a signed pair earns the stale-token
+            // retry, the hidden leg is next either way.
+            if (e.response?.statusCode != 401 ||
+                csrf == null ||
+                !_tumblrCsrfSigned) {
+              break;
+            }
           }
         }
         if (parsed == null || parsed.posts.isEmpty) {
@@ -12609,9 +12636,13 @@ class PostClient {
                             : 'https://www.tumblr.com$fullUrl',
                       ),
                       waitForLoad: true,
+                      // §1400: named budget reaches the
+                      // executor (class §1339/§1381);
+                      // caller waits beyond it.
+                      timeout: tumblrHiddenRunnerTimeout,
                       seedCookies: seed,
                       seedWebStorage: storage,
-                    ).timeout(const Duration(seconds: 45));
+                    ).timeout(tumblrHiddenCallerTimeout);
                     final Object? decoded = jsonDecode(envelope);
                     if (decoded is Map) {
                       Logger('TumblrFeed').info(
@@ -12649,7 +12680,12 @@ class PostClient {
                   }
                 }
               }
-              if (text == null && !runnerAnswered) {
+              // §1400: the generic JSON fetcher sends
+              // no x-csrf (§1208) — after a runner
+              // timeout it only burned 35 s more
+              // skeleton. It stays for runner-less
+              // surfaces only.
+              if (text == null && !runnerAnswered && runner == null) {
                 text = await fetcher(
                   pageUrl: 'https://www.tumblr.com/dashboard',
                   url: fullUrl.startsWith('http')

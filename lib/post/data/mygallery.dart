@@ -680,7 +680,67 @@ List<Map<String, String>> myGalleryHiddenSeedAttempts(
   return [stripped, if (full.length != stripped.length) full];
 }
 
+// §1404 (Okami 2027-01-01 15:32 CST, Android
+// build §1376–§1394: Cloudflare 403 capture,
+// Dio /gpage/1 403 twice ~2 s apart, no hidden
+// lines in excerpt, Failed ~2 min later):
+// §1387 warm retry went compiled, but two
+// identical listing legs each spawned their own
+// reader+runner+warm chain on the one serial
+// hidden queue, and the reader caller bound
+// (12 s) abandoned an executor leg budgeted
+// 30 s, poisoning the queue for the runner
+// behind it (class §1306/§1354). Concurrent
+// identical plain reads coalesce into one
+// hidden run; the runner script (navigate +
+// wall/content poll) supersets the plain
+// reader, so the reader only runs when no
+// runner exists. Custom scripts never coalesce.
+final Map<String, Future<String?>> _myGalleryHiddenInFlight = {};
+
 Future<String?> myGalleryHiddenDocument(
+  String host,
+  String url, {
+  Map<String, String>? sessionHeaders,
+  Duration readerTimeout = myGalleryReaderTimeout,
+  Duration runnerTimeout = myGalleryRunnerTimeout,
+  String? script,
+}) {
+  if (script != null) {
+    return _myGalleryHiddenDocumentOnce(
+      host,
+      url,
+      sessionHeaders: sessionHeaders,
+      readerTimeout: readerTimeout,
+      runnerTimeout: runnerTimeout,
+      script: script,
+    );
+  }
+  final String key = '${myGalleryConfig(host).base}|$url';
+  final Future<String?>? inFlight = _myGalleryHiddenInFlight[key];
+  if (inFlight != null) {
+    _logger.info(
+      'MyGallery leg=hidden outcome=coalesced '
+      'host=${myGalleryConfig(host).name}',
+    );
+    return inFlight;
+  }
+  final Future<String?> run = _myGalleryHiddenDocumentOnce(
+    host,
+    url,
+    sessionHeaders: sessionHeaders,
+    readerTimeout: readerTimeout,
+    runnerTimeout: runnerTimeout,
+  );
+  _myGalleryHiddenInFlight[key] = run;
+  return run.whenComplete(() {
+    if (identical(_myGalleryHiddenInFlight[key], run)) {
+      _myGalleryHiddenInFlight.remove(key);
+    }
+  });
+}
+
+Future<String?> _myGalleryHiddenDocumentOnce(
   String host,
   String url, {
   Map<String, String>? sessionHeaders,
@@ -730,7 +790,8 @@ Future<String?> myGalleryHiddenDocument(
     if (warm && (script != null || runner == null)) break;
     final Map<String, String> seedCookies =
         attempts[warm ? attempts.length - 1 : attempt];
-    if (reader != null && !warm) {
+    // §1404: runner supersets reader (above).
+    if (reader != null && runner == null && !warm) {
       try {
         final String html = await reader(
           host: config.base,

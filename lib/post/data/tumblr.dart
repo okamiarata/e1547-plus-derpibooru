@@ -937,6 +937,47 @@ Map<String, String> tumblrFeedDioHeaders({
   if (csrf != null && csrf.isNotEmpty) 'x-csrf': csrf,
 };
 
+/// §1400 (Okami 2027-01-01 15:17 CST, Android build
+/// §1376–§1394): Dio timeline 401 attempt=0/1 with
+/// csrf=present cookie=present, skeleton, then
+/// Failed. A guest dashboard also mints a csrfToken
+/// (§1358), so csrf=present never proved the pair
+/// signed — and the force-refresh retry minted the
+/// same guest token again. Signed marker mirrors
+/// the hidden leg/§976: logged_in=1 in the saved
+/// jar, or Log out text with no guest prompt.
+/// Values never logged, presence only.
+bool tumblrDashboardSigned({String? sessionCookie, String html = ''}) {
+  if (sessionCookie != null &&
+      RegExp(r'(?:^|;\s*)logged_in=1(?:;|$)').hasMatch(sessionCookie)) {
+    return true;
+  }
+  final String lower = html.toLowerCase();
+  final bool logout =
+      lower.contains('log out') ||
+      lower.contains('cerrar sesión') ||
+      lower.contains('cerrar sesion');
+  final bool guestPrompt =
+      lower.contains('log in') ||
+      lower.contains('sign up') ||
+      lower.contains('inicia sesión') ||
+      lower.contains('regístrate');
+  return logout && !guestPrompt;
+}
+
+/// §1400: the hidden feed leg never named its budget
+/// to the executor (class §1339/§1354/§1381) — the
+/// client waited 45 s while the mobile executor
+/// defaulted to 40 s TOTAL (§1354) across dashboard
+/// navigation, storage reload and a script whose
+/// own worst case is ~35 s (csrf poll 8 + fetch
+/// abort 12 + §1391 retry 2.5 + fetch 12), so the
+/// leg died by timeout into the skeleton Okami
+/// captured. Named 60 s to the executor, caller
+/// waits beyond it.
+const Duration tumblrHiddenRunnerTimeout = Duration(seconds: 60);
+const Duration tumblrHiddenCallerTimeout = Duration(seconds: 75);
+
 String tumblrFeedHiddenScript(String url) {
   return '''
     try {

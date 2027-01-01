@@ -118,25 +118,47 @@ class PoolTile extends StatelessWidget {
         aspectRatio: staggered
             ? PostGhost.ratios[pool.id.abs() % PostGhost.ratios.length]
             : 1 / layout.tileHeightFactor,
-        child: ElementTile(
-          cover: philomenaCover
-              ? PhilomenaPoolCover(tag: pool.name)
-              : PoolCover(id: pool.postIds.firstOrNull),
-          title: titleText,
-          subtitle: '${pool.postCount} posts',
-          sectionIcon: Icons.auto_stories,
-          sourceIcon: SiteFavicon(url: client.identity.host, size: 18),
-          topLeftAction: PoolSubscribeBubble(
-            host: client.identity.host,
-            poolKey: 'pool:${pool.id}',
-            title: titleText,
-            artist: pool.description.isEmpty ? null : pool.description,
-            count: pool.postCount,
-            url: client.withHost(pool.link),
-          ),
-          onTap: onPressed,
-          onLongPress: () => showPoolPrompt(context: context, pool: pool),
-          onMenu: () => showPoolPrompt(context: context, pool: pool),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ElementTile(
+              cover: philomenaCover
+                  ? PhilomenaPoolCover(tag: pool.name)
+                  : PoolCover(id: pool.postIds.firstOrNull),
+              title: titleText,
+              subtitle: '${pool.postCount} posts',
+              sectionIcon: Icons.auto_stories,
+              sourceIcon: SiteFavicon(url: client.identity.host, size: 18),
+              topLeftAction: PoolSubscribeBubble(
+                host: client.identity.host,
+                poolKey: 'pool:${pool.id}',
+                title: titleText,
+                artist: pool.description.isEmpty ? null : pool.description,
+                count: pool.postCount,
+                url: client.withHost(pool.link),
+              ),
+              onTap: onPressed,
+              onLongPress: () => showPoolPrompt(context: context, pool: pool),
+              onMenu: () => showPoolPrompt(context: context, pool: pool),
+            ),
+            // §1397: barra de progreso abajo de la portada
+            // en pools ya empezados; el conteo actual del
+            // tile es el denominador (páginas nuevas la
+            // actualizan). Llave = la del lector (§1396):
+            // Philomena por tag, el resto por id.
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: ReadingProgressCoverBar(
+                progressKey: isPhilomenaHost(client.host)
+                    ? '${client.identity.host}|poolTag:'
+                          '${pool.name.replaceAll(' ', '_')}'
+                    : '${client.identity.host}|pool:${pool.id}',
+                currentTotal: pool.postCount,
+              ),
+            ),
+          ],
         ),
       ),
     );

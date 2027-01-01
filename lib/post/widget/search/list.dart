@@ -52,7 +52,7 @@ class PostList extends StatelessWidget {
           displayType ??
           context.watch<PostDisplayController?>()?.value ??
           PostDisplayType.grid;
-      return PullToRefresh.noted(
+      final Widget list = PullToRefresh.noted(
         onRefresh: () async {
           final List<int>? before = query.state.data?.pages.firstOrNull;
           await query.invalidate();
@@ -230,8 +230,185 @@ class PostList extends StatelessWidget {
           ],
         ),
       );
+      // §1396: pool en lectura vertical — barra inferior
+      // + pastilla y regreso directo a la página guardada.
+      // Sin scope (búsqueda general) o en grid/lateral, la
+      // lista va como antes (lateral ya trae su overlay).
+      final ReadingProgressScope? scope = ReadingProgressScope.maybeOf(context);
+      if (scope == null || effectiveDisplay != PostDisplayType.comic) {
+        return list;
+      }
+      return _PoolReadingChrome(
+        loaded:
+            state.data?.pages.fold<int>(0, (sum, page) => sum + page.length) ??
+            0,
+        hasNextPage: state.paging.hasNextPage,
+        fetchNextPage: query.getNextPage,
+        child: list,
+      );
     },
   );
+}
+
+/// §1396 (Okami 2027-01-01): chrome del pool vertical —
+/// barra de progreso inferior + pastilla pág. X/Y, guarda
+/// vía _ReadingPageReporter (§1085) y al reabrir salta
+/// directo a la página guardada (fracción de scroll +
+/// ensureVisible de la página exacta; si aún no carga por
+/// paginación, pide páginas hasta alcanzarla). Terminado
+/// conserva aviso Releer. Nunca en grid.
+class _PoolReadingChrome extends StatefulWidget {
+  const _PoolReadingChrome({
+    required this.loaded,
+    required this.hasNextPage,
+    required this.fetchNextPage,
+    required this.child,
+  });
+
+  final int loaded;
+  final bool hasNextPage;
+  final VoidCallback fetchNextPage;
+  final Widget child;
+
+  @override
+  State<_PoolReadingChrome> createState() => _PoolReadingChromeState();
+}
+
+class _PoolReadingChromeState extends State<_PoolReadingChrome> {
+  ReadingProgressEntry? _entry;
+  bool _resumed = false;
+  bool _banner = false;
+  double _fraction = 0;
+  int _fetchSignature = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final ReadingProgressScope? scope = ReadingProgressScope.maybeOf(context);
+      if (scope == null) return;
+      final ReadingProgressEntry? entry = await ReadingProgressStore.get(
+        scope.progressKey,
+      );
+      if (!mounted || entry == null) return;
+      setState(() {
+        _entry = entry;
+        _banner = entry.finished;
+      });
+      _maybeResume();
+    });
+  }
+
+  @override
+  void didUpdateWidget(_PoolReadingChrome oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.loaded != widget.loaded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeResume());
+    }
+  }
+
+  void _maybeResume() {
+    final ReadingProgressEntry? entry = _entry;
+    if (!mounted || _resumed || entry == null || widget.loaded <= 0) return;
+    if (readingResumeNeedsFetch(entry, widget.loaded, widget.hasNextPage)) {
+      if (_fetchSignature != widget.loaded) {
+        _fetchSignature = widget.loaded;
+        widget.fetchNextPage();
+      }
+      return;
+    }
+    if (!readingAutoResume(entry)) return;
+    _resumed = true;
+    _jump(entry, 0);
+  }
+
+  void _jump(ReadingProgressEntry entry, int attempt) {
+    final ReadingProgressScope? scope = ReadingProgressScope.maybeOf(context);
+    final ScrollPosition? position = scope?.scrollPosition;
+    if (position != null && position.hasContentDimensions) {
+      position.jumpTo(
+        (entry.fraction * position.maxScrollExtent).clamp(
+          0.0,
+          position.maxScrollExtent,
+        ),
+      );
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final BuildContext? pageContext =
+          scope?.pageKeys[entry.pageIndex]?.currentContext;
+      if (pageContext != null) {
+        Scrollable.ensureVisible(pageContext, alignment: 0.02);
+      } else if (attempt < 3) {
+        _jump(entry, attempt + 1);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ReadingProgressScope? scope = ReadingProgressScope.maybeOf(context);
+    final int loaded = widget.loaded;
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.depth == 0 &&
+            notification.metrics.maxScrollExtent > 0) {
+          final double fraction =
+              (notification.metrics.pixels /
+                      notification.metrics.maxScrollExtent)
+                  .clamp(0.0, 1.0);
+          if ((fraction - _fraction).abs() > 0.001) {
+            setState(() => _fraction = fraction);
+          }
+        }
+        return false;
+      },
+      child: Stack(
+        children: [
+          Positioned.fill(child: widget.child),
+          if (loaded > 0)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: ValueListenableBuilder<int?>(
+                valueListenable: scope!.visibleIndex,
+                builder: (context, visible, _) => ReadingProgressOverlay(
+                  index: (visible ?? _entry?.pageIndex ?? 0).clamp(
+                    0,
+                    loaded - 1,
+                  ),
+                  total: loaded,
+                  finished: _entry?.finished ?? false,
+                  fraction: _fraction,
+                ),
+              ),
+            ),
+          if (_banner && _entry != null)
+            Positioned(
+              left: 12,
+              right: 12,
+              top: 12,
+              child: Material(
+                elevation: 4,
+                borderRadius: BorderRadius.circular(12),
+                child: ListTile(
+                  dense: true,
+                  title: const Text('Ya lo terminaste'),
+                  trailing: TextButton(
+                    onPressed: () {
+                      setState(() => _banner = false);
+                      scope?.scrollPosition?.jumpTo(0);
+                    },
+                    child: const Text('Releer'),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Banner shown above the post list when a Bluesky load needs a
@@ -860,9 +1037,10 @@ class _PostLateralReaderState extends State<_PostLateralReader> {
       if (!mounted || entry == null) return;
       setState(() {
         _entry = entry;
-        _banner = entry.pageIndex > 0 || entry.finished;
+        _banner = entry.finished;
       });
-      if (scope.autoResume) _jump(entry);
+      // §1396: reabrir en lectura regresa directo.
+      if (scope.autoResume || readingAutoResume(entry)) _jump(entry);
     });
   }
 
@@ -1040,6 +1218,19 @@ class _ReadingPageReporterState extends State<_ReadingPageReporter> {
     final double viewport = MediaQuery.sizeOf(context).height;
     if (top < -render.size.height * 0.5 || top > viewport * 0.6) return;
     _reported = widget.index;
+    if (scope.visibleIndex.value != widget.index) {
+      scope.visibleIndex.value = widget.index;
+    }
+    scope.scrollPosition = _position;
+    final ScrollPosition? position = _position;
+    final double scrollFraction =
+        position != null &&
+            position.hasContentDimensions &&
+            position.maxScrollExtent > 0
+        ? (position.pixels / position.maxScrollExtent).clamp(0.0, 1.0)
+        : widget.total <= 1
+        ? 1
+        : widget.index / (widget.total - 1);
     ReadingProgressStore.record(
       key: scope.progressKey,
       host: scope.host,
@@ -1050,7 +1241,7 @@ class _ReadingPageReporterState extends State<_ReadingPageReporter> {
       pageId: widget.post.id,
       pageIndex: widget.index,
       total: widget.hasNextPage ? widget.total + 1 : widget.total,
-      fraction: widget.total <= 1 ? 1 : widget.index / (widget.total - 1),
+      fraction: scrollFraction,
       nsfw: widget.post.rating != Rating.s,
       prohibited: postIsProhibited(host: scope.host, post: widget.post),
     );
@@ -1059,7 +1250,13 @@ class _ReadingPageReporterState extends State<_ReadingPageReporter> {
   @override
   Widget build(BuildContext context) {
     _schedule();
-    return widget.child;
+    final ReadingProgressScope? scope = ReadingProgressScope.maybeOf(context);
+    if (scope == null) return widget.child;
+    // §1396: llave por página para regreso exacto.
+    return KeyedSubtree(
+      key: scope.pageKeys.putIfAbsent(widget.index, GlobalKey.new),
+      child: widget.child,
+    );
   }
 }
 

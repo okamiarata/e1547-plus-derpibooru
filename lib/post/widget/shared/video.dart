@@ -137,7 +137,6 @@ class _VideoGestureState extends State<VideoGesture>
   );
   int combo = 0;
   Timer? comboReset;
-
   @override
   void dispose() {
     comboReset?.cancel();
@@ -286,6 +285,9 @@ class PostVideoRouteState extends State<PostVideoRoute> {
   bool _wasPlaying = false;
   bool _keepPlaying = false;
   StreamSubscription<bool>? _playingSubscription;
+  StreamSubscription<Duration>? _positionSubscription;
+  DateTime? _lastProgressSave;
+  bool _resumeTried = false;
 
   /// §698: panel session captured while mounted, so
   /// dispose can end an embed session without an
@@ -356,9 +358,13 @@ class PostVideoRouteState extends State<PostVideoRoute> {
     _wasPlaying = false;
     unawaited(_playingSubscription?.cancel());
     _playingSubscription = null;
+    unawaited(_positionSubscription?.cancel());
+    _positionSubscription = null;
+    _resumeTried = false;
     if (next != null) {
       _videos = context.read<VideoService>();
       _videos!.acquire(next);
+      _hookMediaProgress(next);
       // §505/§506: Music AND video activate the shared
       // playback bar. A Gallery song/video only ever
       // played inside its detail, so the bar (Playlist
@@ -399,9 +405,79 @@ class PostVideoRouteState extends State<PostVideoRoute> {
     }
   }
 
+  /// §1398: progreso video/música — guardar posición
+  /// (throttle 5 s + al salir) y reabrir donde iba.
+  /// Solo nativo: embed/live no llegan aquí con seek
+  /// fiable (getVideo los separa) y no se finge.
+  String get _mediaHost {
+    try {
+      return context.read<Client>().identity.host;
+    } on Object {
+      return '';
+    }
+  }
+
+  bool get _mediaTrackable =>
+      widget.stopOnDispose &&
+      (widget.post.type == PostType.video ||
+          widget.post.type == PostType.audio) &&
+      !(widget.post.file != null && isEmbedPlayerUrl(widget.post.file!));
+
+  void _saveMediaProgress({bool force = false}) {
+    final VideoPlayer? held = player;
+    if (!_mediaTrackable || held == null) return;
+    final DateTime now = DateTime.now();
+    if (!force &&
+        _lastProgressSave != null &&
+        now.difference(_lastProgressSave!) < const Duration(seconds: 5)) {
+      return;
+    }
+    _lastProgressSave = now;
+    unawaited(
+      MediaProgressStore.record(
+        key: mediaProgressKey(_mediaHost, widget.post.id),
+        host: _mediaHost,
+        kind: widget.post.type == PostType.audio ? 'audio' : 'video',
+        position: held.state.position,
+        duration: held.state.duration,
+        prohibited: postIsProhibited(host: _mediaHost, post: widget.post),
+      ),
+    );
+  }
+
+  void _hookMediaProgress(VideoPlayer next) {
+    if (!_mediaTrackable) return;
+    unawaited(_positionSubscription?.cancel());
+    _positionSubscription = next.stream.position.listen((_) {
+      if (next.state.playing) _saveMediaProgress();
+    });
+    // Resume: seek una vez cuando duración conocida y el
+    // player aún está al inicio (no pisar un seek manual
+    // ni una sesión de la barra ya sonando).
+    unawaited(() async {
+      final MediaProgressEntry? entry = await MediaProgressStore.get(
+        mediaProgressKey(_mediaHost, widget.post.id),
+      );
+      if (!mounted || player != next || _resumeTried) return;
+      _resumeTried = true;
+      if (entry == null || !entry.resumable) return;
+      for (int i = 0; i < 40 && mounted && player == next; i++) {
+        if (next.state.duration > Duration.zero) break;
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      if (!mounted || player != next) return;
+      if (next.state.position <= const Duration(seconds: 2) &&
+          next.state.duration > entry.position) {
+        await next.seek(entry.position);
+      }
+    }());
+  }
+
   @override
   void dispose() {
+    _saveMediaProgress(force: true);
     unawaited(_playingSubscription?.cancel());
+    unawaited(_positionSubscription?.cancel());
     // §698: when the last embed surface for this post
     // leaves (detail popped, fullscreen minimized back
     // to a detail that is gone), the bar session ends

@@ -63,4 +63,5 @@ export 'wilddream.dart';
 export 'yerf.dart';
 export 'wallpaper.dart';
 export 'l10n.dart';
+export 'media_progress.dart';
 export 'reading_progress.dart';

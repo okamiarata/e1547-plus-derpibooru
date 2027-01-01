@@ -25,8 +25,14 @@ void main() {
   });
   test('§1359 guest and root legs tried, variant logged', () {
     final String src = File('lib/post/data/batcave.dart').readAsStringSync();
-    expect(src, contains("variant: 'guest'"));
-    expect(src, contains("variant: 'root-guest'"));
+    // §1401: variants live in batCaveHiddenLegPlan now.
+    expect(
+      batCaveHiddenLegPlan(
+        'https://batcave.biz/comix/page/1/',
+        hasSession: true,
+      ),
+      containsAll(['guest', 'root-guest']),
+    );
     expect(src, contains(r'variant=$variant'));
     expect(src, contains('_hiddenContentLegs('));
     // Styled 404 still never counts as content.

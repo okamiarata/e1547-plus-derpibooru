@@ -1564,6 +1564,15 @@ Map<String, String> customHostWebStorageSessionEntries(
 /// identity headers, or null when there is nothing to store.
 String? encodeCustomHostWebStorageSession(Map<String, String> entries) {
   final Map<String, String> valid = customHostWebStorageSessionEntries(entries);
+  // §1403: keep raw MangaDex token entries too — the
+  // validated filter drops the expired access JWT
+  // (§789 raw reader + §733 refresh expect it saved),
+  // and a confirm that stores nothing is a false save.
+  for (final MapEntry<String, String> entry in entries.entries) {
+    if (mangaDexStorageHasToken({entry.key: entry.value})) {
+      valid.putIfAbsent(entry.key, () => entry.value.trim());
+    }
+  }
   return valid.isEmpty ? null : jsonEncode(valid);
 }
 
@@ -1638,14 +1647,63 @@ Map<String, String> customHostWebStorageRawEntries(
 /// token entries are the session for this host, never
 /// cookies alone.
 bool mangaDexStorageHasToken(Map<String, String> webStorage) =>
-    customHostWebStorageSessionEntries(webStorage).entries.any((entry) {
+    webStorage.entries.any((entry) {
       final String key = entry.key.toLowerCase();
-      return key.contains('auth._token') ||
+      final bool tokenKey =
+          key.contains('auth._token') ||
           key.contains('auth._refresh') ||
           key == 'access_token' ||
           key == 'refresh_token' ||
           key == 'accesstoken' ||
           key == 'refreshtoken';
+      if (!tokenKey) return false;
+      // §1403 (Okami 2027-01-01 15:28 CST, Android):
+      // signed-in MangaDex home (avatar visible) but
+      // the check stayed opaque. Judging through
+      // customHostWebStorageSessionEntries dropped the
+      // ~15-minute access JWT once expired (§789: the
+      // validated reader drops it, the raw reader keeps
+      // it and §733 refreshes on 401), so a page the
+      // site itself shows signed in — renewed from the
+      // refresh token — never proved. Judge the raw
+      // entry shape here (unwrap JSON/Bearer/quotes,
+      // length, never guest/null); expiry alone is not
+      // guest. The capture proof below still vetoes a
+      // visible guest prompt, so a leftover expired
+      // token on a guest page lights nothing.
+      String value = entry.value.trim();
+      if (value.startsWith('{')) {
+        try {
+          final Object? decoded = jsonDecode(value);
+          if (decoded is Map) {
+            for (final String nested in const [
+              'token',
+              'refresh',
+              'refreshToken',
+              'session',
+              'accessToken',
+              'value',
+            ]) {
+              final Object? inner = decoded[nested];
+              if (inner is String && inner.trim().isNotEmpty) {
+                value = inner.trim();
+                break;
+              }
+            }
+          }
+        } on Object {
+          // Judge the raw value below.
+        }
+      }
+      final String? normalized = _normalizedSessionToken(value);
+      if (normalized == null || normalized.length < 20) return false;
+      final String lower = normalized.toLowerCase();
+      return lower != 'null' &&
+          lower != 'undefined' &&
+          lower != 'false' &&
+          !lower.contains('guest') &&
+          !lower.contains('anonymous') &&
+          !normalized.contains(RegExp(r'\s'));
     });
 
 bool mangaDexHeadersHaveToken(Map<String, String>? headers) =>
@@ -2851,9 +2909,24 @@ bool customHostCaptureSessionReady({
         path.contains('signin') ||
         html.contains('type="password"') ||
         html.contains("type='password'");
+    // §1403: a visible guest prompt vetoes a leftover
+    // (expired) token; the signed-in home shows the
+    // avatar and no Sign in prompt. Visible text only
+    // (before the hrefs marker) so a hidden auth href
+    // cannot veto the signed page.
+    final String visible = html.split(' fluffyhoofs-hrefs:').first;
+    final bool guestPrompt =
+        visible.contains('sign in') || visible.contains('log in');
+    final bool signedMarker =
+        visible.contains('log out') ||
+        visible.contains('sign out') ||
+        (expectedUsername != null &&
+            expectedUsername.trim().isNotEmpty &&
+            visible.contains(expectedUsername.trim().toLowerCase()));
     return !loginPage &&
         pageHost.endsWith('mangadex.org') &&
-        mangaDexStorageHasToken(webStorage);
+        mangaDexStorageHasToken(webStorage) &&
+        (!guestPrompt || signedMarker);
   }
   final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
   final bool loginPage =

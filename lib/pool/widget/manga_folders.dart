@@ -231,14 +231,33 @@ class MangaVolumeFolderPage extends StatelessWidget {
       body: _MangaFolderGrid(
         children: [
           for (final Post chapter in chapters)
-            ElementTile(
-              // §703: first page, not the repeated manga
-              // cover (same resolve as grid/sideways tiles).
-              cover: _chapterCover(chapter),
-              title: chapter.description.split('\n').first,
-              subtitle: _chapterSubtitle(chapter),
-              sectionIcon: Icons.auto_stories,
-              onTap: () => _openChapter(context, chapter),
+            Stack(
+              fit: StackFit.expand,
+              children: [
+                ElementTile(
+                  // §703: first page, not the repeated manga
+                  // cover (same resolve as grid/sideways tiles).
+                  cover: _chapterCover(chapter),
+                  title: chapter.description.split('\n').first,
+                  subtitle: _chapterSubtitle(chapter),
+                  sectionIcon: Icons.auto_stories,
+                  onTap: () => _openChapter(context, chapter),
+                ),
+                // §1397: misma barra de portada que Pools,
+                // llave/total del pool del capítulo.
+                if (chapter.pools?.firstOrNull != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: ReadingProgressCoverBar(
+                      progressKey:
+                          '${context.read<Client>().identity.host}'
+                          '|pool:${chapter.pools!.first}',
+                      currentTotal: chapter.relationships.children.length + 1,
+                    ),
+                  ),
+              ],
             ),
         ],
       ),
