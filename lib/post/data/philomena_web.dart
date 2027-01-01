@@ -67,6 +67,21 @@ class PhilomenaWebExecutor {
   /// erroring it then surfaces as an uncaught framework
   /// error. ignore() marks that copy handled — a real
   /// awaiter in _waitReady still receives the error.
+  /// §1367 (Okami, 2027-01-01 10:22 CST, Android):
+  /// Bad state Hidden Philomena WebView was removed,
+  /// uncaught at sync teardown — detach() errored a
+  /// pending completer whose caller had already timed
+  /// out / been cancelled, so nobody listened. Same
+  /// §958 shape as the ready waiter: ignore() marks
+  /// that copy handled, a real awaiter still gets it.
+  static Completer<String> _newPending() {
+    // §1373: this called itself — every hidden leg would
+    // stack-overflow instead of running.
+    final Completer<String> pending = Completer<String>();
+    pending.future.ignore();
+    return pending;
+  }
+
   static Completer<void> _newReadyWaiter() {
     final Completer<void> waiter = Completer<void>();
     waiter.future.ignore();
@@ -224,7 +239,7 @@ class PhilomenaWebExecutor {
           wanted != null &&
           standing.host == wanted.host &&
           standing.path == wanted.path) {
-        final Completer<String> pending = Completer<String>();
+        final Completer<String> pending = _newPending();
         _pending = pending;
         try {
           await controller.runJavaScript('$hiddenWebSessionSilenceJs\n$script');
@@ -262,11 +277,36 @@ class PhilomenaWebExecutor {
         ]);
       } on Object catch (_) {}
     }
-    final Completer<String> pending = Completer<String>();
+    final Completer<String> pending = _newPending();
     _pending = pending;
+    // §1354 (Okami 2027-01-01 02:36 CST, Android
+    // build §1344–§1351, MyHentaiGallery Favorites
+    // failed-timeout seeded=3): the mobile executor
+    // applied [timeout] to EACH phase — waitReady
+    // got the full budget, then the script pending
+    // got it again — so a leg could occupy the
+    // serial queue for twice the bound its caller
+    // named (class §1306: caller abandons attempt 0
+    // in the queue, attempt 1 dies behind it), and
+    // a navigation whose onPageFinished never fired
+    // burned the whole budget before the script's
+    // own poll even started. [timeout] is now the
+    // total budget across readiness, storage reload
+    // and script answer, as every caller already
+    // assumed; desktop navigateAndRun already
+    // bounded the whole leg this way.
+    final DateTime deadline = DateTime.now().add(timeout);
+    Duration remaining() {
+      final Duration left = deadline.difference(DateTime.now());
+      if (left <= Duration.zero) {
+        throw TimeoutException('Hidden web session leg timed out.', timeout);
+      }
+      return left;
+    }
+
     try {
       await controller.loadRequest(Uri.parse(url));
-      await _waitReady(timeout: timeout);
+      await _waitReady(timeout: remaining());
       // §1181: storage-lived sessions (Sheezy) — seed
       // local/session storage, then reload so page
       // scripts boot signed-in.
@@ -276,10 +316,10 @@ class PhilomenaWebExecutor {
         _readyWaiter = _newReadyWaiter();
         await controller.runJavaScript(storageJs);
         await controller.reload();
-        await _waitReady(timeout: timeout);
+        await _waitReady(timeout: remaining());
       }
       await controller.runJavaScript('$hiddenWebSessionSilenceJs\n$script');
-      return await pending.future.timeout(timeout);
+      return await pending.future.timeout(remaining());
     } finally {
       if (_pending == pending) _pending = null;
     }
@@ -314,7 +354,7 @@ class PhilomenaWebExecutor {
       throw StateError('A website write is already running.');
     }
     await _waitReady();
-    final Completer<String> pending = Completer<String>();
+    final Completer<String> pending = _newPending();
     _pending = pending;
     try {
       await controller.runJavaScript('$hiddenWebSessionSilenceJs\n$script');

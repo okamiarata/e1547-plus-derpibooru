@@ -36,7 +36,7 @@ void main() {
     String? seenPage;
     Map<String, String>? seenSeed;
     websitePageScriptRunner =
-        ({required pageUrl, required script, waitForLoad = false, seedCookies = const {}}) async {
+        ({required pageUrl, required script, waitForLoad = false, timeout, seedCookies = const {}, seedWebStorage = const {}}) async {
           seenPage = pageUrl;
           seenSeed = seedCookies;
           expect(script, contains('/art/artwork/addfav/artworkid/42'));

@@ -19,10 +19,12 @@ void main() {
   });
 
   test('§1018 only refusal statuses retry guest', () {
-    for (final int status in [400, 401, 403, 501]) {
+    for (final int status in [400, 401, 403]) {
       expect(philomenaGuestRetryOnError(status), isTrue, reason: '$status');
     }
-    for (final int? status in [null, 404, 429, 500, 503]) {
+    // §1366: 501 anti-bot is IP-based; guest retry only
+    // doubles the pressure.
+    for (final int? status in [null, 404, 429, 500, 501, 503]) {
       expect(philomenaGuestRetryOnError(status), isFalse, reason: '$status');
     }
   });

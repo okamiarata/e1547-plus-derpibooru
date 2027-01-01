@@ -906,12 +906,14 @@ class AccountClient with Disposable {
       return;
     }
     if (isNewgroundsHost(identity.host)) {
-      // §940: the guest RSS feed proves availability;
-      // HEAD /posts.json 404ed on newgrounds.com.
-      await dio.get(
-        '/feeds/latestsubmissions.rss',
-        options: Options(responseType: ResponseType.plain),
-      );
+      // §1374 (Okami 2027-01-01 10:49 CST, Android):
+      // media 200 and the 5-star vote landed while
+      // this probe 404ed — /feeds/latestsubmissions.rss
+      // is retired, so it marked a healthy signed-in
+      // host unavailable. Like the other known
+      // non-booru sources below, Newgrounds proves
+      // itself on first real load; no cheap honest
+      // probe remains (never /posts.json either).
       return;
     }
     if (isKnownNonBooruHost(identity.host)) {

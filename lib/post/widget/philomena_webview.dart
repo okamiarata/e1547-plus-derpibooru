@@ -2,13 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:e1547/account/account.dart';
-import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/data/furaffinity_web.dart';
 import 'package:e1547/post/data/philomena_web.dart';
-import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -43,61 +41,26 @@ class PhilomenaWebViewHost extends StatelessWidget {
     websiteJsonPoster ??= FurAffinityWebExecutor.postJson;
     if (!philomenaWebViewSupported || philomenaDesktopWebView) return child;
     final String host = context.watch<Client>().host;
-    // Characters/Feeds also mount it: fanfic HTML (Fimfiction
-    // tags/chapter text/search) reads through the same hidden
-    // WebView document reader when plain HTTP is refused.
-    // Pixiv-family hosts too: the BOOTH wish-list (§95) and
-    // Pixiv feed (§90) WebView fallbacks read through this
-    // hidden browser, and in Gallery (viewer mode) it never
-    // mounted for BOOTH, so the fallback threw unmounted and
-    // Favorites kept the Dio 401 (phone 2026-12-12).
-    final bool sourceHost =
-        isPhilomenaHost(host) ||
-        isFurAffinityHost(host) ||
-        isFursuitDbHost(host) ||
-        isRedditHost(host) ||
-        // §925 (Okami 2026-12-22 11:49 CST, Gallery
-        // All on the phone: «Toonkotsu no me carga»,
-        // 403 bot check): the hidden WebView only
-        // mounted in Manga mode (§811), so in Gallery
-        // the ToonKotsu fallback leg never existed.
-        // Mount whenever ToonKotsu is the active
-        // source, any mode.
-        isToonkotsuHost(host) ||
-        isPixivFamilyHost(host);
-    return ValueListenableBuilder<DrawerMode>(
-      valueListenable: context.read<Settings>().drawerMode,
-      builder: (context, mode, _) {
-        // Creator too: published-works sections read every
-        // configured source through its own client, and the
-        // FurAffinity section's WebView fallback (live
-        // cf_clearance bridge, same as Gallery) needs the
-        // hidden browser mounted even when the active
-        // Gallery source is not FurAffinity (phone
-        // 2026-12-12: Creator Commissions FA section fell
-        // into the browser check while Gallery FA worked).
-        final bool mount =
-            sourceHost ||
-            mode == DrawerMode.characters ||
-            mode == DrawerMode.feeds ||
-            mode == DrawerMode.creator ||
-            // §808: Streaming adult sources (Hentai
-            // Haven) read through the hidden WebView
-            // when Cloudflare walls plain HTTP; without
-            // mounting here the fallback never existed
-            // in the mode that needs it.
-            mode == DrawerMode.streaming ||
-            // §811: Manga mode too (ToonKotsu Home bot
-            // check guest; its reads fall back to the
-            // hidden WebView like FurAffinity).
-            mode == DrawerMode.manga;
-        return Stack(
-          children: [
-            child,
-            if (mount) Offstage(child: PhilomenaWebView(host: host)),
-          ],
-        );
-      },
+    // §1365 (Okami 2027-01-01 10:07 CST, Android build
+    // §1344–§1351, Tumblr timeline Dio 401 then hidden
+    // failed-unsupported stage=runner in the same
+    // millisecond): the hidden WebView mounted only for
+    // a hand-kept host list plus some drawer modes, and
+    // Tumblr in Gallery was in neither — the runner
+    // threw "website helper is not running" instantly,
+    // so the hidden leg never existed on Android while
+    // PC's desktop executor answered. Every source's
+    // hidden fallback (read, fetch, page script, post)
+    // rides this one executor, so mount it always on
+    // mobile instead of adding hosts one failure at a
+    // time (§925 ToonKotsu, §95 BOOTH were the same
+    // class). Silence on ready (§902) keeps the
+    // standing page mute.
+    return Stack(
+      children: [
+        child,
+        Offstage(child: PhilomenaWebView(host: host)),
+      ],
     );
   }
 }

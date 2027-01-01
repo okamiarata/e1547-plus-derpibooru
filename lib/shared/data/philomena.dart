@@ -215,6 +215,24 @@ Future<DateTime?> philomenaTagImageDate(
 /// so a burst of lookups (the Pools page used to fire ~100 at once)
 /// spreads out instead of tripping the limit.
 DateTime _lastPhilomenaSearch = DateTime.fromMillisecondsSinceEpoch(0);
+
+/// §1366 (Okami, 2027-01-01 10:11 CST): after a 429/501
+/// the whole search queue cools down together. Before,
+/// each queued search retried on its own backoff and the
+/// burst kept hammering a host that had just said stop,
+/// stretching the limit instead of riding it out.
+DateTime _philomenaCooldownUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+void notePhilomenaRateLimit(Object? error) {
+  if (error is! DioException) return;
+  final int? status = error.response?.statusCode;
+  if (status != 429 && status != 501) return;
+  final Duration wait = philomenaRetryDelay(0, error);
+  final DateTime until = DateTime.now().add(wait);
+  if (until.isAfter(_philomenaCooldownUntil)) {
+    _philomenaCooldownUntil = until;
+  }
+}
 final List<({bool background, Completer<void> completer})>
 _philomenaSearchQueue = [];
 bool _philomenaSearchPacing = false;
@@ -243,9 +261,12 @@ Future<void> _pacePhilomenaSearches() async {
       final entry = _philomenaSearchQueue.removeAt(
         foreground >= 0 ? foreground : 0,
       );
-      final Duration wait = _lastPhilomenaSearch
-          .add(const Duration(milliseconds: 500))
-          .difference(DateTime.now());
+      final DateTime earliest = _lastPhilomenaSearch
+          .add(const Duration(milliseconds: 500));
+      final DateTime gate = earliest.isAfter(_philomenaCooldownUntil)
+          ? earliest
+          : _philomenaCooldownUntil;
+      final Duration wait = gate.difference(DateTime.now());
       if (wait > Duration.zero) {
         await Future<void>.delayed(wait);
       }
@@ -265,8 +286,21 @@ Future<void> _pacePhilomenaSearches() async {
 /// 10 seconds instead of retrying immediately. Any other failure uses
 /// the usual growing backoff (1s, 2s, 4s, 8s).
 Duration philomenaRetryDelay(int attempt, Object? error) {
-  if (error is DioException && error.response?.statusCode == 501) {
-    return const Duration(seconds: 10);
+  if (error is DioException) {
+    final int? status = error.response?.statusCode;
+    if (status == 501) return const Duration(seconds: 10);
+    if (status == 429) {
+      // §1366: honor Retry-After when the host sends
+      // one; otherwise at least 5 s, never the 1 s
+      // first step that re-tripped the limit at once.
+      final String? retryAfter = error.response?.headers.value(
+        'retry-after',
+      );
+      final int? seconds = int.tryParse(retryAfter ?? '');
+      final Duration floor = Duration(seconds: seconds ?? 5);
+      final Duration backoff = Duration(milliseconds: 1000 * (1 << attempt));
+      return backoff > floor ? backoff : floor;
+    }
   }
   return Duration(milliseconds: 1000 * (1 << attempt));
 }
@@ -940,8 +974,11 @@ int? philomenaFilterIdForHost(String host) =>
 /// on that: one guest probe/search without key or cookie,
 /// session untouched, never worse. Only refusal-shaped
 /// statuses retry guest; a 5xx keeps its transient retry.
+// §1366: 501 is an IP anti-bot challenge; a guest
+// retry from the same IP only doubles the pressure
+// that can block it. Key/session refusals stay.
 bool philomenaGuestRetryOnError(int? status) =>
-    status == 400 || status == 401 || status == 403 || status == 501;
+    status == 400 || status == 401 || status == 403;
 
 /// Availability probe query: signed-in proves the key with
 /// `my:faves`; guest proves the public listing with `q=*`

@@ -390,8 +390,9 @@ class PostClient {
   /// §944 profile enrichment gate: low concurrency,
   /// failure cooldown, 429 backoff (log 2026-12-24:
   /// 473 profile 429s from 20-parallel refetches).
-  static final PawchiveProfileGate _pawchiveProfileGate = PawchiveProfileGate();
+  // §1370 shared gate lives in pawchive.dart.
   static final Logger _pawchiveLogger = Logger('PawchiveProfile');
+  static final Logger _fListLogger = Logger('FListProfile');
 
   /// §877 favourite state from `/favorites` (HAR
   /// favourite-posts-and-creators): cached for the run
@@ -515,20 +516,30 @@ class PostClient {
               _fListKinkCacheStamps[a] ?? 0,
             ),
           );
+        // §1373: snapshot before the await — a profile
+        // read failing meanwhile removes its cache entry,
+        // and re-indexing with `!` after the await was a
+        // null-check crash of the same class as the load
+        // race below.
+        final snapshot = [
+          for (final String url in urls.take(400))
+            if (_fListKinkTagsCache[url] case final entry?)
+              (url: url, entry: entry, stamp: _fListKinkCacheStamps[url] ?? 0),
+        ];
         final SharedPreferences prefs = await SharedPreferences.getInstance();
         await prefs.setString(
           'flist.profileCache.v1',
           jsonEncode({
-            for (final String url in urls.take(400))
-              url: {
-                't': _fListKinkCacheStamps[url] ?? 0,
-                'k': _fListKinkTagsCache[url]!.kinkTags,
-                'p': _fListKinkTagsCache[url]!.prohibitedTags,
-                'g': _fListKinkTagsCache[url]!.gender,
-                's': _fListKinkTagsCache[url]!.sexuality,
-                'd': _fListKinkTagsCache[url]!.description.length > 2000
-                    ? _fListKinkTagsCache[url]!.description.substring(0, 2000)
-                    : _fListKinkTagsCache[url]!.description,
+            for (final item in snapshot)
+              item.url: {
+                't': item.stamp,
+                'k': item.entry.kinkTags,
+                'p': item.entry.prohibitedTags,
+                'g': item.entry.gender,
+                's': item.entry.sexuality,
+                'd': item.entry.description.length > 2000
+                    ? item.entry.description.substring(0, 2000)
+                    : item.entry.description,
               },
           }),
         );
@@ -748,6 +759,15 @@ class PostClient {
   /// (audit §2.4), reusing the [_faPagedList] helper. Cleared when
   /// the query restarts (page 1).
   final Map<String, Set<int>> _faSearchSeenIds = {};
+
+  /// §1367: Dio answered 503/challenge/signed-out while
+  /// the seeded hidden browser read fine (Android log
+  /// 2027-01-01 10:22 CST, every search Dio 503 then
+  /// hidden ok). Until this instant reads go straight
+  /// to the hidden leg instead of re-hammering the
+  /// walled Dio leg first; a rebuilt client (Reconnect)
+  /// starts clean, and hidden failure still surfaces.
+  DateTime? _faDioWalledUntil;
 
   /// Search queries whose operator-free feed had to fall back
   /// from `q=*` to empty `q` (see [_searchFurAffinity]). The
@@ -1397,24 +1417,25 @@ class PostClient {
       }
     }
 
-    try {
-      return await viaDio();
-    } on DioException catch (failure) {
+    Future<Document> viaHidden(DioException? failure) async {
       // §1190 log amendment: Dio also died 503 on
       // /browse/ and 400 on /user/ while SessionDetect
       // was ready — those never reached the hidden leg.
       // A 400/503 read falls to the seeded hidden
       // browser like a challenge/signed-out read.
-      final int? failureStatus = failure.response?.statusCode;
-      if (failure is! FurAffinityChallengeException &&
+      final int? failureStatus = failure?.response?.statusCode;
+      if (failure != null &&
+          failure is! FurAffinityChallengeException &&
           failure is! FurAffinitySignedOutException &&
           failureStatus != 400 &&
           failureStatus != 503) {
-        rethrow;
+        throw failure;
       }
       Logger('FurAffinity').info('FurAffinity leg', {
         'leg': 'dio',
-        'outcome': failure is FurAffinityChallengeException
+        'outcome': failure == null
+            ? 'cooldown'
+            : failure is FurAffinityChallengeException
             ? 'challenge'
             : failure is FurAffinitySignedOutException
             ? 'signed-out'
@@ -1427,35 +1448,42 @@ class PostClient {
       // §1252: an abandoned section load must not enter
       // the serialized hidden queue and block the section
       // the user actually opened next.
-      if (cancelToken?.isCancelled ?? false) throw failure;
+      if (cancelToken?.isCancelled ?? false) {
+        throw failure ??
+            DioException(
+              requestOptions: RequestOptions(path: path),
+              type: DioExceptionType.cancel,
+            );
+      }
       final String html;
       try {
+        final readDocument =
+            furAffinityWebReadDocument ?? FurAffinityWebExecutor.readDocument;
         html =
-            await (furAffinityWebReadDocument ??
-                    FurAffinityWebExecutor.readDocument)(
-                  // §1223: seed on the canonical www host the page
-                  // actually serves on, not the apex identity host.
-                  host: Uri.parse(_faBaseUrl).host,
-                  url: _faAbsoluteUrl(path, queryParameters),
-                  // §1190: the hidden leg never received the §1161
-                  // seeding — it was born guest on PC, so a Dio
-                  // challenge/signed-out read died again in the
-                  // hidden browser even right after Reconnect.
-                  seedCookies: hiddenSeedCookies(identity.headers),
-                  seedWebStorage: customHostWebStorageRawEntries(
-                    identity.headers,
-                  ),
-                )
-                .timeout(
-                  // §1251: queue wait + navigate + challenge poll
-                  // must end in the original honest failure, never
-                  // an eternal scroll spinner.
-                  const Duration(seconds: 40),
-                );
+            await readDocument(
+              // §1223: seed on the canonical www host the page
+              // actually serves on, not the apex identity host.
+              host: Uri.parse(_faBaseUrl).host,
+              url: _faAbsoluteUrl(path, queryParameters),
+              // §1190: the hidden leg never received the §1161
+              // seeding — it was born guest on PC, so a Dio
+              // challenge/signed-out read died again in the
+              // hidden browser even right after Reconnect.
+              seedCookies: hiddenSeedCookies(identity.headers),
+              seedWebStorage: customHostWebStorageRawEntries(identity.headers),
+            ).timeout(
+              // §1251: queue wait + navigate + challenge poll
+              // must end in the original honest failure, never
+              // an eternal scroll spinner.
+              const Duration(seconds: 40),
+            );
       } on Object {
         // The helper could not run (not mounted, busy, no desktop
-        // WebView runtime): the original failure stands.
-        throw failure;
+        // WebView runtime): the original failure stands. In
+        // cooldown there is no Dio failure this read, so the
+        // wall is re-probed once instead of failing blind.
+        if (failure != null) throw failure;
+        return viaDio();
       }
       // The WebView fetch has no Dio response to parse against:
       // synthesize a 200 so the shared parse checks the body the
@@ -1474,6 +1502,9 @@ class PostClient {
       // only, never values.
       try {
         final Document doc = parse(html, synthetic);
+        if (failure != null) {
+          _faDioWalledUntil = DateTime.now().add(const Duration(minutes: 10));
+        }
         Logger('FurAffinity').info('FurAffinity leg', {
           'leg': 'hidden',
           'outcome': 'ok',
@@ -1496,6 +1527,16 @@ class PostClient {
         });
         rethrow;
       }
+    }
+
+    final DateTime? walledUntil = _faDioWalledUntil;
+    if (walledUntil != null && DateTime.now().isBefore(walledUntil)) {
+      return viaHidden(null);
+    }
+    try {
+      return await viaDio();
+    } on DioException catch (failure) {
+      return await viaHidden(failure);
     }
   }
 
@@ -3599,6 +3640,9 @@ class PostClient {
         final int? status = error is DioException
             ? error.response?.statusCode
             : null;
+        // §1366: a 429/501 cools the shared search
+        // queue, not only this call's retry.
+        notePhilomenaRateLimit(error);
         // §1018: same refusal shape on the signed-in
         // search itself (Tantabus 501 anti-bot in the
         // log, «Host unavailable», no load while blep
@@ -4446,7 +4490,12 @@ class PostClient {
       for (final String query in queries) {
         try {
           for (final Post post in await searchOne(query)) {
-            if (seen.add(post.id)) posts.add(post);
+            // §1367: tagless list partials (FurAffinity
+            // figures) keep their searched plain tag as
+            // provenance, or FollowSync can never assign
+            // them to the follow that fetched them.
+            final Post stamped = stampPlainSearchTag(post, query);
+            if (seen.add(stamped.id)) posts.add(stamped);
           }
         } on Object catch (error, stack) {
           failures++;
@@ -6793,8 +6842,10 @@ class PostClient {
   }
 
   int _deviantArtApiLimit(int? limit) {
+    // §1369: official cap is 24; page offsets must use the
+    // same cap or pages would skip deviations.
     final int value = limit ?? 24;
-    return value < 1 ? 24 : (value > 50 ? 50 : value);
+    return value < 1 ? 24 : (value > 24 ? 24 : value);
   }
 
   bool _deviantArtAuthorIs(Map<String, dynamic> deviation, String username) {
@@ -8229,8 +8280,12 @@ class PostClient {
   /// first chunk, and no thumbnail paints unverified —
   /// the §85 check still runs before a post is returned.
   // §138: 12 concurrent full-profile downloads + parses
-  // saturated the phone; one wave is 6.
-  static const int _fListVerifyChunkProfiles = 6;
+  // saturated the phone; one wave was 6. §1373: even 6
+  // full /c/ pages at once (plus the queue behind them)
+  // met 429s in a burst; one wave is 3, and a 429 arms
+  // fListProfileGate so the queue stops instead of
+  // prolonging the limit.
+  static const int _fListVerifyChunkProfiles = 3;
 
   /// §131: profiles verified before the first paint. A
   /// phone grid shows ~6 tiles, so awaiting 12 full
@@ -8304,12 +8359,17 @@ class PostClient {
     bool priority = false,
   }) async {
     await _fListLoadPersistedCache();
-    final List<String> queue = [
-      for (final String profile in profiles)
-        if (!_fListKinkTagsCache.containsKey(profile) &&
-            !_fListKinkProfileLoads.containsKey(profile))
-          profile,
-    ];
+    // §1373: during the 429 backoff no new profile read
+    // starts (loads already in flight are still awaited
+    // below); cached profiles keep serving.
+    final List<String> queue = fListProfileGate.rateLimited
+        ? const []
+        : [
+            for (final String profile in profiles)
+              if (!_fListKinkTagsCache.containsKey(profile) &&
+                  !_fListKinkProfileLoads.containsKey(profile))
+                profile,
+          ];
     Future<void> loadOne(String profile) async {
       if (_fListProfileReadsInFlight >= _fListVerifyChunkProfiles) {
         final Completer<void> waiter = Completer<void>();
@@ -8333,6 +8393,10 @@ class PostClient {
         _fListProfileReadsInFlight++;
       }
       try {
+        // §1373: checked after acquiring the slot too —
+        // a profile queued before the 429 must not start
+        // once a slot frees during the backoff.
+        if (fListProfileGate.rateLimited) return;
         final Response<dynamic> response = await dio.get<dynamic>(
           profile,
           options: Options(
@@ -8366,11 +8430,28 @@ class PostClient {
           sexuality: enrichment.sexuality,
           description: enrichment.description,
         );
-      } on Object {
+      } on Object catch (error) {
+        // §1373: a 429 arms the shared backoff; queued
+        // and later profile reads stop instead of each
+        // re-asking /c/ and prolonging the limit. Cached
+        // profiles keep serving; session untouched.
+        if (error is DioException && error.response?.statusCode == 429) {
+          final bool armed = fListProfileGate.noteRateLimited(
+            retryAfter: fListRetryAfter(
+              error.response?.headers.value('retry-after'),
+            ),
+          );
+          if (armed) {
+            _fListLogger.info('FListProfile leg', {
+              'outcome': 'rate-limited-backoff',
+            });
+          }
+        }
         // A failed profile read must not poison the
         // cache for the whole client generation: the
         // post stays unenriched this page, but the
-        // next page/detail retries (§101).
+        // next page/detail retries (§101) — after the
+        // §1373 backoff when rate-limited.
         _fListKinkTagsCache.remove(profile);
       } finally {
         if (_fListProfileReadWaiters.isNotEmpty) {
@@ -8388,16 +8469,18 @@ class PostClient {
     }
     // One wave of the chunk at a time per caller; loads
     // started by other surfaces are awaited, not repeated.
-    final List<String> wanted = [
+    // §1373 (Okami log: Null check operator in
+    // _fListLoadKinkProfiles): capture the futures
+    // themselves, never re-index the map after an await
+    // — a fast 429 completes and its whenComplete
+    // removes the entry before a later batch re-indexes
+    // the map with a null-check.
+    final List<Future<void>> wanted = [
       for (final String profile in profiles)
-        if (_fListKinkProfileLoads.containsKey(profile)) profile,
+        if (_fListKinkProfileLoads[profile] case final Future<void> load) load,
     ];
     for (int i = 0; i < wanted.length; i += _fListVerifyChunkProfiles) {
-      await Future.wait([
-        for (final String profile
-            in wanted.skip(i).take(_fListVerifyChunkProfiles))
-          _fListKinkProfileLoads[profile]!,
-      ]);
+      await Future.wait(wanted.skip(i).take(_fListVerifyChunkProfiles));
     }
   }
 
@@ -10908,6 +10991,14 @@ class PostClient {
       );
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
+      // §1370: a 429 on any leg arms the shared gate.
+      if (error.response?.statusCode == 429) {
+        pawchiveProfileGate.noteRateLimited(
+          retryAfter: pawchiveRetryAfter(
+            error.response?.headers.value('retry-after'),
+          ),
+        );
+      }
       throw UnsupportedError(pawchiveErrorMessage(error.response?.statusCode));
     }
   }
@@ -10924,20 +11015,20 @@ class PostClient {
       for (final Map<String, dynamic> row in rows)
         '${row['service']}/${row['user']}',
     }.where((key) => !_pawchiveCreatorNames.containsKey(key)).toList();
-    // §944: at most 3 profiles at a time, each gated
+    // §944/§1370: one profile at a time, each gated
     // (in-flight dedupe, failure cooldown, 429 backoff
     // for the whole enrichment). Names are decoration;
     // a rate limit must never avalanche or block media.
-    for (int i = 0; i < wanted.length; i += 3) {
-      if (_pawchiveProfileGate.rateLimited) break;
+    for (int i = 0; i < wanted.length; i += 1) {
+      if (pawchiveProfileGate.rateLimited) break;
       await Future.wait([
-        for (final String key in wanted.skip(i).take(3))
+        for (final String key in wanted.skip(i).take(1))
           () async {
             final List<String> parts = key.split('/');
             if (parts.length != 2 || parts.any((part) => part.isEmpty)) {
               return;
             }
-            if (!_pawchiveProfileGate.tryAcquire(key)) return;
+            if (!pawchiveProfileGate.tryAcquire(key)) return;
             try {
               final Response response = await _pawchiveGet(
                 '/api/v1/${parts[0]}/user/${parts[1]}/profile',
@@ -10945,11 +11036,11 @@ class PostClient {
               );
               final String? name = pawchiveCreatorName(response.data);
               if (name != null) _pawchiveCreatorNames[key] = name;
-              _pawchiveProfileGate.markDone(key);
+              pawchiveProfileGate.markDone(key);
             } on Object catch (error) {
               final bool limited = '$error'.contains('rate-limiting');
-              final bool wasLimited = _pawchiveProfileGate.rateLimited;
-              _pawchiveProfileGate.markFailed(key, rateLimited: limited);
+              final bool wasLimited = pawchiveProfileGate.rateLimited;
+              pawchiveProfileGate.markFailed(key, rateLimited: limited);
               if (limited && !wasLimited) {
                 _pawchiveLogger.info('PawchiveProfile leg', {
                   'outcome': 'rate-limited-backoff',
@@ -11144,17 +11235,26 @@ class PostClient {
     final List<PawchiveCreator> creators = (_pawchiveFavCreators ?? const [])
         .take(20)
         .toList();
-    final List<List<Map<String, dynamic>>> pages = await Future.wait([
-      for (final PawchiveCreator creator in creators)
-        _pawchiveGet(
-          '/api/v1/${creator.service}/user/${creator.creatorId}/posts',
-          queryParameters: {'o': 0},
-          cancelToken: cancelToken,
-        ).then(
-          (response) => pawchivePostRows(response.data).take(10).toList(),
-          onError: (Object _) => <Map<String, dynamic>>[],
-        ),
-    ]);
+    // §1370: feed fan-out in batches of 4 (was all 20
+    // at once, which itself tripped the 429), stopping
+    // when the shared gate is armed.
+    final List<List<Map<String, dynamic>>> pages = [];
+    for (int i = 0; i < creators.length; i += 4) {
+      if (pawchiveProfileGate.rateLimited) break;
+      pages.addAll(
+        await Future.wait([
+          for (final PawchiveCreator creator in creators.skip(i).take(4))
+            _pawchiveGet(
+              '/api/v1/${creator.service}/user/${creator.creatorId}/posts',
+              queryParameters: {'o': 0},
+              cancelToken: cancelToken,
+            ).then(
+              (response) => pawchivePostRows(response.data).take(10).toList(),
+              onError: (Object _) => <Map<String, dynamic>>[],
+            ),
+        ]),
+      );
+    }
     final List<Map<String, dynamic>> rows = [for (final page in pages) ...page];
     await _pawchiveEnrichCreators(rows, cancelToken: cancelToken);
     final List<Post> posts = _pawchivePosts(rows, const PawchiveQuery())
@@ -11966,6 +12066,15 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     final String tags = query?['tags'] ?? '';
+    // §1364: never Home dressed as favourites.
+    if (hanimeTagsAskFavourites(tags)) {
+      throw UnsupportedError(
+        'Hanime community images have no account '
+        'favourites: the site has no like/favourite '
+        'for them. Use local Bookmarks instead; your '
+        'signed-in session still rides Home/search.',
+      );
+    }
     final Response response = await dio.get(
       hanimeImagesUrl(tags: tags, page: page ?? 1),
       options: Options(
@@ -12308,6 +12417,7 @@ class PostClient {
         // page 1 («No more posts», captura 19:01 CST).
         final bool oauthOffset =
             hasTumblrOAuth(identity.headers) &&
+            !tumblrOAuthSession.refreshDead &&
             tumblrOAuthOffsetPaginated(route);
         if (pageNumber > 1 && !oauthOffset) {
           final List<String?> chain = _tumblrNextHrefs[cacheKey] ?? const [];
@@ -12446,6 +12556,7 @@ class PostClient {
                         'outcome=${decoded['outcome']} '
                         'status=${decoded['status']} '
                         'csrf=${decoded['csrf']} '
+                        'signed=${decoded['signed']} '
                         'attempt=$attempt '
                         'seeded=${seed.length} '
                         'storage=${storage.length}',
@@ -12523,11 +12634,21 @@ class PostClient {
             return parsed.posts;
           }
         }
+        // §1358: invalid_grant is a dead OAuth grant,
+        // not a web-session problem — name the actual
+        // reconnect instead of sending Okami to the
+        // website session that just saved fine.
         throw UnsupportedError(
-          'Tumblr no devolvió publicaciones legibles con '
-          'tu sesión guardada; no se borró. Reconecta la '
-          'sesión web en Editar cuenta y reintenta. '
-          'Buscar user:<blog> sigue leyendo ese blog.',
+          tumblrOAuthSession.refreshDead
+              ? 'Tumblr OAuth ya no acepta la conexión '
+                    'guardada (invalid_grant); no se borró '
+                    'nada. Reconecta OAuth una vez en '
+                    'Editar cuenta y reintenta. Buscar '
+                    'user:<blog> sigue leyendo ese blog.'
+              : 'Tumblr no devolvió publicaciones legibles con '
+                    'tu sesión guardada; no se borró. Reconecta la '
+                    'sesión web en Editar cuenta y reintenta. '
+                    'Buscar user:<blog> sigue leyendo ese blog.',
         );
       }
     }
@@ -12661,6 +12782,7 @@ class PostClient {
       bool hasToken = false;
       int hiddenTries = 0;
       int hiddenDataCount = 0;
+      String hiddenLens = '';
       Object? hiddenData;
       if (decoded is Map) {
         hiddenStatus = decoded['status'] is num
@@ -12675,6 +12797,7 @@ class PostClient {
         hiddenDataCount = decoded['dataCount'] is num
             ? (decoded['dataCount'] as num).round()
             : 0;
+        hiddenLens = decoded['lens']?.toString() ?? '';
         final Object? body = decoded['body'];
         if (body is String && body.isNotEmpty) {
           // §1170: a wall/login HTML body must read as
@@ -12697,7 +12820,7 @@ class PostClient {
         '${hiddenEmpty ? 'empty' : 'ok'} path=$path '
         'status=$hiddenStatus dioStatus=$dioStatus '
         'token=${hasToken ? 'present' : 'none'} '
-        'tries=$hiddenTries data=$hiddenDataCount '
+        'tries=$hiddenTries data=$hiddenDataCount lens=$hiddenLens '
         'seeded=${seed.length} storage=${storage.length}',
       );
       if (!hiddenEmpty) return hiddenData;
@@ -13668,6 +13791,7 @@ class PostClient {
       NewgroundsFavoriteForm? favoriteForm,
       NewgroundsPlaylistTarget? playlistTarget,
       String? cookie,
+      String faveDiag,
     })
   >
   _newgroundsVoteForm(Post post, {CancelToken? cancelToken}) async {
@@ -13724,6 +13848,8 @@ class PostClient {
       playlistTarget: newgroundsPlaylistTargetFromPageHtml(
         response.data.toString(),
       ),
+      // §1374: shape counts for the no-form log.
+      faveDiag: newgroundsFavoriteDiagnostics(response.data.toString()),
       cookie: jar.isEmpty
           ? cookie
           : jar.entries.map((e) => '${e.key}=${e.value}').join('; '),
@@ -13915,6 +14041,7 @@ class PostClient {
         favorite: true,
         link: found.link,
         cookie: activeCookie,
+        faveDiag: found.faveDiag,
         cancelToken: cancelToken,
       );
     }
@@ -13929,12 +14056,14 @@ class PostClient {
     required bool favorite,
     required String link,
     required String? cookie,
+    String? faveDiag,
     CancelToken? cancelToken,
   }) async {
     if (form == null) {
       _newgroundsVoteLogger.info('NewgroundsVote leg', {
         'leg': 'fave',
         'outcome': 'no-form',
+        if (faveDiag != null) 'diag': faveDiag,
       });
       return false;
     }
@@ -14041,6 +14170,7 @@ class PostClient {
       favorite: favorite,
       link: found.link,
       cookie: found.cookie,
+      faveDiag: found.faveDiag,
       cancelToken: cancelToken,
     );
     if (!ok) {
@@ -14562,6 +14692,18 @@ class PostClient {
       }
       _fListPosts[postId] = post.copyWith(isFavorited: state == 'yes');
     } on DioException catch (e) {
+      // §1373: a 429 is a rate limit, not a dead session
+      // — arm the shared profile backoff and say wait,
+      // never send Okami to reconnect over it.
+      if (e.response?.statusCode == 429) {
+        fListProfileGate.noteRateLimited(
+          retryAfter: fListRetryAfter(e.response?.headers.value('retry-after')),
+        );
+        throw UnsupportedError(
+          'F-List is rate-limiting right now. Wait a '
+          'moment and try the bookmark again.',
+        );
+      }
       throw UnsupportedError(
         'F-List bookmark did not answer (${e.type.name}). '
         'Reconnect the F-List website session in Characters '
@@ -21156,7 +21298,7 @@ class PostClient {
           headers: const {'x-requested-with': 'XMLHttpRequest'},
           seedCookies: seed,
           seedWebStorage: storage,
-        ).timeout(const Duration(seconds: 25));
+        ).timeout(const Duration(seconds: 60));
         final int? newId = pixivBookmarkIdFromAjax(raw);
         final bool ok = pixivBookmarkAjaxOk(raw);
         _pixivLikeLogger.info('PixivLike leg', {

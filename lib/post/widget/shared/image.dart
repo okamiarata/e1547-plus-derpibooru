@@ -347,7 +347,13 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     // then gets its own full timeout.
     final bool e926Static = _url != null && _isE621FamilyStaticUrl(_url!);
     _timeoutTimer = Timer(
-      Duration(seconds: sprite || ngfiles ? 60 : e926Static ? 10 : 15),
+      Duration(
+        seconds: sprite || ngfiles
+            ? 60
+            : e926Static
+            ? 10
+            : 15,
+      ),
       () {
         if (!mounted || _loaded) return;
         setState(() => _timedOut = true);
@@ -620,7 +626,10 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
 
   void _hold() {
     final String? url = _url;
-    if (postImageLocalFile(url) != null || postImageIsSafContent(url)) {
+    if (postImageLocalFile(url) != null ||
+        postImageIsSafContent(url) ||
+        // §1355: inline data paints from memory, no hold.
+        mediaUrlIsInlineData(url)) {
       _loaded = true;
       _timeoutTimer?.cancel();
       return;
@@ -710,6 +719,29 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       // file saved in a bookmark) showed a silent black/
       // white tile; an honest icon instead, while the
       // bookmark repair refetches it from its source.
+      return Center(
+        child: Icon(
+          widget.post.ext == 'txt'
+              ? Icons.menu_book
+              : Icons.image_not_supported_outlined,
+        ),
+      );
+    }
+    // §1355: inline data:image paints from memory; it
+    // must never reach the network image cache (the
+    // identity Dio glued its baseUrl onto it).
+    final Uint8List? inlineBytes = mediaDataUriBytes(url);
+    if (inlineBytes != null) {
+      load?.report(url, const ImageLoaded());
+      return Image.memory(
+        inlineBytes,
+        fit: widget.fit,
+        gaplessPlayback: true,
+        errorBuilder: (context, error, stackTrace) =>
+            defaultErrorBuilder(context, url, error),
+      );
+    }
+    if (mediaUrlIsInlineData(url)) {
       return Center(
         child: Icon(
           widget.post.ext == 'txt'
@@ -908,6 +940,22 @@ class MediaThumbImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §1355: inline data paints from memory here too.
+    final Uint8List? inlineBytes = mediaDataUriBytes(url);
+    if (inlineBytes != null) {
+      return Image.memory(
+        inlineBytes,
+        fit: fit,
+        width: double.infinity,
+        height: double.infinity,
+        gaplessPlayback: true,
+        errorBuilder: (context, error, stackTrace) =>
+            Center(child: Icon(errorIcon)),
+      );
+    }
+    if (mediaUrlIsInlineData(url)) {
+      return Center(child: Icon(errorIcon));
+    }
     final ({int x, int y, int w, int h})? crop = mediaSpriteCrop(url);
     final BaseCacheManager cacheManager = context.read<BaseCacheManager>();
     if (crop != null) {

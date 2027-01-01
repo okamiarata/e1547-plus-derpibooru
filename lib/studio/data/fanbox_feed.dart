@@ -1093,7 +1093,7 @@ Future<void> _fanboxPost(
         seedCookies: fanboxHiddenSeedCookies(headers),
         // §1206 sibling: same poster, same storage seed.
         seedWebStorage: customHostWebStorageRawEntries(headers),
-      ).timeout(const Duration(seconds: 25));
+      ).timeout(const Duration(seconds: 60));
       return;
     } on Object {
       if (cookie == null) {

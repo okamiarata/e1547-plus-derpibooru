@@ -563,7 +563,18 @@ abstract final class FurAffinityWebExecutor {
               if (csrfOf()) return false;
               return $cloudflareChallengeJs;
             };
-            for (let i = 0; i < 24 && challenged(); i++) {
+            // §1355 (Okami 2027-01-01 02:41 CST, Android
+            // build §1344–§1351, PixivLike csrf
+            // challenge-page then hidden failed-timeout
+            // both attempts): challenge poll (12 s) and
+            // csrf poll (12 s) ran sequentially inside a
+            // 20 s mobile executor budget, and the fetch
+            // itself was unbounded — the leg died by
+            // timeout before posting. One shared poll
+            // deadline covers both waits.
+            const needCsrf = ${csrfTokenFromPage ? 'true' : 'false'};
+            for (let i = 0; i < 40; i++) {
+              if (!challenged() && (!needCsrf || csrfOf())) break;
               await new Promise((resolve) => setTimeout(resolve, 500));
             }
             const headers = {
@@ -574,23 +585,28 @@ abstract final class FurAffinityWebExecutor {
             if (${csrfTokenFromPage ? 'true' : 'false'}) {
               // §1206: token can land after challenge
               // clears (SPA hydration); wait bounded.
-              let token = csrfOf();
-              for (let i = 0; i < 24 && !token; i++) {
-                await new Promise((resolve) => setTimeout(resolve, 500));
-                token = csrfOf();
-              }
+              const token = csrfOf();
               if (!token) {
                 post('error:csrf');
                 return;
               }
               headers['x-csrf-token'] = token;
             }
-            const res = await fetch(${jsonEncode(url)}, {
-              method: 'POST',
-              credentials: 'include',
-              headers: headers,
-              body: ${jsonEncode(body)},
-            });
+            const controller = new AbortController();
+            const abortTimer = setTimeout(
+              () => controller.abort(), 12000);
+            let res;
+            try {
+              res = await fetch(${jsonEncode(url)}, {
+                method: 'POST',
+                credentials: 'include',
+                headers: headers,
+                body: ${jsonEncode(body)},
+                signal: controller.signal,
+              });
+            } finally {
+              clearTimeout(abortTimer);
+            }
             const text = await res.text();
             post(res.ok ? 'json:' + text : 'error:status:' + res.status);
           } catch (e) {
@@ -608,6 +624,9 @@ abstract final class FurAffinityWebExecutor {
           "'${PhilomenaDesktopWebExecutor.channelName}', value)",
         ),
         readyScript: desktopReadyScript,
+        // §1355: named budget reaches the executor
+        // (class §1339/§1354), caller waits beyond it.
+        timeout: const Duration(seconds: 45),
         seedCookies: seedCookies,
         seedWebStorage: seedWebStorage,
       );
@@ -615,7 +634,7 @@ abstract final class FurAffinityWebExecutor {
       result = await PhilomenaWebExecutor.navigateAndRun(
         pageUrl,
         script('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
-        timeout: const Duration(seconds: 20),
+        timeout: const Duration(seconds: 45),
         seedCookies: seedCookies,
         seedWebStorage: seedWebStorage,
       );

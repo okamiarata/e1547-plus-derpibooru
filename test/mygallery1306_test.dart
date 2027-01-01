@@ -9,15 +9,12 @@ void main() {
     // than that abandon attempt 0 in the serial
     // hidden queue and attempt 1 dies queued.
     expect(myGalleryRunnerTimeout.inSeconds, greaterThanOrEqualTo(52));
-    expect(
-      myGalleryFavoritesRunnerTimeout.inSeconds,
-      greaterThanOrEqualTo(42),
-    );
+    expect(myGalleryFavoritesRunnerTimeout.inSeconds, greaterThanOrEqualTo(42));
   });
 
   test('§1306 favourites script names wall, never false empty', () {
     final script = myGalleryFavoritesScript('a');
-    expect(script, contains("wall ? 'wall' : 'empty'"));
+    expect(script, contains("wall ? 'wall' : login ? 'login' : 'empty'"));
     expect(script, contains('attention required'));
   });
 

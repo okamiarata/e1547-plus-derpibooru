@@ -634,6 +634,24 @@ const Duration myGalleryRunnerTimeout = Duration(seconds: 55);
 // per-host queue for attempt 1 to die behind.
 const Duration myGalleryFavoritesRunnerTimeout = Duration(seconds: 50);
 
+// §1354 (Okami 2027-01-01 02:36 CST, Android
+// build §1344–§1351 log: Home ok posts=23 both
+// sisters, MyHentaiGallery Dio /gpage/1 and
+// profile 403, hidden favorites failed-timeout
+// seeded=3 storage=0, listing hidden unusable
+// attempts=1): no MyGallery leg ever passed its
+// bound to the executor (§1339 class), so the
+// executor's hardcoded 40 s — not the 50/55 s
+// named here — killed Favorites before its
+// script poll could answer, and the caller bound
+// started at enqueue, so queue time behind the
+// listing legs ate it too. The executor now
+// receives the named bound as its total budget
+// (mobile total-budget fix in philomena_web),
+// and the caller waits executor + queue slack,
+// never abandoning a leg still queued/running.
+const Duration myGalleryQueueSlack = Duration(seconds: 15);
+
 /// §1311 (Okami 2026-12-31 14:47 CST, PC build
 /// §1300–§1309 log: Dio GET `/gpage/1` on
 /// myhentaigallery.com 403, `MyGallery leg
@@ -716,9 +734,11 @@ Future<String?> myGalleryHiddenDocument(
         final String text = await runner(
           pageUrl: url,
           script: script ?? myGalleryReadScript(config.prefix),
+          // §1354: named bound reaches the executor.
+          timeout: runnerTimeout,
           seedCookies: seedCookies,
           seedWebStorage: seedStorage,
-        ).timeout(runnerTimeout);
+        ).timeout(runnerTimeout + myGalleryQueueSlack);
         final Object? decoded = jsonDecode(text);
         final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
         // §1242 log amendment: the script deadline can
@@ -1420,16 +1440,35 @@ Future<List<Post>> myGallerySearch(
       sessionHeaders,
     );
     String lastOutcome = 'error';
+    // §1354: seeded=3 with no transport cookie to
+    // strip meant ONE seed attempt — a timeout was
+    // final, no warm retry, while the first
+    // navigation may have minted the clearance in
+    // the hidden cookie store (shape §1339). One
+    // warm retry of the same seed after a timeout
+    // on the last attempt, never a third.
+    bool warmRetried = false;
     for (int attempt = 0; attempt < attempts.length; attempt++) {
       final Map<String, String> seed = attempts[attempt];
       final String text;
       try {
         text = await favRunner(
-          pageUrl: favUrl ?? '${config.base}/',
-          script: myGalleryFavoritesScript(config.prefix),
+          // §1354: stand on Home (the page that loads,
+          // posts=23 in the log) and fetch the HAR
+          // profile same-origin from there, instead
+          // of navigating straight to the profile
+          // whose load tail/challenge burned the
+          // whole bound before the script ran. The
+          // script still follows the nav favourites
+          // link when served; the profile URL is the
+          // HAR-proven fallback, never guessed.
+          pageUrl: '${config.base}/',
+          script: myGalleryFavoritesScript(config.prefix, profileUrl: favUrl),
+          // §1354: named bound reaches the executor.
+          timeout: myGalleryFavoritesRunnerTimeout,
           seedCookies: seed,
           seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-        ).timeout(myGalleryFavoritesRunnerTimeout);
+        ).timeout(myGalleryFavoritesRunnerTimeout + myGalleryQueueSlack);
       } on Object catch (error) {
         lastOutcome = hiddenSessionFailureOutcome(error);
         _logger.info(
@@ -1437,6 +1476,12 @@ Future<List<Post>> myGallerySearch(
           'outcome=$lastOutcome attempt=$attempt '
           'favorites=true host=${config.name} seeded=${seed.length} storage=$storage',
         );
+        if (lastOutcome == 'failed-timeout' &&
+            attempt == attempts.length - 1 &&
+            !warmRetried) {
+          warmRetried = true;
+          attempts.add(seed);
+        }
         continue;
       }
       final Object? decoded = jsonDecode(text);
@@ -1705,6 +1750,12 @@ String? myGalleryFavoritesLink(String html, String base) {
     final String lower = href.toLowerCase();
     if (href.isEmpty || lower.contains('/modify/')) continue;
     final String text = a.text.trim().toLowerCase();
+    // §1354: Hot ranking /favorites/<n> (Most
+    // Favorited, §1311) is never account favourites.
+    if (RegExp(r'^/favorites/[0-9]').hasMatch(lower) ||
+        text.contains('most favorited')) {
+      continue;
+    }
     final bool match =
         RegExp(
           r'[/\#](favorites?|favourites?|bookmarks?)(/|\?|#|$)',
@@ -1916,11 +1967,15 @@ Future<List<MyGalleryFollow>> myGalleryFollows(
 /// then hand back the rendered page for the Dart
 /// card parser. Login wall is named, an empty
 /// list is honest empty.
-String myGalleryFavoritesScript(String prefix) =>
+String myGalleryFavoritesScript(String prefix, {String? profileUrl}) =>
     '''
 (function(){
   var deadline = Date.now() + 12000;
   var tabClicked = false;
+  // §1354: HAR profile fallback fetched same-origin
+  // from Home when the nav serves no favourites
+  // link (see the standing-page note at the call).
+  var profileUrl = ${jsonEncode(profileUrl)};
   // §1307 (Okami 2026-12-31 13:39 CST, PC build
   // §1286-§1299 log: MyMangaGallery Dio profile-tab
   // empty, hidden favorites failed-timeout attempt=0
@@ -2010,18 +2065,28 @@ String myGalleryFavoritesScript(String prefix) =>
       }
       setTimeout(poll, 700); return;
     }
+    // §1354: HAR profile known — fetch it directly
+    // same-origin; never let the Hot ranking link
+    // (/favorites/<n>, Most Favorited §1311) pass
+    // as account favourites from the Home nav.
+    if (profileUrl) { fetchHref(profileUrl); return; }
     var link = null;
     document.querySelectorAll('a[href]').forEach(function(a){
       if (link) return;
       var href = (a.getAttribute('href') || '').toLowerCase();
       var text = (a.textContent || '').trim().toLowerCase();
       if (href.indexOf('/modify/') !== -1) return;
+      if (/^\\/favorites\\/[0-9]/.test(href) ||
+          text.indexOf('most favorited') !== -1) return;
       if (/[\\/#](favorites?|favourites?|bookmarks?)(\\/|\\?|#|\$)/.test(href) ||
           /[?&](do|page|section)=(favorites?|favourites?|bookmarks?)\\b/.test(href) ||
           /\\b(my )?(favorites?|favourites?|bookmarks?)\\b/.test(text)) link = a;
     });
     if (!link) {
       if (Date.now() > deadline) {
+        // §1354: no nav link served — fetch the HAR
+        // profile same-origin instead of no-link.
+        if (profileUrl) { fetchHref(profileUrl); return; }
         post(JSON.stringify({outcome: 'no-link', html: ''})); return;
       }
       setTimeout(poll, 700); return;
@@ -2179,9 +2244,11 @@ Future<void> myGallerySetFavorite(
         final String text = await runner(
           pageUrl: '${config.base}/${config.prefix}/$workId',
           script: myGalleryLikeScript(workId, favorite: favorite),
+          // §1354: named bound reaches the executor.
+          timeout: myGalleryRunnerTimeout,
           seedCookies: seed,
           seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-        ).timeout(myGalleryRunnerTimeout);
+        ).timeout(myGalleryRunnerTimeout + myGalleryQueueSlack);
         final Object? decoded = jsonDecode(text);
         final String outcome = decoded is Map
             ? '${decoded['outcome'] ?? 'error'}'

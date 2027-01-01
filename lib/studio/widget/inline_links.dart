@@ -649,6 +649,12 @@ Future<void> openInlineLink(
     return;
   }
 
+  // §1363: known-source link (artist/post/pool/search on a
+  // source we have) opens that source in-app, never the
+  // article fallback separate window.
+  if (await openSourceLinkInApp(context, trimmed)) return;
+  if (!context.mounted) return;
+
   if (uri.pathSegments.isNotEmpty && uri.pathSegments.first == 'wiki_pages') {
     final String title = uri.pathSegments.length > 1
         ? Uri.decodeComponent(uri.pathSegments[1])

@@ -531,6 +531,7 @@ Future<String?> _hiddenLeg(
   String url,
   int? status, {
   Map<String, String>? sessionHeaders,
+  String variant = 'seeded',
 }) async {
   final int seeded = hiddenSeedCookies(sessionHeaders).length;
   final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
@@ -552,14 +553,14 @@ Future<String?> _hiddenLeg(
       // there, so a styled 404 no longer reads as a
       // loaded Home in the log.
       'content=${hidden != null && batCaveHtmlHasContent(hidden)} '
-      'status=$status seeded=$seeded storage=$storage',
+      'variant=$variant status=$status seeded=$seeded storage=$storage',
     );
     return hidden;
   } on Object catch (error) {
     _logger.info(
       'BatCave leg=hidden '
       'outcome=${hiddenSessionFailureOutcome(error)} '
-      'status=$status seeded=$seeded storage=$storage',
+      'variant=$variant status=$status seeded=$seeded storage=$storage',
     );
     return null;
   }
@@ -609,6 +610,73 @@ String? batCaveAlternateFirstPageUrl(String url) {
   return pairs[url];
 }
 
+/// §1359 (Okami 2027-01-01 09:37 CST, PC build
+/// §1344–§1351, log Dio /comix/page/1/ 404 and
+/// hidden content=false status=404 seeded=8 on
+/// both first-page forms): the §1346 limit fired,
+/// but two honest legs were still untried before
+/// asking for a Home HAR. (1) Guest hidden with
+/// no seed: a stale saved jar can judge the
+/// request before the route does (§1352 shape);
+/// the HARs proved guest reads. (2) The site
+/// root, the standing page the favourites script
+/// and quicksearch already use (§1214): DLE's
+/// main page is itself a comic listing, so if
+/// /comix/ moved, the root still paints Home.
+/// Root is comix-only; Characters never falls
+/// back to a comic listing.
+String? batCaveRootFallbackUrl(String url) =>
+    url == '$batCaveBaseUrl/comix/page/1/' || url == '$batCaveBaseUrl/comix/'
+    ? '$batCaveBaseUrl/'
+    : null;
+
+/// §1359: honest final error when every first-page
+/// form 404s with no real content — names the one
+/// capture that unlocks it instead of a generic
+/// Cloudflare message or a bare Dio 404.
+String batCaveFirstPage404Error() =>
+    'BatCave respondió 404 en ambas formas de '
+    'primera página y la raíz, con y sin sesión '
+    'guardada (tu sesión no se borró). El sitio '
+    'sirve otra forma de Home: un HAR sanitizado '
+    'de abrir Home en el navegador lo desbloquea '
+    '(redacta Cookie/Authorization/CSRF/tokens '
+    'también en body/URLs).';
+
+/// §1359: hidden content legs in order — seeded
+/// form, seeded alternate, guest form, guest
+/// alternate, root seeded, root guest. Only real
+/// content counts, never a styled 404.
+Future<String?> _hiddenContentLegs(
+  String url,
+  int? status, {
+  Map<String, String>? sessionHeaders,
+}) async {
+  final String? alternate = batCaveAlternateFirstPageUrl(url);
+  final String? root = batCaveRootFallbackUrl(url);
+  final List<({String url, Map<String, String>? headers, String variant})>
+  legs = [
+    (url: url, headers: sessionHeaders, variant: 'seeded'),
+    if (alternate != null)
+      (url: alternate, headers: sessionHeaders, variant: 'seeded-alt'),
+    (url: url, headers: null, variant: 'guest'),
+    if (alternate != null)
+      (url: alternate, headers: null, variant: 'guest-alt'),
+    if (root != null) (url: root, headers: sessionHeaders, variant: 'root'),
+    if (root != null) (url: root, headers: null, variant: 'root-guest'),
+  ];
+  for (final leg in legs) {
+    final String? hidden = await _hiddenLeg(
+      leg.url,
+      status,
+      sessionHeaders: leg.headers,
+      variant: leg.variant,
+    );
+    if (hidden != null && batCaveHtmlHasContent(hidden)) return hidden;
+  }
+  return null;
+}
+
 /// §1346: a route family whose Dio leg already
 /// 404/walled while the hidden leg served real
 /// content goes straight to the hidden leg for a
@@ -652,23 +720,14 @@ Future<String> _fetchHtml(
   }
 
   if (_batCaveDioWalled(url)) {
-    final String? hidden = await _hiddenLeg(
+    // §1359: same honest legs as the 404 path
+    // (guest/root included), never seeded-only.
+    final String? hidden = await _hiddenContentLegs(
       url,
       null,
       sessionHeaders: sessionHeaders,
     );
-    if (hidden != null && batCaveHtmlHasContent(hidden)) return hidden;
-    final String? alternate = batCaveAlternateFirstPageUrl(url);
-    if (alternate != null) {
-      final String? altHidden = await _hiddenLeg(
-        alternate,
-        null,
-        sessionHeaders: sessionHeaders,
-      );
-      if (altHidden != null && batCaveHtmlHasContent(altHidden)) {
-        return altHidden;
-      }
-    }
+    if (hidden != null) return hidden;
     // Hidden leg failed too: fall through to Dio,
     // which may have recovered.
     _batCaveDioWalledAt.remove(_batCaveRouteFamily(url));
@@ -692,32 +751,22 @@ Future<String> _fetchHtml(
       return hiddenOrThrow(e.response?.statusCode);
     }
     if (e.response?.statusCode == 404) {
-      // §1338: hidden leg may pass where Dio 404s,
-      // but only real content counts; else the
-      // honest 404 stands. §1346: both first-page
-      // forms get their hidden chance, and a form
-      // that serves real content remembers the Dio
-      // wall for its route family.
-      final String? hidden = await _hiddenLeg(
+      // §1338/§1346/§1359: hidden legs on both
+      // first-page forms, guest without the saved
+      // jar, then the site root — only real
+      // content counts; a form that serves it
+      // remembers the Dio wall for its family.
+      final String? hidden = await _hiddenContentLegs(
         url,
         404,
         sessionHeaders: sessionHeaders,
       );
-      if (hidden != null && batCaveHtmlHasContent(hidden)) {
+      if (hidden != null) {
         _batCaveRememberDioWall(url);
         return hidden;
       }
-      final String? alternate = batCaveAlternateFirstPageUrl(url);
-      if (alternate != null) {
-        final String? altHidden = await _hiddenLeg(
-          alternate,
-          404,
-          sessionHeaders: sessionHeaders,
-        );
-        if (altHidden != null && batCaveHtmlHasContent(altHidden)) {
-          _batCaveRememberDioWall(url);
-          return altHidden;
-        }
+      if (batCaveAlternateFirstPageUrl(url) != null) {
+        throw BatCaveException(batCaveFirstPage404Error());
       }
     }
     rethrow;

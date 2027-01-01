@@ -17,6 +17,16 @@ import 'package:e1547/post/post.dart';
 /// Guest reads the public page; the optional website
 /// session rides only to hanime.tv. Sexual-minor signals
 /// are hard-blocked by the shared prohibited filter.
+/// §1364: a `fav:` search on Hanime images is not a
+/// channel — dropping the colon word silently
+/// answered Home dressed as favourites. Community
+/// images have no account favourite (§669); the
+/// caller answers honestly pointing at Bookmarks.
+bool hanimeTagsAskFavourites(String tags) => tags
+    .trim()
+    .split(RegExp(r'\s+'))
+    .any((word) => word.toLowerCase().startsWith('fav:'));
+
 String hanimeImagesUrl({String tags = '', int page = 1}) {
   final List<String> channels = [
     for (final String word in tags.trim().split(RegExp(r'\s+')))

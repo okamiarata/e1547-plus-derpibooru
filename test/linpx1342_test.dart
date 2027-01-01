@@ -9,10 +9,14 @@ import 'package:flutter_test/flutter_test.dart';
 // /cache suffix present in no capture, which answered
 // without title/content.
 void main() {
-  test('detail fetch uses the HAR route, no /cache suffix', () {
+  test('detail fetch tries the HAR route first', () {
+    // §1375: /cache is only the 428/403 fallback now.
     final String src = File('lib/studio/data/fanfic.dart').readAsStringSync();
-    expect(src, contains("'https://api.linpx.ink/pixiv/novel/\$id',"));
-    expect(src, isNot(contains('pixiv/novel/\$id/cache')));
+    expect(src, contains("'https://api.linpx.ink/pixiv/novel/\$id'"));
+    expect(
+      src.indexOf('pixiv/novel/\$id\''),
+      lessThan(src.indexOf('pixiv/novel/\$id/cache')),
+    );
   });
 
   test('single-newline content imports as paragraph blocks', () {

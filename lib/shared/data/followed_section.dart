@@ -235,6 +235,29 @@ bool sourceHasProfileSection(String host, {Map<String, String>? headers}) {
       !isRedditHost(host);
 }
 
+/// §1364: the username Favourites answers for. The
+/// page's [Client] can lag the active identity (a
+/// guest client captured before sign-in, while the
+/// header switcher already shows the named identity
+/// — Okami's Hanime Gallery capture), so a named
+/// active identity on the same host wins over a
+/// guest client; a named client always wins, and a
+/// different host never lends its username.
+String? effectiveFavouritesUsername({
+  required String? clientUsername,
+  required String clientHost,
+  required String? identityUsername,
+  required String identityHost,
+}) {
+  final String? client = clientUsername?.trim();
+  if (client != null && client.isNotEmpty) return client;
+  final String? identity = identityUsername?.trim();
+  if (identity == null || identity.isEmpty) return null;
+  String bare(String host) =>
+      Uri.tryParse(host)?.host.toLowerCase() ?? host.toLowerCase();
+  return bare(clientHost) == bare(identityHost) ? identity : null;
+}
+
 bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
   final JsonGallerySpec? spec = jsonGallerySpecForHost(host);
   if (spec != null) return spec.hasFavourites || spec.hasLikes;
@@ -262,6 +285,17 @@ bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
   // §1097: Hanimu manga has no account favourite;
   // no Favourites section, Bookmarks lists.
   if (isHanimuHost(host)) return false;
+  // §1364 (Okami 2027-01-01 10:00 CST PC Gallery:
+  // «En hanime de gallery me sigue detectando como
+  // guest despues de iniciar sesion»): Hanime
+  // community images have no account like/favourite
+  // (§669 _throwIfHanime, Bookmarks instead), yet
+  // the Favourites entry showed and landed on the
+  // anonymous dead page under a named identity.
+  // No Favourites section in Gallery; Bookmarks
+  // lists, like Hanimu/Nyiff. The Streaming face
+  // keeps its own account surfaces untouched.
+  if (isHanimeHost(host)) return false;
   // §1215 (Okami 2026-12-30 13:41 CST PC Manga:
   // «Y no tiene sección de favoritos»): MyGallery
   // account favourites are wired now — `fav:me`

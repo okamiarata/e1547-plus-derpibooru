@@ -388,7 +388,11 @@ class DTextBody extends StatelessWidget {
     required bool local,
   }) {
     final href = node.href;
-    if (!local) return () => launch(href);
+    if (!local) {
+      return () async {
+        if (!await openSourceLinkInApp(context, href)) await launch(href);
+      };
+    }
     if (href.startsWith('#')) {
       final anchor = node.anchor ?? href.substring(1);
       return () => DTextAnchors.of(context)?.reveal(normalizeAnchor(anchor));

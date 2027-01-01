@@ -882,6 +882,36 @@ class NewgroundsFavoriteForm {
   final String? csrfToken;
 }
 
+/// §1374 (Okami 2027-01-01 10:49 CST, Android):
+/// vote 5 ok but `leg=fave outcome=no-form` — the
+/// signed work page served no literal
+/// /favorites/<kind>/<id>/favorite the §1203 parser
+/// recognised. Counts only, never ids/values: the
+/// next no-form log says which shape the page did
+/// serve (escaped route, fave button, data attrs).
+String newgroundsFavoriteDiagnostics(String html) {
+  final String flat = _ngFlattenRoutes(html);
+  final int routes = RegExp(
+    r'/favorites/([a-z][a-z-]*)/(\d+)/favorite',
+  ).allMatches(flat).where((m) => m.group(1) != 'users').length;
+  final int buttons = RegExp(
+    r'fave[-_]btn|favou?rite[-_]btn',
+    caseSensitive: false,
+  ).allMatches(flat).length;
+  final int dataAttrs = RegExp(
+    r'data-(?:fave|favorite|favourite)[-_](?:type|kind|id)',
+    caseSensitive: false,
+  ).allMatches(flat).length;
+  return 'routes=$routes faveBtn=$buttons '
+      'dataFave=$dataAttrs csrf=${_ngCsrfMeta(html) != null}';
+}
+
+/// Routes inside JSON/script arrive slash-escaped
+/// (\/favorites\/…) or entity-encoded; flatten
+/// both so one regex sees every served shape.
+String _ngFlattenRoutes(String html) =>
+    newgroundsDecodeEntities(html).replaceAll(r'\/', '/');
+
 NewgroundsFavoriteForm? newgroundsFavoriteFormFromPageHtml(
   String html, {
   required String pageUrl,
@@ -894,15 +924,61 @@ NewgroundsFavoriteForm? newgroundsFavoriteFormFromPageHtml(
   // "favorite"}. The work page serves that route; it
   // wins over generic form discovery. Kind segment is
   // taken from the served route, never guessed.
-  final RegExpMatch? harRoute = RegExp(
-    r'/favorites/([a-z][a-z-]*)/(\d+)/favorite',
-  ).firstMatch(html);
-  if (harRoute != null && harRoute.group(1) != 'users') {
-    final int start = harRoute.start > 400 ? harRoute.start - 400 : 0;
-    final int end = harRoute.end + 400 > html.length
-        ? html.length
-        : harRoute.end + 400;
-    final String context = html.substring(start, end).toLowerCase();
+  // §1374: the route may ride slash-escaped in a
+  // script/JSON blob, a users/follow route may come
+  // first, and recommendation cards may carry other
+  // works' routes — score every match by its tight
+  // button context (the §1234 follow rule), skip
+  // users/0, and only fall back to a lone distinct
+  // kind/id; several unshaped routes = no form,
+  // never a guessed POST at another work.
+  final String flat = _ngFlattenRoutes(html);
+  final List<RegExpMatch> harMatches =
+      RegExp(r'/favorites/([a-z][a-z-]*)/(\d+)/favorite')
+          .allMatches(flat)
+          .where((m) => m.group(1) != 'users' && m.group(2) != '0')
+          .toList();
+  RegExpMatch? harRoute;
+  int bestScore = -1;
+  for (final RegExpMatch m in harMatches) {
+    final int tagStart = flat.lastIndexOf('<', m.start);
+    final int s = tagStart >= 0 && m.start - tagStart < 300
+        ? tagStart
+        : (m.start > 120 ? m.start - 120 : 0);
+    final int e = m.end + 80 > flat.length ? flat.length : m.end + 80;
+    final String ctx = flat.substring(s, e).toLowerCase();
+    int score = 0;
+    if (ctx.contains('fave-btn') || ctx.contains('favorite-btn')) {
+      score += 4;
+    }
+    if (ctx.contains('>favorite<') ||
+        ctx.contains('>favourite<') ||
+        ctx.contains('>fave<')) {
+      score += 4;
+    }
+    if (ctx.contains('data-url') || ctx.contains('data-action')) {
+      score += 2;
+    }
+    if (ctx.contains('<button') || ctx.contains('<a ')) score += 1;
+    if (score > bestScore) {
+      bestScore = score;
+      harRoute = m;
+    }
+  }
+  if (bestScore <= 0 &&
+      harMatches.map((m) => '${m.group(1)}/${m.group(2)}').toSet().length !=
+          1) {
+    harRoute = null;
+  }
+  if (harRoute != null) {
+    final int tagStart = flat.lastIndexOf('<', harRoute.start);
+    final int start = tagStart >= 0 && harRoute.start - tagStart < 300
+        ? tagStart
+        : (harRoute.start > 120 ? harRoute.start - 120 : 0);
+    final int end = harRoute.end + 80 > flat.length
+        ? flat.length
+        : harRoute.end + 80;
+    final String context = flat.substring(start, end).toLowerCase();
     final bool already =
         context.contains('data-active="true"') ||
         context.contains("data-active='true'") ||
@@ -915,6 +991,52 @@ NewgroundsFavoriteForm? newgroundsFavoriteFormFromPageHtml(
       action:
           'https://www.newgrounds.com/favorites/'
           '${harRoute.group(1)}/${harRoute.group(2)}/favorite',
+      method: already ? 'DELETE' : 'POST',
+      fields: const {},
+      alreadyFavorited: already,
+      csrfToken: _ngCsrfMeta(html),
+    );
+  }
+  // §1374: a fave button that names its kind/id in
+  // data attributes instead of a literal route —
+  // both segments are page-served, the route shape
+  // is the §1203 HAR one, nothing is guessed.
+  for (final RegExpMatch m in RegExp(
+    r'<(?:button|a)\b([^>]*)>(.*?)</(?:button|a)>',
+    dotAll: true,
+    caseSensitive: false,
+  ).allMatches(flat)) {
+    final Map<String, String> a = _ngAttrs(m.group(1) ?? '');
+    final String haystack = '${m.group(1)} ${m.group(2)}'.toLowerCase();
+    if (!RegExp(r'favou?rite|\bfave\b').hasMatch(haystack)) continue;
+    final String kind =
+        a['data-fave-type'] ??
+        a['data-favorite-type'] ??
+        a['data-favourite-type'] ??
+        a['data-fave-kind'] ??
+        a['data-type'] ??
+        '';
+    final String id =
+        a['data-fave-id'] ??
+        a['data-favorite-id'] ??
+        a['data-favourite-id'] ??
+        a['data-id'] ??
+        '';
+    if (!RegExp(r'^[a-z][a-z-]*$').hasMatch(kind) ||
+        kind == 'users' ||
+        !RegExp(r'^\d+$').hasMatch(id) ||
+        id == '0') {
+      continue;
+    }
+    final bool already =
+        a['data-active'] == 'true' ||
+        RegExp(
+          r'\b(active|favorited|favourited|selected)\b',
+        ).hasMatch((a['class'] ?? '').toLowerCase()) ||
+        haystack.contains('unfavorite') ||
+        haystack.contains('unfavourite');
+    return NewgroundsFavoriteForm(
+      action: 'https://www.newgrounds.com/favorites/$kind/$id/favorite',
       method: already ? 'DELETE' : 'POST',
       fields: const {},
       alreadyFavorited: already,
@@ -1110,8 +1232,7 @@ NewgroundsFollowForm? newgroundsFollowFormFromPageHtml(
       harRoute = m;
     }
   }
-  if (bestScore <= 0 &&
-      harMatches.map((m) => m.group(1)).toSet().length != 1) {
+  if (bestScore <= 0 && harMatches.map((m) => m.group(1)).toSet().length != 1) {
     harRoute = null;
   }
   if (harRoute != null) {

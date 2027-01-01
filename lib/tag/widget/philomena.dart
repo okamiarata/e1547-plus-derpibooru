@@ -192,7 +192,14 @@ class _PhilomenaTagLinks extends StatelessWidget {
                         (link) => Padding(
                           padding: const EdgeInsets.only(bottom: 2),
                           child: InkWell(
-                            onTap: () => launch(link.href),
+                            onTap: () async {
+                              if (!await openSourceLinkInApp(
+                                context,
+                                link.href,
+                              )) {
+                                await launch(link.href);
+                              }
+                            },
                             child: Text(
                               link.text.isNotEmpty ? link.text : link.href,
                               style: TextStyle(

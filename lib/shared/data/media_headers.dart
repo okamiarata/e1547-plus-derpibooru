@@ -1,5 +1,36 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+/// §1355 (Okami 2027-01-01 02:41 CST, Android build
+/// §1344–§1351): a post preview arrived as a
+/// `data:image/png;base64,…` placeholder and the image
+/// cache handed it to the identity Dio, whose baseUrl
+/// glued onto it (`https://furaffinity.netdata:…`,
+/// Invalid port, uncaught). Inline data is not a
+/// network URL: painters decode it from memory and
+/// transports refuse it before touching options.uri.
+bool mediaUrlIsInlineData(String? url) {
+  final String value = (url ?? '').trim().toLowerCase();
+  return value.startsWith('data:') || value.startsWith('blob:');
+}
+
+/// Decoded bytes of a base64 `data:image/…` URI, or
+/// null for anything else (blob:, non-image, malformed).
+Uint8List? mediaDataUriBytes(String? url) {
+  final String value = (url ?? '').trim();
+  final RegExpMatch? match = RegExp(
+    r'^data:image/[^;,]+;base64,(.+)$',
+    caseSensitive: false,
+    dotAll: true,
+  ).firstMatch(value);
+  if (match == null) return null;
+  try {
+    return base64Decode(match.group(1)!.replaceAll(RegExp(r'\s'), ''));
+  } on Object {
+    return null;
+  }
+}
 
 /// HTTP headers a media URL needs before its CDN will serve it.
 ///

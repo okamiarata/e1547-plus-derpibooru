@@ -770,6 +770,15 @@ class DeviantArtApiClient {
 
   /// One offset page of deviations (`results` + `has_more` +
   /// `next_offset`) from a list endpoint.
+  /// §1369: browse routes DeviantArt retired answer 404
+  /// every page (Okami Android 2027-01-01: newest+popular
+  /// 404 per page before the RSS fallback). Remember a
+  /// retired browse route for the process so later pages
+  /// fall back at once instead of re-asking a dead route;
+  /// gallery/collections 404s are per-user and never
+  /// remembered.
+  static final Set<String> _goneBrowseRoutes = {};
+
   Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
   _deviationPage(
     String path, {
@@ -778,11 +787,35 @@ class DeviantArtApiClient {
     Map<String, dynamic>? query,
     CancelToken? cancelToken,
   }) async {
-    final Map<String, dynamic> json = await _getJson(
-      path,
-      query: {'offset': offset, 'limit': limit, ...?query},
-      cancelToken: cancelToken,
-    );
+    if (_goneBrowseRoutes.contains('$apiBase/$path')) {
+      throw const DeviantArtException(
+        'Api endpoint not found.',
+        statusCode: 404,
+      );
+    }
+    // §1369: the official list endpoints cap limit at 24
+    // (gallery/all docs: 1 to 24); limit=50 answered 400
+    // on Okami's phone. Clamp here so every caller (scans
+    // asking 50 included) stays inside the documented cap.
+    final int cappedLimit = limit < 1 ? 24 : (limit > 24 ? 24 : limit);
+    final Map<String, dynamic> json;
+    try {
+      json = await _getJson(
+        path,
+        query: {'offset': offset, 'limit': cappedLimit, ...?query},
+        cancelToken: cancelToken,
+      );
+    } on DeviantArtException catch (e) {
+      if (const {
+            'browse/popular',
+            'browse/newest',
+            'browse/userjournals',
+          }.contains(path) &&
+          deviantArtEndpointGone(e)) {
+        _goneBrowseRoutes.add('$apiBase/$path');
+      }
+      rethrow;
+    }
     final Object? results = json['results'];
     return (
       results: results is List

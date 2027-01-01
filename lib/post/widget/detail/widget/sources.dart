@@ -64,7 +64,13 @@ class SourceCard extends StatelessWidget {
       }
       return Card(
         child: InkWell(
-          onTap: enabled ? () => launch(url) : null,
+          onTap: enabled
+              ? () async {
+                  if (!await openSourceLinkInApp(context, url)) {
+                    await launch(url);
+                  }
+                }
+              : null,
           child: IntrinsicHeight(
             child: Row(
               mainAxisSize: MainAxisSize.min,

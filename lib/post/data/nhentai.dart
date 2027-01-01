@@ -302,7 +302,7 @@ Options? nhentaiFavoritesOptions(String? cookie) {
       headers['x-csrftoken'] = item.substring('csrftoken='.length);
     }
   }
-  final String? access = nhentaiAccessToken(deduped);
+  final String? access = nhentaiBearerToken(deduped);
   if (access != null) headers['Authorization'] = 'Bearer $access';
   return Options(headers: headers);
 }
@@ -357,6 +357,27 @@ String? nhentaiAccessToken(String? cookie) {
   return first;
 }
 
+/// §1352 (Okami 2027-01-01 02:29 CST Android build
+/// §1344–§1351, log: Favorites Dio+hidden 401,
+/// token=unknown-1 persistent, SessionDetect ready):
+/// the saved access_token is a one-part opaque value,
+/// not a JWT. The served HARs prove the browser's
+/// own Favorites/like requests carry NO Authorization
+/// header at all — cookie auth only — so §1308
+/// riding every access_token as Bearer can poison a
+/// cookie the site would accept: an invalid Bearer
+/// is rejected before the cookie is judged. Bearer
+/// now rides only a JWT-shaped twin; an opaque token
+/// travels only as the cookie it was captured as,
+/// exactly the HAR shape. No refresh route is proven
+/// by the served HARs and none is invented; the
+/// saved session is never deleted.
+String? nhentaiBearerToken(String? cookie) {
+  final String? access = nhentaiAccessToken(cookie);
+  if (access == null || access.split('.').length != 3) return null;
+  return access;
+}
+
 /// §1334 log amendment (Okami 2026-12-31 19:31 CST,
 /// PC build §1310–§1321): like/Favorites 401 in every
 /// leg (Dio Bearer, hidden credentials-include,
@@ -372,15 +393,23 @@ String nhentaiTokenState(String? cookie, {DateTime? now}) {
   final String? access = nhentaiAccessToken(cookie);
   if (access == null) return 'absent';
   final List<String> parts = access.split('.');
-  if (parts.length != 3) return 'unknown-${parts.length}';
+  if (parts.length != 3) {
+    // §1361 (Okami 2027-01-01 09:48 CST PC build
+    // §1344–§1351: reconnected, SessionSave saved,
+    // Favorites still 401 unknown-1, Home ok with
+    // hard block): reconnect already done on the old
+    // build, §1352/§1360 cookie-only still uncompiled
+    // — same signature, not a new failure. Name the
+    // opaque length (never value) so next log tells
+    // truncated capture from a real opaque token.
+    return 'unknown-${parts.length}-len${access.length}';
+  }
   try {
     String payload = parts[1].replaceAll('-', '+').replaceAll('_', '/');
     while (payload.length % 4 != 0) {
       payload += '=';
     }
-    final Object? decoded = jsonDecode(
-      utf8.decode(base64Decode(payload)),
-    );
+    final Object? decoded = jsonDecode(utf8.decode(base64Decode(payload)));
     final Object? exp = decoded is Map ? decoded['exp'] : null;
     if (exp is! num) return 'unknown';
     final int nowSeconds =
@@ -429,8 +458,9 @@ Options? nhentaiFavoriteOptions(
       headers['x-csrftoken'] = item.substring('csrftoken='.length);
     }
   }
-  // §1308: JWT cookie jar — Bearer from access_token.
-  final String? access = nhentaiAccessToken(cookie);
+  // §1308/§1352: Bearer only from a JWT-shaped
+  // access_token; opaque rides cookie-only (HAR).
+  final String? access = nhentaiBearerToken(cookie);
   if (access != null) headers['Authorization'] = 'Bearer $access';
   return Options(headers: headers);
 }
@@ -1282,6 +1312,10 @@ Future<List<Post>> nhentaiFavorites(
             Object? decoded;
             int status = 0;
             String auth = 'cookie';
+            // §1360: page state + candidate count from
+            // the envelope, never values.
+            bool signed = false;
+            int candidateCount = 0;
             if (runner != null) {
               final String envelope = await runner(
                 pageUrl: '$nhentaiBaseUrl$nhentaiFavoritesPagePath',
@@ -1294,6 +1328,8 @@ Future<List<Post>> nhentaiFavorites(
               if (probe is Map) {
                 status = nhentaiInt(probe['status']) ?? 0;
                 if (probe['auth'] == 'storage') auth = 'storage';
+                signed = probe['signed'] == true;
+                candidateCount = nhentaiInt(probe['candidates']) ?? 0;
                 final Object? body = probe['body'];
                 if (body is String && body.isNotEmpty) {
                   try {
@@ -1304,7 +1340,7 @@ Future<List<Post>> nhentaiFavorites(
                 }
               }
             } else {
-              final String? access = nhentaiAccessToken(cookie);
+              final String? access = nhentaiBearerToken(cookie);
               final String body = await fetcher!(
                 pageUrl: '$nhentaiBaseUrl$nhentaiFavoritesPagePath',
                 url: '$nhentaiBaseUrl/api/v2/favorites?page=$page',
@@ -1330,7 +1366,9 @@ Future<List<Post>> nhentaiFavorites(
             _logger.info(
               'Nhentai leg leg=hidden outcome=favorites-empty '
               'attempt=$attempt seeded=${seedCookies.length} '
-              'status=$status auth=$auth '
+              'storage=${seedStorage.length} '
+              'status=$status auth=$auth signed=$signed '
+              'candidates=$candidateCount '
               'token=${nhentaiTokenState(cookie)}',
             );
           } on Object {
@@ -1377,6 +1415,14 @@ String nhentaiFavoritesHiddenScript({required int page}) =>
     let status = 0;
     let body = '';
     let auth = 'cookie';
+    let candidateCount = 0;
+    // §1360 (Okami 2027-01-01 09:42 CST PC build
+    // §1344–§1351: like/Favorites 401 token=unknown-1
+    // auth=cookie, §1352 cookie-only still uncompiled):
+    // auth=cookie alone cannot tell a seed that never
+    // landed (guest page) from a signed page the API
+    // rejects. Name the page state, never a value.
+    const signed = !!document.querySelector('a[href*="logout"]');
     try {
       // §1312 HAR shape: accept */*, no
       // x-requested-with on the Favorites read.
@@ -1386,12 +1432,29 @@ String nhentaiFavoritesHiddenScript({required int page}) =>
       status = res.status;
       body = await res.text();
       if (status === 401 || status === 403) {
+        // §1360: waitForLoad is not SPA auth done — the
+        // page may refresh its access_token from the
+        // refresh_token cookie after load. One bounded
+        // cookie retry before any Bearer candidate.
+        await new Promise((r) => setTimeout(r, 2500));
+        res = await fetch(url, { credentials: 'include', headers: headers });
+        status = res.status;
+        body = await res.text();
+      }
+      if (status === 401 || status === 403) {
         const candidates = [];
         const cookieToken = document.cookie.split(';')
           .map((part) => part.trim())
           .find((part) => part.startsWith('access_token='));
         if (cookieToken) {
-          candidates.push(cookieToken.slice('access_token='.length));
+          // §1352: opaque access_token is cookie auth
+          // (HAR sends no Authorization); only a
+          // JWT-shaped twin rides as Bearer candidate.
+          const cookieValue =
+            cookieToken.slice('access_token='.length);
+          if (cookieValue.split('.').length === 3) {
+            candidates.push(cookieValue);
+          }
         }
         for (const store of [window.localStorage, window.sessionStorage]) {
           try {
@@ -1399,16 +1462,19 @@ String nhentaiFavoritesHiddenScript({required int page}) =>
               const key = store.key(i) || '';
               const tokenKey = /token|auth|jwt|session/i.test(key);
               const value = store.getItem(key) || '';
-              const match = value.match(/[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/) ||
-                (tokenKey && value.length >= 20 &&
-                 !value.includes(' ') && !value.startsWith('{')
-                  ? [value] : null);
+              // §1360: §1352 gated the cookie twin but a
+              // plain storage value still rode as Bearer
+              // — invented auth the HAR never sends, and
+              // an invalid Bearer poisons the cookie.
+              // JWT-shaped storage values only.
+              const match = value.match(/[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/);
               if (match && !candidates.includes(match[0])) {
                 candidates.push(match[0]);
               }
             }
           } catch (e) {}
         }
+        candidateCount = candidates.length;
         for (const token of candidates) {
           res = await fetch(url, {
             credentials: 'include',
@@ -1423,7 +1489,7 @@ String nhentaiFavoritesHiddenScript({required int page}) =>
         }
       }
     } catch (e) {}
-    post(JSON.stringify({ status: status, body: body, auth: auth }));
+    post(JSON.stringify({ status: status, body: body, auth: auth, signed: signed, candidates: candidateCount }));
     ''';
 
 /// §1064 hidden-session heart script: the same HAR
@@ -1440,6 +1506,10 @@ String nhentaiFavoriteHiddenScript({
     let status = 0;
     let body = '';
     let auth = 'cookie';
+    let candidateCount = 0;
+    // §1360: page state named, never a value (see
+    // Favorites script).
+    const signed = !!document.querySelector('a[href*="logout"]');
     try {
       const headers = { 'accept': '*/*' };
       // §1073: csrftoken cookie may be HttpOnly on
@@ -1462,6 +1532,19 @@ String nhentaiFavoriteHiddenScript({
       });
       status = res.status;
       body = await res.text();
+      if (status === 401 || status === 403) {
+        // §1360: one bounded cookie retry — the page
+        // may refresh its access_token after load
+        // (set op, cannot double-toggle).
+        await new Promise((r) => setTimeout(r, 2500));
+        res = await fetch(url, {
+          method: method,
+          credentials: 'include',
+          headers: headers,
+        });
+        status = res.status;
+        body = await res.text();
+      }
       // §1098: 401 on both legs is unauthenticated,
       // not CSRF — the cookie alone does not carry
       // this write. The site's own page keeps its
@@ -1478,7 +1561,14 @@ String nhentaiFavoriteHiddenScript({
           .map((part) => part.trim())
           .find((part) => part.startsWith('access_token='));
         if (cookieToken) {
-          candidates.push(cookieToken.slice('access_token='.length));
+          // §1352: opaque access_token is cookie auth
+          // (HAR sends no Authorization); only a
+          // JWT-shaped twin rides as Bearer candidate.
+          const cookieValue =
+            cookieToken.slice('access_token='.length);
+          if (cookieValue.split('.').length === 3) {
+            candidates.push(cookieValue);
+          }
         }
         for (const store of [window.localStorage, window.sessionStorage]) {
           try {
@@ -1489,16 +1579,17 @@ String nhentaiFavoriteHiddenScript({
               // token-like keys.
               const tokenKey = /token|auth|jwt|session/i.test(key);
               const value = store.getItem(key) || '';
-              const match = value.match(/[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}/) ||
-                (tokenKey && value.length >= 20 &&
-                 value.length <= 4096 && !/\\s/.test(value)
-                  ? [value] : null);
+              // §1360: JWT-shaped storage values only,
+              // as Favorites — plain Bearer is invented
+              // auth that can poison the cookie (§1352).
+              const match = value.match(/[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}/);
               if (match && !candidates.includes(match[0])) {
                 candidates.push(match[0]);
               }
             }
           } catch (e) {}
         }
+        candidateCount = candidates.length;
         for (const token of candidates.slice(0, 6)) {
           res = await fetch(url, {
             method: method,
@@ -1519,7 +1610,7 @@ String nhentaiFavoriteHiddenScript({
       status = 0;
       body = '';
     }
-    post(JSON.stringify({ status: status, body: body, auth: auth }));
+    post(JSON.stringify({ status: status, body: body, auth: auth, signed: signed, candidates: candidateCount }));
     ''';
 
 /// §1014 heart = account favourite (HAR
@@ -1675,10 +1766,14 @@ Future<void> nhentaiSetFavorite(
       int status = 0;
       bool? state;
       String auth = 'cookie';
+      bool signed = false;
+      int candidateCount = 0;
       if (decoded is Map) {
         status = nhentaiInt(decoded['status']) ?? 0;
         // §1098: which auth shape answered, never a value.
         if (decoded['auth'] == 'storage') auth = 'storage';
+        signed = decoded['signed'] == true;
+        candidateCount = nhentaiInt(decoded['candidates']) ?? 0;
         final Object? body = decoded['body'];
         if (body is String && body.isNotEmpty) {
           try {
@@ -1692,7 +1787,8 @@ Future<void> nhentaiSetFavorite(
       _logger.info(
         'NhentaiLike leg=hidden '
         'outcome=${state == favorite ? 'ok' : 'unconfirmed'} '
-        'status=$status auth=$auth '
+        'status=$status auth=$auth signed=$signed '
+        'candidates=$candidateCount '
         'attempts=${attempts.length} seeded=$lastSeeded '
         'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
       );

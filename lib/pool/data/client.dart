@@ -883,6 +883,13 @@ class PoolClient {
       );
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
+      if (error.response?.statusCode == 429) {
+        pawchiveProfileGate.noteRateLimited(
+          retryAfter: pawchiveRetryAfter(
+            error.response?.headers.value('retry-after'),
+          ),
+        );
+      }
       throw UnsupportedError(pawchiveErrorMessage(error.response?.statusCode));
     }
   }

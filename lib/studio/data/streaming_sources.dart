@@ -9141,7 +9141,7 @@ Future<Object?> tiktokApiPost(
         url: uri.toString(),
         body: '',
         csrfTokenFromPage: false,
-      ).timeout(const Duration(seconds: 25));
+      ).timeout(const Duration(seconds: 60));
       final Object? decoded = _jsonBody(text);
       if (decoded != null) return decoded;
     } on Object {
@@ -10311,7 +10311,7 @@ Future<Object?> youTubeInnertubePost(
         csrfTokenFromPage: false,
         // §892: HAR XHR shape inside the WebView too.
         headers: siteHeaders,
-      ).timeout(const Duration(seconds: 25));
+      ).timeout(const Duration(seconds: 60));
       final Object? decoded = _youTubeJsonBody(text);
       leg('poster', outcomeOf(decoded));
       return decoded;
@@ -16829,7 +16829,7 @@ Future<Response<Object?>> _animeOnsenRequest(
                     url: url,
                     body: jsonEncode(postBody),
                   )
-                  .timeout(const Duration(seconds: 25));
+                  .timeout(const Duration(seconds: 60));
       }
       final Object? data = text == null ? null : _jsonBody(text);
       final bool hasRows =
@@ -16924,7 +16924,7 @@ Future<Response<Object?>> _animeOnsenRequest(
                       url: url,
                       body: jsonEncode(postBody),
                     )
-                    .timeout(const Duration(seconds: 25));
+                    .timeout(const Duration(seconds: 60));
           final Object? data = text == null ? null : _jsonBody(text);
           if (data != null) {
             return Response<Object?>(

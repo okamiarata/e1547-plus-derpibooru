@@ -27,6 +27,52 @@ import 'package:xml/xml.dart';
 
 final _logger = Logger('DeviantArt');
 
+/// §1369: DeviantArt titles/excerpts can carry a lone UTF-16
+/// surrogate (truncated emoji upstream); TextSpan then throws
+/// "string is not well-formed UTF-16" (Okami Android
+/// 2027-01-01). Replace unpaired surrogates with U+FFFD,
+/// keeping valid pairs (real emoji) untouched.
+String deviantArtWellFormed(String text) {
+  final List<int> units = text.codeUnits;
+  bool bad = false;
+  for (int i = 0; i < units.length; i++) {
+    final int u = units[i];
+    if (u >= 0xD800 && u <= 0xDBFF) {
+      if (i + 1 < units.length &&
+          units[i + 1] >= 0xDC00 &&
+          units[i + 1] <= 0xDFFF) {
+        i++;
+      } else {
+        bad = true;
+        break;
+      }
+    } else if (u >= 0xDC00 && u <= 0xDFFF) {
+      bad = true;
+      break;
+    }
+  }
+  if (!bad) return text;
+  final StringBuffer out = StringBuffer();
+  for (int i = 0; i < units.length; i++) {
+    final int u = units[i];
+    if (u >= 0xD800 && u <= 0xDBFF) {
+      if (i + 1 < units.length &&
+          units[i + 1] >= 0xDC00 &&
+          units[i + 1] <= 0xDFFF) {
+        out.writeCharCode(u);
+        out.writeCharCode(units[++i]);
+      } else {
+        out.writeCharCode(0xFFFD);
+      }
+    } else if (u >= 0xDC00 && u <= 0xDFFF) {
+      out.writeCharCode(0xFFFD);
+    } else {
+      out.writeCharCode(u);
+    }
+  }
+  return out.toString();
+}
+
 /// §500: WixMP thumb transforms — `fit` keeps the whole
 /// artwork, `fill`/`crop` cut it to the box (DeviantArt
 /// tiles/details looked cut). Prefer an uncropped thumb
@@ -89,7 +135,7 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
     if (id == null || parsed?.kind != 'deviation') return null;
     final String username = parsed?.username ?? '';
 
-    final String title = _childText(item, 'title') ?? '';
+    final String title = deviantArtWellFormed(_childText(item, 'title') ?? '');
     final DateTime createdAt =
         deviantArtParseDate(_childText(item, 'pubDate')) ??
         DateTime.fromMillisecondsSinceEpoch(0);
@@ -198,7 +244,9 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
         : file;
     if (isText) file = null;
 
-    final String description = _plainText(_childText(item, 'description'));
+    final String description = deviantArtWellFormed(
+        _plainText(_childText(item, 'description')),
+      );
 
     return Post(
       id: id,
@@ -286,7 +334,9 @@ Post deviantArtPostFromOEmbed(
   required Post? listPost,
   required String canonicalUrl,
 }) {
-  final String title = json['title']?.toString() ?? listPost?.description ?? '';
+  final String title = deviantArtWellFormed(
+        json['title']?.toString() ?? listPost?.description ?? '',
+      );
   final String? url = json['url']?.toString();
   final int width = _intOf(json['width']) ?? listPost?.width ?? 0;
   final int height = _intOf(json['height']) ?? listPost?.height ?? 0;
@@ -357,7 +407,9 @@ Post deviantArtPostFromOEmbed(
     variants: null,
     tags: {'general': tags},
     uploaderId: 0,
-    uploaderName: json['author_name']?.toString() ?? listPost?.uploaderName,
+    uploaderName: deviantArtWellFormed(
+        json['author_name']?.toString() ?? listPost?.uploaderName ?? '',
+      ),
     createdAt:
         DateTime.tryParse(json['pubdate']?.toString() ?? '') ??
         listPost?.createdAt ??
@@ -565,8 +617,10 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
     final int favourites = _intOf(stats['favourites']) ?? 0;
     final int comments = _intOf(stats['comments']) ?? 0;
     final int? published = _intOf(json['published_time']);
-    final String title = json['title']?.toString() ?? '';
-    final String excerpt = _plainText(json['excerpt']?.toString());
+    final String title = deviantArtWellFormed(json['title']?.toString() ?? '');
+    final String excerpt = deviantArtWellFormed(
+        _plainText(json['excerpt']?.toString()),
+      );
     return Post(
       id: id,
       file: isText ? null : file,
@@ -657,8 +711,10 @@ Post? deviantArtPostFromWebSearchDeviation(Map<String, dynamic> json) {
     final int favourites = _intOf(stats['favourites']) ?? 0;
     final Map<String, dynamic> textContent =
         json['textContent'] as Map<String, dynamic>? ?? const {};
-    final String title = json['title']?.toString() ?? '';
-    final String excerpt = _plainText(textContent['excerpt']?.toString());
+    final String title = deviantArtWellFormed(json['title']?.toString() ?? '');
+    final String excerpt = deviantArtWellFormed(
+        _plainText(textContent['excerpt']?.toString()),
+      );
     return Post(
       id: id,
       file: null,

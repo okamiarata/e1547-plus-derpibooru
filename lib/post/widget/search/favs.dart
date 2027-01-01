@@ -1,4 +1,5 @@
 import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
@@ -13,8 +14,19 @@ class FavPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
+    // §1364: a guest client captured before sign-in
+    // must not paint the anonymous dead page under
+    // the named active identity the header shows
+    // (Okami Hanime Gallery, SessionSave saved).
+    final Identity activeIdentity = context.watch<IdentityClient>().identity;
+    final String? username = effectiveFavouritesUsername(
+      clientUsername: client.identity.username,
+      clientHost: client.identity.host,
+      identityUsername: activeIdentity.username,
+      identityHost: activeIdentity.host,
+    );
     return RouterDrawerEntry<FavPage>(
-      child: client.identity.username == null
+      child: username == null
           ? AdaptiveScaffold(
               appBar: DefaultAppBar(title: Text(context.tr('Favorites'))),
               body: IconMessage(
@@ -30,7 +42,7 @@ class FavPage extends StatelessWidget {
               child: ChangeNotifierProvider(
                 key: ValueKey('favs-params-${client.identity.id}'),
                 create: (_) => PostParamsController(
-                  initial: PostParams(tags: 'fav:${client.identity.username}'),
+                  initial: PostParams(tags: 'fav:$username'),
                 ),
                 child: ChangeNotifierProvider(
                   key: ValueKey('favs-type-${client.identity.id}'),

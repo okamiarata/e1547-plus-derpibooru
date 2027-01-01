@@ -38,8 +38,17 @@ class FollowServer with Disposable {
   FollowSync? get currentSync => _currentSync;
   FollowSync? _currentSync;
 
+  // §1355 (Okami 2027-01-01 02:41 CST, Android build
+  // §1344–§1351): Bad state add-after-close in sync —
+  // dispose() closed the subject and nulled _currentSync
+  // while a sync was in flight (its post-await add then
+  // threw), and a later sync() on the disposed server
+  // passed the null guard and added to the closed
+  // subject. Disposal is terminal and named.
+  bool _disposed = false;
+
   Future<void> sync({bool? force}) async {
-    if (_currentSync != null) return;
+    if (_disposed || _currentSync != null) return;
     final sync = FollowSync(
       repository: repository,
       identity: identity,
@@ -51,10 +60,13 @@ class FollowServer with Disposable {
     );
     _currentSync = sync;
     _syncStream.add(sync);
-    await sync.run();
-    _currentSync = null;
-    _syncStream.add(null);
-    onSynced?.call();
+    try {
+      await sync.run();
+    } finally {
+      if (identical(_currentSync, sync)) _currentSync = null;
+      if (!_disposed) _syncStream.add(null);
+    }
+    if (!_disposed) onSynced?.call();
   }
 
   Future<void> syncWith({
@@ -84,10 +96,12 @@ class FollowServer with Disposable {
 
   @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     super.dispose();
     _currentSync?.cancel();
     _currentSync = null;
-    _syncStream.add(_currentSync);
+    _syncStream.add(null);
     _syncStream.close();
   }
 }

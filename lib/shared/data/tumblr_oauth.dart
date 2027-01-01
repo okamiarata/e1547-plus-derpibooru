@@ -407,9 +407,19 @@ class TumblrOAuthSessionStore {
   TumblrOAuthSession? _session;
   DateTime? _refreshFailedAt;
   Future<TumblrOAuthSession?>? _refreshing;
+  // §1358 (Okami 2027-01-01 09:27 CST, PC build
+  // §1344–§1351): refresh-failed status=400
+  // error=invalid_grant refresh=present — the stored
+  // refresh token is dead, not cooling down. A dead
+  // grant never heals by asking again every 10 min;
+  // only reconnecting OAuth in Edit account (update)
+  // revives it. Website legs keep their own session.
+  bool _refreshDead = false;
 
   TumblrOAuthSession? get session => _session;
   Map<String, String> get headers => Map.of(_headers);
+
+  bool get refreshDead => _refreshDead;
 
   bool get refreshCoolingDown =>
       _refreshFailedAt != null &&
@@ -419,6 +429,7 @@ class TumblrOAuthSessionStore {
   void update(TumblrOAuthSession session) {
     _session = session;
     _refreshFailedAt = null;
+    _refreshDead = false;
     _headers = {..._headers, ...session.toHeaders()};
     onHeadersChanged?.call(Map.of(_headers));
   }
@@ -434,6 +445,7 @@ class TumblrOAuthSessionStore {
   }) async {
     final TumblrOAuthSession? current = _session;
     if (current == null || !current.connected) return null;
+    if (_refreshDead) return null;
     if (!forceRefresh && !current.accessTokenExpired) return current;
     if (refreshCoolingDown) return null;
     final Future<TumblrOAuthSession?>? pending = _refreshing;
@@ -447,6 +459,9 @@ class TumblrOAuthSessionStore {
         return refreshed;
       } on Object catch (e) {
         _refreshFailedAt = DateTime.now();
+        if (e is TumblrOAuthException && e.errorCode == 'invalid_grant') {
+          _refreshDead = true;
+        }
         onRefreshFailed?.call(e);
         return null;
       } finally {

@@ -9,15 +9,15 @@ void main() {
     // Cookie/Authorization stripped on export, so
     // both still ride from the saved jar (§1308).
     final options = nhentaiFavoritesOptions(
-      'access_token=jwt-fixture; age_verified=1',
+      'access_token=aaa.bbb.ccc; age_verified=1',
     );
     final headers = options!.headers!;
     expect(headers['Accept'], '*/*');
     expect(headers['Referer'], 'https://nhentai.net/');
     expect(headers.containsKey('Origin'), isFalse);
     expect(headers.containsKey('X-Requested-With'), isFalse);
-    expect(headers['Authorization'], 'Bearer jwt-fixture');
-    expect(headers['Cookie'], contains('access_token=jwt-fixture'));
+    expect(headers['Authorization'], 'Bearer aaa.bbb.ccc');
+    expect(headers['Cookie'], contains('access_token=aaa.bbb.ccc'));
     final script = nhentaiFavoritesHiddenScript(page: 1);
     expect(script, contains("const headers = { 'accept': '*/*' };"));
     expect(script, isNot(contains("headers['x-requested-with']")));

@@ -1159,19 +1159,22 @@ String wildDreamToggleHiddenScript({
   return '''
 (function(){
   var desired = $desiredJs;
-  if (desired !== null) {
-    var btn = document.querySelector('[id^="favbutton_"]');
-    if (btn) {
-      var oc = (btn.getAttribute('onclick') || '').toLowerCase();
-      var cls = (btn.className || '').toLowerCase();
-      var txt = (btn.textContent || '').toLowerCase();
-      var current = oc.indexOf('unfav') >= 0 ||
-        cls.indexOf('btn-success') >= 0 ||
-        txt.indexOf('favorited already') >= 0;
-      if (current === desired) {
-        post(JSON.stringify({status: 200, text: 'already'}));
-        return;
-      }
+  // §1372: name signed= in the envelope (fav button or a
+  // logout link) so the log tells a guest page (seed did
+  // not land) from a signed page the toggle rejected.
+  var btn = document.querySelector('[id^="favbutton_"]');
+  var signed = !!btn ||
+    !!document.querySelector('a[href*="logout"], a[href*="signout"]');
+  if (desired !== null && btn) {
+    var oc = (btn.getAttribute('onclick') || '').toLowerCase();
+    var cls = (btn.className || '').toLowerCase();
+    var txt = (btn.textContent || '').toLowerCase();
+    var current = oc.indexOf('unfav') >= 0 ||
+      cls.indexOf('btn-success') >= 0 ||
+      txt.indexOf('favorited already') >= 0;
+    if (current === desired) {
+      post(JSON.stringify({status: 200, text: 'already', signed: signed}));
+      return;
     }
   }
   fetch(${jsonEncode(url)}, {
@@ -1179,10 +1182,12 @@ String wildDreamToggleHiddenScript({
     headers: {'X-Requested-With': 'XMLHttpRequest', 'Accept': '*/*'}
   }).then(function(r){
     return r.text().then(function(t){
-      post(JSON.stringify({status: r.status, text: t.trim().slice(0, 40)}));
+      post(JSON.stringify({
+        status: r.status, text: t.trim().slice(0, 40), signed: signed
+      }));
     });
   }).catch(function(e){
-    post(JSON.stringify({status: 0, text: 'fetch-error'}));
+    post(JSON.stringify({status: 0, text: 'fetch-error', signed: signed}));
   });
 })();
 ''';
@@ -1204,6 +1209,18 @@ String wildDreamToggleHiddenOutcome(String envelope) {
     // fall through
   }
   return 'unconfirmed';
+}
+
+/// §1372: whether the hidden toggle page looked signed
+/// in (fav button / logout link), for the leg log only.
+bool wildDreamToggleHiddenSigned(String envelope) {
+  try {
+    final Object? decoded = jsonDecode(envelope);
+    if (decoded is Map) return decoded['signed'] == true;
+  } on Object {
+    // fall through
+  }
+  return false;
 }
 
 /// §1022 shared toggle leg for favorite/watch: full jar,
@@ -1306,15 +1323,30 @@ Future<({int status, bool ok})> _wildDreamToggle(
       final Map<String, String> seed = hiddenSeedCookies({
         'cookie': cookie,
       });
+      // §1372 (Okami 2027-01-01 10:42 CST, Android build
+      // §1344–§1351): like leg=hidden failed-unsupported
+      // status=403 — same class as Tumblr §1365: the
+      // hidden WebView only mounted for a hand-kept host
+      // list plus some modes, WildDream in Gallery was
+      // in neither, so the runner threw "website helper
+      // is not running" and the §1173 hidden leg never
+      // existed on Android. §1365 mounts it always on
+      // mobile (local, uncompiled). Extra honest leg:
+      // the caller abandoned this leg at 25 s while the
+      // executor default ran 40 s in the serial queue
+      // (class §1306/§1354) — name the budget to the
+      // executor and wait budget + queue slack.
       final String envelope = await runner(
         pageUrl: referer,
         script: wildDreamToggleHiddenScript(url: url, desired: desired),
         waitForLoad: true,
+        timeout: const Duration(seconds: 25),
         seedCookies: seed,
-      ).timeout(const Duration(seconds: 25));
+      ).timeout(const Duration(seconds: 40));
       final String outcome = wildDreamToggleHiddenOutcome(envelope);
       _logger.info(
         '$leg leg=hidden outcome=$outcome status=$status '
+        'signed=${wildDreamToggleHiddenSigned(envelope)} '
         'seeded=${seed.length}',
       );
       if (outcome == 'ok' || outcome == 'already') {

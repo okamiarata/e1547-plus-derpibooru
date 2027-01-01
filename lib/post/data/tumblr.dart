@@ -909,6 +909,16 @@ String tumblrLikeHiddenScript({
 /// second queued hidden leg. Poll bounded for the
 /// token first; the abort also covers reading the
 /// body, not only the fetch head.
+/// §1358 (Okami 2027-01-01 09:27 CST, PC build
+/// §1344–§1351): hidden timeline 401 csrf=true
+/// seeded=25 right after SessionSave saved a
+/// signed-in capture — csrf alone also rides guest
+/// pages, so the log could not tell a guest
+/// dashboard (seed/session not landing) from a
+/// signed page whose timeline still rejects. The
+/// envelope now names signed= from the §976
+/// markers (logged_in=1 readable cookie, or logout
+/// text), never values.
 String tumblrFeedHiddenScript(String url) {
   return '''
     try {
@@ -920,6 +930,9 @@ String tumblrFeedHiddenScript(String url) {
           html.match(/csrf-token"[^>]*content="([^"]+)"/);
         if (!m) await new Promise((r) => setTimeout(r, 500));
       }
+      const pageHtml = document.documentElement.innerHTML;
+      const signed = /(?:^|;\\s*)logged_in=1(?:;|\$)/.test(document.cookie) ||
+        /log out|cerrar sesión|cerrar sesion/i.test(pageHtml);
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 12000);
       let res;
@@ -939,12 +952,13 @@ String tumblrFeedHiddenScript(String url) {
         outcome: res.ok ? 'ok' : 'status',
         status: res.status,
         csrf: !!m,
+        signed: signed,
         body: res.ok ? text : '',
       }));
     } catch(e) {
       post(JSON.stringify({
         outcome: e && e.name === 'AbortError' ? 'timeout' : 'error',
-        status: 0, csrf: false, body: '',
+        status: 0, csrf: false, signed: false, body: '',
       }));
     }
     ''';

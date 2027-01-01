@@ -7,6 +7,37 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
+/// §1367 (Okami, 2027-01-01 10:22 CST, Android build
+/// §1344-§1351): FurAffinity list figures carry no tags
+/// (detail fills them), so a plain-tag follow search
+/// returned 72 tagless posts, FollowSync assignment by
+/// hasTag never landed, every post was a leftover, the
+/// follow never marked updated and the sync re-burst
+/// the same Dio-503/hidden-ok search every second.
+/// Yerf/Pixiv/Reddit/anthro.art list partials are
+/// tagless the same way. A plain single-tag search is
+/// itself the provenance: stamp that tag on tagless
+/// results only (colon/spaced/OR queries never stamp,
+/// tagged posts never rewritten; detail fetch still
+/// replaces the partial with the real tags).
+Post stampPlainSearchTag(Post post, String query) {
+  final String tag = query.trim().toLowerCase();
+  if (tag.isEmpty ||
+      tag.contains(' ') ||
+      tag.contains(':') ||
+      tag.contains('~') ||
+      tag.contains('#') ||
+      tag.contains('*') ||
+      post.allTags.isNotEmpty) {
+    return post;
+  }
+  return post.copyWith(
+    tags: {
+      'general': [tag],
+    },
+  );
+}
+
 extension PostTagging on PostSummary {
   bool hasTag(String tag) {
     if (tag.trim().isEmpty) return false;
@@ -106,7 +137,16 @@ extension PostTagging on PostSummary {
       return allTags.any(pattern.hasMatch);
     }
 
-    return allTags.contains(tag.toLowerCase());
+    // §1366 (Okami, 2027-01-01 10:11 CST): Philomena
+    // tags keep spaces (`mind control`) while a follow
+    // stores the e621 form (`mind_control`), so the
+    // exact match never landed, every merged post was
+    // a FollowSync leftover, and the sync re-burst the
+    // same searches into 429/501. Compare both forms
+    // normalized, as the user: branch already does.
+    String norm(String text) => text.toLowerCase().replaceAll('_', ' ').trim();
+    final String wanted = norm(tag);
+    return allTags.any((candidate) => norm(candidate) == wanted);
   }
 }
 

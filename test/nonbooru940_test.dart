@@ -90,7 +90,9 @@ void main() {
         headers: null,
       ),
     ).available();
-    expect(ng, ['/feeds/latestsubmissions.rss']);
+    // §1374: the RSS probe retired (404 on a healthy
+    // host); Newgrounds proves itself on first load.
+    expect(ng, isEmpty);
   });
 
   test('§940 other known non-booru: no booru probe', () async {

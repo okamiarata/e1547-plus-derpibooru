@@ -378,6 +378,11 @@ bool isNewgroundsHost(String input) {
   return name == 'newgrounds.com' || name.endsWith('.newgrounds.com');
 }
 
+/// §1357: internal marker — PawPalz API leg is
+/// token-only (HAR shape, no Cookie); the Dio
+/// interceptor strips marker + base jar per request.
+const String pawpalzTokenOnlyHeader = 'X-Fluffy-Pawpalz-Token-Only';
+
 /// §647 PawPalz host (18+ furry social; manual website
 /// session, no public API/RSS found).
 bool isPawpalzHost(String input) {
@@ -909,11 +914,22 @@ String captureAdblockScript(String targetHost) {
       // anchors wrapping media / opening a new tab,
       // and watch src/href attribute changes too.
       // Same-host and auth/captcha hosts stay (ok()).
+      // §1353 (Okami 2027-01-01 02:32 CST, Android
+      // build §1344–§1351: «tanto los anuncios como
+      // los comics no muestran las imagenes» in the
+      // MyMangaGallery sign-in WebView): the §1333
+      // standalone alien-img sweep also ate legit
+      // covers served from a sister CDN
+      // (img/cdn.myhentaicomics.com, HAR-proven for
+      // both MyGallery sisters) and every ad image,
+      // leaving black boxes. A banner ad is an alien
+      // anchor wrapping media, already swept below;
+      // a standalone image proves no popunder, so
+      // images stay and only alien iframes and alien
+      // media anchors go.
       "const sweep = () => {"
       "document.querySelectorAll('iframe[src]').forEach(f => {"
       "if (!ok(f.src)) f.remove(); });"
-      "document.querySelectorAll('img[src]').forEach(i => {"
-      "if (!ok(i.src)) i.remove(); });"
       "document.querySelectorAll('a[href]').forEach(a => {"
       "if (!ok(a.href) && (a.target === '_blank' ||"
       " a.querySelector('img,iframe,video'))) a.remove(); }); };"

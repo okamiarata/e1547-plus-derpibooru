@@ -91,12 +91,12 @@ void main() {
       );
     });
 
-    test('client enriches at most 3 at a time through the gate', () {
+    test('client enriches one at a time (§1370) through the gate', () {
       final String client = File(
         'lib/post/data/client.dart',
       ).readAsStringSync();
-      expect(client, contains('wanted.skip(i).take(3)'));
-      expect(client, contains('_pawchiveProfileGate.tryAcquire(key)'));
+      expect(client, contains('wanted.skip(i).take(1)'));
+      expect(client, contains('pawchiveProfileGate.tryAcquire(key)'));
       expect(client, contains('rate-limited-backoff'));
       expect(client, isNot(contains('wanted.take(20)')));
     });

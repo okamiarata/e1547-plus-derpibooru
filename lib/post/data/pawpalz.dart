@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
 
 /// §762 PawPalz Gallery: no public API and no API key
 /// (§721) — the signed-in feed page is read with the
@@ -519,8 +520,7 @@ String? pawpalzXsrfTokenFromHeaders(Map<String, String>? headers) {
             if (t.length >= 100 &&
                 RegExp(r'^[A-Za-z0-9._~+/=-]+$').hasMatch(t)) {
               candidates.add(t);
-            } else if ((t.startsWith('{') || t.startsWith('[')) &&
-                depth < 5) {
+            } else if ((t.startsWith('{') || t.startsWith('[')) && depth < 5) {
               try {
                 scanNested(jsonDecode(t), depth + 1);
               } on Object {
@@ -593,10 +593,21 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
       // the session only as a cookie (inline login and
       // hidden window are different stores), so scan
       // document.cookie for the same long-token shape.
+      // §1357: name-aware like the Dart extractor
+      // (§1349) — scanning every cookie let the
+      // refresh/dateExpired twins and other long junk
+      // crowd the 3-try cap ahead of the real token.
       try {
         for (const part of document.cookie.split(';')) {
           const eq = part.indexOf('=');
-          if (eq > 0) scan(decodeURIComponent(part.slice(eq + 1)), 0);
+          if (eq <= 0) continue;
+          const name = part.slice(0, eq).trim().toLowerCase();
+          if (name !== 'xsrf-token' &&
+              !(name.endsWith('token') &&
+                !name.includes('refresh') &&
+                !name.includes('dateexpired') &&
+                !name.includes('fcm'))) continue;
+          scan(decodeURIComponent(part.slice(eq + 1)), 0);
         }
       } catch (e) {}
       return [...new Set(found)].sort((a, b) => b.length - a.length);
@@ -625,26 +636,31 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
     const ordered = [];
     if (saved) ordered.push(saved);
     for (const c of candidates) {
-      if (ordered.length >= 3) break;
+      if (ordered.length >= 4) break;
       if (!ordered.includes(c)) ordered.push(c);
     }
     let status = 0;
     let body = '';
     let tries = 0;
     let dataCount = 0;
-    for (const token of ordered) {
+    // §1357 (Okami 2027-01-01 09:24 CST PC log, build
+    // §1344–§1351): tries=3 data=0 even right after
+    // SessionSave saved — the §1349 limit fired. The
+    // HAR feed carries NO Cookie: auth is the long
+    // x-xsrf-token alone. Dio replayed the whole jar
+    // (§984 belt) and this leg fetched credentials
+    // include, so a stale laravel/guest cookie could
+    // judge the request before the token (class
+    // §1352). Token-only first; one include retry of
+    // the best candidate keeps the cookie leg honest.
+    const tryToken = async (token, credentials) => {
       tries++;
       try {
-        // §1134 PC log: hidden leg status=200 empty,
-        // then failed-timeout run-script 40s — a hung
-        // candidate fetch burned the whole leg. Bound
-        // each candidate so the leg answers honestly.
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 6000);
-        let res;
         try {
-          res = await fetch(${jsonEncode(url)}, {
-          credentials: 'include',
+          const res = await fetch(${jsonEncode(url)}, {
+          credentials: credentials,
           signal: ctl.signal,
           headers: {
             'accept': 'application/json, text/plain, */*',
@@ -653,34 +669,47 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
           },
           });
           status = res.status;
-          // §1321: abort covers the body too — clearing
-          // it after headers let a stalled body hang
-          // past every bound (§1310 nav twin).
           body = await res.text();
         } finally { clearTimeout(timer); }
-        // §1349: a wrong/short token answers 200 with
-        // an empty `data`; breaking on the key alone
-        // never tried the real candidate behind it.
-        // Only non-empty data ends the tries.
         if (status === 200) {
           try {
             const parsed = JSON.parse(body);
             const d = parsed && parsed.data;
             dataCount = Array.isArray(d) ? d.length
               : (d && typeof d === 'object' ? Object.keys(d).length : 0);
-            if (dataCount > 0) break;
           } catch (e) {}
         }
       } catch (e) {
         status = 0;
         body = '';
       }
+      return dataCount > 0;
+    };
+    for (const token of ordered) {
+      if (await tryToken(token, 'omit')) break;
+    }
+    if (!dataCount && ordered.length) {
+      // §1357: the SPA may refresh its token after
+      // load (refreshToken/dateExpiredToken cookies);
+      // the first scan raced it. One bounded rescan
+      // for candidates not already tried.
+      await new Promise((r) => setTimeout(r, 2500));
+      for (const c of collect()) {
+        if (tries >= 6) break;
+        if (ordered.includes(c)) continue;
+        ordered.push(c);
+        if (await tryToken(c, 'omit')) break;
+      }
+    }
+    if (!dataCount && ordered.length) {
+      await tryToken(ordered[0], 'include');
     }
     post(JSON.stringify({
       status: status,
       hasToken: ordered.length > 0,
       tries: tries,
       dataCount: dataCount,
+      lens: ordered.map((t) => t.length).join(','),
       body: body,
     }));
     ''';
@@ -724,10 +753,8 @@ String? pawpalzDedupedCookie(Map<String, String>? headers) {
   // first wins inside one jar — the last jar alone
   // could shadow the just-saved token cookie.
   final Map<String, String> jar = {};
-  for (final MapEntry<String, String> entry
-      in (headers ?? const {}).entries) {
-    if (entry.key.toLowerCase() != 'cookie' ||
-        entry.value.trim().isEmpty) {
+  for (final MapEntry<String, String> entry in (headers ?? const {}).entries) {
+    if (entry.key.toLowerCase() != 'cookie' || entry.value.trim().isEmpty) {
       continue;
     }
     final Set<String> inJar = {};
@@ -754,6 +781,12 @@ Map<String, String> pawpalzApiHeaders(
   // explicitly on every API call, not only as the Dio
   // base header a transport can regenerate away.
   final String? cookie = pawpalzDedupedCookie(sessionHeaders);
+  // §1357: HAR shape is token-only (no Cookie). With
+  // the long token present the jar stays home — a
+  // stale laravel/guest cookie could judge the
+  // request before the token (class §1352). The
+  // §984 cookie belt stays for short-token sessions.
+  final bool longToken = xsrf != null && xsrf.length >= 100;
   return {
     'Accept': 'application/json, text/plain, */*',
     'Referer': 'https://www.pawpalz.us/',
@@ -761,7 +794,8 @@ Map<String, String> pawpalzApiHeaders(
     'Content-Type': 'application/json',
     'x-date': pawpalzXDate(now ?? DateTime.now()),
     if (xsrf != null) 'x-xsrf-token': xsrf,
-    if (cookie != null) 'Cookie': cookie,
+    if (cookie != null && !longToken) 'Cookie': cookie,
+    if (longToken) pawpalzTokenOnlyHeader: '1',
   };
 }
 
@@ -804,7 +838,19 @@ String pawpalzLikeHiddenScript({
       for (const store of [window.localStorage, window.sessionStorage]) {
         try { for (let i = 0; i < store.length; i++) scan(store.getItem(store.key(i) || ''), 0); } catch(e) {}
       }
-      try { scan(document.cookie, 0); } catch(e) {}
+      try {
+        for (const part of document.cookie.split(';')) {
+          const eq = part.indexOf('=');
+          if (eq <= 0) continue;
+          const name = part.slice(0, eq).trim().toLowerCase();
+          if (name !== 'xsrf-token' &&
+              !(name.endsWith('token') &&
+                !name.includes('refresh') &&
+                !name.includes('dateexpired') &&
+                !name.includes('fcm'))) continue;
+          scan(decodeURIComponent(part.slice(eq + 1)), 0);
+        }
+      } catch(e) {}
       const saved = ${jsonEncode(savedToken)};
       // §1170: dedupe, bound the tries, and guarantee
       // the saved token one of them (feed twin above);
@@ -817,13 +863,15 @@ String pawpalzLikeHiddenScript({
         if (!ordered.includes(c)) ordered.push(c);
       }
       let lastStatus = 0;
-      for (const token of ordered) {
+      const attempts = ordered.map((t) => [t, 'omit']);
+      if (ordered.length) attempts.push([ordered[0], 'include']);
+      for (const [token, credentials] of attempts) {
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 5000);
         let res;
         try {
           res = await fetch(${jsonEncode(url)}, {
-          method: '${like ? 'POST' : 'DELETE'}', credentials: 'include',
+          method: '${like ? 'POST' : 'DELETE'}', credentials: credentials,
           signal: ctl.signal,
           headers: {'content-type':'application/json','x-xsrf-token':token},
           ${like ? 'body: ${jsonEncode(body)},' : ''}

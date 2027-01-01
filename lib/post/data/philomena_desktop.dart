@@ -297,8 +297,20 @@ class PhilomenaDesktopWebExecutor {
     // the load, as before. Either way the probe sleep
     // drops from 2 s to 500 ms: a page that became
     // ready just after a probe paid almost 2 s more.
+    // §1356 (Okami 2027-01-01 09:20 CST PC, build
+    // §1344–§1351: «En pc sigue reproduciendo mal
+    // hanime», log failed-timeout attempts=2):
+    // Hanime is the waitForLoad probe — load phase
+    // 30 s + probe phase 30 s burned the caller
+    // race (script budget + 20 s) before the probe
+    // ever ran, the abandoned leg kept the host
+    // queue, and the standing warm attempt timed
+    // out queued behind it. Readiness is capped
+    // (10 s load + 20 s probe) and the probe keeps
+    // its readyState guard either way, so the
+    // script always starts inside its budget.
     if (waitForLoad) {
-      for (var i = 0; i < 60; i++) {
+      for (var i = 0; i < 20; i++) {
         try {
           if (!webview.navigationState.value.isLoading) break;
         } on Object catch (_) {
@@ -311,10 +323,9 @@ class PhilomenaDesktopWebExecutor {
         readyScript ??
         "document.querySelector('meta[name=\"csrf-token\"]') "
             "? 'YES' : 'NO'";
-    final String probe = waitForLoad
-        ? baseProbe
-        : "document.readyState === 'loading' ? 'NO' : ($baseProbe)";
-    for (var i = 0; i < 60; i++) {
+    final String probe =
+        "document.readyState === 'loading' ? 'NO' : ($baseProbe)";
+    for (var i = 0; i < 40; i++) {
       try {
         final Object? result = await _evaluate(webview, probe);
         if (result == 'YES') return true;

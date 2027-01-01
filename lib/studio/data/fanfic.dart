@@ -3269,7 +3269,19 @@ FanficSearchResult? linpxSearchResultFromJson(Map<String, dynamic> json) {
 /// §1218: one Linpx novel detail payload -> story with
 /// full guest chapter text. Throws on prohibited tags:
 /// the work never enters, no unlock.
-FanficStory linpxStoryFromJson(Map<String, dynamic> json) {
+FanficStory linpxStoryFromJson(Map<String, dynamic> payload) {
+  // §1375: the public /cache detail may wrap the novel
+  // (novel/data/result); §1342 read only the top level,
+  // so a wrapped payload imported title/content-empty.
+  Map<String, dynamic> json = payload;
+  for (final String key in const ['novel', 'data', 'result']) {
+    final Object? inner = json[key];
+    if (inner is Map<String, dynamic> &&
+        (inner['content'] != null || inner['title'] != null)) {
+      json = inner;
+      break;
+    }
+  }
   final String id = '${json['id'] ?? ''}';
   final List<String> tags = normalizeFanficTags(
     (json['tags'] as List?) ?? const [],
@@ -4848,40 +4860,68 @@ class FanficClient {
   /// only placeholder Okami captured. Log names
   /// leg/outcome/text presence only, never content.
   Future<FanficStory> _fetchLinpx(String id) async {
-    try {
-      final Response<String> response = await _dio.get<String>(
-        'https://api.linpx.ink/pixiv/novel/$id',
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: const {'Referer': 'https://linpx.ink/'},
-          sendTimeout: const Duration(seconds: 10),
-          receiveTimeout: const Duration(seconds: 15),
-        ),
-      );
-      final Object? decoded = jsonDecode(response.data ?? '');
-      if (decoded is! Map<String, dynamic>) {
-        throw const FanficException(
-          'Linpx did not return that novel as guest.',
+    // §1375: Okami Android search ok, detail 428. The
+    // HAR detail request carries X-Linpx-Version (and a
+    // frontend token we never embed from a capture);
+    // without the version precondition the API answers
+    // 428. Send the HAR shape minus the token, and on
+    // 428/403 fall back to the public /cache detail
+    // (the same public cache family search already
+    // reads ok), accepting it only with chapter text.
+    final Map<String, String> headers = {
+      'Referer': 'https://linpx.ink/pixiv/novel/$id',
+      'Origin': 'https://linpx.ink',
+      'X-Linpx-Version': '1.0',
+    };
+    Object? lastError;
+    for (final String variant in const ['detail', 'cache']) {
+      try {
+        final Response<String> response = await _dio.get<String>(
+          variant == 'detail'
+              ? 'https://api.linpx.ink/pixiv/novel/$id'
+              : 'https://api.linpx.ink/pixiv/novel/$id/cache',
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: headers,
+            sendTimeout: const Duration(seconds: 10),
+            receiveTimeout: const Duration(seconds: 15),
+          ),
         );
+        final Object? decoded = jsonDecode(response.data ?? '');
+        if (decoded is! Map<String, dynamic>) {
+          throw const FanficException(
+            'Linpx did not return that novel as guest.',
+          );
+        }
+        final FanficStory story = linpxStoryFromJson(decoded);
+        if (!story.hasChapterText && variant == 'detail') {
+          lastError = 'empty';
+          continue;
+        }
+        _linpxLogger.info(
+          'Linpx leg=detail outcome=ok variant=$variant '
+          'text=${story.hasChapterText ? 'present' : 'absent'}',
+        );
+        return story;
+      } on FanficException {
+        rethrow;
+      } on DioException catch (error) {
+        lastError = error;
+        _linpxLogger.info(
+          'Linpx leg=detail outcome=failed variant=$variant '
+          'status=${error.response?.statusCode}',
+        );
+        final int? status = error.response?.statusCode;
+        if (variant == 'detail' && (status == 428 || status == 403)) {
+          continue;
+        }
+        break;
       }
-      final FanficStory story = linpxStoryFromJson(decoded);
-      _linpxLogger.info(
-        'Linpx leg=detail outcome=ok '
-        'text=${story.hasChapterText ? 'present' : 'absent'}',
-      );
-      return story;
-    } on FanficException {
-      rethrow;
-    } on DioException catch (error) {
-      _linpxLogger.info(
-        'Linpx leg=detail outcome=failed '
-        'status=${error.response?.statusCode}',
-      );
-      throw FanficException(
-        'Linpx did not answer '
-        '(${error.response?.statusCode ?? error.type.name}).',
-      );
     }
+    throw FanficException(
+      'Linpx did not answer '
+      '(${lastError is DioException ? (lastError.response?.statusCode ?? lastError.type.name) : lastError}).',
+    );
   }
 
   /// §1218 Linpx guest search (novel/tag keyword).
@@ -4897,7 +4937,11 @@ class FanficClient {
         queryParameters: {'page': page},
         options: Options(
           responseType: ResponseType.plain,
-          headers: const {'Referer': 'https://linpx.ink/'},
+          headers: const {
+            'Referer': 'https://linpx.ink/',
+            'Origin': 'https://linpx.ink',
+            'X-Linpx-Version': '1.0',
+          },
           sendTimeout: const Duration(seconds: 10),
           receiveTimeout: const Duration(seconds: 15),
         ),
@@ -5405,13 +5449,13 @@ class FanficClient {
             final result = newest
                 ? await api.browseLiteratureNewest(
                     query: terms,
-                    offset: (page - 1) * 50,
-                    limit: 50,
+                    offset: (page - 1) * 24,
+                    limit: 24,
                   )
                 : await api.browseLiterature(
                     query: terms,
-                    offset: (page - 1) * 50,
-                    limit: 50,
+                    offset: (page - 1) * 24,
+                    limit: 24,
                   );
             results.addAll(deviantArtSearchResultsFromApi(result.results));
             hasMore = result.hasMore;

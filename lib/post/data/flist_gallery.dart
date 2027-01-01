@@ -29,6 +29,56 @@ const Map<String, String> fListJsonXhrHeaders = {
   'Accept': 'application/json, text/javascript, */*; q=0.01',
 };
 
+/// §1373 (Okami 2027-01-01 10:45 CST, Android): a page
+/// of character profiles verified 6-at-a-time, and every
+/// queued profile behind them, met /c/<name>/ 429s in a
+/// burst — failures were not cached, so the next surface
+/// re-asked the whole queue and prolonged the limit.
+/// One shared gate: any 429 arms a backoff (Retry-After
+/// honored, clamped 30 s–10 min, default 5 min) during
+/// which no profile read starts; cached profiles keep
+/// serving and the session is never touched.
+class FListProfileGate {
+  FListProfileGate({this.rateLimitBackoff = const Duration(minutes: 5)});
+
+  final Duration rateLimitBackoff;
+  DateTime? _rateLimitedUntil;
+
+  bool get rateLimited => isRateLimited();
+
+  bool isRateLimited({DateTime? now}) {
+    final DateTime at = now ?? DateTime.now();
+    return _rateLimitedUntil != null && at.isBefore(_rateLimitedUntil!);
+  }
+
+  /// Arms the backoff; returns true when newly armed.
+  bool noteRateLimited({Duration? retryAfter, DateTime? now}) {
+    final DateTime at = now ?? DateTime.now();
+    final bool was = isRateLimited(now: at);
+    Duration wait = retryAfter ?? rateLimitBackoff;
+    if (wait < const Duration(seconds: 30)) {
+      wait = const Duration(seconds: 30);
+    }
+    if (wait > const Duration(minutes: 10)) {
+      wait = const Duration(minutes: 10);
+    }
+    final DateTime until = at.add(wait);
+    if (_rateLimitedUntil == null || until.isAfter(_rateLimitedUntil!)) {
+      _rateLimitedUntil = until;
+    }
+    return !was;
+  }
+}
+
+/// §1373 one gate for every F-List surface/client.
+final FListProfileGate fListProfileGate = FListProfileGate();
+
+/// §1373 `Retry-After` delta-seconds, or null.
+Duration? fListRetryAfter(String? value) {
+  final int? seconds = int.tryParse((value ?? '').trim());
+  return seconds == null || seconds < 0 ? null : Duration(seconds: seconds);
+}
+
 /// Translates the Gallery tag box to an F-List character
 /// search query, or null when the query asks for a non-image
 /// type (F-List Gallery is images only).

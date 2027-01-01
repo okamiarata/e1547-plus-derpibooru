@@ -137,7 +137,8 @@ Future<void> preloadPostImage({
     PostImageSize.file => post.file,
   };
   if (post.type != PostType.image) return;
-  if (url == null) return;
+  // §1355: inline data needs no preload/network cache.
+  if (url == null || mediaUrlIsInlineData(url)) return;
   final manager = context.read<BaseCacheManager>();
   await precacheImage(
     CachedNetworkImageProvider(

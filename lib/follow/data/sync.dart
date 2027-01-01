@@ -124,6 +124,12 @@ class FollowSync {
         });
       }
 
+      // §1367: a singles batch that updates nobody must
+      // never re-run in this sync — the same follows
+      // stayed outdated, so the loop re-fetched the same
+      // searches every second (FurAffinity leftover 72,
+      // Dio 503 + hidden ok, until the host limited).
+      final Set<int> attemptedSingles = {};
       while (!cancelled) {
         List<Follow> follows = [];
 
@@ -145,8 +151,11 @@ class FollowSync {
         _total ??= follows.length;
         _remaining.add(_total! - follows.length);
 
-        List<Follow> singles = follows.where((e) => e.isSingle).toList();
+        List<Follow> singles = follows
+            .where((e) => e.isSingle && !attemptedSingles.contains(e.id))
+            .toList();
         if (singles.isNotEmpty) {
+          attemptedSingles.addAll(singles.take(40).map((e) => e.id));
           List<Follow> updates = await _refreshSingles(singles);
           await repository.transaction(() async {
             for (final update in updates) {
@@ -271,6 +280,16 @@ class FollowSync {
           follow = follow.withPool(
             await poolsClient!.get(id: int.parse(match.namedGroup('id')!)),
           );
+        // ignore: avoid_catching_errors
+        } on UnsupportedError {
+          // §1371: pool title enrichment is optional
+          // decoration. Hosts without pools (Tailspace,
+          // FurAffinity, Pixiv…) throw UnsupportedError
+          // here; that must never kill the whole sync
+          // after the posts already refreshed.
+          logger.info('Pool title skipped for {tags}: unsupported host', {
+            'tags': follow.tags,
+          });
         } on ClientException catch (e) {
           if (e.response?.statusCode == HttpStatus.notFound) {
             follow = follow.copyWith(type: FollowType.bookmark);

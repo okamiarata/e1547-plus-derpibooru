@@ -172,7 +172,13 @@ class TagClient {
     return dio
         .get(
           '/tags.json',
-          queryParameters: {'page': page, 'limit': limit, ...?query},
+          // §1366: null page/limit travelled as empty
+          // `page=&limit=`; omit them instead.
+          queryParameters: {
+            if (page != null) 'page': page,
+            if (limit != null) 'limit': limit,
+            ...?query,
+          },
           cancelToken: cancelToken,
         )
         .then(unwrapRailsArray)
@@ -651,25 +657,36 @@ class TagClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
+    // §1367: hosts without a tag-alias endpoint answer
+    // null honestly (class §1366 Philomena/§939 MangaDex);
+    // throwing UnsupportedError made FollowSync log a
+    // skipped alias lookup for every empty follow, every
+    // sync (FurAffinity Android log 2027-01-01 10:22 CST).
     if (isFurAffinityHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on FurAffinity.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isTwitterHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on Twitter / X.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isDeviantArtHost(dio.options.baseUrl)) {
-      throw UnsupportedError(
-        'Tag aliases are not available on DeviantArt in the app.',
-      );
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isYerfHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on Yerf.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isBlueskyHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on Bluesky.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isPixivHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on Pixiv.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
+    }
+    if (isPhilomenaHost(dio.options.baseUrl)) {
+      // §1366 (Okami, 2027-01-01 10:11 CST): Philomena
+      // has no e621 /tag_aliases.json; asking answered
+      // 400 page=&limit= once per empty follow, every
+      // sync. Tag aliases there resolve inside search
+      // itself, so no alias is the honest answer.
+      return Future<String?>.value();
     }
     if (isMangaDexHost(dio.options.baseUrl)) {
       // §939: MangaDex has no tag-alias endpoint; asking
@@ -680,44 +697,43 @@ class TagClient {
       return Future<String?>.value();
     }
     if (isRedditHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on Reddit.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isAnthroArtHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on anthro.art.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isInkbunnyHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on Inkbunny.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isRule34Host(dio.options.baseUrl)) {
-      throw UnsupportedError(
-        'Tag aliases are not available on Rule34 (Kurosearch).',
-      );
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isFursuitDbHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on db.fursuit.me.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isWildDreamHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on WildDream.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isSoFurryHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on SoFurry.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isTailspaceHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on Tailspace.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isFurPicHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on FurPic.');
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     if (isCustomHostGalleryHost(dio.options.baseUrl)) {
-      throw UnsupportedError(
-        'Tag aliases are not available on '
-        '${customHostDisplayName(dio.options.baseUrl)}.',
-      );
+      return Future<String?>.value(); // §1367 no alias endpoint: honest null
     }
     return dio
         .get(
           '/tag_aliases.json',
-          queryParameters: {'page': page, 'limit': limit, ...?query},
+          queryParameters: {
+            if (page != null) 'page': page,
+            if (limit != null) 'limit': limit,
+            ...?query,
+          },
           cancelToken: cancelToken,
         )
         .then(unwrapRailsArray)

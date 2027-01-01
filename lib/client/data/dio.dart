@@ -246,6 +246,15 @@ Dio createDefaultDio(
                   // under captured browser agent.
                   isItakuHost(identity.host) ||
                   isInkbunnyHost(identity.host) ||
+                  // §1358 (Okami 2027-01-01 09:27 CST, PC
+                  // build §1344–§1351): Tumblr timeline
+                  // Dio 401 cookie present right after a
+                  // saved signed-in capture — Tumblr was
+                  // missing from this family, so the
+                  // session minted under the captured
+                  // browser agent replayed under the app
+                  // agent (§1049 nhentai shape).
+                  isTumblrHost(identity.host) ||
                   // §1227: Tailspace session minted under
                   // the captured browser agent; the app
                   // agent fallback answered HTTP 404 on
@@ -388,6 +397,28 @@ Dio createDefaultDio(
   } else {
     dio.httpClientAdapter = NativeAdapter();
   }
+  // §1355: inline data/blob media never reaches the
+  // network transport — options.uri glues the identity
+  // baseUrl onto it and throws Invalid port uncaught
+  // inside whichever interceptor reads uri first.
+  // Reject as cancelled before any uri access; painters
+  // decode data:image from memory instead.
+  dio.interceptors.add(
+    InterceptorsWrapper(
+      onRequest: (options, handler) {
+        if (mediaUrlIsInlineData(options.path)) {
+          handler.reject(
+            DioException.requestCancelled(
+              requestOptions: options,
+              reason: 'Inline data media is not a network URL.',
+            ),
+          );
+          return;
+        }
+        handler.next(options);
+      },
+    ),
+  );
   if (isDanbooruUploadHost(identity.host) ||
       isPhilomenaHost(identity.host) ||
       // §1086: nhentai guest retry must also leave the
@@ -413,6 +444,23 @@ Dio createDefaultDio(
           if (options.extra.remove(danbooruGuestRetryExtra) == true) {
             options.headers.remove(HttpHeaders.authorizationHeader);
             options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isPawpalzHost(identity.host)) {
+    // §1357: token-only API legs (marker from
+    // pawpalzApiHeaders) strip the base jar too —
+    // omitting Cookie per request never removed the
+    // base header. Page fallback keeps its cookie.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.headers.remove(pawpalzTokenOnlyHeader) != null) {
+            options.headers.remove(HttpHeaders.cookieHeader);
+            options.headers.remove('Cookie');
           }
           handler.next(options);
         },

@@ -905,6 +905,59 @@ class SoFurryLinkParser extends LinkParser {
   }
 }
 
+/// §1363: a link to a known source opens that source in-app
+/// whenever possible (Okami: source-page links open in the
+/// app with their source, not the browser), even from another
+/// source's page — a FANBOX profile's Pixiv user link opens
+/// the Pixiv artist in-app. Switches to a saved identity for
+/// the host, or creates the preset guest identity; false when
+/// no identity/preset can serve it (browser last resort).
+Future<bool> ensureIdentityForSourceLink(
+  BuildContext context,
+  String link,
+) async {
+  final Link? parsed = const E621LinkParser().parse(link);
+  final String? host = parsed?.host;
+  if (parsed == null) return false;
+  if (host == null) return true;
+  final IdentityClient? identities = context.read<IdentityClient?>();
+  if (identities == null) return false;
+  bool sameHost(String? a) =>
+      a != null &&
+      (bareCustomHostName(a) == bareCustomHostName(host) ||
+          normalizeHostUrl(a) == normalizeHostUrl(host));
+  try {
+    if (sameHost(identities.identity.host)) return true;
+  } on Object catch (_) {
+    return false;
+  }
+  final List<Identity> all = await identities.page(page: 1, limit: 9999);
+  for (final Identity identity in all) {
+    if (sameHost(identity.host)) {
+      await identities.activate(identity.id);
+      await WidgetsBinding.instance.endOfFrame;
+      return true;
+    }
+  }
+  final SourcePreset? preset = sourcePresetForHost(host);
+  if (preset == null) return false;
+  final Identity created = await identities.add(
+    IdentityRequest(host: preset.host),
+  );
+  await identities.activate(created.id);
+  await WidgetsBinding.instance.endOfFrame;
+  return true;
+}
+
+/// §1363: open [link] in-app on its own source; false when it
+/// is not a known-source link the app can serve.
+Future<bool> openSourceLinkInApp(BuildContext context, String link) async {
+  if (const E621LinkParser().parse(link) == null) return false;
+  if (!await ensureIdentityForSourceLink(context, link)) return false;
+  if (!context.mounted) return true;
+  return const E621LinkParser().open(context, link);
+}
+
 extension LinkOnTapExtension on LinkParser {
   VoidCallback? parseOnTap(BuildContext context, String link) {
     final Link? result = this.parse(link);
@@ -913,12 +966,20 @@ extension LinkOnTapExtension on LinkParser {
     // in-app on its own source: the detail page loads through the
     // current identity's clients, so on another source it would
     // fail — let it open in the browser instead.
-    if (result.host != null && !_isCurrentHost(context, result.host!)) {
-      return null;
-    }
+    final bool crossSource =
+        result.host != null && !_isCurrentHost(context, result.host!);
 
     VoidCallback navWrapper(WidgetBuilder builder, [bool root = false]) {
-      return () {
+      return () async {
+        if (crossSource) {
+          // §1363: switch to that source's identity first;
+          // browser only when no identity/preset can serve it.
+          if (!await ensureIdentityForSourceLink(context, link)) {
+            await launch(link);
+            return;
+          }
+          if (!context.mounted) return;
+        }
         if (root) {
           // Reset to Home first, keeping it beneath the pushed
           // page: popping every route left the target as the

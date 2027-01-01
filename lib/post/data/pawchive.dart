@@ -134,6 +134,40 @@ class PawchiveProfileGate {
       _rateLimitedUntil = at.add(rateLimitBackoff);
     }
   }
+
+  /// §1370: any Pawchive leg that meets a 429 arms the
+  /// same backoff (Retry-After honored, clamped), so
+  /// decoration, feed and pool legs stop together
+  /// instead of each prolonging the limit. Returns true
+  /// when this call newly armed it.
+  bool noteRateLimited({Duration? retryAfter, DateTime? now}) {
+    final DateTime at = now ?? DateTime.now();
+    final bool was =
+        _rateLimitedUntil != null && at.isBefore(_rateLimitedUntil!);
+    Duration wait = retryAfter ?? rateLimitBackoff;
+    if (wait < const Duration(seconds: 30)) {
+      wait = const Duration(seconds: 30);
+    }
+    if (wait > const Duration(minutes: 10)) {
+      wait = const Duration(minutes: 10);
+    }
+    final DateTime until = at.add(wait);
+    if (_rateLimitedUntil == null || until.isAfter(_rateLimitedUntil!)) {
+      _rateLimitedUntil = until;
+    }
+    return !was;
+  }
+}
+
+/// §1370 one gate for every Pawchive client (post,
+/// pool, feed): a 429 anywhere pauses profile
+/// decoration and feed fan-out everywhere.
+final PawchiveProfileGate pawchiveProfileGate = PawchiveProfileGate();
+
+/// §1370 `Retry-After` delta-seconds, or null.
+Duration? pawchiveRetryAfter(String? value) {
+  final int? seconds = int.tryParse((value ?? '').trim());
+  return seconds == null || seconds < 0 ? null : Duration(seconds: seconds);
 }
 
 String pawchiveErrorMessage(int? status) {

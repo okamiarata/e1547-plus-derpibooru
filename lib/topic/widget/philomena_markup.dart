@@ -132,7 +132,12 @@ class _PhilomenaMarkupState extends State<PhilomenaMarkup> {
         return;
       }
     }
-    launch(_absoluteUrl(href));
+    () async {
+      final String absolute = _absoluteUrl(href);
+      if (!await openSourceLinkInApp(context, absolute)) {
+        await launch(absolute);
+      }
+    }();
   }
 
   _PhilomenaToken _linkToken(String display, String href) {
