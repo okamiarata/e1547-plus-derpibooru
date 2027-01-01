@@ -510,7 +510,26 @@ bool itakuNsfwHiddenRetryAllowed({
 /// so NSFW could never land. The hidden leg now
 /// runs in parallel with Dio (client.dart) with
 /// a realistic cap; Dio NSFW wins without waiting.
-const Duration itakuNsfwHiddenTimeout = Duration(seconds: 12);
+/// §1320 (Okami 2026-12-31 18:09 CST, PC build
+/// §1300–§1309: «itaku sigue son mostrar nsfw»):
+/// the §1302 parallel leg was unreachable — starting
+/// it set _itakuNsfwHiddenTried, and the post-Dio gate
+/// re-ran itakuNsfwHiddenRetryAllowed with that same
+/// flag, so it always returned the Dio page without
+/// awaiting hiddenRun. The await decision is now its
+/// own helper: a started leg is awaited whenever Dio
+/// served zero e-rated rows. The 12 s cap was also
+/// shorter than desktop readiness (~30 s, class
+/// §1306/§1316) plus the script's own 12 s fetch
+/// abort, abandoning the leg in the serial hidden
+/// queue and arming the cooldown; 45 s covers both,
+/// and Dio NSFW still wins without waiting.
+const Duration itakuNsfwHiddenTimeout = Duration(seconds: 45);
+
+bool itakuAwaitHiddenNsfw({
+  required bool hiddenStarted,
+  required bool dioHasNsfw,
+}) => hiddenStarted && !dioHasNsfw;
 
 bool itakuGuestRetryAllowed({
   required int? status,

@@ -5,14 +5,17 @@ import 'package:e1547/shared/shared.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('§1245 favorites read takes HAR XHR shape', () {
+  test('§1245 favorites read takes HAR shape (§1312 HAR)', () {
     final options = nhentaiFavoritesOptions(
       'sessionid=fixture; csrftoken=fixture; sessionid=stale',
     );
     final headers = options!.headers!;
-    expect(headers['Referer'], 'https://nhentai.net/favorites/');
-    expect(headers['X-Requested-With'], 'XMLHttpRequest');
-    expect(headers['Accept'], 'application/json');
+    // §1312 HAR 2026-12-31: accept */*, root
+    // referer, no Origin/X-Requested-With.
+    expect(headers['Referer'], 'https://nhentai.net/');
+    expect(headers.containsKey('X-Requested-With'), isFalse);
+    expect(headers.containsKey('Origin'), isFalse);
+    expect(headers['Accept'], '*/*');
     expect(headers['Cookie'], 'sessionid=fixture; csrftoken=fixture');
     final source = File('lib/post/data/nhentai.dart').readAsStringSync();
     expect(source, contains('options: nhentaiFavoritesOptions(cookie)'));

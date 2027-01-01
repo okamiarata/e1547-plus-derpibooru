@@ -357,20 +357,29 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
           isPixivHost(_targetHost) ||
           isBoothHost(_targetHost) ||
           isFanboxHost(_targetHost);
-      final List<Cookie> seed = [
-        for (final String domain in captureSeedDomains(
-          signInUrl: widget.initialUrl ?? normalizeHostUrl(_targetHost),
-          captureUrls: captureUrlsForHost(_targetHost),
-        ))
-          for (final MapEntry<String, String> e in stored.entries)
-            if (!isCloudflareCookie(e.key) &&
-                (!family ||
-                    isPixivFamilySessionCookieNameForHost(domain, e.key)))
-              Cookie(e.key, e.value)
-                ..domain = domain
-                ..path = '/'
-                ..secure = true,
-      ];
+      // §1314: family seeds once per cookie on the
+      // parent domain, never booth.pm+accounts.booth.pm
+      // duplicates beside a guest parent-domain mint.
+      final List<Cookie> seed = family
+          ? [
+              for (final s in pixivFamilySeedCookies(stored))
+                Cookie(s.name, s.value)
+                  ..domain = s.domain
+                  ..path = '/'
+                  ..secure = true,
+            ]
+          : [
+              for (final String domain in captureSeedDomains(
+                signInUrl: widget.initialUrl ?? normalizeHostUrl(_targetHost),
+                captureUrls: captureUrlsForHost(_targetHost),
+              ))
+                for (final MapEntry<String, String> e in stored.entries)
+                  if (!isCloudflareCookie(e.key))
+                    Cookie(e.key, e.value)
+                      ..domain = domain
+                      ..path = '/'
+                      ..secure = true,
+            ];
       if (seed.isNotEmpty) {
         try {
           await WebviewCookieManager().setCookies(seed);

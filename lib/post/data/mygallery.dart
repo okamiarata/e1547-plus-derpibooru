@@ -1,7 +1,9 @@
 /// MyHentaiGallery + MyMangaGallery (§1008, Okami
 /// 2026-12-25 13:59 CST HARs de ambas). Same engine,
 /// Manga/Series only, NSFW always. HAR-proven routes:
-/// guest Home `/gpage/<n>`, categories `/tag/category`
+/// guest Home `/gpage/<n>`, Hot (Most Favorited)
+/// `/favorites/<n>` (§1311 HAR 2026-12-31, page 3
+/// both), categories `/tag/category`
 /// + `/<a|z>/category/<id>[/<n>]`, search
 /// `/search[/<n>]?query=` and tag search
 /// `/search/<n>?tags[0]=<id>`, work `/<a|z>/<id>`,
@@ -609,6 +611,7 @@ String myGalleryReadScript(String prefix) =>
 /// like Weasyl §1258 / FurAffinity §1251;
 /// timeout is unusable, session never deleted.
 const Duration myGalleryReaderTimeout = Duration(seconds: 12);
+
 /// §1306 (Okami 2026-12-31 13:36 CST, PC build
 /// §1286–§1299 log: «Aun da error my hentai
 /// gallery», Dio profile 403, hidden favorites
@@ -631,6 +634,30 @@ const Duration myGalleryRunnerTimeout = Duration(seconds: 55);
 // per-host queue for attempt 1 to die behind.
 const Duration myGalleryFavoritesRunnerTimeout = Duration(seconds: 50);
 
+/// §1311 (Okami 2026-12-31 14:47 CST, PC build
+/// §1300–§1309 log: Dio GET `/gpage/1` on
+/// myhentaigallery.com 403, `MyGallery leg
+/// outcome=error status=403`): that Dio 403 is the
+/// known §1162 wall, but the generic hidden leg it
+/// falls to (Home/search/detail/categories/random/
+/// follows) still seeded stripped-only and never
+/// retried — the §1286 Tumblr twin §1297 swept for
+/// Favorites only, leaving the listing leg behind.
+/// If the headless window cannot mint a fresh
+/// clearance, stripped-only dies on the
+/// interstitial and Home stays Failed. Session/
+/// storage-only first (§1296 intact), one full-jar
+/// retry only when transport cookies were stripped.
+List<Map<String, String>> myGalleryHiddenSeedAttempts(
+  Map<String, String>? headers,
+) {
+  final Map<String, String> stripped = hiddenSeedCookiesWithoutTransport(
+    headers,
+  );
+  final Map<String, String> full = hiddenSeedCookies(headers);
+  return [stripped, if (full.length != stripped.length) full];
+}
+
 Future<String?> myGalleryHiddenDocument(
   String host,
   String url, {
@@ -647,41 +674,82 @@ Future<String?> myGalleryHiddenDocument(
   // it could solve the wall as guest while the
   // signed-in surfaces (like/Favorites) died.
   // Seed cookies + Web Storage like §1181.
+  // §1311: reader+runner run per seed attempt
+  // (stripped first, full jar once on failure,
+  // shape §1305 Sheezy).
   final WebsiteDocumentReader? reader = websiteDocumentReader;
-  if (reader != null) {
-    try {
-      final String html = await reader(
-        host: config.base,
-        url: url,
-        seedCookies: hiddenSeedCookiesWithoutTransport(sessionHeaders),
-        seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-      ).timeout(readerTimeout);
-      if (myGalleryHtmlUsable(html) &&
-          myGalleryHtmlHasContent(html, config.prefix)) {
-        return html;
-      }
-    } on Object {
-      // §1242: a reader throw (headless bridge,
-      // §1223 family) is not final — script leg.
-    }
-  }
   final WebsitePageScriptRunner? runner = websitePageScriptRunner;
-  if (runner == null) return null;
-  final String text = await runner(
-    pageUrl: url,
-    script: script ?? myGalleryReadScript(config.prefix),
-    seedCookies: hiddenSeedCookiesWithoutTransport(sessionHeaders),
-    seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-  ).timeout(runnerTimeout);
-  final Object? decoded = jsonDecode(text);
-  final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
-  // §1242 log amendment: the script deadline can
-  // hand back a shell/login document with
-  // outcome=empty; usable-only would parse that as
-  // a false empty listing. Only its ok outcome
-  // (real links painted, no wall) counts.
-  final bool ok = decoded is Map && decoded['outcome'] == 'ok';
-  return ok && myGalleryHtmlUsable(html) ? html : null;
+  final Map<String, String> seedStorage = customHostWebStorageRawEntries(
+    sessionHeaders,
+  );
+  final List<Map<String, String>> attempts = myGalleryHiddenSeedAttempts(
+    sessionHeaders,
+  );
+  Object? runnerError;
+  StackTrace? runnerStack;
+  for (int attempt = 0; attempt < attempts.length; attempt++) {
+    final Map<String, String> seedCookies = attempts[attempt];
+    if (reader != null) {
+      try {
+        final String html = await reader(
+          host: config.base,
+          url: url,
+          seedCookies: seedCookies,
+          seedWebStorage: seedStorage,
+        ).timeout(readerTimeout);
+        if (myGalleryHtmlUsable(html) &&
+            myGalleryHtmlHasContent(html, config.prefix)) {
+          _logger.info(
+            'MyGallery leg=hidden outcome=ok attempt=$attempt '
+            'host=${config.name} seeded=${seedCookies.length} '
+            'storage=${seedStorage.length}',
+          );
+          return html;
+        }
+      } on Object {
+        // §1242: a reader throw (headless bridge,
+        // §1223 family) is not final — script leg.
+      }
+    }
+    if (runner != null) {
+      try {
+        final String text = await runner(
+          pageUrl: url,
+          script: script ?? myGalleryReadScript(config.prefix),
+          seedCookies: seedCookies,
+          seedWebStorage: seedStorage,
+        ).timeout(runnerTimeout);
+        final Object? decoded = jsonDecode(text);
+        final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
+        // §1242 log amendment: the script deadline can
+        // hand back a shell/login document with
+        // outcome=empty; usable-only would parse that as
+        // a false empty listing. Only its ok outcome
+        // (real links painted, no wall) counts.
+        final bool ok = decoded is Map && decoded['outcome'] == 'ok';
+        if (ok && myGalleryHtmlUsable(html)) {
+          _logger.info(
+            'MyGallery leg=hidden outcome=ok attempt=$attempt '
+            'host=${config.name} seeded=${seedCookies.length} '
+            'storage=${seedStorage.length}',
+          );
+          return html;
+        }
+      } on Object catch (error, stack) {
+        runnerError = error;
+        runnerStack = stack;
+      }
+    }
+    _logger.info(
+      'MyGallery leg=hidden outcome=unusable attempt=$attempt '
+      'host=${config.name} seeded=${seedCookies.length} '
+      'storage=${seedStorage.length}',
+    );
+  }
+  if (reader == null && runnerError != null) {
+    Error.throwWithStackTrace(runnerError, runnerStack!);
+  }
+  return null;
 }
 
 String myGalleryWalledError(String host, {int? status}) =>
@@ -711,7 +779,7 @@ Future<String?> _hiddenLeg(
           ? 'no-reader'
           : 'unusable'} '
       'host=${myGalleryConfig(host).name} '
-      'seeded=${hiddenSeedCookiesWithoutTransport(sessionHeaders).length} '
+      'attempts=${myGalleryHiddenSeedAttempts(sessionHeaders).length} '
       'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
     );
     return hidden;
@@ -720,7 +788,7 @@ Future<String?> _hiddenLeg(
       'MyGallery leg=hidden '
       'outcome=${hiddenSessionFailureOutcome(error)} '
       'host=${myGalleryConfig(host).name} '
-      'seeded=${hiddenSeedCookiesWithoutTransport(sessionHeaders).length} '
+      'attempts=${myGalleryHiddenSeedAttempts(sessionHeaders).length} '
       'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
     );
     return null;
@@ -742,10 +810,19 @@ Future<String> _fetchHtml(
       options: Options(
         responseType: ResponseType.plain,
         headers: {
-          'Accept': 'application/json, text/plain, */*',
+          // §1311 HAR enmienda (Okami 2026-12-31
+          // 14:53 CST, home/hot HARs): the browser
+          // loads these HTML listings as a plain
+          // navigation (200 signed, 23 cards) while
+          // the app Dio leg answered 403 wearing
+          // XHR headers (Accept json + Origin +
+          // X-Requested-With) no navigation sends.
+          // HTML reads go navigation-shaped; the
+          // JSON suggestion/toggle legs keep XHR.
+          'Accept':
+              'text/html,application/xhtml+xml,'
+              'application/xml;q=0.9,*/*;q=0.8',
           'Referer': '${config.base}/',
-          'Origin': config.base,
-          'X-Requested-With': 'XMLHttpRequest',
         },
       ),
       cancelToken: cancelToken,
@@ -765,8 +842,11 @@ Future<String> _fetchHtml(
     }
     return html;
   } on DioException catch (e) {
+    // §1311: name the sister — the /gpage/1 403 log
+    // line carried no host, only the Dio line did.
     _logger.info(
-      'MyGallery leg outcome=error status=${e.response?.statusCode}',
+      'MyGallery leg outcome=error status=${e.response?.statusCode} '
+      'host=${config.name}',
     );
     if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
       if (!hiddenFallback) {
@@ -789,15 +869,37 @@ Future<String> _fetchHtml(
 }
 
 /// Listing route: empty = Home `/gpage/<n>`,
-/// `category:<id>` = its category listing,
-/// `tag:<name>` resolved by the caller to a category
-/// id, plain words = site search. `order:score` has
-/// no verified Hot route distinct from the Most
-/// Popular category, so Hot uses that category id
-/// only when the caller passes it; never faked here.
+/// `order:score` = Hot `/favorites/<n>` (Most
+/// Favorited, §1311 HAR enmienda 2026-12-31:
+/// hot HAR is that route page 3, signed 200,
+/// 23 cards, pagination `/favorites/<n>` — it
+/// is the site ranking, never the account
+/// favourites profile tab), `category:<id>` =
+/// its category listing, `tag:<name>` resolved
+/// by the caller to a category id, plain words
+/// = site search. Hot with other filters keeps
+/// the search route; the ranking page takes no
+/// query in the HAR.
 String myGalleryListUrl(String host, String tags, int page) {
   final config = myGalleryConfig(host);
   final int p = page < 1 ? 1 : page;
+  final List<String> rawWords = tags
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where((w) => w.isNotEmpty)
+      .toList();
+  final bool hot = rawWords.any(
+    (w) => const {
+      'order:score',
+      'order:favcount',
+      'order:rank',
+      'order:hot',
+    }.contains(w.toLowerCase()),
+  );
+  final bool onlyOrder = rawWords.every(
+    (w) => w.toLowerCase().startsWith('order:'),
+  );
+  if (hot && onlyOrder) return '${config.base}/favorites/$p';
   final List<String> words = tags
       .trim()
       .split(RegExp(r'\s+'))
@@ -1167,15 +1269,12 @@ Future<int?> _myGalleryResolveTagId(
 /// favourites script regex escapes were eaten
 /// by the Dart string (single backslash), so
 /// WebKit never ran it. Escapes doubled.
+// §1311: one shared seed-attempt helper for every
+// hidden leg in the family (listing/follows/like
+// swept to the §1297 favourites shape).
 List<Map<String, String>> myGalleryFavoritesSeedAttempts(
   Map<String, String>? headers,
-) {
-  final Map<String, String> stripped = hiddenSeedCookiesWithoutTransport(
-    headers,
-  );
-  final Map<String, String> full = hiddenSeedCookies(headers);
-  return [stripped, if (full.length != stripped.length) full];
-}
+) => myGalleryHiddenSeedAttempts(headers);
 
 Future<List<Post>> myGallerySearch(
   Dio dio,
@@ -1192,8 +1291,37 @@ Future<List<Post>> myGallerySearch(
   // the favourites link the site's own nav serves
   // in the seeded hidden page, never a guessed
   // URL and never the generic route.
-  if (tags.trim() == 'fav:me') {
+  // §1311 HAR enmienda (Okami 2026-12-31 14:53 CST,
+  // myhentaigallery-following.har): GET
+  // /user/following served 200 signed as a works
+  // feed («Latest comics», comic-inner cards to
+  // /a/<id>), with no followed-artist profile
+  // links beyond the own account. So the page is
+  // a posts feed, never an artist list; read it
+  // as posts here. The Follows artist page keeps
+  // the artist-link parser for a list-shaped
+  // page and no longer false-empties on this one.
+  if (tags.trim() == 'following:me') {
     if (page > 1) return const [];
+    final config = myGalleryConfig(host);
+    final String html = await _fetchHtml(
+      dio,
+      host,
+      myGalleryFollowingUrl(config.base),
+      cancelToken: cancelToken,
+      sessionHeaders: sessionHeaders,
+    );
+    final List<Post> posts = parseMyGalleryList(html, host);
+    _logger.info(
+      'MyGallery leg outcome=${posts.isEmpty ? 'empty' : 'ok'} '
+      'following=true host=${config.name} posts=${posts.length}',
+    );
+    return posts;
+  }
+  if (tags.trim() == 'fav:me') {
+    // §1311 HAR: profile/N pagination (above), so
+    // page > 1 reads that profile page instead of
+    // the old honest-empty cap.
     final config = myGalleryConfig(host);
     // §1262 (Okami 2026-12-30 19:41 CST, PC Manga
     // build §1222–§1250: «mymangagallery si carga
@@ -1207,7 +1335,11 @@ Future<List<Post>> myGallerySearch(
     // its nav serves (never guessed, never the
     // /modify/ toggle), parse that page. The
     // seeded runner stays as wall fallback.
-    String? favUrl = myGalleryFavoritesProfileUrl(config.base, username);
+    String? favUrl = myGalleryFavoritesProfileUrl(
+      config.base,
+      username,
+      page: page,
+    );
     try {
       if (favUrl == null) {
         final String home = await _fetchHtml(
@@ -1482,10 +1614,22 @@ Future<Post> myGalleryRandom(
 /// server, so Dio reads profile and Dart keeps
 /// only #favorites section; seeded runner opens
 /// that exact page and activates tab.
-String? myGalleryFavoritesProfileUrl(String base, String? username) {
+String? myGalleryFavoritesProfileUrl(
+  String base,
+  String? username, {
+  int page = 1,
+}) {
   final String name = (username ?? '').trim();
   if (name.isEmpty || name.contains(RegExp(r'[\s/]'))) return null;
-  return '$base/user/${Uri.encodeComponent(name)}/profile#favorites';
+  // §1311 HAR enmienda (Okami 2026-12-31 14:53 CST,
+  // myhentaigallery-favourites.har): favourites
+  // paginate as profile pages — GET
+  // /user/<name>/profile/2 served 200 signed with
+  // #favorites server-rendered (100 cards) and a
+  // pager to profile/25. Page 1 is the bare
+  // profile; later pages carry the /N suffix.
+  final String suffix = page > 1 ? '/$page' : '';
+  return '$base/user/${Uri.encodeComponent(name)}/profile$suffix#favorites';
 }
 
 /// Only #favorites section when profile tabs are
@@ -1602,7 +1746,12 @@ String myGalleryFollowingScript() =>
     'var wall = /just a moment|checking your browser|verify you are human|cf-challenge|attention required/.test(body + " " + html.toLowerCase());'
     'var login = /sign in|log in|login/.test(body) && html.toLowerCase().indexOf(\'type="password"\') !== -1;'
     r'var users = /\/user\/(?!following|followers|favorites|login|register|settings)[^\/\"<]+/.test(html);'
-    'if (users && !wall && !login) { post(JSON.stringify({outcome: "ok", html: html})); return; }'
+    // §1311 HAR: signed works feed (comic-inner
+    // cards + /logout) is usable even with no
+    // artist links; own-account link alone must
+    // not pass as an artist list either.
+    'var feed = html.indexOf("comic-inner") !== -1 && html.indexOf("/logout") !== -1;'
+    'if ((users || feed) && !wall && !login) { post(JSON.stringify({outcome: "ok", html: html})); return; }'
     'if (Date.now() > deadline) { post(JSON.stringify({outcome: wall ? "wall" : login ? "login" : "empty", html: html})); return; }'
     'setTimeout(poll, 700);'
     '}; poll(); })();';
@@ -1623,12 +1772,18 @@ Future<List<MyGalleryFollow>> myGalleryFollows(
       RegExp(r'sign in|log in|login', caseSensitive: false).hasMatch(html) &&
       html.toLowerCase().contains('type="password"');
   try {
+    // §1311 sweep: the 8 s bound wrapped _fetchHtml's
+    // nested hidden fallback, abandoning it in the
+    // serial queue (§1297 class) before the explicit
+    // hidden leg below queued behind it. Dio only
+    // here; the seeded document leg follows.
     final String html = await _fetchHtml(
       dio,
       host,
       url,
       cancelToken: cancelToken,
       sessionHeaders: sessionHeaders,
+      hiddenFallback: false,
     ).timeout(const Duration(seconds: 8));
     final List<MyGalleryFollow> follows = parseMyGalleryFollowing(
       html,
@@ -1645,7 +1800,15 @@ Future<List<MyGalleryFollow>> myGalleryFollows(
       'following=true follows=${follows.length} host=${config.name}',
     );
     if (!loginPage(html) && follows.isNotEmpty) return follows;
-    if (!loginPage(html) && html.toLowerCase().contains('following')) {
+    // §1311 HAR: signed works feed with no artist
+    // links is not an empty artist list; fall to
+    // the hidden leg / honest outcome below
+    // instead of returning a false empty. A
+    // list-shaped page with no cards keeps the
+    // old honest-empty return.
+    if (!loginPage(html) &&
+        html.toLowerCase().contains('following') &&
+        !html.contains('comic-inner')) {
       return follows;
     }
   } on Object catch (error) {
@@ -1673,9 +1836,11 @@ Future<List<MyGalleryFollow>> myGalleryFollows(
       exclude: username,
     );
     _logger.info(
-      'MyGallery leg leg=hidden outcome=ok following=true '
+      'MyGallery leg leg=hidden '
+      'outcome=${follows.isEmpty && hidden.contains('comic-inner') ? 'feed' : 'ok'} '
+      'following=true '
       'follows=${follows.length} host=${config.name} '
-      'seeded=${hiddenSeedCookiesWithoutTransport(sessionHeaders).length} '
+      'attempts=${myGalleryHiddenSeedAttempts(sessionHeaders).length} '
       'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
     );
     return follows;
@@ -1683,7 +1848,7 @@ Future<List<MyGalleryFollow>> myGalleryFollows(
   _logger.info(
     'MyGallery leg leg=hidden outcome=unusable following=true '
     'follows=0 host=${config.name} '
-    'seeded=${hiddenSeedCookiesWithoutTransport(sessionHeaders).length} '
+    'attempts=${myGalleryHiddenSeedAttempts(sessionHeaders).length} '
     'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
   );
   throw MyGalleryException(
@@ -1918,33 +2083,47 @@ Future<void> myGallerySetFavorite(
   );
   if (status == wanted) return;
   final WebsitePageScriptRunner? runner = websitePageScriptRunner;
-  final int seeded = hiddenSeedCookiesWithoutTransport(sessionHeaders).length;
   final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
   if (runner != null) {
-    try {
-      final String text = await runner(
-        pageUrl: '${config.base}/${config.prefix}/$workId',
-        script: myGalleryLikeScript(workId, favorite: favorite),
-        seedCookies: hiddenSeedCookiesWithoutTransport(sessionHeaders),
-        seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-      ).timeout(const Duration(seconds: 30));
-      final Object? decoded = jsonDecode(text);
-      final String outcome = decoded is Map
-          ? '${decoded['outcome'] ?? 'error'}'
-          : 'error';
-      final Object? http = decoded is Map ? decoded['http'] : null;
-      _logger.info(
-        'MyGalleryLike leg=hidden outcome=$outcome '
-        'favorite=$favorite http=$http '
-        'seeded=$seeded storage=$storage',
-      );
-      if (outcome == 'ok') return;
-    } on Object catch (error) {
-      _logger.info(
-        'MyGalleryLike leg=hidden '
-        'outcome=${hiddenSessionFailureOutcome(error)} '
-        'favorite=$favorite seeded=$seeded storage=$storage',
-      );
+    // §1311 sweep: stripped-only seeding and a 30 s
+    // bound shorter than readiness (~30 s) + the
+    // toggle script (two 12 s aborts) — same twin
+    // as the listing leg. Attempts stripped→full
+    // jar; the script is state-correcting (toggles
+    // back when it lands opposite), so a retry
+    // after an unconfirmed toggle still confirms
+    // the wanted state, never a blind re-post.
+    final List<Map<String, String>> attempts = myGalleryHiddenSeedAttempts(
+      sessionHeaders,
+    );
+    for (int attempt = 0; attempt < attempts.length; attempt++) {
+      final Map<String, String> seed = attempts[attempt];
+      try {
+        final String text = await runner(
+          pageUrl: '${config.base}/${config.prefix}/$workId',
+          script: myGalleryLikeScript(workId, favorite: favorite),
+          seedCookies: seed,
+          seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+        ).timeout(myGalleryRunnerTimeout);
+        final Object? decoded = jsonDecode(text);
+        final String outcome = decoded is Map
+            ? '${decoded['outcome'] ?? 'error'}'
+            : 'error';
+        final Object? http = decoded is Map ? decoded['http'] : null;
+        _logger.info(
+          'MyGalleryLike leg=hidden outcome=$outcome attempt=$attempt '
+          'favorite=$favorite http=$http host=${config.name} '
+          'seeded=${seed.length} storage=$storage',
+        );
+        if (outcome == 'ok') return;
+      } on Object catch (error) {
+        _logger.info(
+          'MyGalleryLike leg=hidden '
+          'outcome=${hiddenSessionFailureOutcome(error)} attempt=$attempt '
+          'favorite=$favorite host=${config.name} '
+          'seeded=${seed.length} storage=$storage',
+        );
+      }
     }
   }
   throw MyGalleryException(

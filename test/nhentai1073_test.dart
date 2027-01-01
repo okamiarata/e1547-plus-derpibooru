@@ -13,7 +13,7 @@ void main() {
     int calls = 0;
     final List<bool> waits = [];
     websitePageScriptRunner =
-        ({required pageUrl, required script, waitForLoad = false}) async {
+        ({required pageUrl, required script, seedCookies = const {}, seedWebStorage = const {}, waitForLoad = false}) async {
           calls++;
           waits.add(waitForLoad);
           if (calls == 1) {
@@ -29,7 +29,8 @@ void main() {
         InterceptorsWrapper(
           onRequest: (options, handler) {
             expect(options.headers['x-csrftoken'], 'tok');
-            expect(options.headers['X-Requested-With'], 'XMLHttpRequest');
+            // §1312 like HAR: no X-Requested-With.
+            expect(options.headers.containsKey('X-Requested-With'), isFalse);
             handler.reject(
               DioException(
                 requestOptions: options,
@@ -48,7 +49,7 @@ void main() {
       648905,
       favorite: true,
       hasSession: true,
-      cookie: 'session=x; csrftoken=tok',
+      cookie: 'session=x; csrftoken=tok; cf_clearance=fixture',
     );
     expect(calls, 2);
     expect(waits, [true, true]);
@@ -63,7 +64,7 @@ void main() {
     expect(script, contains('csrfmiddlewaretoken'));
     int calls = 0;
     websitePageScriptRunner =
-        ({required pageUrl, required script, waitForLoad = false}) async {
+        ({required pageUrl, required script, seedCookies = const {}, seedWebStorage = const {}, waitForLoad = false}) async {
           calls++;
           return '{}';
         };

@@ -139,6 +139,15 @@ List<Post> pawpalzPostsFromHtml(String html) {
 /// website session; no API key (§721 stays true).
 const String pawpalzApiBase = 'https://www.pawpalz.us/api/v1';
 
+/// §1321 (Okami 2026-12-31 18:15 CST PC log): hidden
+/// read died at the 30s caller timeout (seeded=9
+/// storage=0) while the desktop runner burned its
+/// internal 40s — caller bound shorter than readiness
+/// (~30s) + script poll/fetch, class §1306/§1316.
+/// Cover both legs; like twin was 25s.
+const Duration pawpalzHiddenRunnerTimeout = Duration(seconds: 55);
+const Duration pawpalzLikeHiddenRunnerTimeout = Duration(seconds: 50);
+
 /// Like target registry: Post.id is a stable hash, the
 /// account write needs the real (item_type, item_id).
 final Map<int, ({String type, int itemId})> _pawpalzLikeTargets = {};
@@ -576,12 +585,14 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
     // SPA writes its storage token, and one 1.5s
     // re-scan still raced it. Poll bounded ~8s for a
     // candidate; seeded storage answers instantly.
+    const saved = ${jsonEncode(savedToken)};
     let candidates = collect();
-    for (let i = 0; i < 16 && !candidates.length; i++) {
+    // §1321: a saved token already answers first;
+    // polling ~8s for a live one only burns budget.
+    for (let i = 0; i < 16 && !candidates.length && !saved; i++) {
       await new Promise((r) => setTimeout(r, 500));
       candidates = collect();
     }
-    const saved = ${jsonEncode(savedToken)};
     // §1226: the saved token goes FIRST — it is the
     // one Dio already trusted — then live-scan
     // candidates. §1193 put it last behind three
@@ -616,9 +627,12 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
             'x-xsrf-token': token,
           },
           });
+          status = res.status;
+          // §1321: abort covers the body too — clearing
+          // it after headers let a stalled body hang
+          // past every bound (§1310 nav twin).
+          body = await res.text();
         } finally { clearTimeout(timer); }
-        status = res.status;
-        body = await res.text();
         if (status === 200 && body.includes('"data"')) break;
       } catch (e) {
         status = 0;
@@ -772,15 +786,15 @@ String pawpalzLikeHiddenScript({
           headers: {'content-type':'application/json','x-xsrf-token':token},
           ${like ? 'body: ${jsonEncode(body)},' : ''}
           });
-        } finally { clearTimeout(timer); }
-        lastStatus = res.status;
-        try {
-          const j = await res.json();
+          lastStatus = res.status;
+          try {
+            const j = await res.json();
           if (j && j.data && j.data.is_liked === ${like ? 'true' : 'false'}) {
-            post(JSON.stringify({outcome:'ok',status:res.status,hasToken:true}));
-            return;
-          }
-        } catch(e) {}
+              post(JSON.stringify({outcome:'ok',status:res.status,hasToken:true}));
+              return;
+            }
+          } catch(e) {}
+        } finally { clearTimeout(timer); }
       }
       post(JSON.stringify({outcome: ordered.length ? 'unconfirmed' : 'no-token', status:lastStatus, hasToken: ordered.length > 0}));
     } catch(e) { post(JSON.stringify({outcome:'error',status:0,hasToken:false})); }

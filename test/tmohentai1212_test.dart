@@ -88,8 +88,8 @@ void main() {
     expect(seeded, containsPair('session', 'abc'));
   });
 
-  test('§1212 enmienda fav:me es /favoritos, corazón lleno', () async {
-    expect(tmoHentaiListUrl('fav:me', 1), 'https://tmohentai.app/favoritos');
+  test('§1212 enmienda fav:me es /perfil?tab=favorites (§1310), corazón lleno', () async {
+    expect(tmoHentaiListUrl('fav:me', 1), 'https://tmohentai.app/perfil?tab=favorites');
     String? requested;
     final Dio dio = Dio()
       ..interceptors.add(
@@ -111,7 +111,7 @@ void main() {
       tags: 'fav:me',
       sessionHeaders: const {'cookie': 'session=abc'},
     );
-    expect(requested, 'https://tmohentai.app/favoritos');
+    expect(requested, 'https://tmohentai.app/perfil?tab=favorites');
     expect(posts.single.isFavorited, isTrue);
   });
 
@@ -135,7 +135,7 @@ void main() {
       sessionHeaders: const {'cookie': 'session=abc'},
     );
     expect(posts, hasLength(1));
-    expect(hiddenUrl, 'https://tmohentai.app/favoritos');
+    expect(hiddenUrl, 'https://tmohentai.app/perfil?tab=favorites');
     expect(seeded, containsPair('session', 'abc'));
     expect(tmoHentaiLooksLikeLogin('<input type="password">'), isTrue);
     expect(tmoHentaiLooksLikeLogin(_cards), isFalse);

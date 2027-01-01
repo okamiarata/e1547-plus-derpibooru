@@ -673,14 +673,21 @@ Dio createDefaultDio(
   if (isTumblrHost(identity.host)) {
     // §1029: Tumblr website session only to
     // tumblr.com and blog subdomains, never the
-    // media CDN or linked hosts.
+    // media CDN or linked hosts. §1315: the explicit
+    // OAuth Bearer (§1287/§1304) survives only on
+    // api.tumblr.com — stripping it everywhere made
+    // every official-API leg 401, refresh included;
+    // the website cookie stays home there.
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) {
-          options.headers.remove(HttpHeaders.authorizationHeader);
+          if (!tumblrOAuthBearerAllowed(options.uri.host)) {
+            options.headers.remove(HttpHeaders.authorizationHeader);
+          }
           options.headers.remove(customHostWebStorageSessionHeader);
           if (!tumblrSessionCookieAllowed(options.uri.host)) {
             options.headers.remove(HttpHeaders.cookieHeader);
+            options.headers.remove('Cookie');
           }
           handler.next(options);
         },

@@ -9,7 +9,7 @@ void main() {
     expect(itakuGuestRetryAllowed(status: 429, sessionSaved: true, fav: false), isFalse);
     expect(itakuGuestRetryAllowed(status: 401, sessionSaved: false, fav: false), isFalse);
     expect(itakuGuestRetryAllowed(status: 401, sessionSaved: true, fav: true), isFalse);
-    expect(itakuNsfwHiddenTimeout, const Duration(seconds: 12)); // §1302
+    expect(itakuNsfwHiddenTimeout, const Duration(seconds: 45)); // §1302
   });
   test('guest marker stripped, cache bumped', () {
     expect(File('lib/client/data/dio.dart').readAsStringSync(), contains('itakuGuestHeader'));

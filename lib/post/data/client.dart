@@ -12513,7 +12513,7 @@ class PostClient {
           url: url,
           savedToken: pawpalzXsrfTokenFromHeaders(identity.headers) ?? '',
         ),
-      ).timeout(const Duration(seconds: 30));
+      ).timeout(pawpalzHiddenRunnerTimeout);
       final Object? decoded = jsonDecode(envelope);
       int hiddenStatus = 0;
       bool hasToken = false;
@@ -12722,7 +12722,7 @@ class PostClient {
         waitForLoad: true,
         seedCookies: hiddenSeedCookies(identity.headers),
         seedWebStorage: customHostWebStorageRawEntries(identity.headers),
-      ).timeout(const Duration(seconds: 25));
+      ).timeout(pawpalzLikeHiddenRunnerTimeout);
       Object? decoded;
       try {
         decoded = jsonDecode(envelope);
@@ -15575,32 +15575,21 @@ class PostClient {
       // seeded cookies + Web Storage (Favorites §1191
       // leg, token scanned in-page); its page wins
       // only if it actually carries NSFW.
-      final bool nsfwAsked = translated.maturityRatings.contains('NSFW');
-      final bool sessionSaved =
-          customHostBearerToken(identity.headers) != null ||
-          hasItakuSession(identity.headers);
-      if (!itakuNsfwHiddenRetryAllowed(
-            nsfwAsked: nsfwAsked,
-            sessionSaved: sessionSaved,
-            firstPage: cursor == null,
-            alreadyTried:
-                _itakuNsfwHiddenTried ||
-                itakuNsfwHiddenCoolingDown(
-                  _itakuNsfwHiddenFailedAt,
-                  DateTime.now(),
-                ),
-          ) ||
-          translated.favUsername != null ||
-          translated.textPosts ||
-          translated.username != null ||
-          page.posts.any((post) => post.rating == Rating.e)) {
+      // §1320: do not re-run the eligibility gate here —
+      // starting the parallel leg set _itakuNsfwHiddenTried,
+      // so the re-check always failed and hiddenRun was
+      // never awaited (§1302 regression, NSFW never landed).
+      if (!itakuAwaitHiddenNsfw(
+        hiddenStarted: hiddenRun != null,
+        dioHasNsfw: page.posts.any((post) => post.rating == Rating.e),
+      )) {
         return page;
       }
-      if (hiddenRun == null) return page;
+      final Future<String> startedHiddenRun = hiddenRun!;
       final Map<String, String> seed = earlySeed;
       final Map<String, String> storage = earlyStorage;
       try {
-        final String envelope = await hiddenRun;
+        final String envelope = await startedHiddenRun;
         if (envelope.isEmpty) return page;
         final ({String outcome, int status, Object? data}) hidden =
             itakuStarredHiddenOutcome(envelope);
@@ -19103,77 +19092,103 @@ class PostClient {
       hasNext = parsed.isNotEmpty && next != null && next != url;
       nextCursor = next;
     } else if (source.id == CustomHostSourceId.sheezy) {
-      // §1181: one honest page, but a Dio shell/wall or
-      // zero cards signed-in falls back to the hidden
-      // browser seeded with the saved session, own host
-      // only; never guest-walled copy for a signed-in
-      // read and never a bare empty grid.
-      if (pageNumber > 1) return [];
+      // §1316 HAR amendment: Remix _data JSON leg first
+      // (the site's own page read, HAR home+hot page
+      // 1-2, 30 artworks/page); HTML Dio + hidden legs
+      // below stay fallback on page 1. Pagination is
+      // real now, never a duplicate page.
       int? dioStatus;
+      bool dataAnswered = false;
       try {
-        final String html = await get(plan.url);
-        parsed = customHostListPageFromHtml(
-          source,
-          html,
-          pageUrl: plan.url,
-          artistHint: plan.artist,
+        final String body = await get(
+          sheezyBrowseDataUrl(plan.url, pageNumber),
         );
+        parsed = sheezyArtworksFromRemixData(source, body);
+        dataAnswered = body.contains('"artworks"');
       } on CustomHostException catch (e) {
         dioStatus = e.statusCode;
         parsed = const [];
       }
       Logger('Sheezy').info(
-        'Sheezy leg=dio outcome=${parsed.isEmpty ? 'empty' : 'ok'} '
-        'status=$dioStatus cards=${parsed.length}',
+        'Sheezy leg=data outcome=${parsed.isEmpty ? 'empty' : 'ok'} '
+        'status=$dioStatus page=$pageNumber cards=${parsed.length}',
       );
-      if (parsed.isEmpty) {
-        String? hidden;
-        // §1236: one honest hidden outcome — the old
-        // second line overwrote a runner throw with
-        // unusable/no-reader (keyed on the reader even
-        // when the runner leg ran), so the exported
-        // log could not name which leg died.
-        String hiddenOutcome;
+      if (parsed.isNotEmpty || (dataAnswered && pageNumber > 1)) {
+        hasNext = parsed.isNotEmpty;
+        nextCursor = pageNumber + 1;
+      } else if (pageNumber > 1) {
+        return [];
+      } else {
+        // §1181: a Dio shell/wall or zero cards signed-in
+        // falls back to the hidden browser seeded with
+        // the saved session, own host only; never
+        // guest-walled copy for a signed-in read and
+        // never a bare empty grid.
         try {
-          hidden = await sheezyHiddenDocument(
-            plan.url,
-            identityHeaders: identity.headers,
-          );
-          hiddenOutcome = hidden == null
-              ? (websitePageScriptRunner == null &&
-                        websiteDocumentReader == null
-                    ? 'no-reader'
-                    : 'unusable')
-              : 'ok';
-        } on Object catch (e) {
-          hiddenOutcome = hiddenSessionFailureOutcome(e);
-        }
-        if (hidden != null) {
+          final String html = await get(plan.url);
           parsed = customHostListPageFromHtml(
             source,
-            hidden,
+            html,
             pageUrl: plan.url,
             artistHint: plan.artist,
           );
+        } on CustomHostException catch (e) {
+          dioStatus ??= e.statusCode;
+          parsed = const [];
         }
         Logger('Sheezy').info(
-          'Sheezy leg=hidden '
-          'outcome=$hiddenOutcome '
-          'status=$dioStatus cards=${parsed.length} '
-          'seeded=${hiddenSeedCookies(identity.headers).length} '
-          'storage=${customHostWebStorageRawEntries(identity.headers).length}',
+          'Sheezy leg=dio outcome=${parsed.isEmpty ? 'empty' : 'ok'} '
+          'status=$dioStatus cards=${parsed.length}',
         );
-        if (parsed.isEmpty &&
-            plan.localTerms.isEmpty &&
-            plan.artist == null &&
-            plan.rating == null) {
-          throw CustomHostException(
-            sheezyBrowseError(dioStatus),
-            statusCode: dioStatus,
+        if (parsed.isEmpty) {
+          String? hidden;
+          // §1236: one honest hidden outcome — the old
+          // second line overwrote a runner throw with
+          // unusable/no-reader (keyed on the reader even
+          // when the runner leg ran), so the exported
+          // log could not name which leg died.
+          String hiddenOutcome;
+          try {
+            hidden = await sheezyHiddenDocument(
+              plan.url,
+              identityHeaders: identity.headers,
+            );
+            hiddenOutcome = hidden == null
+                ? (websitePageScriptRunner == null &&
+                          websiteDocumentReader == null
+                      ? 'no-reader'
+                      : 'unusable')
+                : 'ok';
+          } on Object catch (e) {
+            hiddenOutcome = hiddenSessionFailureOutcome(e);
+          }
+          if (hidden != null) {
+            parsed = customHostListPageFromHtml(
+              source,
+              hidden,
+              pageUrl: plan.url,
+              artistHint: plan.artist,
+            );
+          }
+          Logger('Sheezy').info(
+            'Sheezy leg=hidden '
+            'outcome=$hiddenOutcome '
+            'status=$dioStatus cards=${parsed.length} '
+            'seeded=${hiddenSeedCookies(identity.headers).length} '
+            'storage=${customHostWebStorageRawEntries(identity.headers).length}',
           );
+          if (parsed.isEmpty &&
+              plan.localTerms.isEmpty &&
+              plan.artist == null &&
+              plan.rating == null) {
+            throw CustomHostException(
+              sheezyBrowseError(dioStatus),
+              statusCode: dioStatus,
+            );
+          }
         }
+        hasNext = false;
       }
-      hasNext = false;
     } else {
       // One honest page (Commiss.io/FurTrack have no
       // verified cursor).

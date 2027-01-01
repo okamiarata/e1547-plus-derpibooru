@@ -537,15 +537,35 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     // §1303: family seed per-domain own-service only;
     // planting every cookie on every family domain made
     // foreign duplicates compete in the jar.
+    // §1314: own-service per domain still planted the
+    // plaza cookie on booth.pm AND accounts.booth.pm
+    // beside the persistent jar's guest parent-domain
+    // mint — three same-name cookies, BOOTH judged the
+    // guest. Family seeds once per cookie, parent
+    // domain (pixivFamilySeedCookies).
     final bool family =
         isPixivHost(widget.identity.host) ||
         isBoothHost(widget.identity.host) ||
         isFanboxHost(widget.identity.host);
+    if (family) {
+      return [
+        for (final seed in pixivFamilySeedCookies(stored))
+          WebviewCookie(
+            name: seed.name,
+            value: seed.value,
+            domain: seed.domain,
+            path: '/',
+            expires: null,
+            secure: true,
+            httpOnly: false,
+            sessionOnly: false,
+          ),
+      ];
+    }
     return [
       for (final String domain in domains)
         for (final MapEntry<String, String> e in stored.entries)
-          if (!isCloudflareCookie(e.key) &&
-              (!family || isPixivFamilySessionCookieNameForHost(domain, e.key)))
+          if (!isCloudflareCookie(e.key))
             WebviewCookie(
               name: e.key,
               value: e.value,
@@ -1084,7 +1104,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     }
     final IdentityClient client = context.read<IdentityClient>();
     try {
-      await widget.saveSession(
+      final bool saved = await widget.saveSession(
         client: client,
         identity: widget.identity,
         cookies: _cookies,
@@ -1092,6 +1112,35 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         webStorage: _usesWebStorageProof ? _webStorage : const {},
         pageHtml: _pageHtml,
       );
+      // §1314 amendment (Okami 2026-12-31 15:21 CST, PC
+      // log): BOOTH page signed in with plaza cookie,
+      // SessionDetect stored=absent seeded=false, and
+      // Favorites right after still hidden seeded=0 401.
+      // _save ignored the saver's verdict and closed as
+      // success even when nothing persisted (mobile twin
+      // already checks). Name the leg, keep the page
+      // open on a failed save, never claim saved.
+      Logger('SessionSave').info(
+        'SessionSave leg host=${widget.identity.host} '
+        'outcome=${saved ? 'saved' : 'not-saved'} '
+        'cookies=${(_cookies.keys.toList()..sort()).join(',')}',
+      );
+      if (!saved) {
+        if (!mounted) return;
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              context.tr(
+                'Nothing was saved — the session is '
+                'incomplete. Finish signing in, then tap '
+                'Confirm again.',
+              ),
+            ),
+          ),
+        );
+        return;
+      }
     } on Object catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);

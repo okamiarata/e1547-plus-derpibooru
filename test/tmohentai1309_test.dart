@@ -36,7 +36,7 @@ void main() {
     expect(source, contains('.timeout(tmoHentaiLikeRunnerTimeout)'));
   });
 
-  test('§1309 favoritos nav-first, dead Dio route never burned', () async {
+  test('§1309/§1310 favorites perfil tab, dead /favoritos never burned', () async {
     final dioPaths = <String>[];
     var runnerCalls = 0;
     websitePageScriptRunner =
@@ -48,7 +48,7 @@ void main() {
           seedWebStorage = const {},
         }) async {
           runnerCalls++;
-          expect(script, tmoHentaiFavoritesNavScript);
+          expect(script, tmoHentaiReadScript);
           return jsonEncode({'outcome': 'ok', 'html': _cards});
         };
     final dio = Dio()
@@ -72,6 +72,7 @@ void main() {
     );
     expect(posts.single.isFavorited, isTrue);
     expect(runnerCalls, greaterThanOrEqualTo(1));
-    expect(dioPaths.where((p) => p.contains('favoritos')), isEmpty);
+    expect(dioPaths.where((p) => p.contains('/favoritos')), isEmpty);
+    expect(dioPaths.any((p) => p.contains('perfil')), isTrue);
   });
 }

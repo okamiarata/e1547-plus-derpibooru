@@ -38,6 +38,17 @@ const String nhentaiBaseUrl = 'https://nhentai.net';
 /// standing page both use this exact path; the HAR
 /// API route /api/v2/favorites is unchanged.
 const String nhentaiFavoritesPagePath = '/user/favorites';
+
+/// §1312 (Okami 2026-12-31 15:02 CST PC build
+/// §1300–§1309 log): Favorites hidden caller bound
+/// was 15 s, shorter than the desktop runner's own
+/// 30 s run-script bound (log ms=30119) — attempt 0
+/// was abandoned in the serial hidden queue at
+/// exactly 15 s and attempt 1 queued behind it,
+/// dying without running (§1306 class, unswept
+/// here; detail/like 25 s twins). Caller bounds
+/// cover readiness + script.
+const Duration nhentaiHiddenRunnerTimeout = Duration(seconds: 45);
 const String _thumbBase = 'https://t.nhentai.net';
 const String _pageBase = 'https://i.nhentai.net';
 
@@ -246,11 +257,40 @@ String nhentaiCookieNames(String? cookie) {
 /// Referer/XHR shape — so the wall answered 403
 /// and the hidden leg (dead in that build by the
 /// §1223 async-predicate root, already local) never
-/// rescued it. Account reads take the same HAR XHR
-/// shape as the heart write, standing on
+/// rescued it.
+/// §1312 HAR amendment (Okami 2026-12-31 15:04 CST
+/// `nhentai-favourites.har`, sanitized — Cookie/
+/// Authorization stripped on export, names not
+/// inspectable): the browser's own Favorites read
+/// is `GET /api/v2/favorites?page=1` → 200 JSON
+/// `{result, num_pages, per_page, total}`, sent
+/// with `accept: */*`, root Referer, same-origin
+/// cors, and NO Origin / X-Requested-With. The
+/// Dio read now takes that exact shape instead of
+/// the heart-write XHR shape §1245 borrowed;
+/// Cookie + Bearer (§1308) still ride, since the
+/// export cannot prove which auth the browser
+/// sent. The hidden leg still stands on
 /// /user/favorites (named by Okami §1263).
-Options? nhentaiFavoritesOptions(String? cookie) =>
-    _nhentaiFavoriteOptions(cookie, refererPath: nhentaiFavoritesPagePath);
+Options? nhentaiFavoritesOptions(String? cookie) {
+  if (cookie == null) return null;
+  final String deduped = nhentaiDedupeCookie(cookie);
+  if (deduped.isEmpty) return null;
+  final Map<String, String> headers = {
+    'Cookie': deduped,
+    'Accept': '*/*',
+    'Referer': '$nhentaiBaseUrl/',
+  };
+  for (final String part in deduped.split(';')) {
+    final String item = part.trim();
+    if (item.startsWith('csrftoken=')) {
+      headers['x-csrftoken'] = item.substring('csrftoken='.length);
+    }
+  }
+  final String? access = nhentaiAccessToken(deduped);
+  if (access != null) headers['Authorization'] = 'Bearer $access';
+  return Options(headers: headers);
+}
 
 /// §1308 (Okami 2026-12-31 13:46 CST PC build
 /// §1286–§1299, capturas log: «nhentai sigue dando
@@ -274,7 +314,20 @@ String? nhentaiAccessToken(String? cookie) {
   return null;
 }
 
-Options? _nhentaiFavoriteOptions(
+/// §1312 like HAR amendment (Okami 2026-12-31
+/// 15:05 CST `nhentai-like.har`, sanitized —
+/// Cookie/Authorization stripped on export, names
+/// not inspectable): the browser's own heart write
+/// is `POST /api/v2/galleries/<id>/favorite` →
+/// 200 `{favorited: true, num_favorites}`, empty
+/// body, `accept: */*`, Origin + gallery Referer,
+/// same-origin cors, and NO X-Requested-With /
+/// x-csrftoken. Dio + hidden legs now take that
+/// exact shape; Cookie + Bearer (§1308) still
+/// ride, and x-csrftoken still rides only when
+/// the saved jar carries csrftoken (older jars),
+/// since the export cannot prove browser auth.
+Options? nhentaiFavoriteOptions(
   String? cookie, {
   int? galleryId,
   String? refererPath,
@@ -284,7 +337,7 @@ Options? _nhentaiFavoriteOptions(
   final Map<String, String> headers = {
     'Cookie': cookie,
     'Origin': nhentaiBaseUrl,
-    'Accept': 'application/json',
+    'Accept': '*/*',
     // §1164: HAR write stands on the gallery page;
     // root Referer was not the site XHR shape.
     'Referer': refererPath != null
@@ -292,7 +345,6 @@ Options? _nhentaiFavoriteOptions(
         : galleryId == null
         ? '$nhentaiBaseUrl/'
         : '$nhentaiBaseUrl/g/$galleryId/',
-    'X-Requested-With': 'XMLHttpRequest',
   };
   for (final String part in cookie.split(';')) {
     final String item = part.trim();
@@ -968,7 +1020,7 @@ Future<({Post post, List<Post> pages})> nhentaiDetail(
           // Storage); unseeded hidden leg born guest PC.
           seedCookies: hiddenSeedCookiesWithoutTransport(sessionHeaders),
           seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-        ).timeout(const Duration(seconds: 25));
+        ).timeout(nhentaiHiddenRunnerTimeout);
         final Object? decoded = jsonDecode(body);
         if (decoded is Map && decoded['tags'] is List) {
           final detail = parseNhentaiDetail(Map<String, dynamic>.from(decoded));
@@ -1083,8 +1135,9 @@ const List<({String name, String group, String query})> nhentaiCategories = [
 List<Map<String, String>> nhentaiFavoritesSeedAttempts(
   Map<String, String>? headers,
 ) {
-  final Map<String, String> stripped =
-      hiddenSeedCookiesWithoutTransport(headers);
+  final Map<String, String> stripped = hiddenSeedCookiesWithoutTransport(
+    headers,
+  );
   final Map<String, String> full = hiddenSeedCookies(headers);
   return [stripped, if (full.length != stripped.length) full];
 }
@@ -1118,38 +1171,30 @@ Future<List<Post>> nhentaiFavorites(
       cookie: cookie,
       retryTransient: true,
       options: nhentaiFavoritesOptions(cookie),
-      // §1263 (Okami 2026-12-30 19:49 CST PC build
-      // §1222–§1250 Favorites skeleton): Dio leg had
-      // no total bound (receive + retry), skeleton
-      // before the hidden leg ever ran. Bound it;
-      // timeout falls to the seeded hidden leg.
+      // §1263: Dio leg bound; timeout falls to the
+      // seeded hidden leg.
     ).timeout(const Duration(seconds: 12));
   } on Object catch (e) {
     if (e is DioException && CancelToken.isCancel(e)) rethrow;
-    // §1063 (Okami 2026-12-25 23:27 CST Android,
-    // Favorites «Failed to load posts»: «No aparecen
-    // los favoritos de nhentai»): favourites are
-    // account-only, so the §1060 guest fallback for
-    // public reads must never serve them — but the
-    // same walled saved cookie kills this leg while
-    // the browser's live website session (where
-    // Okami signed in and confirmed) still holds.
-    // Second leg: the same HAR route fetched inside
-    // the hidden WebView standing on /user/favorites,
-    // pattern HentaiDB §1045 / FANBOX §304. Only a
-    // decoded list shape wins; a login wall or error
-    // page falls through to the honest reconnect
-    // message, never a guest/empty list dressed as
-    // the account's.
+    // §1063: second leg inside the hidden WebView
+    // standing on /user/favorites. Only a decoded
+    // list shape wins; never a guest/empty list
+    // dressed as the account's.
+    // §1312: Dio still 401 with Bearer (§1308 in
+    // this build) and the generic fetcher leg sent
+    // only Accept — the in-page Bearer candidate
+    // scan §1308 swept to the like never reached
+    // the Favorites read. Prefer the script runner
+    // standing on /user/favorites (site page may
+    // refresh its own token; candidates in-page
+    // only); fetcher stays fallback, now carrying
+    // Bearer from the saved cookie too.
+    final WebsitePageScriptRunner? runner = websitePageScriptRunner;
     final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
-    if (fetcher != null) {
+    if (runner != null || fetcher != null) {
       try {
-        // §1210 (Okami 2026-12-30 13:23 CST PC build
-        // §1162–§1189: «nhentai no deja dar like ni
-        // carga favoritos»): this hidden leg passed no
-        // seed at all, so on PC it was born guest
-        // (§1161 family) and account favourites died
-        // 403. Seed saved cookies + Web Storage.
+        // §1210: seed saved cookies + Web Storage;
+        // unseeded hidden leg born guest on PC.
         final Map<String, String> seedStorage = customHostWebStorageRawEntries(
           sessionHeaders,
         );
@@ -1157,26 +1202,58 @@ Future<List<Post>> nhentaiFavorites(
         for (int attempt = 0; attempt < attempts.length; attempt++) {
           final Map<String, String> seedCookies = attempts[attempt];
           try {
-            final String body = await fetcher(
-              pageUrl: '$nhentaiBaseUrl$nhentaiFavoritesPagePath',
-              url: '$nhentaiBaseUrl/api/v2/favorites?page=$page',
-              headers: const {'Accept': 'application/json'},
-              seedCookies: seedCookies,
-              seedWebStorage: seedStorage,
-            ).timeout(const Duration(seconds: 15));
-            final Object? decoded = jsonDecode(body);
+            Object? decoded;
+            int status = 0;
+            String auth = 'cookie';
+            if (runner != null) {
+              final String envelope = await runner(
+                pageUrl: '$nhentaiBaseUrl$nhentaiFavoritesPagePath',
+                script: nhentaiFavoritesHiddenScript(page: page),
+                waitForLoad: true,
+                seedCookies: seedCookies,
+                seedWebStorage: seedStorage,
+              ).timeout(nhentaiHiddenRunnerTimeout);
+              final Object? probe = jsonDecode(envelope);
+              if (probe is Map) {
+                status = nhentaiInt(probe['status']) ?? 0;
+                if (probe['auth'] == 'storage') auth = 'storage';
+                final Object? body = probe['body'];
+                if (body is String && body.isNotEmpty) {
+                  try {
+                    decoded = jsonDecode(body);
+                  } on Object {
+                    decoded = null;
+                  }
+                }
+              }
+            } else {
+              final String? access = nhentaiAccessToken(cookie);
+              final String body = await fetcher!(
+                pageUrl: '$nhentaiBaseUrl$nhentaiFavoritesPagePath',
+                url: '$nhentaiBaseUrl/api/v2/favorites?page=$page',
+                headers: {
+                  // §1312 HAR shape: accept */*.
+                  'Accept': '*/*',
+                  if (access != null) 'Authorization': 'Bearer $access',
+                },
+                seedCookies: seedCookies,
+                seedWebStorage: seedStorage,
+              ).timeout(nhentaiHiddenRunnerTimeout);
+              decoded = jsonDecode(body);
+            }
             if (decoded is Map && decoded['result'] is List) {
               _logger.info(
                 'Nhentai leg leg=hidden outcome=favorites '
                 'attempt=$attempt seeded=${seedCookies.length} '
-                'storage=${seedStorage.length}',
+                'storage=${seedStorage.length} status=$status auth=$auth',
               );
               data = decoded;
               break;
             }
             _logger.info(
               'Nhentai leg leg=hidden outcome=favorites-empty '
-              'attempt=$attempt seeded=${seedCookies.length}',
+              'attempt=$attempt seeded=${seedCookies.length} '
+              'status=$status auth=$auth',
             );
           } on Object {
             _logger.info(
@@ -1211,6 +1288,66 @@ Future<List<Post>> nhentaiFavorites(
   return posts;
 }
 
+/// §1312 hidden-session Favorites read script: same
+/// HAR route fetched in-page standing on
+/// /user/favorites, Bearer candidates scanned
+/// in-page on 401/403 (§1098/§1308 shape swept from
+/// the like leg). Envelope {status, body, auth};
+/// values never leave the page.
+String nhentaiFavoritesHiddenScript({required int page}) =>
+    '''
+    let status = 0;
+    let body = '';
+    let auth = 'cookie';
+    try {
+      // §1312 HAR shape: accept */*, no
+      // x-requested-with on the Favorites read.
+      const headers = { 'accept': '*/*' };
+      const url = ${jsonEncode('$nhentaiBaseUrl/api/v2/favorites?page=$page')};
+      let res = await fetch(url, { credentials: 'include', headers: headers });
+      status = res.status;
+      body = await res.text();
+      if (status === 401 || status === 403) {
+        const candidates = [];
+        const cookieToken = document.cookie.split(';')
+          .map((part) => part.trim())
+          .find((part) => part.startsWith('access_token='));
+        if (cookieToken) {
+          candidates.push(cookieToken.slice('access_token='.length));
+        }
+        for (const store of [window.localStorage, window.sessionStorage]) {
+          try {
+            for (let i = 0; i < store.length; i++) {
+              const key = store.key(i) || '';
+              const tokenKey = /token|auth|jwt|session/i.test(key);
+              const value = store.getItem(key) || '';
+              const match = value.match(/[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/) ||
+                (tokenKey && value.length >= 20 &&
+                 !value.includes(' ') && !value.startsWith('{')
+                  ? [value] : null);
+              if (match && !candidates.includes(match[0])) {
+                candidates.push(match[0]);
+              }
+            }
+          } catch (e) {}
+        }
+        for (const token of candidates) {
+          res = await fetch(url, {
+            credentials: 'include',
+            headers: { ...headers, 'authorization': 'Bearer ' + token },
+          });
+          status = res.status;
+          body = await res.text();
+          if (status !== 401 && status !== 403) {
+            auth = 'storage';
+            break;
+          }
+        }
+      }
+    } catch (e) {}
+    post(JSON.stringify({ status: status, body: body, auth: auth }));
+    ''';
+
 /// §1064 hidden-session heart script: the same HAR
 /// POST/DELETE favourite route fetched inside the
 /// page, so the browser's live cookies carry it and
@@ -1226,7 +1363,7 @@ String nhentaiFavoriteHiddenScript({
     let body = '';
     let auth = 'cookie';
     try {
-      const headers = { 'accept': 'application/json' };
+      const headers = { 'accept': '*/*' };
       // §1073: csrftoken cookie may be HttpOnly on
       // desktop; page meta/input carries it too.
       let csrf = document.cookie.split(';')
@@ -1237,7 +1374,6 @@ String nhentaiFavoriteHiddenScript({
          document.querySelector('input[name="csrfmiddlewaretoken"]')?.value ||
          '');
       if (csrf) headers['x-csrftoken'] = csrf;
-      headers['x-requested-with'] = 'XMLHttpRequest';
       const url =
         ${jsonEncode('$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite')};
       const method = ${jsonEncode(favorite ? 'POST' : 'DELETE')};
@@ -1355,12 +1491,12 @@ Future<void> nhentaiSetFavorite(
         ? await dio.post<dynamic>(
             '$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite',
             cancelToken: cancelToken,
-            options: _nhentaiFavoriteOptions(cookie, galleryId: galleryId),
+            options: nhentaiFavoriteOptions(cookie, galleryId: galleryId),
           )
         : await dio.delete<dynamic>(
             '$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite',
             cancelToken: cancelToken,
-            options: _nhentaiFavoriteOptions(cookie, galleryId: galleryId),
+            options: nhentaiFavoriteOptions(cookie, galleryId: galleryId),
           );
     // §1087: the answer may arrive as a JSON string
     // (content-type dependent); parse it instead of
@@ -1434,7 +1570,7 @@ Future<void> nhentaiSetFavorite(
           // the JWT, but storage was never seeded, so
           // on PC the scan found nothing (§1191 shape).
           seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-        ).timeout(const Duration(seconds: 25));
+        ).timeout(nhentaiHiddenRunnerTimeout);
         Object? probe;
         try {
           probe = jsonDecode(envelope);

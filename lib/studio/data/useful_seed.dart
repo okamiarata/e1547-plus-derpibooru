@@ -809,8 +809,12 @@ List<StudioResource> parseGoFurryGames1264(String html) {
                     ).hasMatch(chunk))
                   ...chunk.split(RegExp(r'\s*[·•|,]\s*|\s{2,}')),
             ]
-            .map((t) => t.trim().toLowerCase())
-            .where((t) => t.isNotEmpty)
+            .map((t) => t.trim().toLowerCase().replaceFirst(RegExp(r'^#+'), ''))
+            .where(
+              (t) =>
+                  t.isNotEmpty &&
+                  !{'gofurry', 'semilla', 'furryguides'}.contains(t),
+            )
             .toSet()
             .take(8)
             .toList();
@@ -1847,24 +1851,46 @@ Future<void> _ensureGoFurryGameUrl1293(
 
 const String usefulTags1291Version = 'useful-tags-1291-2026-12-31';
 
-/// §1291 one-time repair of already-seeded rows: the
-/// generic directory/seed tags come off every Useful Page
-/// (and its Resources sibling, same defect), the page's
-/// own tags stay, and a row left with none gains its
-/// section/category tag — never the same tags on all.
-Future<void> _ensureUsefulTags1291(AppDatabase database) async {
-  await database.customStatement(
-    'CREATE TABLE IF NOT EXISTS useful_seed_state '
-    '(seed_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
-  );
-  final applied = await database
-      .customSelect(
-        'SELECT seed_key FROM useful_seed_state WHERE seed_key = ?',
-        variables: [Variable.withString(usefulTags1291Version)],
-      )
-      .get();
-  if (applied.isNotEmpty) return;
+/// §1317 (Okami 2026-12-31 15:31 CST, PC build
+/// §1300–§1309: «en useful pages y en resources no haz
+/// quitado los tags de gofurry y semilla», capturas con
+/// `#gofurry #semilla` aún en tarjeta). The §1291 repair
+/// was one-time gated and ran before the §1294 leg: a row
+/// seeded after its version key landed (or re-seeded by a
+/// later leg) kept the generic tags forever. Now the
+/// strip is a pure helper, runs on every directory ensure
+/// as the LAST leg, and normalizes `#`/case/duplicates.
+List<String> usefulStripGenericTags1317(
+  List<String> tags, {
+  required String section,
+}) {
   const Set<String> generic = {'gofurry', 'semilla', 'furryguides'};
+  final List<String> own = [];
+  final Set<String> seen = {};
+  for (final String raw in tags) {
+    // A stored compound ("gofurry semilla", "#gofurry")
+    // splits so no generic token survives inside it.
+    for (final String part in raw.split(RegExp(r'[\s,;]+'))) {
+      final String tag = part.trim().replaceFirst(RegExp(r'^#+'), '');
+      if (tag.isEmpty || generic.contains(tag.toLowerCase())) continue;
+      if (seen.add(tag.toLowerCase())) own.add(tag);
+    }
+  }
+  if (own.isEmpty) {
+    final String tag = usefulSectionTag1291(section);
+    if (tag.isNotEmpty) own.add(tag);
+  }
+  return own;
+}
+
+/// §1291/§1317 repair of already-seeded rows: the generic
+/// directory/seed tags come off every Useful Page (and
+/// its Resources sibling, same defect), the page's own
+/// tags stay, and a row left with none gains its
+/// section/category tag — never the same tags on all.
+/// Runs every ensure (cheap local scan, writes only rows
+/// that change), never gated by its version key again.
+Future<void> _ensureUsefulTags1291(AppDatabase database) async {
   int pages = 0;
   int resources = 0;
   Future<void> strip(String table, String sectionColumn) async {
@@ -1872,18 +1898,13 @@ Future<void> _ensureUsefulTags1291(AppDatabase database) async {
         .customSelect('SELECT id, tags, $sectionColumn FROM $table')
         .get();
     for (final row in rows) {
-      final List<String> tags = decodeTagList(
-        row.readNullable<String>('tags') ?? '',
+      final String stored = row.readNullable<String>('tags') ?? '';
+      final List<String> own = usefulStripGenericTags1317(
+        decodeTagList(stored),
+        section: row.readNullable<String>(sectionColumn) ?? '',
       );
-      if (!tags.any((t) => generic.contains(t.toLowerCase()))) continue;
-      final List<String> own = [
-        for (final String t in tags)
-          if (!generic.contains(t.toLowerCase())) t,
-      ];
-      if (own.isEmpty) {
-        final String section = row.readNullable<String>(sectionColumn) ?? '';
-        final String tag = usefulSectionTag1291(section);
-        if (tag.isNotEmpty) own.add(tag);
+      if (encodeTagList(own) == encodeTagList(decodeTagList(stored))) {
+        continue;
       }
       await database.customStatement(
         'UPDATE $table SET tags = ? WHERE id = ?',
@@ -1899,15 +1920,12 @@ Future<void> _ensureUsefulTags1291(AppDatabase database) async {
 
   await strip('useful_pages', 'section_name');
   await strip('studio_resources_table', 'category');
-  await database.customStatement(
-    'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
-    'VALUES (?, ?)',
-    [usefulTags1291Version, DateTime.now().toIso8601String()],
-  );
-  _directoryLinksLogger.info(
-    'DirectoryLinks leg source=tags1291 outcome=ok '
-    'pages=$pages resources=$resources',
-  );
+  if (pages + resources > 0) {
+    _directoryLinksLogger.info(
+      'DirectoryLinks leg source=tags1317 outcome=ok '
+      'pages=$pages resources=$resources',
+    );
+  }
 }
 
 /// §1294 FurryGames Index (Okami 2026-12-31 12:06 CST:
@@ -2343,10 +2361,13 @@ Future<void> _ensureDirectoryLinks1264(
   );
   await _ensureDirectoryRepair1274(database, fetchPage: fetchPage);
   await _ensureGoFurryGameUrl1293(database, fetchPage: fetchPage);
-  await _ensureUsefulTags1291(database);
   await _ensureUsefulDescription1292(database, fetchPage: fetchPage);
-  // §1294 last: GoFurry rows already repaired (§1291 tags,
-  // §1292 description, §1293 official URL) are the ones
+  // §1294: GoFurry rows already repaired (§1292
+  // description, §1293 official URL) are the ones
   // FurryGames complements; its new games land after them.
   await _ensureFurryGames1294(database, fetchPage: fetchPage);
+  // §1317 last, every ensure: no leg after this can land
+  // a row still carrying gofurry/semilla (Okami capture
+  // 2026-12-31 15:31 CST, Useful Pages and Resources).
+  await _ensureUsefulTags1291(database);
 }

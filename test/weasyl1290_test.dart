@@ -71,11 +71,16 @@ void main() {
       expect(seeded!.values.join(), contains('abc'));
     });
 
-    test('source: no full-jar seed, Dio leg bounded', () {
+    test('source: stripped first (§1319 full-jar retry), Dio bounded', () {
       final String src = File('lib/post/data/weasyl.dart').readAsStringSync();
-      expect(src.contains('hiddenSeedCookies(identityHeaders)'), isFalse);
+      // §1319 superseded stripped-only: full jar is the
+      // second attempt, never the first seed.
+      expect(src.contains('weasylHiddenSeedAttempts'), isTrue);
       expect(src.contains('hiddenSeedCookiesWithoutTransport'), isTrue);
-      expect(src.contains('receiveTimeout: const Duration(seconds: 15)'), isTrue);
+      expect(
+        src.contains('receiveTimeout: const Duration(seconds: 15)'),
+        isTrue,
+      );
     });
   });
 }

@@ -170,6 +170,29 @@ final _logger = Logger('TmoHentai');
 
 const String tmoHentaiBaseUrl = 'https://tmohentai.app';
 
+/// §1310 enmienda (Okami 2026-12-31 14:33 CST):
+/// «https://tmohentai.app/perfil?tab=favorites
+/// Recuerda que se muestran ahi los favoritos» —
+/// account favourites live on the profile tab,
+/// never the proven-404 `/favoritos` (§1246/§1309).
+/// HAR enmienda (Okami 2026-12-31 14:43 CST,
+/// tmohentai-favoritos.har, sanitized — no Cookie
+/// header in the export): GET this URL answered
+/// 200 server-rendered signed-in (logout/profile),
+/// pfl-manga-card cover+title anchors to
+/// /library/<type>/<id>/<slug>, covers on
+/// storage.tmohentai.app/mangas/<id>/1.webp, no
+/// favorites XHR/API and no pagination links;
+/// the existing list parser reads that shape.
+/// The capture holds no like toggle POST, so the
+/// heart route stays as §1062/§1087 proved it.
+const String tmoHentaiFavoritesUrl =
+    '$tmoHentaiBaseUrl/perfil?tab=favorites';
+
+bool tmoHentaiIsFavoritesUrl(String url) =>
+    url.contains('/perfil') && url.contains('tab=favorites') ||
+    url.contains('/favoritos');
+
 class TmoHentaiException implements Exception {
   const TmoHentaiException(this.message);
   final String message;
@@ -1167,7 +1190,9 @@ const String tmoHentaiReadScript = r'''
       post(JSON.stringify({outcome: 'not-found', html: html}));
       return;
     }
-    const favPage = location.pathname.includes('favoritos') &&
+    const favPage = ((location.pathname.includes('perfil') &&
+        location.search.includes('tab=favorites')) ||
+      location.pathname.includes('favoritos')) &&
       !login && !wall && document.body &&
       document.body.innerText.trim().length > 0 &&
       Date.now() - start > 4000;
@@ -1196,10 +1221,22 @@ const String tmoHentaiReadScript = r'''
 /// serves instead (Comix/MyGallery shape), fetch
 /// same-origin with credentials, never guess a
 /// route; no link = honest no-link.
+/// §1310 base (Okami 2026-12-31 14:33 CST, PC
+/// build §1300–§1309 log «Tmohentai»): nav
+/// attempts seeded=7/8 both burned the runner's
+/// internal 40 s with no outcome. Beside the
+/// shared readiness root
+/// (hiddenHeadlessReadyProbe) and the profile-tab
+/// route above, the fetch abort timer was cleared
+/// before res.text(), so a stalled body hung past
+/// every bound, and 14 s poll + 15 s fetch could
+/// outlive the internal 40 s once readiness ate
+/// time. Abort now covers the body; poll/fetch
+/// fit inside the bound.
 const String tmoHentaiFavoritesNavScript = r"""
 (() => {
   const start = Date.now();
-  const deadline = start + 14000;
+  const deadline = start + 10000;
   const poll = async () => {
     const html = document.documentElement?.outerHTML || '';
     const lower = html.toLowerCase();
@@ -1212,7 +1249,9 @@ const String tmoHentaiFavoritesNavScript = r"""
       const link = links.find((a) => {
         const href = (a.getAttribute('href') || '').toLowerCase();
         const text = (a.textContent || '').trim().toLowerCase();
-        return (href.includes('favoritos') ||
+        return ((href.includes('perfil') &&
+                 href.includes('tab=favorites')) ||
+                href.includes('favoritos') ||
                 href.includes('favorites') ||
                 text.includes('mis favoritos') ||
                 text === 'favoritos' ||
@@ -1222,13 +1261,14 @@ const String tmoHentaiFavoritesNavScript = r"""
       if (link) {
         try {
           const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 15000);
+          const timer = setTimeout(() => ctrl.abort(), 12000);
           const res = await fetch(link.href, {
             credentials: 'include',
             signal: ctrl.signal,
           });
-          clearTimeout(timer);
+          // §1310: abort covers the body too.
           const body = await res.text();
+          clearTimeout(timer);
           post(JSON.stringify({
             outcome: res.ok ? 'ok' : 'not-found',
             html: body,
@@ -1369,7 +1409,7 @@ Future<String> _fetchHtml(
     if (hidden != null) return hidden;
     // §1246 enmienda: /favoritos 404 in the log;
     // follow the nav-served favoritos link.
-    if (url.contains('/favoritos')) {
+    if (tmoHentaiIsFavoritesUrl(url)) {
       final String? nav = await _hiddenFavoritesNavLeg(
         sessionHeaders: sessionHeaders,
       );
@@ -1378,18 +1418,12 @@ Future<String> _fetchHtml(
     throw TmoHentaiException(tmoHentaiWalledError(hasSession: hasSession));
   }
 
-  // §1309: /favoritos is a proven 404 (§1246 log,
-  // repeated 2026-12-31 13:48 CST); with a saved
-  // session follow the nav-served link first
-  // instead of Dio + hidden-read attempts on the
-  // dead route. Guest keeps the old path (nav
-  // would only answer login/no-link).
-  if (hasSession && url.contains('/favoritos')) {
-    final String? nav = await _hiddenFavoritesNavLeg(
-      sessionHeaders: sessionHeaders,
-    );
-    if (nav != null) return nav;
-  }
+  // §1310: favourites URL is the profile tab
+  // Okami named; Dio-first on that real route,
+  // hidden read of the same URL on wall/login,
+  // nav-served link only as last fallback. The
+  // §1309 nav-first detour existed only because
+  // /favoritos is a proven 404.
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
       url,
@@ -1449,7 +1483,7 @@ String tmoHentaiListUrl(String tags, int page) {
   if (RegExp(
     r'(^|\s)fav(ou?rite[sd]?)?(:|\s|$)',
   ).hasMatch(tags.trim().toLowerCase())) {
-    return '$tmoHentaiBaseUrl/favoritos';
+    return tmoHentaiFavoritesUrl;
   }
   final List<String> words = tags
       .trim()
@@ -1662,7 +1696,7 @@ Future<List<Post>> tmoHentaiSearch(
   } else {
     _nextPageByKey.remove('$tags|${page + 1}');
   }
-  final bool accountFavorites = url.contains('/favoritos');
+  final bool accountFavorites = tmoHentaiIsFavoritesUrl(url);
   final enriched = await _enrichTaglessCards(
     dio,
     accountFavorites

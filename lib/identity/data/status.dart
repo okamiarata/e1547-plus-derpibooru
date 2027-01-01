@@ -359,7 +359,28 @@ bool hasStoredWebsiteSession(Identity identity) {
 /// even though FluffyHoofs held a saved session (Okami
 /// 2026-12-29 13:48 CST, FurAffinity). Values never log.
 Map<String, String> storedWebsiteSessionCookies(Identity identity) {
-  if (!hasStoredWebsiteSession(identity)) return const {};
+  // §1314 amendment (Okami 2026-12-31 15:21 CST, PC log):
+  // BOOTH capture SessionDetect stored=absent seeded=false
+  // and Favorites hidden seeded=0 401, while the page
+  // itself held the plaza cookie after manual sign-in.
+  // The family jar can hold Pixiv/FANBOX cookies with no
+  // plaza yet; gating seeding on the OWN cookie planted
+  // nothing at all, so the capture opened guest and the
+  // Pixiv SSO behind BOOTH sign-in never saw the saved
+  // account. Seed the family jar whenever it holds any
+  // family session; hasStoredWebsiteSession (banner /
+  // stored= leg) still answers for the own cookie only.
+  final bool family =
+      isPixivHost(identity.host) ||
+      isBoothHost(identity.host) ||
+      isFanboxHost(identity.host);
+  if (!hasStoredWebsiteSession(identity) &&
+      !(family &&
+          (hasPixivFamilySession(identity.headers, 'pixiv.net') ||
+              hasPixivFamilySession(identity.headers, 'fanbox.cc') ||
+              hasPixivFamilySession(identity.headers, 'booth.pm')))) {
+    return const {};
+  }
   return parseCookieHeader(
     identity.headers?[HttpHeaders.cookieHeader] ?? identity.headers?['Cookie'],
   );

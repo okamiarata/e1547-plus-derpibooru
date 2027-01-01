@@ -317,14 +317,29 @@ bool isTumblrHost(String input) {
 
 /// §1029: the saved Tumblr website session only
 /// travels to tumblr.com and blog subdomains, never
-/// the media CDN or linked hosts.
+/// the media CDN or linked hosts. §1315: api.tumblr.com
+/// is the official OAuth API (§1287/§1304) — Bearer
+/// only there, the website cookie stays home.
 bool tumblrSessionCookieAllowed(String host) {
   final String name = host.toLowerCase();
   return name == 'tumblr.com' ||
       (name.endsWith('.tumblr.com') &&
+          name != 'api.tumblr.com' &&
           name != 'media.tumblr.com' &&
           !name.endsWith('.media.tumblr.com'));
 }
+
+/// §1315 (Okami 2026-12-31 15:25 CST PC log: OAuth
+/// dashboard 401 attempt=0 and attempt=1 after
+/// refresh): the §1029 interceptor stripped
+/// Authorization from every Tumblr request, so the
+/// §1304 Bearer never reached api.tumblr.com — both
+/// attempts 401'd, then the website Dio leg 401'd
+/// and the hidden leg timed out seeded=23. The
+/// explicit OAuth Bearer is allowed on the official
+/// API host alone, nowhere else.
+bool tumblrOAuthBearerAllowed(String host) =>
+    host.toLowerCase() == 'api.tumblr.com';
 
 /// §681 Tumblr guest is one public blog: normalize the
 /// typed blog username (`@name`, `name.tumblr.com`, or a

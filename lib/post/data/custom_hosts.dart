@@ -1444,10 +1444,46 @@ post('html:' + document.documentElement.outerHTML);
 List<Map<String, String>> sheezyHiddenSeedAttempts(
   Map<String, String>? headers,
 ) {
-  final Map<String, String> stripped =
-      hiddenSeedCookiesWithoutTransport(headers);
+  final Map<String, String> stripped = hiddenSeedCookiesWithoutTransport(
+    headers,
+  );
   final Map<String, String> full = hiddenSeedCookies(headers);
   return [stripped, if (full.length != stripped.length) full];
+}
+
+/// §1316 (Okami 2026-12-31 15:30 CST, PC build
+/// §1300–§1309 log: Dio empty cards=0, hidden
+/// unusable attempt=0 seeded=1 storage=1 exactly
+/// 45 s later): the caller caps (runner 25 s +
+/// reader 20 s) were shorter than the desktop legs
+/// themselves — readiness polls up to ~30 s, then
+/// the read script waits up to 15 s for cards, and
+/// the reader polls the challenge up to 12 s. Both
+/// attempts were abandoned in the serial hidden
+/// queue before either could answer, the §1306
+/// class unswept in Sheezy. Caps now cover
+/// readiness + script; only attempt=0 ran because
+/// the jar held no transport cookie to retry with
+/// (§1305 intact). Unusable now names its reason
+/// (wall/login/shell/empty/error class) so the
+/// next log says which page actually answered.
+const Duration sheezyHiddenRunnerTimeout = Duration(seconds: 55);
+const Duration sheezyHiddenReaderTimeout = Duration(seconds: 50);
+
+String sheezyHtmlUnusableReason(String html) {
+  final String lower = html.toLowerCase();
+  if (html.trim().isEmpty) return 'empty';
+  if (lower.contains('just a moment') ||
+      lower.contains('cf-challenge') ||
+      lower.contains('checking your browser')) {
+    return 'wall';
+  }
+  if ((lower.contains('sign in to sheezy') ||
+          lower.contains('/login?return=')) &&
+      !lower.contains('/gallery/')) {
+    return 'login';
+  }
+  return lower.contains('/gallery/') ? 'usable' : 'shell';
 }
 
 Future<String?> sheezyHiddenDocument(
@@ -1468,14 +1504,18 @@ Future<String?> sheezyHiddenDocument(
   // first, full jar once on failure).
   final WebsitePageScriptRunner? runner = websitePageScriptRunner;
   final WebsiteDocumentReader? reader = websiteDocumentReader;
-  final Map<String, String> seedStorage =
-      customHostWebStorageRawEntries(identityHeaders);
+  final Map<String, String> seedStorage = customHostWebStorageRawEntries(
+    identityHeaders,
+  );
   Object? runnerError;
   StackTrace? runnerStack;
-  final List<Map<String, String>> attempts =
-      sheezyHiddenSeedAttempts(identityHeaders);
+  final List<Map<String, String>> attempts = sheezyHiddenSeedAttempts(
+    identityHeaders,
+  );
   for (int attempt = 0; attempt < attempts.length; attempt++) {
     final Map<String, String> seedCookies = attempts[attempt];
+    String runnerReason = 'no-runner';
+    String readerReason = 'no-reader';
     if (runner != null) {
       try {
         final String envelope = await runner(
@@ -1488,7 +1528,7 @@ Future<String?> sheezyHiddenDocument(
           // lives in Web Storage, so cookie seeding
           // alone ran guest.
           seedWebStorage: seedStorage,
-        ).timeout(const Duration(seconds: 25));
+        ).timeout(sheezyHiddenRunnerTimeout);
         if (envelope.startsWith('html:')) {
           final String html = envelope.substring('html:'.length);
           if (sheezyHtmlUsable(html)) {
@@ -1499,10 +1539,14 @@ Future<String?> sheezyHiddenDocument(
             );
             return html;
           }
+          runnerReason = sheezyHtmlUnusableReason(html);
+        } else {
+          runnerReason = 'bad-envelope';
         }
       } on Object catch (e, stack) {
         runnerError = e;
         runnerStack = stack;
+        runnerReason = hiddenSessionFailureOutcome(e);
       }
     }
     if (reader != null) {
@@ -1512,7 +1556,7 @@ Future<String?> sheezyHiddenDocument(
           url: url,
           seedCookies: seedCookies,
           seedWebStorage: seedStorage,
-        ).timeout(const Duration(seconds: 20));
+        ).timeout(sheezyHiddenReaderTimeout);
         if (sheezyHtmlUsable(html)) {
           Logger('Sheezy').info(
             'Sheezy leg=reader outcome=ok attempt=$attempt '
@@ -1521,14 +1565,17 @@ Future<String?> sheezyHiddenDocument(
           );
           return html;
         }
+        readerReason = sheezyHtmlUnusableReason(html);
       } on Object catch (e, stack) {
         runnerError ??= e;
         runnerStack ??= stack;
+        readerReason = hiddenSessionFailureOutcome(e);
       }
     }
     Logger('Sheezy').info(
       'Sheezy leg=hidden outcome=unusable attempt=$attempt '
-      'seeded=${seedCookies.length} storage=${seedStorage.length}',
+      'seeded=${seedCookies.length} storage=${seedStorage.length} '
+      'runner=$runnerReason reader=$readerReason',
     );
   }
   if (reader == null && runnerError != null) {
@@ -1545,6 +1592,117 @@ String sheezyBrowseError(int? status) =>
     '${status == null ? '' : ' (respondió $status)'}'
     '. Tu sesión guardada no se borró; toca Try again '
     'o reconecta la website session en Edit account.';
+
+/// §1316 HAR amendment (Okami 2026-12-31 15:37 CST,
+/// Drive sheezy.zip: sheezy-home.har + sheezy-hot.har,
+/// sanitized — Cookie/Authorization stripped, names not
+/// inspectable, values never repeated): browse is Remix.
+/// The document GET /browse (home) and
+/// /browse?q=>trending (hot) answers 200 SSR signed-in
+/// (logout, 32 /gallery/ links, cdn.sheezy.art covers),
+/// then the app itself reads pages as
+/// GET /browse?page=N&q=<_data route> with accept */*:
+/// {artworks[30], infinite, limit, page, query}, rows
+/// {_id{$oid}, status, thumbnail{$oid},
+/// thumbnail_nsfw{$oid}, title, type, slug, rating,
+/// userData{username,...}, personaData?, content_warnings}.
+/// Covers are https://cdn.sheezy.art/<thumbnail oid>
+/// (root _data env S3_DEFAULT_URI). The HTML Dio leg
+/// answered empty cards=0 in the app while the browser
+/// SSR carries cards, so the proven _data JSON leg now
+/// runs first, paginating for real (page 2 in both
+/// HARs); HTML + hidden legs stay as fallback. The
+/// handshake leg (/api/auth/handshake?token=) is not
+/// replayed: its token source is not in the export.
+const String sheezyBrowseDataRoute =
+    'routes/_frontend/_public/browse/_index/_index';
+
+String sheezyBrowseDataUrl(String planUrl, int page) {
+  final Uri uri = Uri.parse(planUrl);
+  return uri
+      .replace(
+        queryParameters: {
+          ...uri.queryParameters,
+          'page': '$page',
+          '_data': sheezyBrowseDataRoute,
+        },
+      )
+      .toString();
+}
+
+String? _sheezyOid(Object? value) {
+  if (value is Map) {
+    final Object? oid = value[r'$oid'];
+    if (oid is String && oid.isNotEmpty) return oid;
+  }
+  if (value is String && value.isNotEmpty) return value;
+  return null;
+}
+
+/// One Remix browse page as grid posts. Rating is the
+/// site's numeric maturity (HAR: 1024 general rows,
+/// 1048576 mature rows with content warnings); anything
+/// above general maps questionable, never safe. Rows
+/// carry no tag list in this payload — content warnings
+/// and type ride as general tags, detail resolves the
+/// rest like the HTML cards did.
+List<Post> sheezyArtworksFromRemixData(CustomHostSource source, String body) {
+  Object? decoded;
+  try {
+    decoded = jsonDecode(body.trim());
+  } on Object {
+    return const [];
+  }
+  if (decoded is! Map) return const [];
+  final Object? artworks = decoded['artworks'];
+  if (artworks is! List) return const [];
+  final List<Post> posts = [];
+  final Set<String> seen = {};
+  for (final Object? raw in artworks) {
+    if (raw is! Map) continue;
+    final Map<String, dynamic> row = raw.cast<String, dynamic>();
+    final Map<String, dynamic> user = _mapOf(row['userData']) ?? const {};
+    final Map<String, dynamic>? persona = _mapOf(row['personaData']);
+    final String? username = _stringField(user, const ['username']);
+    final String? slug = _stringField(row, const ['slug']);
+    final String? thumbOid = _sheezyOid(row['thumbnail']);
+    if (username == null || slug == null || thumbOid == null) continue;
+    final String? personaName = persona == null
+        ? null
+        : _stringField(persona, const ['username']);
+    final String url = personaName == null
+        ? '${source.baseUrl}/$username/gallery/$slug'
+        : '${source.baseUrl}/$username/persona/$personaName/gallery/$slug';
+    if (!seen.add(url)) continue;
+    final String cover = 'https://cdn.sheezy.art/$thumbOid';
+    final String title = _stringField(row, const ['title']) ?? '';
+    final String type = _stringField(row, const ['type']) ?? '';
+    final List<String> warnings = [
+      for (final Object? warning
+          in (row['content_warnings'] as List? ?? const []))
+        if (warning is String && warning.isNotEmpty) warning,
+    ];
+    final Object? ratingValue = row['rating'];
+    final int ratingCode = ratingValue is num ? ratingValue.toInt() : 0;
+    posts.add(
+      _post(
+        source: source,
+        url: url,
+        file: cover,
+        preview: cover,
+        tags: _tagMap({
+          'general': [if (type.isNotEmpty) type, ...warnings],
+          'artist': [username],
+        }),
+        uploaderName: username,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        rating: ratingCode > 1024 ? Rating.q : Rating.s,
+        description: _description(title: title),
+      ),
+    );
+  }
+  return posts;
+}
 
 /// §1154 honest browse error, guest and signed-in alike
 /// (Okami 2026-12-29 13:00 CST: «Tampoco carga al

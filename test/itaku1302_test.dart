@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// §1302 PC scroll slow + no NSFW.
 void main() {
   test('hidden NSFW leg realistic cap, short cooldown', () {
-    expect(itakuNsfwHiddenTimeout, const Duration(seconds: 12));
+    expect(itakuNsfwHiddenTimeout, const Duration(seconds: 45));
     expect(itakuNsfwHiddenCooldown, const Duration(minutes: 2));
     expect(itakuEnrichConcurrency, 8);
   });
@@ -14,6 +14,6 @@ void main() {
     final int dioLeg = client.indexOf('final ItakuSearchPage page = await itakuSearchPage(');
     expect(hidden, greaterThan(0));
     expect(dioLeg, greaterThan(hidden));
-    expect(client, contains('await hiddenRun'));
+    expect(client, contains('await startedHiddenRun'));
   });
 }

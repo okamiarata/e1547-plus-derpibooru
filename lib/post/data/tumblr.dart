@@ -793,7 +793,7 @@ String tumblrLikeHiddenScript({
     try {
       const html = document.documentElement.innerHTML;
       const m = html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
-        html.match(/\\"csrfToken\\"\\s*:\\s*\\"([^"\\\\]+)/) ||
+        html.match(/\\\\"csrfToken\\\\"\\s*:\\s*\\\\"([^\"\\\\]+)/) ||
         html.match(/csrf-token"[^>]*content="([^"]+)"/);
       if (!m) { post(JSON.stringify({outcome:'no-csrf',status:0})); return; }
       const res = await fetch('/api/v2/user/${like ? 'like' : 'unlike'}', {
@@ -833,7 +833,7 @@ String tumblrFeedHiddenScript(String url) {
       for (let i = 0; i < 16 && !m; i++) {
         const html = document.documentElement.innerHTML;
         m = html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
-          html.match(/\\"csrfToken\\"\\s*:\\s*\\"([^"\\\\]+)/) ||
+          html.match(/\\\\"csrfToken\\\\"\\s*:\\s*\\\\"([^\"\\\\]+)/) ||
           html.match(/csrf-token"[^>]*content="([^"]+)"/);
         if (!m) await new Promise((r) => setTimeout(r, 500));
       }

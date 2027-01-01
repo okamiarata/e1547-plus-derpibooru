@@ -55,7 +55,8 @@ void main() {
       hasSession: true,
       sessionHeaders: _headers(),
     );
-    expect(seeded.keys, containsAll(['session', 'cf_clearance']));
+    expect(seeded.keys, contains('session'));
+    expect(seeded.keys, isNot(contains('cf_clearance')));
     expect(storage, contains('token'));
     expect(seenPage, 'https://myhentaigallery.com/a/42');
     expect(seenScript, contains('/modify/favorite/42?gallery_id=42'));
@@ -167,7 +168,8 @@ void main() {
     expect(posts.single.isFavorited, isTrue);
     expect(seenPage, 'https://mymangagallery.com/');
     expect(seenScript, contains('/z/'));
-    expect(seeded.keys, containsAll(['session', 'cf_clearance']));
+    expect(seeded.keys, contains('session'));
+    expect(seeded.keys, isNot(contains('cf_clearance')));
     expect(storage, contains('token'));
   });
 
@@ -183,7 +185,7 @@ void main() {
         }) async {
           seeded = seedCookies;
           storage = seedWebStorage;
-          return '<html>real</html>';
+          return '<html>real <a href="/a/7">x</a></html>';
         };
     final String? html = await myGalleryHiddenDocument(
       'myhentaigallery.com',

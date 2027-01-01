@@ -386,9 +386,7 @@ Future<WeasylSearchPage> weasylWebSearch(
     cancelToken: cancelToken,
   );
   Response<Object?> response = await call();
-  for (int attempt = 0;
-      response.statusCode == 429 && attempt < 2;
-      attempt++) {
+  for (int attempt = 0; response.statusCode == 429 && attempt < 2; attempt++) {
     final int seconds = weasylNoteRateLimited(
       response.headers.map,
       attempt,
@@ -399,9 +397,7 @@ Future<WeasylSearchPage> weasylWebSearch(
       'Weasyl leg=search outcome=rate-limited status=429 '
       'wait=$seconds attempt=$attempt',
     );
-    await (rateLimitWait ?? Future<void>.delayed)(
-      Duration(seconds: seconds),
-    );
+    await (rateLimitWait ?? Future<void>.delayed)(Duration(seconds: seconds));
     if (cancelToken?.isCancelled ?? false) break;
     response = await call();
   }
@@ -567,6 +563,37 @@ bool weasylFavoritesHtmlUsable(String html) {
 /// the hidden window (Sheezy/Tumblr twin, never swept
 /// here); seed without transport, session + storage
 /// intact, navigation mints its own clearance.
+/// §1319 (Okami 2026-12-31 18:07 CST, PC build
+/// §1300–§1309 log: Dio home 403, hidden unusable
+/// 403 seeded=1 storage=0, runner failed-timeout
+/// 30 s twice, while SessionDetect ready
+/// pageProof=true with WZL+cf_clearance): stripped-
+/// only seeding never retried — the §1286 Tumblr
+/// twin §1305 Sheezy/§1311 MyGallery swept, Weasyl
+/// left behind. If the headless window cannot mint
+/// a fresh clearance, stripped-only dies on the
+/// interstitial. Session/storage-only first (§1290
+/// intact), one full-jar retry only when transport
+/// cookies were stripped. Sheezy leg of the same
+/// log (hidden failed-timeout 30 s) is the old
+/// build without §1316 caps/HAR _data leg, already
+/// local; nothing new to sweep there.
+List<Map<String, String>> weasylHiddenSeedAttempts(
+  Map<String, String>? headers,
+) {
+  final Map<String, String> stripped = hiddenSeedCookiesWithoutTransport(
+    headers,
+  );
+  final Map<String, String> full = hiddenSeedCookies(headers);
+  return [stripped, if (full.length != stripped.length) full];
+}
+
+/// §1319: caller cap covers desktop readiness
+/// (~30 s) + challenge poll, per attempt, so an
+/// attempt is never abandoned in the serial hidden
+/// queue before it can answer (§1306/§1316 class).
+const Duration weasylHiddenTimeout = Duration(seconds: 50);
+
 /// §1195 read a Weasyl page in the hidden web session
 /// seeded with the saved cookies + Web Storage, own host
 /// only. Null when no reader or the page is a wall/login.
@@ -574,38 +601,63 @@ Future<String?> weasylHiddenDocument(
   String url, {
   Map<String, String>? identityHeaders,
   bool Function(String html)? usable,
-  Duration timeout = const Duration(seconds: 40),
+  Duration timeout = weasylHiddenTimeout,
 }) async {
   if (!isWeasylHost(Uri.tryParse(url)?.host ?? '')) return null;
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   if (reader == null) return null;
-  try {
-    // §1258 (Okami 2026-12-30 19:29 CST, PC build
-    // §1222–§1250): «Mis favoritos de weasyl no cargan» —
-    // skeleton forever. The hidden leg §1228 added behind
-    // an empty Dio page had no total bound (serial queue +
-    // navigation + challenge poll), so Favorites never
-    // reached results, honest empty or error. Bound it
-    // like FurAffinity §1251; timeout is unusable, never
-    // a deleted session.
-    final String document = await reader(
-      host: weasylBaseUrl,
-      url: url,
-      seedCookies: hiddenSeedCookiesWithoutTransport(identityHeaders),
-      seedWebStorage: customHostWebStorageRawEntries(identityHeaders),
-    ).timeout(timeout);
-    final String lower = document.toLowerCase();
-    final bool wall =
-        document.trim().isEmpty ||
-        lower.contains('just a moment') ||
-        lower.contains('verify you are human') ||
-        lower.contains('type="password"') ||
-        lower.contains("type='password'");
-    if (wall) return null;
-    return usable == null || usable(document) ? document : null;
-  } on Object {
-    return null;
+  final Map<String, String> seedStorage = customHostWebStorageRawEntries(
+    identityHeaders,
+  );
+  final List<Map<String, String>> attempts = weasylHiddenSeedAttempts(
+    identityHeaders,
+  );
+  for (int attempt = 0; attempt < attempts.length; attempt++) {
+    final Map<String, String> seedCookies = attempts[attempt];
+    try {
+      // §1258 (Okami 2026-12-30 19:29 CST, PC build
+      // §1222–§1250): «Mis favoritos de weasyl no cargan» —
+      // skeleton forever. The hidden leg §1228 added behind
+      // an empty Dio page had no total bound (serial queue +
+      // navigation + challenge poll), so Favorites never
+      // reached results, honest empty or error. Bound it
+      // like FurAffinity §1251; timeout is unusable, never
+      // a deleted session.
+      final String document = await reader(
+        host: weasylBaseUrl,
+        url: url,
+        seedCookies: seedCookies,
+        seedWebStorage: seedStorage,
+      ).timeout(timeout);
+      final String lower = document.toLowerCase();
+      final bool wall =
+          document.trim().isEmpty ||
+          lower.contains('just a moment') ||
+          lower.contains('verify you are human') ||
+          lower.contains('type="password"') ||
+          lower.contains("type='password'");
+      if (!wall && (usable == null || usable(document))) {
+        _logger.info(
+          'Weasyl leg=hidden outcome=ok attempt=$attempt '
+          'seeded=${seedCookies.length} '
+          'storage=${seedStorage.length}',
+        );
+        return document;
+      }
+      _logger.info(
+        'Weasyl leg=hidden outcome=unusable attempt=$attempt '
+        'seeded=${seedCookies.length} '
+        'storage=${seedStorage.length}',
+      );
+    } on Object {
+      _logger.info(
+        'Weasyl leg=hidden outcome=error attempt=$attempt '
+        'seeded=${seedCookies.length} '
+        'storage=${seedStorage.length}',
+      );
+    }
   }
+  return null;
 }
 
 /// §1273 enmienda (Okami 2026-12-31 09:04 CST):
@@ -685,8 +737,9 @@ Future<WeasylSearchPage> weasylFavorites(
       hasWeasylSession(identityHeaders);
   if (html == null || dioEmptyWithSession) {
     final WebsiteDocumentReader? reader = websiteDocumentReader;
-    final Map<String, String> seed =
-        hiddenSeedCookiesWithoutTransport(identityHeaders);
+    final Map<String, String> seed = hiddenSeedCookiesWithoutTransport(
+      identityHeaders,
+    );
     final Map<String, String> storage = customHostWebStorageRawEntries(
       identityHeaders,
     );
@@ -789,6 +842,9 @@ Future<WeasylSearchPage> weasylPopular(
         headers: const {'Accept': 'text/html'},
         validateStatus: (_) => true,
         responseType: ResponseType.plain,
+        // §1319: bounded Dio leg like Favorites §1290.
+        sendTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 15),
       ),
       cancelToken: cancelToken,
     );
@@ -805,7 +861,9 @@ Future<WeasylSearchPage> weasylPopular(
     _logger.info('Weasyl leg=dio outcome=error status=$status hot=true');
   }
   if (html == null) {
-    final Map<String, String> seed = hiddenSeedCookiesWithoutTransport(identityHeaders);
+    final Map<String, String> seed = hiddenSeedCookiesWithoutTransport(
+      identityHeaders,
+    );
     final Map<String, String> storage = customHostWebStorageRawEntries(
       identityHeaders,
     );
@@ -877,6 +935,9 @@ Future<WeasylSearchPage> weasylBrowse(
         headers: const {'Accept': 'text/html'},
         validateStatus: (_) => true,
         responseType: ResponseType.plain,
+        // §1319: bounded Dio leg like Favorites §1290.
+        sendTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 15),
       ),
       cancelToken: cancelToken,
     );
@@ -893,7 +954,9 @@ Future<WeasylSearchPage> weasylBrowse(
     _logger.info('Weasyl leg=dio outcome=error status=$status home=true');
   }
   if (html == null) {
-    final Map<String, String> seed = hiddenSeedCookiesWithoutTransport(identityHeaders);
+    final Map<String, String> seed = hiddenSeedCookiesWithoutTransport(
+      identityHeaders,
+    );
     final Map<String, String> storage = customHostWebStorageRawEntries(
       identityHeaders,
     );

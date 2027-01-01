@@ -52,6 +52,37 @@ export 'package:e1547/shared/data/philomena.dart'
 /// machine (residential IP, real display) the challenge is expected
 /// to complete, but that is only proven by testing on one.
 
+/// §1310 (Okami 2026-12-31 14:33 CST, PC build
+/// §1300–§1309 log «Tmohentai»: Home Dio ok, then
+/// Favorites nav hidden attempts seeded=7/8 both
+/// died run-script at the runner's internal 40 s,
+/// Dio /favoritos 404 and a third hidden timeout):
+/// the headless readiness probe only excluded
+/// readyState=loading, so the blank pre-navigation
+/// document (readyState complete, no challenge
+/// markers) answered YES at once, the script ran
+/// there and the real navigation destroyed its
+/// context before post() — the §1191 class, whose
+/// guard never required a committed document on
+/// the target host. Readiness now requires an
+/// https document on the host (or its www/sub
+/// twin) before the caller's probe counts. Shared
+/// by every seeded headless leg (TMOHentai,
+/// MyGallery §1306/§1307 same 40 s deaths).
+String hiddenHeadlessReadyProbe(String host, String? readyScript) {
+  final String baseProbe =
+      readyScript ??
+      "document.querySelector('meta[name=\"csrf-token\"]') "
+          "? 'YES' : 'NO'";
+  final String bare = host.startsWith('www.') ? host.substring(4) : host;
+  return "document.readyState === 'loading' || "
+      "location.protocol !== 'https:' || "
+      "!(location.hostname === '$bare' || "
+      "location.hostname === 'www.$bare' || "
+      "location.hostname.endsWith('.$bare')) "
+      "? 'NO' : ($baseProbe)";
+}
+
 class PhilomenaDesktopWebExecutor {
   // Concurrent operations queue instead of failing, like the
   // mobile executor: rejecting the second one surfaced the
@@ -477,12 +508,10 @@ class PhilomenaDesktopWebExecutor {
       // context died with the redirect — post never
       // arrived. Require a committed document first,
       // like _waitForCsrf's waitForLoad=false guard.
-      final String baseProbe =
-          readyScript ??
-          "document.querySelector('meta[name=\"csrf-token\"]') "
-              "? 'YES' : 'NO'";
-      final String probe =
-          "document.readyState === 'loading' ? 'NO' : ($baseProbe)";
+      // §1310: committed https document on the host
+      // first — blank pre-navigation YES killed the
+      // script context (see hiddenHeadlessReadyProbe).
+      final String probe = hiddenHeadlessReadyProbe(host, readyScript);
       stage = 'readiness';
       bool ready = false;
       for (var i = 0; i < 60 && !ready; i++) {

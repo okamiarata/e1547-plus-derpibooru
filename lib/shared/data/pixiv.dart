@@ -154,6 +154,31 @@ const List<String> pixivFamilyCaptureUrls = [
   'https://www.pixiv.net',
 ];
 
+/// §1314 (Okami, 2026-12-31 15:19 CST, PC build
+/// §1300–§1309: «booth sigue sin mostrar mi sesión
+/// guardada», sign-in window guest with Sign In nav):
+/// capture seeding planted the plaza cookie once per
+/// family domain (`booth.pm` AND `accounts.booth.pm`)
+/// next to the guest plaza cookie the persistent
+/// desktop jar already held on the parent domain.
+/// Three same-name cookies then travelled together and
+/// BOOTH judged the guest one. Seed each family
+/// session cookie ONCE, on its parent domain: it
+/// covers every subdomain and replaces the guest mint
+/// of the same name/domain/path in the jar. Same for
+/// Pixiv/FANBOX sisters (PHPSESSID on accounts+www).
+List<({String name, String value, String domain})>
+pixivFamilySeedCookies(Map<String, String> stored) => [
+  for (final MapEntry<String, String> e in stored.entries)
+    if (e.value.isNotEmpty)
+      if (isBoothSessionCookieName(e.key) || e.key == boothAdultCookieName)
+        (name: e.key, value: e.value, domain: '.booth.pm')
+      else if (fanboxSessionCookieNames.contains(e.key))
+        (name: e.key, value: e.value, domain: '.fanbox.cc')
+      else if (pixivSessionCookieNames.contains(e.key))
+        (name: e.key, value: e.value, domain: '.pixiv.net'),
+];
+
 String _bareHostName(String host) {
   String name = _normalizedHostName(host);
   return name;
@@ -519,6 +544,7 @@ Map<String, String>? mergedFanboxSessionHeaders(
   if (family.isEmpty) return null;
   String? cookie;
   String? userAgent;
+  String? webStorage;
   for (final identity in family) {
     cookie = mergePixivFamilyCookieHeaders(
       cookie,
@@ -526,10 +552,28 @@ Map<String, String>? mergedFanboxSessionHeaders(
     );
     final String? agent = identity.headers?['X-Philomena-User-Agent'];
     if (agent != null && agent.isNotEmpty) userAgent = agent;
+    // §1318 (Okami 2026-12-31 18:02 CST, PC log): hidden
+    // FANBOX legs seeded=0 storage=0 on Home/Follows.
+    // §1279 seeds FANBOXSESSID + saved storage, but this
+    // merge — the only headers the Feeds surfaces pass —
+    // dropped the storage header entirely, so storage
+    // was 0 by construction. Carry it (same rank order:
+    // FANBOX identity wins), literal name like pawpalz
+    // (customHostWebStorageSessionHeader, no import cycle).
+    for (final MapEntry<String, String> entry
+        in (identity.headers ?? const {}).entries) {
+      if (entry.key.toLowerCase() ==
+              'x-fluffyhoof-web-storage-session' &&
+          entry.value.isNotEmpty) {
+        webStorage = entry.value;
+      }
+    }
   }
   return {
     if (cookie != null) 'Cookie': cookie,
     if (userAgent != null) 'X-Philomena-User-Agent': userAgent,
+    if (webStorage != null)
+      'x-fluffyhoof-web-storage-session': webStorage,
   };
 }
 

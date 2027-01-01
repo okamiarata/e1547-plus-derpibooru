@@ -375,8 +375,19 @@ Future<Object?> _fanboxWebViewJson(
         seedWebStorage: storage,
       ).timeout(const Duration(seconds: 20));
       final Object? payload = fanboxJsonFromDocument(text);
+      // §1318: name the outcome — seeded=0 alone could not
+      // tell a live-jar signed read from a guest error body.
+      Logger('FanboxFeed').info(
+        'FanboxFeed leg=hidden path=$path '
+        'outcome=${payload == null ? 'unusable' : 'ok'} '
+        'seeded=${seed.length} storage=${storage.length}',
+      );
       if (payload != null) return payload;
     } on Object {
+      Logger('FanboxFeed').info(
+        'FanboxFeed leg=hidden path=$path outcome=error '
+        'seeded=${seed.length} storage=${storage.length}',
+      );
       // Fall through to the document read below.
     }
   }

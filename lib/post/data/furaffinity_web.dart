@@ -529,8 +529,12 @@ abstract final class FurAffinityWebExecutor {
               // leg read only the latter, so it died
               // error:csrf and the like never
               // registered. Read every embedding.
+              // §1313: escaped-quote capture needs four
+              // backslashes in Dart source (Tumblr shape)
+              // or Dart eats a pair and WebKit gets an
+              // unterminated regex; like never posts.
               const match = html.match(/"api"\\s*:\\s*\{[^}]*"token"\\s*:\\s*"([^"]+)"/) ||
-                html.match(/\\"api\\"\\s*:\\s*\{[^}]*\\"token\\"\\s*:\\s*\\"([^"\\]+)/) ||
+                html.match(/\\\\"api\\\\"\\s*:\\s*\{[^}]*\\\\"token\\\\"\\s*:\\s*\\\\"([^\"\\\\]+)/) ||
                 html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
                 html.match(/&quot;csrfToken&quot;\\s*:\\s*&quot;([^&]+)&quot;/) ||
                 html.match(/name=["']csrf-token["'][^>]*content=["']([^"']+)["']/i) ||
