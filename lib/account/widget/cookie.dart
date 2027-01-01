@@ -376,7 +376,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                 for (final MapEntry<String, String> e in stored.entries)
                   if (!isCloudflareCookie(e.key))
                     Cookie(e.key, e.value)
-                      ..domain = domain
+                      // §1394: nhentai tokens on the parent
+                      // domain (apex + www), never host-only.
+                      ..domain = captureSeedDomainForHost(_targetHost, domain)
                       ..path = '/'
                       ..secure = true,
             ];

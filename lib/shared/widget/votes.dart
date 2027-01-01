@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
-import 'package:like_button/like_button.dart';
+import 'package:e1547/shared/widget/animated_like_button.dart';
 
 part 'votes.freezed.dart';
 part 'votes.g.dart';
@@ -59,20 +59,8 @@ class VoteDisplay extends StatelessWidget {
       children: [
         InkResponse(
           onTap: onUpvote != null ? () {} : null,
-          child: LikeButton(
-            // §1168: no count, no 3px count padding shift.
-            likeCountPadding: EdgeInsets.zero,
+          child: AnimatedLikeButton(
             isLiked: isUpvoted,
-            circleColor: const CircleColor(
-              start: Colors.orange,
-              end: Colors.amber,
-            ),
-            bubblesColor: const BubblesColor(
-              dotPrimaryColor: Colors.amber,
-              dotSecondaryColor: Colors.orange,
-              dotThirdColor: Colors.deepOrange,
-              dotLastColor: Colors.redAccent,
-            ),
             likeBuilder: (bool isLiked) => Icon(
               Icons.arrow_upward,
               color: isLiked ? Colors.deepOrange : null,
@@ -95,20 +83,8 @@ class VoteDisplay extends StatelessWidget {
         ),
         InkResponse(
           onTap: onDownvote != null ? () {} : null,
-          child: LikeButton(
-            // §1168: no count, no 3px count padding shift.
-            likeCountPadding: EdgeInsets.zero,
+          child: AnimatedLikeButton(
             isLiked: isDownvoted,
-            circleColor: const CircleColor(
-              start: Colors.blue,
-              end: Colors.cyanAccent,
-            ),
-            bubblesColor: const BubblesColor(
-              dotPrimaryColor: Colors.cyanAccent,
-              dotSecondaryColor: Colors.blue,
-              dotThirdColor: Colors.indigoAccent,
-              dotLastColor: Colors.indigo,
-            ),
             likeBuilder: (bool isLiked) =>
                 Icon(Icons.arrow_downward, color: isLiked ? Colors.blue : null),
             onTap: onDownvote ?? (_) async => isDownvoted,

@@ -27,7 +27,7 @@ void main() {
       expect(script, isNot(contains('? [value] : null')));
       expect(script, contains('signed: signed'));
       expect(script, contains('candidates: candidateCount'));
-      expect(script, contains('setTimeout(r, 2500)'));
+      expect(script, contains('accessCookie() !== before'));
       expect(script, contains("cookieValue.split('.').length === 3"));
     }
   });

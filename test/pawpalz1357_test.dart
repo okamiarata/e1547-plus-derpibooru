@@ -33,7 +33,8 @@ void main() {
       savedToken: 'saved',
     );
     expect(script, contains("tryToken(token, 'omit')"));
-    expect(script, contains("tryToken(ordered[0], 'include')"));
+    // §1389: include retry uses the newest (rotated) candidate.
+    expect(script, contains("tryToken(ordered[ordered.length - 1], 'include')"));
     expect(script, contains("name.includes('refresh')"));
     expect(script, contains('lens: ordered.map'));
     final String client = File('lib/post/data/client.dart').readAsStringSync();

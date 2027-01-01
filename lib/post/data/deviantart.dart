@@ -27,51 +27,9 @@ import 'package:xml/xml.dart';
 
 final _logger = Logger('DeviantArt');
 
-/// §1369: DeviantArt titles/excerpts can carry a lone UTF-16
-/// surrogate (truncated emoji upstream); TextSpan then throws
-/// "string is not well-formed UTF-16" (Okami Android
-/// 2027-01-01). Replace unpaired surrogates with U+FFFD,
-/// keeping valid pairs (real emoji) untouched.
-String deviantArtWellFormed(String text) {
-  final List<int> units = text.codeUnits;
-  bool bad = false;
-  for (int i = 0; i < units.length; i++) {
-    final int u = units[i];
-    if (u >= 0xD800 && u <= 0xDBFF) {
-      if (i + 1 < units.length &&
-          units[i + 1] >= 0xDC00 &&
-          units[i + 1] <= 0xDFFF) {
-        i++;
-      } else {
-        bad = true;
-        break;
-      }
-    } else if (u >= 0xDC00 && u <= 0xDFFF) {
-      bad = true;
-      break;
-    }
-  }
-  if (!bad) return text;
-  final StringBuffer out = StringBuffer();
-  for (int i = 0; i < units.length; i++) {
-    final int u = units[i];
-    if (u >= 0xD800 && u <= 0xDBFF) {
-      if (i + 1 < units.length &&
-          units[i + 1] >= 0xDC00 &&
-          units[i + 1] <= 0xDFFF) {
-        out.writeCharCode(u);
-        out.writeCharCode(units[++i]);
-      } else {
-        out.writeCharCode(0xFFFD);
-      }
-    } else if (u >= 0xDC00 && u <= 0xDFFF) {
-      out.writeCharCode(0xFFFD);
-    } else {
-      out.writeCharCode(u);
-    }
-  }
-  return out.toString();
-}
+/// §1369/§1379: see [wellFormedUtf16] — kept as the
+/// DeviantArt name the parsers already call.
+String deviantArtWellFormed(String text) => wellFormedUtf16(text);
 
 /// §500: WixMP thumb transforms — `fit` keeps the whole
 /// artwork, `fill`/`crop` cut it to the box (DeviantArt
@@ -151,7 +109,7 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
         author = text;
       }
     }
-    author = author.isEmpty ? username : author;
+    author = deviantArtWellFormed(author.isEmpty ? username : author);
 
     final String ratingValue = deviantArtRating(
       _childText(item, 'media:rating'),
@@ -245,8 +203,8 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
     if (isText) file = null;
 
     final String description = deviantArtWellFormed(
-        _plainText(_childText(item, 'description')),
-      );
+      _plainText(_childText(item, 'description')),
+    );
 
     return Post(
       id: id,
@@ -335,8 +293,8 @@ Post deviantArtPostFromOEmbed(
   required String canonicalUrl,
 }) {
   final String title = deviantArtWellFormed(
-        json['title']?.toString() ?? listPost?.description ?? '',
-      );
+    json['title']?.toString() ?? listPost?.description ?? '',
+  );
   final String? url = json['url']?.toString();
   final int width = _intOf(json['width']) ?? listPost?.width ?? 0;
   final int height = _intOf(json['height']) ?? listPost?.height ?? 0;
@@ -408,8 +366,8 @@ Post deviantArtPostFromOEmbed(
     tags: {'general': tags},
     uploaderId: 0,
     uploaderName: deviantArtWellFormed(
-        json['author_name']?.toString() ?? listPost?.uploaderName ?? '',
-      ),
+      json['author_name']?.toString() ?? listPost?.uploaderName ?? '',
+    ),
     createdAt:
         DateTime.tryParse(json['pubdate']?.toString() ?? '') ??
         listPost?.createdAt ??
@@ -449,7 +407,7 @@ List<String> _deviantArtTags(Object? raw) {
   void add(String? value) {
     if (value == null) return;
     for (final String part in value.split(',')) {
-      final String trimmed = part.trim();
+      final String trimmed = deviantArtWellFormed(part.trim());
       if (trimmed.isNotEmpty && seen.add(trimmed)) result.add(trimmed);
     }
   }
@@ -619,8 +577,8 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
     final int? published = _intOf(json['published_time']);
     final String title = deviantArtWellFormed(json['title']?.toString() ?? '');
     final String excerpt = deviantArtWellFormed(
-        _plainText(json['excerpt']?.toString()),
-      );
+      _plainText(json['excerpt']?.toString()),
+    );
     return Post(
       id: id,
       file: isText ? null : file,
@@ -642,7 +600,7 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
         ],
       },
       uploaderId: 0,
-      uploaderName: username.isEmpty ? null : username,
+      uploaderName: username.isEmpty ? null : deviantArtWellFormed(username),
       createdAt: published == null
           ? DateTime.fromMillisecondsSinceEpoch(0)
           : DateTime.fromMillisecondsSinceEpoch(published * 1000, isUtc: true),
@@ -713,8 +671,8 @@ Post? deviantArtPostFromWebSearchDeviation(Map<String, dynamic> json) {
         json['textContent'] as Map<String, dynamic>? ?? const {};
     final String title = deviantArtWellFormed(json['title']?.toString() ?? '');
     final String excerpt = deviantArtWellFormed(
-        _plainText(textContent['excerpt']?.toString()),
-      );
+      _plainText(textContent['excerpt']?.toString()),
+    );
     return Post(
       id: id,
       file: null,
@@ -732,7 +690,7 @@ Post? deviantArtPostFromWebSearchDeviation(Map<String, dynamic> json) {
         'general': [if (json['isAiGenerated'] == true) 'ai_generated'],
       },
       uploaderId: 0,
-      uploaderName: username.isEmpty ? null : username,
+      uploaderName: username.isEmpty ? null : deviantArtWellFormed(username),
       createdAt:
           DateTime.tryParse(json['publishedTime']?.toString() ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0),
@@ -770,7 +728,9 @@ Post deviantArtPostWithMetadata(Post post, Map<String, dynamic> metadata) {
       metadata['stats'] as Map<String, dynamic>? ?? const {};
   final int favourites = _intOf(stats['favourites']) ?? post.favCount;
   final int comments = _intOf(stats['comments']) ?? post.commentCount;
-  final String description = _plainText(metadata['description']?.toString());
+  final String description = deviantArtWellFormed(
+    _plainText(metadata['description']?.toString()),
+  );
   return Post(
     id: post.id,
     file: post.file,
@@ -783,7 +743,9 @@ Post deviantArtPostWithMetadata(Post post, Map<String, dynamic> metadata) {
     variants: post.variants,
     tags: {'general': tags},
     uploaderId: post.uploaderId,
-    uploaderName: post.uploaderName,
+    uploaderName: post.uploaderName == null
+        ? null
+        : deviantArtWellFormed(post.uploaderName!),
     createdAt: post.createdAt,
     updatedAt: post.updatedAt,
     score: favourites,
@@ -793,7 +755,9 @@ Post deviantArtPostWithMetadata(Post post, Map<String, dynamic> metadata) {
     favCount: favourites,
     isFavorited: metadata['is_favourited'] == true || post.isFavorited,
     commentCount: comments,
-    description: description.isEmpty ? post.description : description,
+    description: description.isEmpty
+        ? deviantArtWellFormed(post.description)
+        : description,
     sources: post.sources,
     pools: post.pools,
     relationships: post.relationships,

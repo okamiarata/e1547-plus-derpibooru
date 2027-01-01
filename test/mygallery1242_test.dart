@@ -20,7 +20,7 @@ void main() {
     Map<String, String> storage = const {};
     String? page;
     websitePageScriptRunner =
-        ({required pageUrl, required script, waitForLoad = false, seedCookies = const {}, seedWebStorage = const {}}) async {
+        ({required pageUrl, required script, waitForLoad = false, timeout, seedCookies = const {}, seedWebStorage = const {}}) async {
           page = pageUrl;
           seeded = seedCookies;
           storage = seedWebStorage;
@@ -54,7 +54,9 @@ void main() {
     );
     expect(posts, hasLength(1));
     expect(page, 'https://myhentaigallery.com/gpage/1');
-    expect(seeded.keys, containsAll(['session', 'cf_clearance']));
+    // §1296/§1387: stripped seed first, transport
+    // clearance never seeded on attempt 0.
+    expect(seeded.keys, ['session']);
     expect(storage, contains('token'));
   });
 
@@ -63,7 +65,7 @@ void main() {
         ({required host, required url, seedCookies = const {}, seedWebStorage = const {}}) async =>
             throw StateError('bridge');
     websitePageScriptRunner =
-        ({required pageUrl, required script, waitForLoad = false, seedCookies = const {}, seedWebStorage = const {}}) async =>
+        ({required pageUrl, required script, waitForLoad = false, timeout, seedCookies = const {}, seedWebStorage = const {}}) async =>
             jsonEncode({'outcome': 'ok', 'html': '<html>real /z/9</html>'});
     final html = await myGalleryHiddenDocument(
       'mymangagallery.com',
@@ -74,7 +76,7 @@ void main() {
 
   test('§1242 script empty shell is not a false empty listing', () async {
     websitePageScriptRunner =
-        ({required pageUrl, required script, waitForLoad = false, seedCookies = const {}, seedWebStorage = const {}}) async =>
+        ({required pageUrl, required script, waitForLoad = false, timeout, seedCookies = const {}, seedWebStorage = const {}}) async =>
             jsonEncode({
               'outcome': 'empty',
               'html': '<html><body>Sign in</body></html>',

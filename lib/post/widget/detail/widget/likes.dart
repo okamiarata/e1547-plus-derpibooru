@@ -7,7 +7,6 @@ import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:flutter/material.dart';
-import 'package:like_button/like_button.dart';
 
 /// Whether the app can add/remove a server-side favorite on
 /// [host]. Read-only sources (including Commissions.gg and the
@@ -569,7 +568,7 @@ class FavoriteButton extends StatelessWidget {
           builder: (context, state, mutate) {
             return InkResponse(
               onTap: state.isLoading ? null : () {},
-              child: LikeButton(
+              child: AnimatedLikeButton(
                 // §653: key by exact account + post. The
                 // package keeps internal state and only
                 // syncs when the prop changes, so switching
@@ -583,21 +582,9 @@ class FavoriteButton extends StatelessWidget {
                   '${client.identity.username ?? ''}|${post.id}',
                 ),
                 isLiked: liked,
-                // §1168: no count is shown, so the package's
-                // default 3px count padding must not shift
-                // the heart off-center in its circle; size
-                // follows the surrounding IconTheme (20 on
-                // tile bubbles, 24 in the detail FAB).
+                // §1378: own button, no count padding shift (§1168);
+                // size follows IconTheme (20 tile, 24 detail FAB).
                 size: IconTheme.of(context).size ?? 24,
-                likeCountPadding: EdgeInsets.zero,
-                circleColor: const CircleColor(
-                  start: Colors.pink,
-                  end: Colors.red,
-                ),
-                bubblesColor: const BubblesColor(
-                  dotPrimaryColor: Colors.pink,
-                  dotSecondaryColor: Colors.red,
-                ),
                 likeBuilder: (isLiked) => Icon(
                   isLiked ? Icons.favorite : Icons.favorite_border,
                   size: IconTheme.of(context).size ?? 24,
@@ -617,15 +604,18 @@ class FavoriteButton extends StatelessWidget {
                           duration: const Duration(seconds: 4),
                           content: Text(
                             context.tr(
-                              'Sign in to Newgrounds (Edit account) and save the website session to vote 5 stars. Guest browsing keeps working; bookmarks stay local.',
+                              isNewgroundsHost(client.identity.host)
+                                  ? 'Sign in to Newgrounds (Edit account) and save the website session to vote 5 stars. Guest browsing keeps working; bookmarks stay local.'
+                                  : 'Sign in on the website for this account (Edit account) and save the session with the checkmark to favorite posts.',
                             ),
                           ),
                         ),
                       );
                       return isLiked;
                     }
-                    if (isLiked) {
-                      // §938: no invented un-vote.
+                    if (isLiked && isNewgroundsHost(client.identity.host)) {
+                      // §938: no invented un-vote (Newgrounds only;
+                      // Philomena unfave is a real toggle).
                       messenger.showSnackBar(
                         SnackBar(
                           duration: const Duration(seconds: 4),

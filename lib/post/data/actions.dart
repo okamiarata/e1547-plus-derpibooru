@@ -20,7 +20,11 @@ import 'package:flutter/material.dart';
 /// results only (colon/spaced/OR queries never stamp,
 /// tagged posts never rewritten; detail fetch still
 /// replaces the partial with the real tags).
-Post stampPlainSearchTag(Post post, String query) {
+Post stampPlainSearchTag(
+  Post post,
+  String query, {
+  bool allowTagged = false,
+}) {
   final String tag = query.trim().toLowerCase();
   if (tag.isEmpty ||
       tag.contains(' ') ||
@@ -28,12 +32,21 @@ Post stampPlainSearchTag(Post post, String query) {
       tag.contains('~') ||
       tag.contains('#') ||
       tag.contains('*') ||
-      post.allTags.isNotEmpty) {
+      (!allowTagged && post.allTags.isNotEmpty) ||
+      post.hasTag(tag)) {
     return post;
   }
+  // §1377: Philomena canonicalizes an alias search to
+  // the real tag, so the returned posts do not carry
+  // the followed alias name and FollowSync counted
+  // them all as leftovers (Derpibooru leftover 24).
+  // The per-subscription search is the provenance:
+  // stamp the followed plain tag beside the real
+  // tags (detail fetch still replaces the partial).
   return post.copyWith(
     tags: {
-      'general': [tag],
+      ...post.tags,
+      'general': [...?post.tags['general'], tag],
     },
   );
 }

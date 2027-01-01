@@ -586,7 +586,11 @@ String myGalleryReadScript(String prefix) =>
     var body = (document.body && document.body.innerText || '').toLowerCase();
     var wall = /just a moment|checking your browser|verify you are human|cf-challenge|attention required/.test(body + ' ' + html.toLowerCase());
     var cards = new RegExp('/$prefix/[0-9]+').test(html) ||
-      /\\/tag\\/category|\\/$prefix\\/category\\/[0-9]+/.test(html);
+      /\\/tag\\/category|\\/$prefix\\/category\\/[0-9]+/.test(html) ||
+      (html.indexOf('/images/') !== -1 &&
+        (html.indexOf('/thumbnail/') !== -1 ||
+         html.indexOf('/original/') !== -1)) ||
+      html.indexOf('id="favorites"') !== -1;
     if (cards && !wall) {
       post(JSON.stringify({outcome: 'ok', html: html})); return;
     }
@@ -705,9 +709,28 @@ Future<String?> myGalleryHiddenDocument(
   );
   Object? runnerError;
   StackTrace? runnerStack;
-  for (int attempt = 0; attempt < attempts.length; attempt++) {
-    final Map<String, String> seedCookies = attempts[attempt];
-    if (reader != null) {
+  // §1387 (Okami 2027-01-01 13:49 CST, Android
+  // build §1352–§1375 log: Dio /gpage/1 403,
+  // hidden unusable attempt=0 seeded=3 ~82 s
+  // later, attempts=1, SessionDetect ready after
+  // reconnect yet Dio 403 again): seeded=3 has
+  // no transport cookie to strip, so §1311 seed
+  // variants collapse to ONE attempt and the
+  // listing leg never got the warm retry
+  // Favorites got in §1354 — first hidden
+  // navigation mints clearance second rides.
+  // Reader 12 s + runner bound 70 s burned in
+  // full, no kind naming wall/empty/timeout.
+  // One warm runner-only retry, plain listing
+  // read only (custom scripts never re-run).
+  String lastKind = 'none';
+  final Stopwatch watch = Stopwatch()..start();
+  for (int attempt = 0; attempt <= attempts.length; attempt++) {
+    final bool warm = attempt == attempts.length;
+    if (warm && (script != null || runner == null)) break;
+    final Map<String, String> seedCookies =
+        attempts[warm ? attempts.length - 1 : attempt];
+    if (reader != null && !warm) {
       try {
         final String html = await reader(
           host: config.base,
@@ -715,6 +738,7 @@ Future<String?> myGalleryHiddenDocument(
           seedCookies: seedCookies,
           seedWebStorage: seedStorage,
         ).timeout(readerTimeout);
+        lastKind = _looksLikeWall(html) ? 'reader-wall' : 'reader-empty';
         if (myGalleryHtmlUsable(html) &&
             myGalleryHtmlHasContent(html, config.prefix)) {
           _logger.info(
@@ -724,7 +748,8 @@ Future<String?> myGalleryHiddenDocument(
           );
           return html;
         }
-      } on Object {
+      } on Object catch (error) {
+        lastKind = hiddenSessionFailureOutcome(error);
         // §1242: a reader throw (headless bridge,
         // §1223 family) is not final — script leg.
       }
@@ -747,6 +772,9 @@ Future<String?> myGalleryHiddenDocument(
         // a false empty listing. Only its ok outcome
         // (real links painted, no wall) counts.
         final bool ok = decoded is Map && decoded['outcome'] == 'ok';
+        if (!ok) {
+          lastKind = 'script-${decoded is Map ? decoded['outcome'] : 'bad'}';
+        }
         if (ok && myGalleryHtmlUsable(html)) {
           _logger.info(
             'MyGallery leg=hidden outcome=ok attempt=$attempt '
@@ -758,10 +786,12 @@ Future<String?> myGalleryHiddenDocument(
       } on Object catch (error, stack) {
         runnerError = error;
         runnerStack = stack;
+        lastKind = hiddenSessionFailureOutcome(error);
       }
     }
     _logger.info(
       'MyGallery leg=hidden outcome=unusable attempt=$attempt '
+      'kind=$lastKind ms=${watch.elapsedMilliseconds} '
       'host=${config.name} seeded=${seedCookies.length} '
       'storage=${seedStorage.length}',
     );

@@ -12,7 +12,9 @@ void main() {
     expect(src, contains("'X-Linpx-Version': '1.0'"));
     expect(src, contains('status == 428'));
     expect(src, contains('pixiv/novel/\$id/cache'));
-    expect(src.toLowerCase(), isNot(contains('x-linpx-token')));
+    // §1383: token header only inside hidden page script
+    // (site-minted, never embedded, never in Dio headers).
+    expect(src, isNot(contains("'X-Linpx-Token'")));
   });
 
   test('wrapped cache payload unwraps to chapter text', () {

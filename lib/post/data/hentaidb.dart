@@ -867,28 +867,90 @@ Map<String, String> hentaiDbGuestHeaders({bool api = false}) => {
   'Accept-Language': 'es-MX,es;q=0.9,en;q=0.8',
 };
 
+/// §1385 (Okami 2027-01-01 13:38 CST, Android build
+/// §1352–§1375): /api/comics Dio 403, api-hidden
+/// error status=null standing=comics in ~95 ms,
+/// api-hidden standing=home burned the caller's
+/// 25 s, then ~8 /comics/<id> Dio 403 in one burst.
+/// The Dio wall was known only to enrichment
+/// (§1337) and only after its 8 parallel workers
+/// were already in flight, so every leg re-proved
+/// the same wall; and the hidden caller timeout
+/// (25 s) included serial-queue wait the executor
+/// budget (20 s mobile) never counted, abandoning
+/// a queued leg that then occupied the queue
+/// (class §1316/§1372). One shared wall stamp:
+/// any Dio 403/503/wall body arms it, later legs
+/// go straight to the hidden guest leg, and
+/// enrichment probes with ONE Dio read before any
+/// fan-out. Guest only; no session exists here.
+
+bool get _hentaiDbDioWalled =>
+    _hentaiDbDioWallUntil != null &&
+    DateTime.now().isBefore(_hentaiDbDioWallUntil!);
+
+void _noteHentaiDbDioWall() {
+  _hentaiDbDioWallUntil = DateTime.now().add(const Duration(minutes: 10));
+}
+
+/// §1385: a Dio read that answers again (the
+/// §1351 listing-then-api-retry shape) clears the
+/// stamp — the wall is proven gone, not assumed.
+void _clearHentaiDbDioWall() {
+  _hentaiDbDioWallUntil = null;
+}
+
+/// §1385: hidden legs whose failure is the helper
+/// itself (not mounted yet / a prior leg still
+/// pending / removed) get ONE warm retry on the
+/// same standing; a refused fetch (status) or a
+/// timeout never retries blind.
+bool hentaiDbHiddenWarmRetry(Object error) {
+  final String kind = hiddenSessionFailureOutcome(error);
+  return kind == 'failed-pending' ||
+      kind == 'failed-unsupported' ||
+      kind == 'failed-state';
+}
+
 Future<String> _fetchHtml(
   Dio dio,
   String url, {
   CancelToken? cancelToken,
   bool hiddenLeg = true,
 }) async {
-  try {
-    final Response<dynamic> response = await dio.get<dynamic>(
-      url,
-      options: Options(
-        responseType: ResponseType.plain,
-        headers: hentaiDbGuestHeaders(),
-      ),
-      cancelToken: cancelToken,
-    );
-    final String html = response.data?.toString() ?? '';
-    if (!_looksLikeWall(html)) return html;
-    _logger.info('HentaiDb leg outcome=wall');
-  } on DioException catch (e) {
-    _logger.info('HentaiDb leg outcome=error status=${e.response?.statusCode}');
-    if (e.response?.statusCode != 403 && e.response?.statusCode != 503) {
-      rethrow;
+  if (_hentaiDbDioWalled && !hiddenLeg) {
+    // §1385: wall already proven this run —
+    // enrichment answers unknown at once, no fresh
+    // Dio 403 to re-prove it. A user-opened page
+    // (hiddenLeg) still tries Dio once: the top
+    // listing read is itself the clearing leg
+    // behind the §1351 api-retry.
+    throw const HentaiDbException(_wallMessage);
+  } else {
+    try {
+      final Response<dynamic> response = await dio.get<dynamic>(
+        url,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: hentaiDbGuestHeaders(),
+        ),
+        cancelToken: cancelToken,
+      );
+      final String html = response.data?.toString() ?? '';
+      if (!_looksLikeWall(html)) {
+        _clearHentaiDbDioWall();
+        return html;
+      }
+      _noteHentaiDbDioWall();
+      _logger.info('HentaiDb leg outcome=wall');
+    } on DioException catch (e) {
+      _logger.info(
+        'HentaiDb leg outcome=error status=${e.response?.statusCode}',
+      );
+      if (e.response?.statusCode != 403 && e.response?.statusCode != 503) {
+        rethrow;
+      }
+      _noteHentaiDbDioWall();
     }
   }
   // §1045 (Okami 2026-12-25 21:32 CST): Manga also
@@ -917,18 +979,37 @@ Future<String> _fetchHtml(
       ? websiteDocumentReader
       : null;
   if (reader != null) {
-    try {
-      final String html = await reader(
-        host: hentaiDbBaseUrl,
-        url: url,
-      ).timeout(const Duration(seconds: 25));
-      if (html.isNotEmpty && !_looksLikeWall(html)) {
-        _logger.info('HentaiDb leg leg=hidden outcome=ok');
-        return html;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final Stopwatch watch = Stopwatch()..start();
+      try {
+        // §1385: caller bound = executor budget
+        // (20 s mobile) + serial-queue slack, never
+        // abandoning a queued leg in the queue.
+        final String html = await reader(
+          host: hentaiDbBaseUrl,
+          url: url,
+        ).timeout(const Duration(seconds: 40));
+        if (html.isNotEmpty && !_looksLikeWall(html)) {
+          _logger.info(
+            'HentaiDb leg leg=hidden outcome=ok '
+            'attempt=$attempt ms=${watch.elapsedMilliseconds}',
+          );
+          return html;
+        }
+        _logger.info(
+          'HentaiDb leg leg=hidden outcome=empty '
+          'attempt=$attempt ms=${watch.elapsedMilliseconds}',
+        );
+        break;
+      } on Object catch (error) {
+        _logger.info(
+          'HentaiDb leg leg=hidden outcome=error '
+          'kind=${hiddenSessionFailureOutcome(error)} '
+          'attempt=$attempt ms=${watch.elapsedMilliseconds}',
+        );
+        if (attempt == 0 && hentaiDbHiddenWarmRetry(error)) continue;
+        break;
       }
-      _logger.info('HentaiDb leg leg=hidden outcome=empty');
-    } on Object {
-      _logger.info('HentaiDb leg leg=hidden outcome=error');
     }
   }
   throw const HentaiDbException(_wallMessage);
@@ -1103,24 +1184,33 @@ Future<String> _fetchApi(
   final Uri uri = Uri.parse(
     '$hentaiDbBaseUrl$path',
   ).replace(queryParameters: query);
-  try {
-    final Response<dynamic> response = await dio.get<dynamic>(
-      uri.toString(),
-      options: Options(
-        responseType: ResponseType.plain,
-        headers: hentaiDbGuestHeaders(api: true),
-      ),
-      cancelToken: cancelToken,
-    );
-    final String body = response.data?.toString() ?? '';
-    if (body.isNotEmpty && !_looksLikeWall(body)) return body;
-  } on DioException catch (e) {
-    _logger.info(
-      'HentaiDb leg leg=api-dio outcome=error '
-      'status=${e.response?.statusCode}',
-    );
-    if (e.response?.statusCode != 403 && e.response?.statusCode != 503) {
-      rethrow;
+  if (_hentaiDbDioWalled) {
+    _logger.info('HentaiDb leg leg=api-dio outcome=skipped-wall');
+  } else {
+    try {
+      final Response<dynamic> response = await dio.get<dynamic>(
+        uri.toString(),
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: hentaiDbGuestHeaders(api: true),
+        ),
+        cancelToken: cancelToken,
+      );
+      final String body = response.data?.toString() ?? '';
+      if (body.isNotEmpty && !_looksLikeWall(body)) {
+        _clearHentaiDbDioWall();
+        return body;
+      }
+      if (body.isNotEmpty) _noteHentaiDbDioWall();
+    } on DioException catch (e) {
+      _logger.info(
+        'HentaiDb leg leg=api-dio outcome=error '
+        'status=${e.response?.statusCode}',
+      );
+      if (e.response?.statusCode != 403 && e.response?.statusCode != 503) {
+        rethrow;
+      }
+      _noteHentaiDbDioWall();
     }
   }
   // §1045: same hidden guest leg for the JSON API,
@@ -1138,29 +1228,40 @@ Future<String> _fetchApi(
       final String standingName = standing == '$hentaiDbBaseUrl/'
           ? 'home'
           : standing.split('/').last;
-      try {
-        final String body = await fetcher(
-          pageUrl: standing,
-          url: uri.toString(),
-          headers: const {'Accept': 'application/json'},
-        ).timeout(const Duration(seconds: 25));
-        if (body.isNotEmpty && !_looksLikeWall(body)) {
+      for (int attempt = 0; attempt < 2; attempt++) {
+        final Stopwatch watch = Stopwatch()..start();
+        try {
+          // §1385: executor budget + queue slack.
+          final String body = await fetcher(
+            pageUrl: standing,
+            url: uri.toString(),
+            headers: const {'Accept': 'application/json'},
+          ).timeout(const Duration(seconds: 40));
+          if (body.isNotEmpty && !_looksLikeWall(body)) {
+            _logger.info(
+              'HentaiDb leg leg=api-hidden outcome=ok '
+              'standing=$standingName attempt=$attempt '
+              'ms=${watch.elapsedMilliseconds}',
+            );
+            return body;
+          }
           _logger.info(
-            'HentaiDb leg leg=api-hidden outcome=ok '
-            'standing=$standingName',
+            'HentaiDb leg leg=api-hidden outcome=empty '
+            'standing=$standingName attempt=$attempt '
+            'ms=${watch.elapsedMilliseconds}',
           );
-          return body;
+          break;
+        } on Object catch (error) {
+          _logger.info(
+            'HentaiDb leg leg=api-hidden outcome=error '
+            'standing=$standingName attempt=$attempt '
+            'kind=${hiddenSessionFailureOutcome(error)} '
+            'status=${hentaiDbApiHiddenStatus(error)} '
+            'ms=${watch.elapsedMilliseconds}',
+          );
+          if (attempt == 0 && hentaiDbHiddenWarmRetry(error)) continue;
+          break;
         }
-        _logger.info(
-          'HentaiDb leg leg=api-hidden outcome=empty '
-          'standing=$standingName',
-        );
-      } on Object catch (error) {
-        _logger.info(
-          'HentaiDb leg leg=api-hidden outcome=error '
-          'standing=$standingName '
-          'status=${hentaiDbApiHiddenStatus(error)}',
-        );
       }
     }
   }
@@ -1248,8 +1349,7 @@ Future<Map<String, String>> _fetchEnrichHtml(
   final Map<String, String> out = {};
   final List<String> pending = paths.toSet().toList();
   if (pending.isEmpty) return out;
-  final DateTime now = DateTime.now();
-  if (_hentaiDbDioWallUntil != null && now.isBefore(_hentaiDbDioWallUntil!)) {
+  if (_hentaiDbDioWalled) {
     _logger.info(
       'HentaiDb leg leg=enrich-dio outcome=skipped-wall '
       'paths=${pending.length}',
@@ -1257,7 +1357,7 @@ Future<Map<String, String>> _fetchEnrichHtml(
   } else {
     int next = 0;
     bool walled = false;
-    Future<void> worker() async {
+    Future<void> worker({bool single = false}) async {
       while (!walled && next < pending.length) {
         final String path = pending[next++];
         try {
@@ -1272,17 +1372,23 @@ Future<Map<String, String>> _fetchEnrichHtml(
           // of the fan-out would only repeat the 403
           // burst in Okami's log.
           walled = true;
-          _hentaiDbDioWallUntil = DateTime.now().add(
-            const Duration(minutes: 10),
-          );
         } on Object {
           // 404/other: unknown for this path, the
           // hidden batch still gets its chance.
         }
+        if (single) break;
       }
     }
 
-    await Future.wait([for (int i = 0; i < 8; i++) worker()]);
+    // §1385: ONE Dio probe first. The old 8-worker
+    // fan-out was already in flight before the
+    // first 403 could break the circuit — exactly
+    // the ~8 detail 403s in Okami's log. Fan out
+    // only after the probe answers.
+    await worker(single: true);
+    if (!walled && next < pending.length) {
+      await Future.wait([for (int i = 0; i < 8; i++) worker()]);
+    }
   }
   final List<String> remaining = [
     for (final String path in pending)

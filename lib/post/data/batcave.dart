@@ -636,12 +636,113 @@ String? batCaveRootFallbackUrl(String url) =>
 /// Cloudflare message or a bare Dio 404.
 String batCaveFirstPage404Error() =>
     'BatCave respondió 404 en ambas formas de '
-    'primera página y la raíz, con y sin sesión '
+    'primera página, la raíz y el enlace de su '
+    'propia navegación, con y sin sesión '
     'guardada (tu sesión no se borró). El sitio '
     'sirve otra forma de Home: un HAR sanitizado '
     'de abrir Home en el navegador lo desbloquea '
     '(redacta Cookie/Authorization/CSRF/tokens '
     'también en body/URLs).';
+
+/// §1392 (Okami 2027-01-01 14:17 CST, PC build
+/// §1352–§1375, log Dio /comix/page/1/ 404 and
+/// hidden content=false status=404 twice, no
+/// variant=): that PC binary predates §1359, so
+/// guest/root legs never ran there. One honest
+/// leg was still untried before the Home HAR:
+/// stand on the root and follow the Comix /
+/// Characters link the site's own nav serves
+/// (§1214 favourites shape) — whatever first-page
+/// form the site itself links is the one that
+/// loads, never a guessed DLE route.
+String batCaveNavScript({required bool characters}) => """
+(function(){
+  var want = ${characters ? "'characters'" : "'comix'"};
+  var deadline = Date.now() + 22000;
+  var clicked = false;
+  var poll = function(){
+    var html = document.documentElement ? document.documentElement.outerHTML : '';
+    var cards = /\\/\\d+-[a-z0-9-]+\\.html/.test(html) ||
+      html.indexOf('/character/') >= 0;
+    if (clicked && cards) {
+      post(JSON.stringify({outcome: 'ok', path: location.pathname, html: html}));
+      return;
+    }
+    if (!clicked) {
+      var link = null;
+      document.querySelectorAll('a[href]').forEach(function(a){
+        if (link) return;
+        var href = (a.getAttribute('href') || '').toLowerCase();
+        var text = (a.textContent || '').trim().toLowerCase();
+        if (/doaction=(add|del)/.test(href)) return;
+        if (href.indexOf('/' + want) >= 0 ||
+            text === want || text === 'comics') link = a;
+      });
+      if (link) { clicked = true; link.click(); }
+      else if (Date.now() > deadline) {
+        post(JSON.stringify({outcome: 'no-link', path: location.pathname, html: ''}));
+        return;
+      }
+    }
+    if (Date.now() > deadline) {
+      post(JSON.stringify({outcome: 'no-content', path: location.pathname, html: ''}));
+      return;
+    }
+    setTimeout(poll, 700);
+  };
+  poll();
+})();
+""";
+
+Future<String?> _hiddenNavLeg(
+  String url,
+  int? status, {
+  Map<String, String>? sessionHeaders,
+  required String variant,
+}) async {
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  final int seeded = hiddenSeedCookies(sessionHeaders).length;
+  final int storage = customHostWebStorageRawEntries(sessionHeaders).length;
+  if (runner == null) {
+    _logger.info(
+      'BatCave leg=hidden outcome=no-runner variant=$variant '
+      'status=$status seeded=$seeded storage=$storage',
+    );
+    return null;
+  }
+  try {
+    final String text = await runner(
+      pageUrl: '$batCaveBaseUrl/',
+      script: batCaveNavScript(
+        characters: url.contains('/characters'),
+      ),
+      waitForLoad: true,
+      timeout: const Duration(seconds: 30),
+      seedCookies: hiddenSeedCookies(sessionHeaders),
+      seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
+    ).timeout(const Duration(seconds: 45));
+    final Object? decoded = jsonDecode(text);
+    final String outcome = decoded is Map
+        ? '${decoded['outcome'] ?? 'error'}'
+        : 'error';
+    final String path = decoded is Map ? '${decoded['path'] ?? ''}' : '';
+    final String html = decoded is Map ? '${decoded['html'] ?? ''}' : '';
+    final bool content = batCaveHtmlHasContent(html);
+    _logger.info(
+      'BatCave leg=hidden outcome=$outcome content=$content '
+      'variant=$variant path=$path status=$status '
+      'seeded=$seeded storage=$storage',
+    );
+    return content ? html : null;
+  } on Object catch (error) {
+    _logger.info(
+      'BatCave leg=hidden '
+      'outcome=${hiddenSessionFailureOutcome(error)} '
+      'variant=$variant status=$status seeded=$seeded storage=$storage',
+    );
+    return null;
+  }
+}
 
 /// §1359: hidden content legs in order — seeded
 /// form, seeded alternate, guest form, guest
@@ -673,6 +774,22 @@ Future<String?> _hiddenContentLegs(
       variant: leg.variant,
     );
     if (hidden != null && batCaveHtmlHasContent(hidden)) return hidden;
+  }
+  // §1392: follow the site's own nav link from
+  // the root, seeded then guest, before the HAR.
+  if (alternate != null) {
+    for (final leg in [
+      (headers: sessionHeaders, variant: 'nav'),
+      (headers: null, variant: 'nav-guest'),
+    ]) {
+      final String? hidden = await _hiddenNavLeg(
+        url,
+        status,
+        sessionHeaders: leg.headers,
+        variant: leg.variant,
+      );
+      if (hidden != null) return hidden;
+    }
   }
   return null;
 }

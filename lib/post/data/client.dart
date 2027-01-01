@@ -4494,7 +4494,18 @@ class PostClient {
             // figures) keep their searched plain tag as
             // provenance, or FollowSync can never assign
             // them to the follow that fetched them.
-            final Post stamped = stampPlainSearchTag(post, query);
+            final Post stamped = stampPlainSearchTag(
+              post,
+              query,
+              // §1380: Pixiv search is partial/tag-translated,
+              // returned posts carry the original tag, not
+              // the followed name (leftover 5) — same
+              // provenance stamp as Philomena §1377.
+              // §1386: MangaDex title search returns
+              // genre-tagged manga, not the followed
+              // word (leftover 3) — same stamp.
+              allowTagged: _isPhilomena || _isPixiv || _isMangaDex,
+            );
             if (seen.add(stamped.id)) posts.add(stamped);
           }
         } on Object catch (error, stack) {
@@ -8525,6 +8536,8 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) async {
+    // §1386: followed pool refs survive restarts.
+    await hydrateMangaDexRefs();
     final int pageNumber = page ?? 1;
     final MangaDexSearchQuery translated = mangaDexSearchQuery(
       query?['tags'] ?? '',
@@ -12100,6 +12113,39 @@ class PostClient {
   }
 
   final Map<String, List<String?>> _tumblrNextHrefs = {};
+  String? _tumblrCsrf;
+
+  /// §1376: dashboard csrf for the Dio feed leg,
+  /// cached per client; a 401 forces one refresh
+  /// (stale token) before the hidden leg. Never
+  /// logged, never persisted.
+  Future<String?> _tumblrDashboardCsrf(
+    String? sessionCookie, {
+    bool force = false,
+    CancelToken? cancelToken,
+  }) async {
+    if (sessionCookie == null) return null;
+    if (!force && _tumblrCsrf != null) return _tumblrCsrf;
+    try {
+      final Response dash = await dio.get(
+        'https://www.tumblr.com/dashboard',
+        options: Options(
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 15),
+          responseType: ResponseType.plain,
+          headers: {
+            'Accept': 'text/html,application/xhtml+xml',
+            'Cookie': sessionCookie,
+          },
+        ),
+        cancelToken: cancelToken,
+      );
+      _tumblrCsrf = tumblrCsrfTokenFromHtml(dash.data.toString());
+    } on Object {
+      if (force) _tumblrCsrf = null;
+    }
+    return _tumblrCsrf;
+  }
 
   /// §1304/§1347: connected OAuth session from the
   /// shared store — refreshed tokens persist, a failed
@@ -12441,6 +12487,11 @@ class PostClient {
             ).replace(queryParameters: route.query).toString();
         ({List<Post> posts, String? nextHref})? parsed;
         String leg = 'dio';
+        // §1391: last hidden signed= marker, so the
+        // final error names both reconnects when the
+        // OAuth grant and the web session are both dead
+        // instead of only OAuth (§1358 wording).
+        bool? tumblrHiddenSigned;
         // §1304: OAuth official API first; only an
         // empty/failed answer falls to the website
         // Dio + hidden legs below.
@@ -12474,44 +12525,56 @@ class PostClient {
         // §1029: explicit session cookie, any
         // capitalization (PawPalz §984 belt).
         final String? sessionCookie = tumblrSessionCookie(identity.headers);
-        try {
-          if (leg == 'oauth') throw const _TumblrOAuthAnswered();
-          final Response response = await dio.get(
-            fullUrl,
-            options: Options(
-              // §1286: bound the Dio leg — an
-              // unbounded replay held the skeleton
-              // before the hidden leg ever ran.
-              sendTimeout: const Duration(seconds: 15),
-              receiveTimeout: const Duration(seconds: 15),
-              responseType: ResponseType.json,
-              headers: {
-                'Accept': 'application/json',
-                'Referer': 'https://www.tumblr.com/dashboard',
-                'Origin': 'https://www.tumblr.com',
-                if (sessionCookie != null) 'Cookie': sessionCookie,
-              },
-            ),
-            cancelToken: cancelToken,
-          );
-          parsed = tumblrPostsFromApiJson(response.data);
-          if (parsed.posts.isEmpty) {
-            Logger('TumblrFeed').info(
-              'TumblrFeed leg=dio outcome=empty '
-              'status=${response.statusCode} '
-              'shape=${tumblrApiShape(response.data)} '
-              'route=${route.path} page=$pageNumber',
+        // §1376: cookie-only Dio replay 401'd with
+        // the session present; the site XHR carries
+        // x-csrf too. One stale-token refresh retry,
+        // then the hidden leg as before.
+        for (int attempt = 0; attempt < 2; attempt++) {
+          String? csrf;
+          try {
+            if (leg == 'oauth') throw const _TumblrOAuthAnswered();
+            csrf = await _tumblrDashboardCsrf(
+              sessionCookie,
+              force: attempt > 0,
+              cancelToken: cancelToken,
             );
+            final Response response = await dio.get(
+              fullUrl,
+              options: Options(
+                sendTimeout: const Duration(seconds: 15),
+                receiveTimeout: const Duration(seconds: 15),
+                responseType: ResponseType.json,
+                headers: tumblrFeedDioHeaders(
+                  sessionCookie: sessionCookie,
+                  csrf: csrf,
+                ),
+              ),
+              cancelToken: cancelToken,
+            );
+            parsed = tumblrPostsFromApiJson(response.data);
+            if (parsed.posts.isEmpty) {
+              Logger('TumblrFeed').info(
+                'TumblrFeed leg=dio outcome=empty '
+                'status=${response.statusCode} '
+                'shape=${tumblrApiShape(response.data)} '
+                'route=${route.path} page=$pageNumber '
+                'csrf=${csrf != null ? 'present' : 'none'}',
+              );
+            }
+            break;
+          } on _TumblrOAuthAnswered {
+            break;
+          } on DioException catch (e) {
+            Logger('TumblrFeed').info(
+              'TumblrFeed leg=dio outcome=error '
+              'status=${e.response?.statusCode} '
+              'route=${route.path} page=$pageNumber '
+              'attempt=$attempt '
+              'csrf=${csrf != null ? 'present' : 'none'} '
+              'cookie=${sessionCookie != null ? 'present' : 'none'}',
+            );
+            if (e.response?.statusCode != 401 || csrf == null) break;
           }
-        } on _TumblrOAuthAnswered {
-          // Official leg already answered (§1304).
-        } on DioException catch (e) {
-          Logger('TumblrFeed').info(
-            'TumblrFeed leg=dio outcome=error '
-            'status=${e.response?.statusCode} '
-            'route=${route.path} page=$pageNumber '
-            'cookie=${sessionCookie != null ? 'present' : 'none'}',
-          );
         }
         if (parsed == null || parsed.posts.isEmpty) {
           final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
@@ -12557,10 +12620,12 @@ class PostClient {
                         'status=${decoded['status']} '
                         'csrf=${decoded['csrf']} '
                         'signed=${decoded['signed']} '
+                        'retried=${decoded['retried']} '
                         'attempt=$attempt '
                         'seeded=${seed.length} '
                         'storage=${storage.length}',
                       );
+                      tumblrHiddenSigned = decoded['signed'] == true;
                       if (decoded['outcome'] == 'ok') {
                         text = '${decoded['body']}';
                         runnerAnswered = true;
@@ -12639,7 +12704,14 @@ class PostClient {
         // reconnect instead of sending Okami to the
         // website session that just saved fine.
         throw UnsupportedError(
-          tumblrOAuthSession.refreshDead
+          tumblrOAuthSession.refreshDead && tumblrHiddenSigned == false
+              ? 'Tumblr OAuth ya no acepta la conexión '
+                    'guardada (invalid_grant) y la sesión web '
+                    'tampoco aterrizó firmada; no se borró '
+                    'nada. Reconecta OAuth y la sesión web '
+                    'una vez en Editar cuenta y reintenta. '
+                    'Buscar user:<blog> sigue leyendo ese blog.'
+              : tumblrOAuthSession.refreshDead
               ? 'Tumblr OAuth ya no acepta la conexión '
                     'guardada (invalid_grant); no se borró '
                     'nada. Reconecta OAuth una vez en '
@@ -12770,19 +12842,25 @@ class PostClient {
       final String envelope = await runner(
         pageUrl: 'https://www.pawpalz.us/',
         waitForLoad: true,
+        // §1381: name the bound to the executor too —
+        // caller-only left the 40 s default killing
+        // the §1357 rescan/include legs on Android.
+        timeout: pawpalzHiddenRunnerTimeout,
         seedCookies: seed,
         seedWebStorage: storage,
         script: pawpalzHiddenScript(
           url: url,
           savedToken: pawpalzXsrfTokenFromHeaders(identity.headers) ?? '',
         ),
-      ).timeout(pawpalzHiddenRunnerTimeout);
+      ).timeout(pawpalzHiddenRunnerTimeout + pawpalzQueueSlack);
       final Object? decoded = jsonDecode(envelope);
       int hiddenStatus = 0;
       bool hasToken = false;
       int hiddenTries = 0;
       int hiddenDataCount = 0;
       String hiddenLens = '';
+      bool hiddenRotated = false;
+      bool hiddenSigned = false;
       Object? hiddenData;
       if (decoded is Map) {
         hiddenStatus = decoded['status'] is num
@@ -12798,6 +12876,10 @@ class PostClient {
             ? (decoded['dataCount'] as num).round()
             : 0;
         hiddenLens = decoded['lens']?.toString() ?? '';
+        // §1389: rotation/signed tell stale-token from
+        // seed-not-landing, never values.
+        hiddenRotated = decoded['rotated'] == true;
+        hiddenSigned = decoded['signed'] == true;
         final Object? body = decoded['body'];
         if (body is String && body.isNotEmpty) {
           // §1170: a wall/login HTML body must read as
@@ -12821,6 +12903,7 @@ class PostClient {
         'status=$hiddenStatus dioStatus=$dioStatus '
         'token=${hasToken ? 'present' : 'none'} '
         'tries=$hiddenTries data=$hiddenDataCount lens=$hiddenLens '
+        'rotated=$hiddenRotated signed=$hiddenSigned '
         'seeded=${seed.length} storage=${storage.length}',
       );
       if (!hiddenEmpty) return hiddenData;
@@ -12996,9 +13079,11 @@ class PostClient {
           savedToken: pawpalzXsrfTokenFromHeaders(identity.headers) ?? '',
         ),
         waitForLoad: true,
+        // §1381: like twin of the feed bound above.
+        timeout: pawpalzLikeHiddenRunnerTimeout,
         seedCookies: hiddenSeedCookies(identity.headers),
         seedWebStorage: customHostWebStorageRawEntries(identity.headers),
-      ).timeout(pawpalzLikeHiddenRunnerTimeout);
+      ).timeout(pawpalzLikeHiddenRunnerTimeout + pawpalzQueueSlack);
       Object? decoded;
       try {
         decoded = jsonDecode(envelope);
@@ -21275,8 +21360,19 @@ class PostClient {
     final Map<String, String> storage = customHostWebStorageRawEntries(
       identity.headers,
     );
+    // §1380 (Okami 2027-01-01 11:30 CST, Android R18
+    // build §1352–§1375): csrf challenge-page, hidden
+    // failed-timeout attempt=0 seeded=1 — with no
+    // transport seed differing, that was the ONLY
+    // attempt, so a cold navigation that timed out
+    // never got the warm retry §1300 intended. One
+    // warm retry of the last seed after a timeout
+    // (page may now stand cleared); an answered
+    // toggle still never re-posts.
+    bool warmRetried = false;
     for (int attempt = 0; attempt < attempts.length; attempt++) {
       final Map<String, String> seed = attempts[attempt];
+      final Stopwatch watch = Stopwatch()..start();
       try {
         final String raw = await poster(
           pageUrl: '$pixivBaseUrl/artworks/$illustId',
@@ -21308,6 +21404,7 @@ class PostClient {
           'attempt': attempt,
           'seeded': seed.length,
           'storage': storage.length,
+          'ms': watch.elapsedMilliseconds,
         });
         if (ok && bookmark && newId != null) {
           _pixivBookmarkIds[illustId] = newId;
@@ -21315,15 +21412,23 @@ class PostClient {
         if (ok && !bookmark) _pixivBookmarkIds.remove(illustId);
         return ok;
       } on Object catch (e) {
+        final String outcome = hiddenSessionFailureOutcome(e);
         _pixivLikeLogger.info('PixivLike leg', {
           'action': bookmark ? 'add' : 'delete',
           'leg': 'hidden',
           // §1206: name failure class, not bare error.
-          'outcome': hiddenSessionFailureOutcome(e),
+          'outcome': outcome,
           'attempt': attempt,
           'seeded': seed.length,
           'storage': storage.length,
+          'ms': watch.elapsedMilliseconds,
         });
+        if (outcome == 'failed-timeout' &&
+            attempt == attempts.length - 1 &&
+            !warmRetried) {
+          warmRetried = true;
+          attempt--;
+        }
       }
     }
     return false;
@@ -21549,6 +21654,13 @@ class PostClient {
           'status': e.response?.statusCode,
           'r18Identity': isPixivR18Host(identity.host),
         });
+        // §1380: a challenged home leg no longer ends
+        // the csrf walk — the artwork leg may answer.
+        if (leg.leg != legs.last.leg) {
+          lastOutcome = 'challenge-page';
+          lastStatus = e.response?.statusCode;
+          continue;
+        }
         if (e.response?.statusCode == 403) {
           throw const PixivChallengeException(
             pixivChallengeWithSessionHelp,
@@ -21575,7 +21687,9 @@ class PostClient {
         'r18Identity': isPixivR18Host(identity.host),
       });
       if (outcome == 'ok') return pixivCsrfToken(html)!;
-      if (outcome == 'challenge-page') {
+      // §1380: challenge on home, try artwork before
+      // giving up to the hidden leg.
+      if (outcome == 'challenge-page' && leg.leg == legs.last.leg) {
         throw PixivChallengeException(
           pixivChallengeWithSessionHelp,
           'challenge-page',

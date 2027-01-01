@@ -18,7 +18,6 @@ import 'package:e1547/studio/widget/section_folders.dart';
 import 'package:e1547/studio/widget/task5.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:like_button/like_button.dart';
 
 class PostSelectionAppBar extends StatelessWidget with AppBarBuilderWidget {
   const PostSelectionAppBar({super.key, required this.child});
@@ -85,20 +84,10 @@ class PostSelectionAppBar extends StatelessWidget with AppBarBuilderWidget {
         ))
           InkResponse(
             onTap: () {},
-            child: LikeButton(
-              // §1168: no count, no 3px count padding shift.
-              likeCountPadding: EdgeInsets.zero,
+            child: AnimatedLikeButton(
               isLiked:
                   data.selections.isNotEmpty &&
                   data.selections.every((post) => post.isFavorited),
-              circleColor: const CircleColor(
-                start: Colors.pink,
-                end: Colors.red,
-              ),
-              bubblesColor: const BubblesColor(
-                dotPrimaryColor: Colors.pink,
-                dotSecondaryColor: Colors.red,
-              ),
               likeBuilder: (bool isLiked) => Icon(
                 Icons.favorite,
                 color: isLiked

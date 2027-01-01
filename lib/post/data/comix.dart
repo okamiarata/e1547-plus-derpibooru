@@ -1480,7 +1480,8 @@ Future<List<Post>> comixSearch(
         script: comixApiListScript(comixApiListUrl(tags, page)),
         seedCookies: hiddenSeedCookies(sessionHeaders),
         seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-      ).timeout(const Duration(seconds: 25));
+        timeout: const Duration(seconds: 25),
+      ).timeout(const Duration(seconds: 40));
       final Object? decoded = jsonDecode(text);
       int status = 0;
       List<Post> posts = const [];
@@ -1514,7 +1515,8 @@ Future<List<Post>> comixSearch(
             : comixGenreScript(genre),
         seedCookies: hiddenSeedCookies(sessionHeaders),
         seedWebStorage: customHostWebStorageRawEntries(sessionHeaders),
-      ).timeout(const Duration(seconds: 25));
+        timeout: const Duration(seconds: 25),
+      ).timeout(const Duration(seconds: 40));
       final List<Post> posts = parseComixDomCards(jsonDecode(text));
       _logger.info(
         'Comix leg leg=hidden outcome=${posts.isEmpty ? 'empty' : 'ok'} '
@@ -1522,8 +1524,14 @@ Future<List<Post>> comixSearch(
         'genreId=${genreId == null ? 'none' : 'present'}',
       );
       if (posts.isNotEmpty) return posts;
-    } on Object {
-      _logger.info('Comix leg leg=hidden outcome=error page=$page');
+    } on Object catch (e) {
+      // §1384: name the failure kind (timeout vs runner
+      // vs parse) so the next log proves which leg died;
+      // Dio below still serves the list either way.
+      _logger.info(
+        'Comix leg leg=hidden outcome=error page=$page '
+        'kind=${e.runtimeType}',
+      );
     }
   }
   // §1031: Dio list API second leg for a genre, before

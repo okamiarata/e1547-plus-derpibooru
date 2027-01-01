@@ -12,7 +12,7 @@ void main() {
     // sanitized), signed markers are Favorites/users.
     expect(
       customHostCaptureSessionReady(
-        cookies: const {'nh_pref': 'x', '_ga': 'y'},
+        cookies: const {'access_token': 'token-value-0123456789', '_ga': 'y'},
         pageHtml:
             'Popular Now Favorites https://nhentai.net/favorites/ '
             'https://nhentai.net/users/okamiarata/ '
@@ -25,7 +25,7 @@ void main() {
     // Users href alone also proves it.
     expect(
       customHostCaptureSessionReady(
-        cookies: const {'nh_pref': 'x'},
+        cookies: const {'refresh_token': 'token-value-0123456789'},
         pageHtml: 'Popular Now https://nhentai.net/users/okamiarata/',
         pageUrl: 'https://nhentai.net/',
         host: 'nhentai.net',
@@ -36,7 +36,10 @@ void main() {
     // mention and a real-shaped cookie.
     expect(
       customHostCaptureSessionReady(
-        cookies: const {'nh_pref': 'x', 'cf_clearance': 'z'},
+        cookies: const {
+          'access_token': 'token-value-0123456789',
+          'cf_clearance': 'z',
+        },
         pageHtml: 'Popular Now Sign in Register /favorites/',
         pageUrl: 'https://nhentai.net/',
         host: 'nhentai.net',
@@ -56,7 +59,7 @@ void main() {
     // Login form never lights, whatever the jar holds.
     expect(
       customHostCaptureSessionReady(
-        cookies: const {'nh_pref': 'x'},
+        cookies: const {'refresh_token': 'token-value-0123456789'},
         pageHtml: 'Sign in <input type="password"> /favorites/',
         pageUrl: 'https://nhentai.net/login/',
         host: 'nhentai.net',

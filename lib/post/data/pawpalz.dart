@@ -149,6 +149,21 @@ const String pawpalzApiBase = 'https://www.pawpalz.us/api/v1';
 const Duration pawpalzHiddenRunnerTimeout = Duration(seconds: 55);
 const Duration pawpalzLikeHiddenRunnerTimeout = Duration(seconds: 50);
 
+/// §1381 (Okami 2027-01-01 11:35 CST Android, build
+/// §1352–§1375: «Pero pawpalz sigue sin cargar»,
+/// SessionDetect ready): §1357 widened the hidden
+/// script (4 omit tries + rescan + include retry)
+/// past the executor's unnamed 40 s default — the
+/// caller named 55 s only on its own .timeout(), so
+/// the mobile executor (total budget §1354) killed
+/// the leg before the rescan/include legs ever ran
+/// (class §1316/§1339/§1372). The bound now reaches
+/// the executor, the caller waits it plus queue
+/// slack (§1354 shape), and each fetch abort is 4 s
+/// so the whole script fits inside the bound with
+/// navigation/storage-reload room.
+const Duration pawpalzQueueSlack = Duration(seconds: 15);
+
 /// Like target registry: Post.id is a stable hash, the
 /// account write needs the real (item_type, item_id).
 final Map<int, ({String type, int itemId})> _pawpalzLikeTargets = {};
@@ -502,11 +517,21 @@ String? pawpalzXsrfTokenFromHeaders(Map<String, String>? headers) {
         final String key = item.key.toString().toLowerCase();
         final Object? value = item.value;
         if (value is! String || value.trim().length < 20) continue;
-        if (key.contains('xsrf') ||
-            key.contains('token') ||
-            key.contains('auth')) {
+        // §1389: name-aware like the cookie scan
+        // (§1349/§1357) — a refresh/dateExpired/fcm
+        // storage twin is not the x-xsrf-token, and
+        // longest-wins let it shadow the real token.
+        final bool twin =
+            key.contains('refresh') ||
+            key.contains('dateexpired') ||
+            key.contains('fcm');
+        if (!twin &&
+            (key.contains('xsrf') ||
+                key.contains('token') ||
+                key.contains('auth'))) {
           candidates.add(value.trim());
         }
+        if (twin) continue;
         // §1193: the long HAR token can sit nested in a
         // JSON storage value under an unrecognised key;
         // scan it like the hidden script does.
@@ -657,7 +682,7 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
       tries++;
       try {
         const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), 6000);
+        const timer = setTimeout(() => ctl.abort(), 4000);
         try {
           const res = await fetch(${jsonEncode(url)}, {
           credentials: credentials,
@@ -688,27 +713,45 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
     for (const token of ordered) {
       if (await tryToken(token, 'omit')) break;
     }
+    let rotated = false;
     if (!dataCount && ordered.length) {
-      // §1357: the SPA may refresh its token after
-      // load (refreshToken/dateExpiredToken cookies);
-      // the first scan raced it. One bounded rescan
-      // for candidates not already tried.
-      await new Promise((r) => setTimeout(r, 2500));
-      for (const c of collect()) {
-        if (tries >= 6) break;
-        if (ordered.includes(c)) continue;
-        ordered.push(c);
-        if (await tryToken(c, 'omit')) break;
+      // §1357/§1389 (Okami 2027-01-01 14:05 CST PC,
+      // build §1352–§1375: feed hidden empty tries=3
+      // data=0 token=present, SessionDetect ready +
+      // SessionSave saved, retry identical; log has
+      // no lens=, so that PC binary predates §1357):
+      // the SPA refreshes its token after load
+      // (refreshToken/dateExpiredToken cookies) and
+      // one 2.5 s rescan still raced it on desktop,
+      // where readiness answers on the committed
+      // document. Poll bounded ~10 s for a candidate
+      // not already tried (rotation), trying each
+      // new one token-only as it appears. Worst case
+      // 8 fetches x 4 s + 10 s poll + include fits
+      // the 55 s runner bound (§1381).
+      for (let i = 0; i < 20 && !dataCount && tries < 7; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        for (const c of collect()) {
+          if (tries >= 7) break;
+          if (ordered.includes(c)) continue;
+          rotated = true;
+          ordered.push(c);
+          if (await tryToken(c, 'omit')) break;
+        }
       }
     }
     if (!dataCount && ordered.length) {
-      await tryToken(ordered[0], 'include');
+      await tryToken(ordered[ordered.length - 1], 'include');
     }
+    const signed = /token=|just_logged_in|logout/i.test(document.cookie || '') ||
+      !!document.querySelector('a[href*="logout"]');
     post(JSON.stringify({
       status: status,
       hasToken: ordered.length > 0,
       tries: tries,
       dataCount: dataCount,
+      rotated: rotated,
+      signed: signed,
       lens: ordered.map((t) => t.length).join(','),
       body: body,
     }));

@@ -837,7 +837,7 @@ String deviantArtFlattenEditorText(String raw) {
       break;
     }
   }
-  return _htmlToPlainText(text);
+  return wellFormedUtf16(_htmlToPlainText(text));
 }
 
 /// Parses a Fimfiction story id from a bare id or story /
@@ -2877,8 +2877,8 @@ FanficStory deviantArtFanficFromOEmbed(
   Map<String, dynamic> json, {
   required String url,
 }) {
-  final String title = json['title']?.toString() ?? 'Untitled';
-  final String author = json['author_name']?.toString() ?? '';
+  final String title = wellFormedUtf16(json['title']?.toString() ?? 'Untitled');
+  final String author = wellFormedUtf16(json['author_name']?.toString() ?? '');
   final String? thumbnail = json['thumbnail_url']?.toString();
   final DeviantArtLink? parsed = parseDeviantArtLink(url);
   final String id = parsed?.deviationId?.toString() ?? url.split('-').last;
@@ -2891,7 +2891,9 @@ FanficStory deviantArtFanficFromOEmbed(
     source: deviantArtSource,
     sourceUrl: url,
     rating: rating,
-    synopsis: _htmlToPlainText(json['description']?.toString()),
+    synopsis: wellFormedUtf16(
+      _htmlToPlainText(json['description']?.toString()),
+    ),
     coverUrl: (thumbnail == null || thumbnail.isEmpty) ? null : thumbnail,
     tags: _tagsFromPayload(json['tags']),
     chapters: [FanficChapterMeta(externalId: id, title: title, link: url)],
@@ -3291,7 +3293,23 @@ FanficStory linpxStoryFromJson(Map<String, dynamic> payload) {
     throw const FanficException(prohibitedContentMessage);
   }
   final bool nsfw = _linpxNsfw(tags);
-  final String content = '${json['content'] ?? ''}';
+  // §1383: cache payload may name chapter text differently
+  // than HAR detail `content`; accept served variants only.
+  String content = '';
+  for (final String key in const [
+    'content',
+    'text',
+    'body',
+    'novelText',
+    'chapterContent',
+    'contentText',
+  ]) {
+    final Object? value = json[key];
+    if (value is String && value.trim().isNotEmpty) {
+      content = value;
+      break;
+    }
+  }
   // §1342: HAR detail content is single-newline paragraphs
   // (253 lines, 2 blank lines in the capture); splitting
   // only on blank lines fused the whole chapter into a
@@ -3336,6 +3354,96 @@ FanficStory linpxStoryFromJson(Map<String, dynamic> payload) {
         ? 'Linpx served no chapter text for this work; '
               'the source link stays.'
         : null,
+  );
+}
+
+/// §1383 (Okami 2027-01-01 11:43 CST Android build
+/// §1352–§1375): detail 428, cache ok text=absent
+/// repeated. §1375 cache fallback accepted metadata-only
+/// placeholder, so import never got chapter text. HAR
+/// detail needs frontend token minted by site itself;
+/// never embed captured token. Hidden leg stands on novel
+/// page: script tries storage token in-page (never posts
+/// it to Dart) fetching HAR detail shape, else extracts
+/// rendered reader text. Envelope kind/status only log.
+String linpxHiddenDetailScript(String id) =>
+    '''
+(async () => {
+  const send = (v) => { try { post(JSON.stringify(v)); } catch(e) {} };
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const tokens = () => {
+    const out = [];
+    for (const store of [localStorage, sessionStorage]) {
+      try {
+        for (let i = 0; i < store.length; i++) {
+          const k = store.key(i) || '';
+          if (!/token|linpx/i.test(k)) continue;
+          const v = store.getItem(k) || '';
+          if (v.length >= 8 && v.length <= 300) out.push(v);
+        }
+      } catch(e) {}
+    }
+    return [...new Set(out)].slice(0, 6);
+  };
+  const tryApi = async () => {
+    for (const token of tokens()) {
+      try {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 8000);
+        const res = await fetch('https://api.linpx.ink/pixiv/novel/$id', {
+          credentials: 'include', signal: ctl.signal,
+          headers: {'x-linpx-version': '1.0', 'x-linpx-token': token}
+        });
+        clearTimeout(timer);
+        const body = await res.text();
+        if (res.ok && body && body.includes('content')) {
+          return {kind: 'api', status: res.status, body};
+        }
+      } catch(e) {}
+    }
+    return null;
+  };
+  const domText = () => {
+    let best = '';
+    const sels = 'article, main, [class*="content"], [class*="reader"], [class*="novel"], div, section';
+    document.querySelectorAll(sels).forEach((el) => {
+      const t = (el.innerText || '').trim();
+      if (t.length > best.length && t.split('\\n').filter(x => x.trim()).length >= 5) best = t;
+    });
+    return best;
+  };
+  let api = await tryApi();
+  if (api) { send(api); return; }
+  for (let i = 0; i < 40; i++) {
+    const text = domText();
+    if (text.length >= 500) { send({kind: 'dom', status: 200, text}); return; }
+    if (i === 10 || i === 24) {
+      api = await tryApi();
+      if (api) { send(api); return; }
+    }
+    await sleep(500);
+  }
+  const text = domText();
+  send({kind: text ? 'dom' : 'none', status: 0, text});
+})();
+''';
+
+/// §1383: merge hidden DOM reader text into cache story
+/// (metadata/tags/hard-block already judged from cache).
+FanficStory linpxStoryWithReaderText(FanficStory story, String text) {
+  final List<JournalBlock> blocks = [
+    for (final String para in text.split(RegExp(r'\n+')))
+      if (para.trim().isNotEmpty) JournalBlock.text(para.trim()),
+  ];
+  if (blocks.isEmpty || story.chapters.isEmpty) return story;
+  final FanficChapterMeta chapter = story.chapters.first;
+  return story.copyWith(
+    wordCount: story.wordCount > 0 ? story.wordCount : text.length,
+    clearContentNote: true,
+    chapters: [
+      chapter.copyWith(blocks: blocks, words: text.length),
+      ...story.chapters.skip(1),
+    ],
   );
 }
 
@@ -4874,6 +4982,7 @@ class FanficClient {
       'X-Linpx-Version': '1.0',
     };
     Object? lastError;
+    FanficStory? cacheStory;
     for (final String variant in const ['detail', 'cache']) {
       try {
         final Response<String> response = await _dio.get<String>(
@@ -4894,13 +5003,20 @@ class FanficClient {
           );
         }
         final FanficStory story = linpxStoryFromJson(decoded);
-        if (!story.hasChapterText && variant == 'detail') {
+        if (!story.hasChapterText) {
+          // §1383: cache text=absent is not success; keep
+          // metadata for hard-block/merge, then hidden leg.
+          if (variant == 'cache') cacheStory = story;
           lastError = 'empty';
+          _linpxLogger.info(
+            'Linpx leg=detail outcome=ok variant=$variant '
+            'text=absent',
+          );
           continue;
         }
         _linpxLogger.info(
           'Linpx leg=detail outcome=ok variant=$variant '
-          'text=${story.hasChapterText ? 'present' : 'absent'}',
+          'text=present',
         );
         return story;
       } on FanficException {
@@ -4918,6 +5034,65 @@ class FanficClient {
         break;
       }
     }
+    // §1383 hidden leg on novel page (site mints token).
+    final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+    if (runner != null) {
+      try {
+        final String raw = await runner(
+          pageUrl: 'https://linpx.ink/pixiv/novel/$id',
+          script: linpxHiddenDetailScript(id),
+          waitForLoad: true,
+          timeout: const Duration(seconds: 45),
+        ).timeout(const Duration(seconds: 60));
+        final Object? envelope = jsonDecode(raw);
+        if (envelope is Map<String, dynamic>) {
+          final String kind = '${envelope['kind'] ?? 'none'}';
+          final Object? status = envelope['status'];
+          if (kind == 'api' && envelope['body'] is String) {
+            final Object? decoded = jsonDecode(envelope['body'] as String);
+            if (decoded is Map<String, dynamic>) {
+              final FanficStory story = linpxStoryFromJson(decoded);
+              _linpxLogger.info(
+                'Linpx leg=detail outcome=ok variant=hidden-api '
+                'status=$status '
+                'text=${story.hasChapterText ? 'present' : 'absent'}',
+              );
+              if (story.hasChapterText) return story;
+            }
+          } else if (kind == 'dom' &&
+              envelope['text'] is String &&
+              cacheStory != null) {
+            final FanficStory story = linpxStoryWithReaderText(
+              cacheStory,
+              envelope['text'] as String,
+            );
+            _linpxLogger.info(
+              'Linpx leg=detail outcome=ok variant=hidden-dom '
+              'status=$status '
+              'text=${story.hasChapterText ? 'present' : 'absent'}',
+            );
+            if (story.hasChapterText) return story;
+          } else {
+            _linpxLogger.info(
+              'Linpx leg=detail outcome=failed variant=hidden '
+              'kind=$kind status=$status',
+            );
+          }
+        }
+      } on FanficException {
+        rethrow;
+      } on Object catch (error) {
+        _linpxLogger.info(
+          'Linpx leg=detail outcome=${hiddenSessionFailureOutcome(error)} '
+          'variant=hidden',
+        );
+      }
+    } else {
+      _linpxLogger.info(
+        'Linpx leg=detail outcome=failed variant=hidden kind=no-runner',
+      );
+    }
+    if (cacheStory != null) return cacheStory;
     throw FanficException(
       'Linpx did not answer '
       '(${lastError is DioException ? (lastError.response?.statusCode ?? lastError.type.name) : lastError}).',

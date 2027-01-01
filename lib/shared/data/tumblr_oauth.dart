@@ -26,6 +26,12 @@ const String tumblrExpiresAtHeader = 'X-Tumblr-Expires-At';
 const String tumblrScopeHeader = 'X-Tumblr-Scope';
 const String tumblrOAuthUsernameHeader = 'X-Tumblr-OAuth-Username';
 
+/// §1391: persisted dead-grant marker (error code only,
+/// never a token) so a restart does not re-ask the token
+/// endpoint once per launch for a grant already proven
+/// dead. Reconnecting OAuth (update) clears it.
+const String tumblrRefreshDeadHeader = 'X-Tumblr-OAuth-Refresh-Dead';
+
 const List<String> tumblrOAuthHeaders = [
   tumblrConsumerKeyHeader,
   tumblrSecretKeyHeader,
@@ -34,6 +40,7 @@ const List<String> tumblrOAuthHeaders = [
   tumblrExpiresAtHeader,
   tumblrScopeHeader,
   tumblrOAuthUsernameHeader,
+  tumblrRefreshDeadHeader,
 ];
 
 class TumblrOAuthException implements Exception {
@@ -399,7 +406,14 @@ String? tumblrOAuthErrorCode(Object? data) {
 class TumblrOAuthSessionStore {
   TumblrOAuthSessionStore({Map<String, String>? headers, this.onHeadersChanged})
     : _headers = Map.of(headers ?? const {}),
-      _session = tumblrOAuthFromHeaders(headers);
+      _session = tumblrOAuthFromHeaders(headers) {
+    // §1391 (Okami 2027-01-01 14:13 CST, PC): the dead
+    // grant was only remembered in memory, so every
+    // launch burned one more invalid_grant refresh
+    // before the website legs. The persisted marker
+    // (code only) makes §1358 terminal across restarts.
+    _refreshDead = _headers[tumblrRefreshDeadHeader] == 'invalid_grant';
+  }
 
   final void Function(Map<String, String> headers)? onHeadersChanged;
 
@@ -430,7 +444,8 @@ class TumblrOAuthSessionStore {
     _session = session;
     _refreshFailedAt = null;
     _refreshDead = false;
-    _headers = {..._headers, ...session.toHeaders()};
+    _headers = {..._headers, ...session.toHeaders()}
+      ..remove(tumblrRefreshDeadHeader);
     onHeadersChanged?.call(Map.of(_headers));
   }
 
@@ -461,6 +476,8 @@ class TumblrOAuthSessionStore {
         _refreshFailedAt = DateTime.now();
         if (e is TumblrOAuthException && e.errorCode == 'invalid_grant') {
           _refreshDead = true;
+          _headers = {..._headers, tumblrRefreshDeadHeader: 'invalid_grant'};
+          onHeadersChanged?.call(Map.of(_headers));
         }
         onRefreshFailed?.call(e);
         return null;

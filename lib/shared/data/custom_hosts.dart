@@ -1627,6 +1627,93 @@ Map<String, String> customHostWebStorageRawEntries(
   return const {};
 }
 
+/// §1393 (Okami 2027-01-01 14:27 CST, PC): MangaDex
+/// Status saved locally «Sign in to sync» although a
+/// session was saved. Its Library sync is Bearer-only
+/// (auth._token.local / refresh in Web Storage); a
+/// cookie-only capture lit Confirm through the generic
+/// candidate-cookie + marker proof and saved a jar with
+/// no token, so every Status/Follows read fell back to
+/// guest-local under a «session saved» banner. The
+/// token entries are the session for this host, never
+/// cookies alone.
+bool mangaDexStorageHasToken(Map<String, String> webStorage) =>
+    customHostWebStorageSessionEntries(webStorage).entries.any((entry) {
+      final String key = entry.key.toLowerCase();
+      return key.contains('auth._token') ||
+          key.contains('auth._refresh') ||
+          key == 'access_token' ||
+          key == 'refresh_token' ||
+          key == 'accesstoken' ||
+          key == 'refreshtoken';
+    });
+
+bool mangaDexHeadersHaveToken(Map<String, String>? headers) =>
+    customHostWebStorageRawEntries(headers).entries.any((entry) {
+      final String key = entry.key.toLowerCase();
+      final String value = entry.value.trim().toLowerCase();
+      return (key.contains('auth._token') ||
+              key.contains('auth._refresh') ||
+              key == 'access_token' ||
+              key == 'refresh_token' ||
+              key == 'accesstoken' ||
+              key == 'refreshtoken') &&
+          value.length >= 20 &&
+          !value.contains('guest') &&
+          !value.contains('anonymous');
+    });
+
+/// §1394 (Okami 2027-01-01 14:33 CST, PC): nhentai
+/// «sigue sin mantener la sesion guardada» — reopening
+/// sign-in showed the guest Sign in/Register nav under
+/// a saved-session banner. Same class as MangaDex
+/// §1393: nhentai's account session IS its
+/// access_token/refresh_token cookies (Android log
+/// §1388 names exactly age_verified, refresh_token,
+/// access_token), but the §1040 proof accepted ANY
+/// non-transport cookie — age_verified alone lit
+/// Confirm beside the signed nav and saved a tokenless
+/// jar, and hasCustomHostSession then bannered it as
+/// a saved session forever. The token cookies are the
+/// session for this host, never age_verified alone.
+bool nhentaiCookiesHaveToken(Map<String, String> cookies) =>
+    cookies.entries.any((entry) {
+      final String name = entry.key.trim().toLowerCase();
+      final String value = entry.value.trim().toLowerCase();
+      return (name == 'access_token' || name == 'refresh_token') &&
+          value.length >= 8 &&
+          !value.contains('guest') &&
+          !value.contains('anonymous');
+    });
+
+bool nhentaiHeadersHaveToken(Map<String, String>? headers) {
+  if (headers == null) return false;
+  final Map<String, String> cookies = {};
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() != 'cookie') continue;
+    for (final String pair in entry.value.split(';')) {
+      final int split = pair.indexOf('=');
+      if (split <= 0) continue;
+      // §1388: last twin wins, like every merge here.
+      cookies[pair.substring(0, split).trim()] = pair
+          .substring(split + 1)
+          .trim();
+    }
+  }
+  return nhentaiCookiesHaveToken(cookies);
+}
+
+/// §1394: seed domain for a capture host. nhentai's
+/// token cookies are planted on the parent domain so
+/// both the apex sign-in page and a www canonical
+/// redirect receive them; a host-only apex seed is
+/// invisible after that redirect and the page opens
+/// guest over a saved session. One parent-domain
+/// cookie per name, never apex+www duplicates
+/// (§1166). Other hosts keep their seed domain.
+String captureSeedDomainForHost(String host, String domain) =>
+    bareCustomHostName(host) == 'nhentai.net' ? '.nhentai.net' : domain;
+
 /// The stored Bearer token for a source with a verified
 /// Bearer route (FurTrack's API host), preferring
 /// access/auth/token-shaped keys. Null when none is stored.
@@ -2633,26 +2720,11 @@ bool customHostCaptureSessionReady({
         html.contains('nhentai.net/users/') ||
         html.contains('/users/') ||
         (nhentaiUsername.isNotEmpty && html.contains('/$nhentaiUsername'));
-    final bool realCookie = cookies.entries.any((entry) {
-      final String name = entry.key.toLowerCase();
-      return entry.value.isNotEmpty &&
-          !name.startsWith('cf_') &&
-          !name.startsWith('__cf') &&
-          !name.startsWith('_ga') &&
-          !name.startsWith('_gid') &&
-          !name.contains('csrf') &&
-          !name.contains('xsrf') &&
-          !name.contains('consent') &&
-          !name.contains('cookie') &&
-          !name.contains('locale') &&
-          !name.contains('theme') &&
-          !name.contains('language');
-    });
-    final bool token = customHostWebStorageSessionEntries(
-      webStorage,
-    ).isNotEmpty;
+    // §1394: terminal proof — only the token cookies
+    // light Confirm; age_verified/any real cookie
+    // saved a tokenless jar (see nhentaiCookiesHaveToken).
     if (loginPage || (guestPrompt && !logoutMarker)) return false;
-    return (realCookie || token) && signedMarker;
+    return nhentaiCookiesHaveToken(cookies) && signedMarker;
   }
   // §1041: TMOHentai false negative (Okami
   // 2026-12-25 20:36 CST: «Tmohentai tampoco detecta
@@ -2765,6 +2837,23 @@ bool customHostCaptureSessionReady({
       return true;
     }
     if (bareHost == 'animeonsen.xyz' && loginForm) return false;
+  }
+  // §1393: MangaDex terminal proof — only its Web
+  // Storage auth token lights Confirm; a candidate
+  // cookie + signed marker saved a tokenless jar and
+  // Status stayed guest-local (see mangaDexStorageHasToken).
+  if (pageHost.endsWith('mangadex.org') || bareHost == 'mangadex.org') {
+    final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+    final bool loginPage =
+        pageHost.startsWith('auth.') ||
+        path.contains('login') ||
+        path.contains('sign-in') ||
+        path.contains('signin') ||
+        html.contains('type="password"') ||
+        html.contains("type='password'");
+    return !loginPage &&
+        pageHost.endsWith('mangadex.org') &&
+        mangaDexStorageHasToken(webStorage);
   }
   final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
   final bool loginPage =

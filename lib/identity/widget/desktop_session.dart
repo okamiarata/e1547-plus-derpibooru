@@ -573,7 +573,9 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
             WebviewCookie(
               name: e.key,
               value: e.value,
-              domain: domain,
+              // §1394: nhentai tokens on the parent
+              // domain (apex + www), never host-only.
+              domain: captureSeedDomainForHost(widget.identity.host, domain),
               path: '/',
               expires: null,
               secure: true,
@@ -903,8 +905,9 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
               ? weasylCaptureSessionReady(cookies: cookies, pageHtml: pageHtml, expectedUsername: widget.expectedUsername)
               : pageHtml != null && isItchHost(widget.identity.host)
               ? itchCaptureSessionReady(cookies: cookies, pageHtml: pageHtml, pageUrl: pageUrl, expectedUsername: widget.expectedUsername)
-              : pageHtml != null && (widget.identity.host.toLowerCase().contains('artistalley.org') || isPawchiveHost(widget.identity.host) || widget.identity.host.toLowerCase().contains('vgen.co'))
+              : pageHtml != null && (widget.identity.host.toLowerCase().contains('artistalley.org') || isPawchiveHost(widget.identity.host) || widget.identity.host.toLowerCase().contains('vgen.co') || isNhentaiHost(widget.identity.host))
               // §1174/§1180/§1220: name the Artist Alley / Pawchive / VGen proof leg.
+              // §1394: nhentai too — pageProof names the token proof.
               ? customHostCaptureSessionReady(cookies: cookies, pageHtml: pageHtml, pageUrl: pageUrl, expectedUsername: widget.expectedUsername, webStorage: _webStorage, host: widget.identity.host)
               : '-'} '
           'pair=${isRule34Host(widget.identity.host) ? (rule34CaptureSessionReady(pageHtml: pageHtml, pageUrl: pageUrl) ? 'found' : 'missing') : '-'} '

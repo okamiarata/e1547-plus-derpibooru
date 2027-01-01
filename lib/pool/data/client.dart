@@ -1384,6 +1384,7 @@ class PoolClient {
     required int id,
     CancelToken? cancelToken,
   }) async {
+    await hydrateMangaDexRefs();
     final MangaDexRef? ref = mangaDexRefForId(id);
     if (ref == null || ref.mangaId == null) {
       throw UnsupportedError(

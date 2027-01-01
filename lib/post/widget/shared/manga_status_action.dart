@@ -1,4 +1,5 @@
 import 'package:e1547/client/client.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -221,6 +222,21 @@ Future<void> setMangaLibraryStatus(
     client.dio,
     client.identity.headers,
   );
+  // §1393: a saved cookie jar without the auth token
+  // is not guest — name it, so the next log says
+  // reconnect-once instead of a plain sign-in prompt.
+  final bool storedNoToken =
+      bearer == null &&
+      !mangaDexHeadersHaveToken(client.identity.headers) &&
+      hasCustomHostSession(client.identity.headers);
+  Logger('MangaDexStatus').info(
+    'MangaDexStatus leg outcome=${bearer == null ? 'local' : 'sync'} '
+    'stored=${storedNoToken
+        ? 'cookie-only'
+        : bearer == null
+        ? 'guest'
+        : 'token'}',
+  );
   try {
     if (bearer == null) {
       settings.mangaLibraryLocalStatuses.value = mangaLibraryLocalRowsWith(
@@ -255,7 +271,9 @@ Future<void> setMangaLibraryStatus(
         content: Text(
           context.tr(
             bearer == null
-                ? 'Saved locally in ${status.label}. Sign in to sync your MangaDex Library.'
+                ? storedNoToken
+                      ? 'Saved locally in ${status.label}. Your saved MangaDex session has no auth token — reconnect it once in Edit account to sync your Library.'
+                      : 'Saved locally in ${status.label}. Sign in to sync your MangaDex Library.'
                 : 'Moved to ${status.label}',
           ),
         ),
@@ -335,38 +353,36 @@ void setToonkotsuLibraryStatus(
 /// with no verified account Library route. The copy
 /// names the selected source and says local; no sync
 /// is faked and MangaDex is never mentioned here.
-Future<void> showLocalMangaStatusPicker(
-  BuildContext context,
-  Post post,
-) async {
+Future<void> showLocalMangaStatusPicker(BuildContext context, Post post) async {
   final String host = context.read<Client>().identity.host;
   final String source = mangaSourceDisplayName(host);
-  final MangaLibraryStatus?
-  status = await showModalBottomSheet<MangaLibraryStatus>(
-    context: context,
-    builder: (context) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            title: Text(context.tr('Reading status')),
-            subtitle: Text(
-              context.tr(
-                'Saved locally on this device for $source. '
-                'This source has no verified account Library sync.',
+  final MangaLibraryStatus? status =
+      await showModalBottomSheet<MangaLibraryStatus>(
+        context: context,
+        builder: (context) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(context.tr('Reading status')),
+                subtitle: Text(
+                  context.tr(
+                    'Saved locally on this device for $source. '
+                    'This source has no verified account Library sync.',
+                  ),
+                ),
               ),
-            ),
+              for (final MangaLibraryStatus candidate
+                  in MangaLibraryStatus.values)
+                ListTile(
+                  leading: const Icon(Icons.menu_book),
+                  title: Text(context.tr(candidate.label)),
+                  onTap: () => Navigator.of(context).pop(candidate),
+                ),
+            ],
           ),
-          for (final MangaLibraryStatus candidate in MangaLibraryStatus.values)
-            ListTile(
-              leading: const Icon(Icons.menu_book),
-              title: Text(context.tr(candidate.label)),
-              onTap: () => Navigator.of(context).pop(candidate),
-            ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
   if (status == null || !context.mounted) return;
   setLocalMangaStatus(context, post: post, status: status);
 }

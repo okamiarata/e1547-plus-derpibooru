@@ -216,10 +216,6 @@ Dio createDefaultDio(
             : isPhilomenaHost(identity.host) ||
                   isFurAffinityHost(identity.host) ||
                   isFListHost(identity.host) ||
-                  // §984: PawPalz session was minted under
-                  // the captured browser agent; the app
-                  // agent answered no readable posts.
-                  isPawpalzHost(identity.host) ||
                   isCustomHostWebsiteSessionHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   AppInfo.instance.userAgent
@@ -271,7 +267,15 @@ Dio createDefaultDio(
                   // §1097: Hanimu session minted under
                   // the captured browser agent, like
                   // nhentai; no honest app agent here.
-                  isHanimuHost(identity.host)
+                  isHanimuHost(identity.host) ||
+                  // §984/§1381: PawPalz session minted
+                  // under the captured browser agent; the
+                  // app agent answered no readable posts,
+                  // yet it was the fallback when no agent
+                  // was captured (Android 2027-01-01
+                  // 11:35 CST, feed still not loading).
+                  // Browser agent like its sisters.
+                  isPawpalzHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   browserUserAgentForPlatform
             : AppInfo.instance.userAgent,

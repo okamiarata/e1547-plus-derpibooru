@@ -60,7 +60,22 @@ abstract class Post with _$Post implements PostSummary {
 
   const Post._();
 
-  factory Post.fromJson(dynamic json) => _$PostFromJson(json);
+  factory Post.fromJson(dynamic json) {
+    // §1379: cached posts from before §1369 can still carry
+    // a lone surrogate in description/uploader/tags; clean
+    // on read so TextSpan never throws at paint time.
+    final Post post = _$PostFromJson(json as Map<String, dynamic>);
+    return post.copyWith(
+      description: wellFormedUtf16(post.description),
+      uploaderName: post.uploaderName == null
+          ? null
+          : wellFormedUtf16(post.uploaderName!),
+      tags: {
+        for (final MapEntry<String, List<String>> e in post.tags.entries)
+          e.key: e.value.map(wellFormedUtf16).toList(),
+      },
+    );
+  }
 
   @override
   Iterable<String> get allTags => tags.values.expand((e) => e);
@@ -93,7 +108,17 @@ abstract class PartialPost with _$PartialPost implements PostSummary {
 
   const PartialPost._();
 
-  factory PartialPost.fromJson(dynamic json) => _$PartialPostFromJson(json);
+  factory PartialPost.fromJson(dynamic json) {
+    final PartialPost post = _$PartialPostFromJson(
+      json as Map<String, dynamic>,
+    );
+    return post.copyWith(
+      uploaderName: post.uploaderName == null
+          ? null
+          : wellFormedUtf16(post.uploaderName!),
+      tags: post.tags.map(wellFormedUtf16).toList(),
+    );
+  }
 
   @override
   Iterable<String> get allTags => tags;

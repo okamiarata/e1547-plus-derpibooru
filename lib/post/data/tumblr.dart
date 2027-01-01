@@ -919,6 +919,24 @@ String tumblrLikeHiddenScript({
 /// envelope now names signed= from the §976
 /// markers (logged_in=1 readable cookie, or logout
 /// text), never values.
+/// §1376 (Okami 2027-01-01 11:16 CST, build
+/// §1352–§1375): timeline Dio leg 401 with the
+/// session cookie present — it replayed cookie-only
+/// while the site's own XHR (and the hidden leg
+/// §1208, and the like §978) also carries `x-csrf`
+/// from the dashboard page. Dio feed headers now
+/// take that token; values never logged.
+Map<String, String> tumblrFeedDioHeaders({
+  String? sessionCookie,
+  String? csrf,
+}) => {
+  'Accept': 'application/json, text/plain, */*',
+  'Referer': 'https://www.tumblr.com/dashboard',
+  'Origin': 'https://www.tumblr.com',
+  if (sessionCookie != null) 'Cookie': sessionCookie,
+  if (csrf != null && csrf.isNotEmpty) 'x-csrf': csrf,
+};
+
 String tumblrFeedHiddenScript(String url) {
   return '''
     try {
@@ -930,30 +948,56 @@ String tumblrFeedHiddenScript(String url) {
           html.match(/csrf-token"[^>]*content="([^"]+)"/);
         if (!m) await new Promise((r) => setTimeout(r, 500));
       }
-      const pageHtml = document.documentElement.innerHTML;
-      const signed = /(?:^|;\\s*)logged_in=1(?:;|\$)/.test(document.cookie) ||
-        /log out|cerrar sesión|cerrar sesion/i.test(pageHtml);
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 12000);
-      let res;
-      let text;
-      try {
-        res = await fetch(${jsonEncode(url)}, {
-          credentials: 'include',
-          signal: ctrl.signal,
-          headers: Object.assign(
-            {'accept': 'application/json, text/plain, */*'},
-            m ? {'x-csrf': m[1]} : {},
-          ),
-        });
-        text = await res.text();
-      } finally { clearTimeout(timer); }
+      const scanCsrf = () => {
+        const html = document.documentElement.innerHTML;
+        return html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
+          html.match(/\\\\"csrfToken\\\\"\\s*:\\s*\\\\"([^\"\\\\]+)/) ||
+          html.match(/csrf-token"[^>]*content="([^"]+)"/);
+      };
+      const signedNow = () =>
+        /(?:^|;\\s*)logged_in=1(?:;|\$)/.test(document.cookie) ||
+        /log out|cerrar sesión|cerrar sesion/i.test(
+          document.documentElement.innerHTML);
+      const fetchFeed = async (token) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 12000);
+        try {
+          const res = await fetch(${jsonEncode(url)}, {
+            credentials: 'include',
+            signal: ctrl.signal,
+            headers: Object.assign(
+              {'accept': 'application/json, text/plain, */*'},
+              token ? {'x-csrf': token} : {},
+            ),
+          });
+          return {res: res, text: await res.text()};
+        } finally { clearTimeout(timer); }
+      };
+      let got = await fetchFeed(m ? m[1] : null);
+      let retried = false;
+      // §1391 (Okami 2027-01-01 14:13 CST, PC): hidden
+      // timeline 401 csrf=true right after SessionSave
+      // saved a ready capture, retry identical. The
+      // first csrf match can be the pre-hydration guest
+      // token; once the SPA settles the page mints the
+      // signed one. One in-page retry with a re-scanned
+      // token (read-only GET, token never leaves page).
+      if ((got.res.status === 401 || got.res.status === 403) && m) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const fresh = scanCsrf();
+        if (fresh) {
+          retried = true;
+          m = fresh;
+          got = await fetchFeed(fresh[1]);
+        }
+      }
       post(JSON.stringify({
-        outcome: res.ok ? 'ok' : 'status',
-        status: res.status,
+        outcome: got.res.ok ? 'ok' : 'status',
+        status: got.res.status,
         csrf: !!m,
-        signed: signed,
-        body: res.ok ? text : '',
+        signed: signedNow(),
+        retried: retried,
+        body: got.res.ok ? got.text : '',
       }));
     } catch(e) {
       post(JSON.stringify({

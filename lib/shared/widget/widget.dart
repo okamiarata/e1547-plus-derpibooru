@@ -1,5 +1,6 @@
 export 'account_page.dart';
 export 'action.dart';
+export 'animated_like_button.dart';
 export 'animation.dart';
 export 'app_sheet.dart';
 export 'appbar.dart';

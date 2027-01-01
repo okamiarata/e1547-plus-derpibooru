@@ -347,6 +347,16 @@ bool hasStoredWebsiteSession(Identity identity) {
     return identity.username != null &&
         (headers?[rule34ApiKeyHeader]?.isNotEmpty ?? false);
   }
+  // §1393: MangaDex Library sync is Bearer-only; a
+  // cookie-only jar is not a saved session for it.
+  if (isMangaDexHost(identity.host)) {
+    return mangaDexHeadersHaveToken(headers);
+  }
+  // §1394: nhentai's session is its token cookies; an
+  // age_verified-only jar is not a saved session.
+  if (isNhentaiHost(identity.host)) {
+    return nhentaiHeadersHaveToken(headers);
+  }
   // Custom Host / Streaming / Manga web sessions (Picarto
   // included): cookies or web-storage saved by the manual
   // Confirm tap are the session.
@@ -375,6 +385,12 @@ Map<String, String> storedWebsiteSessionCookies(Identity identity) {
       isBoothHost(identity.host) ||
       isFanboxHost(identity.host);
   if (!hasStoredWebsiteSession(identity) &&
+      // §1393: a tokenless MangaDex jar still seeds the
+      // reconnect page, so it can open signed in and the
+      // token capture (§1393 proof) can land.
+      // §1394: same for a tokenless nhentai jar.
+      !isMangaDexHost(identity.host) &&
+      !isNhentaiHost(identity.host) &&
       !(family &&
           (hasPixivFamilySession(identity.headers, 'pixiv.net') ||
               hasPixivFamilySession(identity.headers, 'fanbox.cc') ||

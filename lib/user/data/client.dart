@@ -146,6 +146,13 @@ class UserClient {
   /// user endpoint either.
   bool get _isTumblr => isTumblrHost(identity.host);
 
+  /// §1384: Comix and every known non-booru sister
+  /// without its own branch above has no e621-shaped
+  /// /users/<name>.json either (Comix 404 in Okami's
+  /// Android log 2027-01-01). Own profile is the
+  /// username itself, never an invented-route hit.
+  bool get _isKnownNonBooru => isKnownNonBooruHost(identity.host);
+
   /// §321: whether this source has a verified real Follow
   /// (watch/follow on the source itself, distinct from the
   /// local Subscribe). Pixiv (website session), Bluesky (AT
@@ -3165,6 +3172,19 @@ class UserClient {
       final String username = name.trim().replaceFirst('@', '');
       if (username.isEmpty) {
         throw UnsupportedError('Could not load user on Tumblr: no name.');
+      }
+      return User(
+        id: 0,
+        name: username,
+        avatarId: null,
+        about: null,
+        stats: null,
+      );
+    }
+    if (_isKnownNonBooru) {
+      final String username = name.trim().replaceFirst('@', '');
+      if (username.isEmpty) {
+        throw UnsupportedError('Could not load user: no name.');
       }
       return User(
         id: 0,

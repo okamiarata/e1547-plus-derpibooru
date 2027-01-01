@@ -1165,36 +1165,88 @@ String wildDreamToggleHiddenScript({
   var btn = document.querySelector('[id^="favbutton_"]');
   var signed = !!btn ||
     !!document.querySelector('a[href*="logout"], a[href*="signout"]');
-  if (desired !== null && btn) {
-    var oc = (btn.getAttribute('onclick') || '').toLowerCase();
-    var cls = (btn.className || '').toLowerCase();
-    var txt = (btn.textContent || '').toLowerCase();
-    var current = oc.indexOf('unfav') >= 0 ||
+  function favState(root) {
+    var b = root.querySelector('[id^="favbutton_"]');
+    if (!b) return null;
+    var oc = (b.getAttribute('onclick') || '').toLowerCase();
+    var cls = (b.className || '').toLowerCase();
+    var txt = (b.textContent || '').toLowerCase();
+    return oc.indexOf('unfav') >= 0 ||
       cls.indexOf('btn-success') >= 0 ||
       txt.indexOf('favorited already') >= 0;
-    if (current === desired) {
-      post(JSON.stringify({status: 200, text: 'already', signed: signed}));
-      return;
-    }
   }
+  if (desired !== null && btn && favState(document) === desired) {
+    post(JSON.stringify({
+      status: 200, text: 'already', signed: signed, verified: true
+    }));
+    return;
+  }
+  // §1382: bound the fetch itself — a hung toggle
+  // fetch never posted back and burned the whole
+  // 25 s leg budget as failed-timeout with no
+  // signed= evidence (Okami 2027-01-01 11:38 CST,
+  // Android build §1352–§1375, §1372 compiled).
+  var ctrl = new AbortController();
+  var timer = setTimeout(function(){ ctrl.abort(); }, 8000);
   fetch(${jsonEncode(url)}, {
     credentials: 'include',
+    signal: ctrl.signal,
     headers: {'X-Requested-With': 'XMLHttpRequest', 'Accept': '*/*'}
   }).then(function(r){
+    clearTimeout(timer);
     return r.text().then(function(t){
-      post(JSON.stringify({
-        status: r.status, text: t.trim().slice(0, 40), signed: signed
-      }));
+      var text = t.trim().slice(0, 40);
+      // §1390 (Okami 2027-01-01 14:07 CST, PC build
+      // §1352–§1375): leg=hidden outcome=ok yet the
+      // like errored for the user — the site's `1`
+      // alone was trusted with no state proof, and
+      // the log's status= was the walled Dio leg's
+      // 403, not the envelope's. Re-read the artwork
+      // page in-page and only call it ok when the
+      // favorite button now reads the desired state.
+      if (desired === null || text !== '1' || r.status >= 400) {
+        post(JSON.stringify({
+          status: r.status, text: text, signed: signed,
+          verified: desired === null ? null : false
+        }));
+        return;
+      }
+      var ctrl2 = new AbortController();
+      var timer2 = setTimeout(function(){ ctrl2.abort(); }, 8000);
+      fetch(location.href, {
+        credentials: 'include', signal: ctrl2.signal,
+        headers: {'Accept': 'text/html'}
+      }).then(function(r2){
+        clearTimeout(timer2);
+        return r2.text().then(function(html){
+          var doc = new DOMParser().parseFromString(html, 'text/html');
+          post(JSON.stringify({
+            status: r.status, text: text, signed: signed,
+            verified: favState(doc) === desired,
+            verifyStatus: r2.status
+          }));
+        });
+      }).catch(function(e2){
+        clearTimeout(timer2);
+        post(JSON.stringify({
+          status: r.status, text: text, signed: signed,
+          verified: false, verifyStatus: 0
+        }));
+      });
     });
   }).catch(function(e){
+    clearTimeout(timer);
     post(JSON.stringify({status: 0, text: 'fetch-error', signed: signed}));
   });
 })();
 ''';
 }
 
-/// Outcome of the hidden toggle envelope: only the
-/// site's own `1` (or already-in-state) confirms.
+/// Outcome of the hidden toggle envelope: the site's
+/// own `1` confirms only with the desired state
+/// verified on a re-read page (§1390 false ok on PC);
+/// already-in-state is verified by construction.
+/// Watch (desired unknown, verified null) keeps `1`.
 String wildDreamToggleHiddenOutcome(String envelope) {
   try {
     final Object? decoded = jsonDecode(envelope);
@@ -1202,13 +1254,38 @@ String wildDreamToggleHiddenOutcome(String envelope) {
       final int status = (decoded['status'] as num?)?.toInt() ?? 0;
       final String text = '${decoded['text'] ?? ''}'.trim();
       if (status < 400 && text == 'already') return 'already';
-      if (status < 400 && text == '1') return 'ok';
+      if (status < 400 && text == '1') {
+        return decoded['verified'] == false
+            ? 'failed-verify'
+            : 'ok';
+      }
       return status > 0 ? 'failed-status-$status' : 'unconfirmed';
     }
   } on Object {
     // fall through
   }
   return 'unconfirmed';
+}
+
+/// §1390: envelope fields for the leg log — the
+/// hidden leg's own status/verified, never values.
+({int status, bool? verified, int verifyStatus})
+wildDreamToggleHiddenEnvelope(String envelope) {
+  try {
+    final Object? decoded = jsonDecode(envelope);
+    if (decoded is Map) {
+      return (
+        status: (decoded['status'] as num?)?.toInt() ?? 0,
+        verified: decoded['verified'] is bool
+            ? decoded['verified'] as bool
+            : null,
+        verifyStatus: (decoded['verifyStatus'] as num?)?.toInt() ?? -1,
+      );
+    }
+  } on Object {
+    // fall through
+  }
+  return (status: 0, verified: null, verifyStatus: -1);
 }
 
 /// §1372: whether the hidden toggle page looked signed
@@ -1319,7 +1396,7 @@ Future<({int status, bool ok})> _wildDreamToggle(
   if (runner == null) {
     _logger.info('$leg leg=hidden outcome=no-runner status=$status');
   } else {
-    try {
+    {
       final Map<String, String> seed = hiddenSeedCookies({
         'cookie': cookie,
       });
@@ -1336,28 +1413,47 @@ Future<({int status, bool ok})> _wildDreamToggle(
       // executor default ran 40 s in the serial queue
       // (class §1306/§1354) — name the budget to the
       // executor and wait budget + queue slack.
-      final String envelope = await runner(
-        pageUrl: referer,
-        script: wildDreamToggleHiddenScript(url: url, desired: desired),
-        waitForLoad: true,
-        timeout: const Duration(seconds: 25),
-        seedCookies: seed,
-      ).timeout(const Duration(seconds: 40));
-      final String outcome = wildDreamToggleHiddenOutcome(envelope);
-      _logger.info(
-        '$leg leg=hidden outcome=$outcome status=$status '
-        'signed=${wildDreamToggleHiddenSigned(envelope)} '
-        'seeded=${seed.length}',
-      );
-      if (outcome == 'ok' || outcome == 'already') {
-        return (status: 200, ok: true);
+      // §1382: one warm retry after failed-timeout
+      // only (class §1300/§1354/§1380) — the page is
+      // already standing, so attempt 1 reuses it
+      // instead of re-navigating cold. A toggle that
+      // answered is never re-posted; if attempt 0
+      // landed but its answer was lost, the script's
+      // desired-state check answers 'already'.
+      for (int attempt = 0; attempt < 2; attempt++) {
+        final Stopwatch watch = Stopwatch()..start();
+        try {
+          final String envelope = await runner(
+            pageUrl: referer,
+            script: wildDreamToggleHiddenScript(url: url, desired: desired),
+            waitForLoad: true,
+            timeout: const Duration(seconds: 25),
+            seedCookies: seed,
+          ).timeout(const Duration(seconds: 40));
+          final String outcome = wildDreamToggleHiddenOutcome(envelope);
+          final env = wildDreamToggleHiddenEnvelope(envelope);
+          _logger.info(
+            '$leg leg=hidden outcome=$outcome dioStatus=$status '
+            'hiddenStatus=${env.status} verified=${env.verified} '
+            'verifyStatus=${env.verifyStatus} desired=$desired '
+            'signed=${wildDreamToggleHiddenSigned(envelope)} '
+            'seeded=${seed.length} attempt=$attempt '
+            'ms=${watch.elapsedMilliseconds}',
+          );
+          if (outcome == 'ok' || outcome == 'already') {
+            return (status: 200, ok: true);
+          }
+          break;
+        } on Object catch (error) {
+          final String outcome = hiddenSessionFailureOutcome(error);
+          _logger.info(
+            '$leg leg=hidden outcome=$outcome status=$status '
+            'seeded=${seed.length} attempt=$attempt '
+            'ms=${watch.elapsedMilliseconds}',
+          );
+          if (outcome != 'failed-timeout' || attempt == 1) break;
+        }
       }
-    } on Object catch (error) {
-      _logger.info(
-        '$leg leg=hidden '
-        'outcome=${hiddenSessionFailureOutcome(error)} '
-        'status=$status',
-      );
     }
   }
   _logger.info('$leg leg outcome=unconfirmed status=$status');

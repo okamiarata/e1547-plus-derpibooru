@@ -12,9 +12,11 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const String mangaDexHost = 'https://mangadex.org';
 const String mangaDexApiBase = 'https://api.mangadex.org';
@@ -156,11 +158,95 @@ class MangaDexRef {
 
 final Map<int, MangaDexRef> _mangaDexRefs = {};
 
+/// §1386: a followed MangaDex pool persists as
+/// `pool:<syntheticId>` in FollowSync, but the ref it
+/// points at (manga UUID + language) lived only in
+/// memory — after a restart the sync died with "pool
+/// is not loaded yet" and the follow never updated.
+/// Refs with a mangaId are persisted (capped) and
+/// rehydrated before sync/search/pool reads. No
+/// session data: only public manga/chapter UUIDs.
+const String _mangaDexRefsPrefsKey = 'mangadex_refs_v1';
+bool _mangaDexRefsHydrated = false;
+Future<void>? _mangaDexRefsPersisting;
+
 void registerMangaDexRef(int syntheticId, MangaDexRef ref) {
   _mangaDexRefs[syntheticId] = ref;
+  if (ref.mangaId != null) {
+    _mangaDexRefsPersisting ??= Future<void>.delayed(
+      const Duration(milliseconds: 500),
+      () async {
+        _mangaDexRefsPersisting = null;
+        try {
+          final entries = _mangaDexRefs.entries
+              .where((e) => e.value.mangaId != null)
+              .toList();
+          final capped = entries.length > 500
+              ? entries.sublist(entries.length - 500)
+              : entries;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(
+            _mangaDexRefsPrefsKey,
+            jsonEncode({
+              for (final e in capped)
+                '${e.key}': {
+                  'kind': e.value.kind,
+                  'id': e.value.id,
+                  'mangaId': e.value.mangaId,
+                  'chapterId': e.value.chapterId,
+                  'language': e.value.language,
+                  'name': e.value.name,
+                },
+            }),
+          );
+        } on Object {
+          // Persistence is best-effort; in-memory refs
+          // still serve this session.
+        }
+      },
+    );
+  }
 }
 
 MangaDexRef? mangaDexRefForId(int syntheticId) => _mangaDexRefs[syntheticId];
+
+@visibleForTesting
+void debugResetMangaDexRefs() {
+  _mangaDexRefs.clear();
+  _mangaDexRefsHydrated = false;
+}
+
+/// §1386: load persisted refs once; in-memory (fresher)
+/// entries win. Safe to call before every read.
+Future<void> hydrateMangaDexRefs() async {
+  if (_mangaDexRefsHydrated) return;
+  _mangaDexRefsHydrated = true;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final String? raw = prefs.getString(_mangaDexRefsPrefsKey);
+    if (raw == null || raw.isEmpty) return;
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is! Map) return;
+    for (final entry in decoded.entries) {
+      final int? id = int.tryParse('${entry.key}');
+      final Object? value = entry.value;
+      if (id == null || value is! Map) continue;
+      _mangaDexRefs.putIfAbsent(
+        id,
+        () => MangaDexRef(
+          kind: '${value['kind'] ?? 'pool'}',
+          id: '${value['id'] ?? ''}',
+          mangaId: value['mangaId'] as String?,
+          chapterId: value['chapterId'] as String?,
+          language: value['language'] as String?,
+          name: value['name'] as String?,
+        ),
+      );
+    }
+  } on Object {
+    // Corrupt cache never blocks a read.
+  }
+}
 
 String mangaDexMangaUrl(String mangaId) => '$mangaDexHost/title/$mangaId';
 

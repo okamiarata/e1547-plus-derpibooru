@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:async/async.dart';
 import 'package:collection/collection.dart';
+import 'package:dio/dio.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
@@ -13,6 +14,19 @@ import 'package:e1547/tag/tag.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/foundation.dart';
 import 'package:rxdart/rxdart.dart';
+
+/// §1377: a 429/501 during FollowSync is the host
+/// saying stop (Derpibooru artist search 429 then
+/// 501, Sync failed, remaining follows abandoned
+/// mid-sync and re-burst next time). The sync ends
+/// gracefully instead: follows already refreshed
+/// stay saved, the rest stay outdated for the next
+/// sync, and nothing else is sent into the limit.
+int? followSyncRateLimitStatus(Object error) {
+  if (error is! DioException) return null;
+  final int? status = error.response?.statusCode;
+  return status == 429 || status == 501 ? status : null;
+}
 
 class FollowSync {
   FollowSync({
@@ -111,6 +125,9 @@ class FollowSync {
 
   Future<void> _run() async {
     logger.info('Sync started for {user} on {host}');
+    // §1386: followed MangaDex pool refs are persisted;
+    // load them before any pool: follow refreshes.
+    await hydrateMangaDexRefs();
     try {
       if (force ?? false) {
         logger.debug('Force refreshing all follows');
@@ -130,6 +147,7 @@ class FollowSync {
       // searches every second (FurAffinity leftover 72,
       // Dio 503 + hidden ok, until the host limited).
       final Set<int> attemptedSingles = {};
+      final Set<int> attemptedMultiples = {};
       while (!cancelled) {
         List<Follow> follows = [];
 
@@ -156,19 +174,58 @@ class FollowSync {
             .toList();
         if (singles.isNotEmpty) {
           attemptedSingles.addAll(singles.take(40).map((e) => e.id));
-          List<Follow> updates = await _refreshSingles(singles);
-          await repository.transaction(() async {
-            for (final update in updates) {
-              await repository.replace(update);
+          try {
+            List<Follow> updates = await _refreshSingles(singles);
+            await repository.transaction(() async {
+              for (final update in updates) {
+                await repository.replace(update);
+              }
+            });
+          } on Object catch (error) {
+            final int? limited = followSyncRateLimitStatus(error);
+            if (limited != null) {
+              logger.info(
+                'Sync rate-limited status={status}, stopping',
+                {'status': limited},
+              );
+              break;
             }
-          });
+            logger.info('Sync singles skipped: {error}', {
+              'error': error.runtimeType.toString(),
+            });
+          }
           continue;
         }
 
-        List<Follow> multiples = follows.whereNot(singles.contains).toList();
+        // §1377: attempted singles are not multiples.
+        // `whereNot(singles.contains)` reclassified a
+        // leftover single follow as a multiple and
+        // re-searched it one by one in the same sync,
+        // feeding the 429/501 burst. Multiples are
+        // only colon/spaced follows not yet attempted;
+        // one failing multiple never kills the rest.
+        List<Follow> multiples = follows
+            .where((e) => !e.isSingle && !attemptedMultiples.contains(e.id))
+            .toList();
         if (multiples.isNotEmpty) {
-          Follow update = await _refreshMultiples(multiples);
-          await repository.replace(update);
+          attemptedMultiples.add(multiples.first.id);
+          try {
+            Follow update = await _refreshMultiples(multiples);
+            await repository.replace(update);
+          } on Object catch (error) {
+            final int? limited = followSyncRateLimitStatus(error);
+            if (limited != null) {
+              logger.info(
+                'Sync rate-limited status={status}, stopping',
+                {'status': limited},
+              );
+              break;
+            }
+            logger.info('Sync follow skipped tags={tags}: {error}', {
+              'tags': multiples.first.tags,
+              'error': error.runtimeType.toString(),
+            });
+          }
           continue;
         }
 
@@ -196,7 +253,10 @@ class FollowSync {
       for (final follow in follows) {
         result.putIfAbsent(follow, () => []);
         for (final post in posts) {
-          if (post.hasTag(follow.alias ?? follow.tags)) {
+          // §1377: match the followed tag itself too,
+          // not only a stored alias that may be stale.
+          if (post.hasTag(follow.tags) ||
+              (follow.alias != null && post.hasTag(follow.alias!))) {
             result.update(follow, (value) => value..add(post));
           }
         }

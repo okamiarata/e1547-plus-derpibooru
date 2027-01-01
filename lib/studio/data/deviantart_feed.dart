@@ -25,10 +25,12 @@ FeedSubscription deviantArtEntriesFeedSubscription() => FeedSubscription(
   title: deviantArtEntriesFeedTitle,
 );
 
-String _plain(String? html) => (html ?? '')
-    .replaceAll(RegExp(r'<[^>]*>'), ' ')
-    .replaceAll(RegExp(r'\s+'), ' ')
-    .trim();
+String _plain(String? html) => wellFormedUtf16(
+  (html ?? '')
+      .replaceAll(RegExp(r'<[^>]*>'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim(),
+);
 
 /// One normalized entry (see `deviantArtEntryDeviation`) as a
 /// feed item, or `null` when it carries no exact link. The
@@ -39,7 +41,9 @@ FeedItem? deviantArtEntryFeedItem(Map<String, dynamic> entry) {
   if (link.isEmpty) return null;
   final Map<String, dynamic> author =
       entry['author'] as Map<String, dynamic>? ?? const {};
-  final String username = author['username']?.toString().trim() ?? '';
+  final String username = wellFormedUtf16(
+    author['username']?.toString().trim() ?? '',
+  );
   final String title = _plain(entry['title']?.toString());
   final String excerpt = _plain(
     entry['excerpt']?.toString() ?? entry['body']?.toString(),
@@ -210,7 +214,9 @@ FeedItem? deviantArtDeviationFeedItem(
   if (link.isEmpty) return null;
   final Map<String, dynamic> author =
       deviation['author'] as Map<String, dynamic>? ?? const {};
-  final String username = author['username']?.toString().trim() ?? '';
+  final String username = wellFormedUtf16(
+    author['username']?.toString().trim() ?? '',
+  );
   String? image;
   for (final String key in const ['preview', 'content']) {
     final Object? nested = deviation[key];
