@@ -99,6 +99,30 @@ typedef WebsitePageScriptRunner =
 
 WebsitePageScriptRunner? websitePageScriptRunner;
 
+/// §1350 (Okami 2026-12-31 21:03 CST PC, build
+/// §1322–§1343: «sigue sin reproducirse bien
+/// hanime», fallback window dead poster again):
+/// the §1070 warm second Hanime probe was never
+/// warm — the page-script runner always navigates,
+/// so attempt 1 reloaded the episode page,
+/// poster and preroll back up, handshake state
+/// gone, and the same 24 s probe died the same
+/// way into the §852 window. This runner runs
+/// the script on the page the hidden session
+/// already stands on when it is that page (no
+/// reload, preroll/handshake state kept), and
+/// navigates normally otherwise. Separate from
+/// [WebsitePageScriptRunner] so its many test
+/// fakes keep their shape.
+typedef WebsiteStandingPageScriptRunner =
+    Future<String> Function({
+      required String pageUrl,
+      required String script,
+      Duration? timeout,
+    });
+
+WebsiteStandingPageScriptRunner? websiteStandingPageScriptRunner;
+
 /// Posts [body] as JSON to [url] from inside the hidden
 /// WebView, standing on [pageUrl] (§312 FANBOX like/follow).
 /// This is the write twin of [WebsiteJsonFetcher]: the
@@ -320,23 +344,33 @@ String hiddenSessionHostKey(String host) {
 /// born guest, so every hidden like leg ran signed
 /// out. Values never log.
 Map<String, String> hiddenSeedCookies(Map<String, String>? headers) {
-  String? cookie;
-  for (final MapEntry<String, String> e in (headers ?? const {}).entries) {
-    if (e.key.toLowerCase() == 'cookie') cookie = e.value;
-  }
+  // §1345 (Okami 2026-12-31 20:47 CST, PC build
+  // §1322–§1343): nhentai SessionSave saved
+  // access/refresh yet like/Favorites 401 in Dio
+  // and hidden, token=unknown. §1329 duplicated-jar
+  // class unswept here: last cookie-cased entry won
+  // whole, so a stale `Cookie` row shadowed the
+  // just-saved `cookie` jar (or vice versa). Merge
+  // every cookie-cased entry, later entry wins per
+  // name; first occurrence wins inside one entry
+  // (§1164). Surrounding quotes a jar adds are not
+  // part of the value (Pixiv normalize shape) — a
+  // quoted access_token is no JWT and 401s as-is.
   final Map<String, String> out = {};
-  for (final String pair in (cookie ?? '').split(';')) {
-    final int i = pair.indexOf('=');
-    if (i <= 0) continue;
-    final String name = pair.substring(0, i).trim();
-    final String value = pair.substring(i + 1).trim();
-    // §1164: first occurrence wins, same pair Dio
-    // sends (§1098 nhentai) — last-wins seeded the
-    // stale host/domain duplicate into the hidden
-    // session while Dio sent the fresh one, so the
-    // hidden like leg ran a dead session.
-    if (name.isNotEmpty && value.isNotEmpty) {
-      out.putIfAbsent(name, () => value);
+  for (final MapEntry<String, String> e in (headers ?? const {}).entries) {
+    if (e.key.toLowerCase() != 'cookie') continue;
+    final Set<String> seenInEntry = {};
+    for (final String pair in e.value.split(';')) {
+      final int i = pair.indexOf('=');
+      if (i <= 0) continue;
+      final String name = pair.substring(0, i).trim();
+      String value = pair.substring(i + 1).trim();
+      if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+        value = value.substring(1, value.length - 1).trim();
+      }
+      if (name.isEmpty || value.isEmpty) continue;
+      if (!seenInEntry.add(name)) continue;
+      out[name] = value;
     }
   }
   return out;
@@ -353,17 +387,13 @@ Map<String, String> hiddenSeedCookies(Map<String, String>? headers) {
 /// and Tumblr seeded its whole 23-cookie jar.
 /// Session/storage seed intact; the top-level
 /// navigation mints its own clearance.
-const Set<String> transportSeedCookieNames = {
-  'cf_clearance',
-  '__cf_bm',
-};
+const Set<String> transportSeedCookieNames = {'cf_clearance', '__cf_bm'};
 
 Map<String, String> hiddenSeedCookiesWithoutTransport(
   Map<String, String>? headers,
-) => hiddenSeedCookies(headers)
-  ..removeWhere(
-    (name, value) => transportSeedCookieNames.contains(name),
-  );
+) =>
+    hiddenSeedCookies(headers)
+      ..removeWhere((name, value) => transportSeedCookieNames.contains(name));
 
 /// §1161: site XHR write headers shared by Dio like
 /// legs (Itaku §1159 pattern): Referer/Origin of the

@@ -4339,6 +4339,19 @@ const findStream = (deep) => {
 // gates the handshake can finish; see
 // hiddenWebSessionSilenceJs.
 try { window.__fluffyProbeMuted = true; } catch (e) {}
+// §1350: posting ends the probe — hand the page
+// back to §902 silence (flag cleared, media
+// paused) instead of leaving the hidden episode
+// playing muted behind the stage/fallback.
+const finish = (value) => {
+  try {
+    window.__fluffyProbeMuted = false;
+    document.querySelectorAll('video').forEach((v) => {
+      try { v.pause(); } catch (e) {}
+    });
+  } catch (e) {}
+  post(value);
+};
 $hiddenProbeMutedPlayJs
 let tapCount = 0;
 const tapPoster = () => {
@@ -4458,7 +4471,7 @@ for (let i = 0;
   }
   const stream = findStream(i === 24 || i === 64);
   if (stream) {
-    post('stream:' + stream);
+    finish('stream:' + stream);
     return;
   }
   // §921: only a *visible* dialog is the session
@@ -4487,7 +4500,7 @@ for (let i = 0;
       return /session|sign in|log in|login|refresh|expired|sesión|sesion|cuenta/.test(label);
     });
   if (modal && i > 20) {
-    post('error:session-modal');
+    finish('error:session-modal');
     return;
   }
   if (Date.now() - lastTap > 2600 && tapCount < 8) {
@@ -4523,11 +4536,11 @@ try {
       .filter((e) => e.name.indexOf('handshake') !== -1);
     if (hits.length) hs = String(hits[hits.length - 1].responseStatus || 'seen');
   } catch (e) {}
-  post('error:none-' + (poster ? 'poster' : 'noposter') +
+  finish('error:none-' + (poster ? 'poster' : 'noposter') +
     (el ? '-video' + el.readyState + (el.paused ? 'p' : 'playing')
         : '-novideo') + '-taps' + tapCount + '-hs' + hs +
     (guest ? '-guest' : ''));
-} catch (e) { post('error:none'); }
+} catch (e) { finish('error:none'); }
 """;
 
 /// §917: the stream a Hanime probe answer names —

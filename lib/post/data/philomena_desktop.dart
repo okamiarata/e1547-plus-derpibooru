@@ -83,6 +83,36 @@ String hiddenHeadlessReadyProbe(String host, String? readyScript) {
       "? 'NO' : ($baseProbe)";
 }
 
+/// §1344 (Okami 2026-12-31 20:45 CST, PC build
+/// §1322–§1343 log, seguimiento mañana): HentaiDB
+/// Parodies still empty — categories tags=1131
+/// parodies=0 parodyBooks=0, enrich-hidden ok
+/// paths=60 rows=0 with the hidden leg answering
+/// in 10–30 ms, api-hidden error status=null in
+/// 12–19 ms on every reused-window leg, while the
+/// fresh-window leg took 4435 ms and answered ok.
+/// 60 detail fetches cannot finish in 17 ms: on a
+/// reused window _navigateAndRun launched the
+/// standing URL again, _waitForUrl returned at
+/// once because the old document already carried
+/// that URL, the readiness probe passed on the old
+/// document, and the script's fetches started in
+/// a context the committing reload then destroyed
+/// — every fetch aborted, rows all empty, and the
+/// batch still posted outcome=ok. The old document
+/// is now stamped before launch and the leg waits
+/// until the stamp is gone (a new document has
+/// committed) before readiness/script; a launch
+/// that never commits (bfcache/no-op) times out
+/// bounded and the readiness gate still decides.
+String hiddenNavStampJs(String token) =>
+    "window.__fluffyNavStamp = '$token'; 'stamped'";
+
+String hiddenNavProbeJs(String token) =>
+    "window.__fluffyNavStamp === '$token' ? 'old' : 'new'";
+
+bool hiddenNavCommitted(Object? result) => result == 'new' || result == '"new"';
+
 class PhilomenaDesktopWebExecutor {
   // Concurrent operations queue instead of failing, like the
   // mobile executor: rejecting the second one surfaced the
@@ -130,6 +160,23 @@ class PhilomenaDesktopWebExecutor {
   /// (`window.desktopWebview.postMessage` instead of the mobile
   /// `JavaScriptChannel`).
   static const String channelName = 'PhilomenaWebResult';
+
+  /// §1350 (Okami 2026-12-31 21:06 CST PC log:
+  /// HanimeIntegrated attempts=2 failed-timeout):
+  /// every evaluateJavaScript here was unbounded —
+  /// one hanging evaluate (async probe result on
+  /// WebKitGTK, busy episode page) meant the
+  /// pending timeout never started, the caller
+  /// race abandoned attempt 0, and attempt 1
+  /// queued behind it on the host queue and timed
+  /// out the same way. Bound every evaluate; a
+  /// timed-out script evaluate still awaits the
+  /// bridge answer in _runScript.
+  static Future<Object?> _evaluate(
+    Webview webview,
+    String script, {
+    Duration timeout = const Duration(seconds: 10),
+  }) => webview.evaluateJavaScript(script).timeout(timeout);
 
   /// The hidden window for [host], creating it (and waiting for its
   /// page to load and its bot challenge to clear) on first use.
@@ -269,7 +316,7 @@ class PhilomenaDesktopWebExecutor {
         : "document.readyState === 'loading' ? 'NO' : ($baseProbe)";
     for (var i = 0; i < 60; i++) {
       try {
-        final Object? result = await webview.evaluateJavaScript(probe);
+        final Object? result = await _evaluate(webview, probe);
         if (result == 'YES') return true;
       } on Object catch (_) {
         // The page is still loading (or the window closed): keep
@@ -285,7 +332,8 @@ class PhilomenaDesktopWebExecutor {
   /// completed since the last attempt).
   static Future<bool> _hasCsrf(Webview webview, {String? readyScript}) async {
     try {
-      final Object? result = await webview.evaluateJavaScript(
+      final Object? result = await _evaluate(
+        webview,
         readyScript ??
             "document.querySelector('meta[name=\"csrf-token\"]') "
                 "? 'YES' : 'NO'",
@@ -398,6 +446,7 @@ class PhilomenaDesktopWebExecutor {
     bool waitForLoad = true,
     Map<String, String> seedCookies = const {},
     Map<String, String> seedWebStorage = const {},
+    bool reuseStandingPage = false,
   }) => _queueFor(host).run(
     () => _navigateAndRun(
       host: host,
@@ -408,6 +457,7 @@ class PhilomenaDesktopWebExecutor {
       waitForLoad: waitForLoad,
       seedCookies: seedCookies,
       seedWebStorage: seedWebStorage,
+      reuseStandingPage: reuseStandingPage,
     ),
   );
 
@@ -584,6 +634,7 @@ class PhilomenaDesktopWebExecutor {
     bool waitForLoad = true,
     Map<String, String> seedCookies = const {},
     Map<String, String> seedWebStorage = const {},
+    bool reuseStandingPage = false,
   }) async {
     if (Platform.isLinux &&
         (seedCookies.isNotEmpty || seedWebStorage.isNotEmpty)) {
@@ -665,11 +716,41 @@ class PhilomenaDesktopWebExecutor {
         });
         return result;
       }
+      // §1350: warm probe on the standing page —
+      // no launch, no reload: the page state the
+      // first probe earned (poster tapped, preroll
+      // skipped/finished, handshake minted) is the
+      // whole point of the second attempt. Only a
+      // ready existing window qualifies; anything
+      // else navigates normally below.
+      if (reuseStandingPage && entry.ready) {
+        stage = 'run-script';
+        final String result = await _runScript(entry, script, timeout);
+        _logger.info('Hidden web session leg', {
+          'host': host,
+          'ms': watch.elapsedMilliseconds,
+          'freshWindow': false,
+          'standing': true,
+          'outcome': 'ok',
+        });
+        return result;
+      }
       // The entry's readiness is for the home page it launched with:
       // navigating invalidates it, so it is re-waited below.
       entry.ready = false;
       stage = 'launch';
+      // §1344: stamp the old document before launch
+      // so wait-commit below can tell it apart from
+      // the navigation's new document — URL equality
+      // cannot, when the leg stands on the same page
+      // it just launched (HentaiDB /comics enrich).
+      final String navStamp = '${DateTime.now().microsecondsSinceEpoch}';
+      try {
+        await _evaluate(entry.webview, hiddenNavStampJs(navStamp));
+      } on Object catch (_) {}
       await entry.webview.launch(url);
+      stage = 'wait-commit';
+      await _waitForCommit(entry.webview, navStamp);
       // §902: silence the standing page at once — TikTok
       // /foryou (and YouTube/Kick/Twitch homes) autoplay
       // with sound in this hidden window and it stays
@@ -720,6 +801,31 @@ class PhilomenaDesktopWebExecutor {
         'stage': stage,
       });
       rethrow;
+    }
+  }
+
+  /// §1344: waits until the document stamped before
+  /// launch is gone — the navigation committed a new
+  /// document and the script context will survive.
+  /// Bounded and never throws: a bfcache restore or a
+  /// no-op launch keeps the stamp, and after the wait
+  /// the readiness probe is still the real gate (the
+  /// old document's fetch context is intact then).
+  static Future<void> _waitForCommit(Webview webview, String stamp) async {
+    final DateTime deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (DateTime.now().isBefore(deadline)) {
+      try {
+        final Object? result = await _evaluate(
+          webview,
+          hiddenNavProbeJs(stamp),
+          timeout: const Duration(seconds: 2),
+        );
+        if (hiddenNavCommitted(result)) return;
+      } on Object catch (_) {
+        // Navigation in flight: the probe itself can
+        // die with the old context; keep polling.
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
     }
   }
 
@@ -855,9 +961,7 @@ class PhilomenaDesktopWebExecutor {
       try {
         // §902: re-assert silence inside the page the
         // script runs on (navigation replaced it).
-        await entry.webview.evaluateJavaScript(
-          '$hiddenWebSessionSilenceJs\n$script',
-        );
+        await _evaluate(entry.webview, '$hiddenWebSessionSilenceJs\n$script');
       } on PlatformException catch (e) {
         if (isAsyncScriptResultError(e)) {
           _logger.debug(
@@ -891,17 +995,30 @@ class PhilomenaDesktopWebExecutor {
           // again and propagates classified.
           await Future<void>.delayed(const Duration(milliseconds: 500));
           try {
-            await entry.webview.evaluateJavaScript(
+            await _evaluate(
+              entry.webview,
               '$hiddenWebSessionSilenceJs\n$script',
             );
           } on PlatformException catch (retry) {
             if (!isAsyncScriptResultError(retry)) {
               rethrow;
             }
+          } on TimeoutException {
+            // §1350: evaluate hung, script may still
+            // be running — bridge answer below.
           }
         } else {
           rethrow;
         }
+      } on TimeoutException {
+        // §1350: evaluate hung past its bound; the
+        // script itself keeps running in the page
+        // and its answer rides the bridge, awaited
+        // with the caller's timeout below.
+        _logger.debug(
+          'evaluateJavaScript timed out; '
+          'waiting for the bridge answer instead',
+        );
       }
       return await pending.future.timeout(timeout);
     } finally {

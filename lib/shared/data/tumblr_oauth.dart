@@ -37,8 +37,13 @@ const List<String> tumblrOAuthHeaders = [
 ];
 
 class TumblrOAuthException implements Exception {
-  const TumblrOAuthException(this.message);
+  const TumblrOAuthException(this.message, {this.status, this.errorCode});
   final String message;
+
+  /// §1347: HTTP status / OAuth error code only, never
+  /// values — the refresh-failed log was blind.
+  final int? status;
+  final String? errorCode;
   @override
   String toString() => message;
 }
@@ -314,22 +319,141 @@ class TumblrOAuthApi {
   }
 
   Future<Response> _token(Map<String, String> fields) async {
+    // §1347 (Okami 2026-12-31 20:55 CST, PC build
+    // §1322–§1343): refresh-failed on every load once
+    // the access token expired, then the expired token
+    // 401'd. Tumblr was the only OAuth leg posting
+    // multipart FormData; every sibling (DeviantArt,
+    // SoFurry, generic) posts form-urlencoded, the
+    // OAuth2 token shape. Same fields, standard body.
     try {
-      return await dio.post(
+      final Response response = await dio.post(
         tumblrOAuthTokenUrl,
-        data: FormData.fromMap(fields),
+        data: fields,
         options: Options(
+          contentType: Headers.formUrlEncodedContentType,
           headers: {'Accept': 'application/json'},
           validateStatus: (s) => s != null && s < 500,
         ),
       );
+      if ((response.statusCode ?? 0) >= 400) {
+        throw TumblrOAuthException(
+          'Tumblr OAuth token request failed '
+          '(HTTP ${response.statusCode}). '
+          'Check the Consumer Key, Secret Key and redirect '
+          'on your Tumblr app; nothing was saved.',
+          status: response.statusCode,
+          errorCode: tumblrOAuthErrorCode(response.data),
+        );
+      }
+      return response;
     } on DioException catch (e) {
       throw TumblrOAuthException(
         'Tumblr OAuth token request failed '
         '(HTTP ${e.response?.statusCode ?? 'network'}). '
         'Check the Consumer Key, Secret Key and redirect '
         'on your Tumblr app; nothing was saved.',
+        status: e.response?.statusCode,
+        errorCode: tumblrOAuthErrorCode(e.response?.data),
       );
     }
+  }
+}
+
+/// §1347: OAuth error code (`invalid_grant`, …) from a
+/// token-endpoint answer — a code, never a value.
+String? tumblrOAuthErrorCode(Object? data) {
+  Object? decoded = data;
+  if (decoded is String) {
+    try {
+      decoded = jsonDecode(decoded);
+    } on Object {
+      return null;
+    }
+  }
+  if (decoded is! Map) return null;
+  final String? direct = _s(decoded['error']);
+  if (direct != null && RegExp(r'^[a-z0-9_]+$').hasMatch(direct)) {
+    return direct;
+  }
+  final Object? errors = decoded['errors'];
+  if (errors is List && errors.isNotEmpty && errors.first is Map) {
+    final String? code = _s((errors.first as Map)['code']);
+    if (code != null && RegExp(r'^[a-z0-9_]+$').hasMatch(code)) return code;
+  }
+  return null;
+}
+
+/// §1347: shared Tumblr OAuth session, like the
+/// DeviantArt/SoFurry stores. §1304 refreshed only in
+/// the post client's memory and assumed the stored
+/// refresh token re-mints next launch — a rotated
+/// refresh token then dies in storage and every later
+/// load refresh-fails (Okami's 20:55 log: refresh
+/// failed twice per load, expired token 401, web legs
+/// 401 behind it). Refreshed tokens persist silently
+/// through [onHeadersChanged]; a failed refresh cools
+/// down instead of hammering the token endpoint on
+/// every load, and callers never send a known-expired
+/// access token.
+class TumblrOAuthSessionStore {
+  TumblrOAuthSessionStore({Map<String, String>? headers, this.onHeadersChanged})
+    : _headers = Map.of(headers ?? const {}),
+      _session = tumblrOAuthFromHeaders(headers);
+
+  final void Function(Map<String, String> headers)? onHeadersChanged;
+
+  Map<String, String> _headers;
+  TumblrOAuthSession? _session;
+  DateTime? _refreshFailedAt;
+  Future<TumblrOAuthSession?>? _refreshing;
+
+  TumblrOAuthSession? get session => _session;
+  Map<String, String> get headers => Map.of(_headers);
+
+  bool get refreshCoolingDown =>
+      _refreshFailedAt != null &&
+      DateTime.now().difference(_refreshFailedAt!) <
+          const Duration(minutes: 10);
+
+  void update(TumblrOAuthSession session) {
+    _session = session;
+    _refreshFailedAt = null;
+    _headers = {..._headers, ...session.toHeaders()};
+    onHeadersChanged?.call(Map.of(_headers));
+  }
+
+  /// Fresh-enough session or null (fall to website
+  /// legs). [forceRefresh] after a 401 still honors
+  /// the cooldown: a dead refresh token does not heal
+  /// by asking again seconds later.
+  Future<TumblrOAuthSession?> usable(
+    Dio dio, {
+    bool forceRefresh = false,
+    void Function(Object error)? onRefreshFailed,
+  }) async {
+    final TumblrOAuthSession? current = _session;
+    if (current == null || !current.connected) return null;
+    if (!forceRefresh && !current.accessTokenExpired) return current;
+    if (refreshCoolingDown) return null;
+    final Future<TumblrOAuthSession?>? pending = _refreshing;
+    if (pending != null) return pending;
+    final Future<TumblrOAuthSession?> flight = () async {
+      try {
+        final TumblrOAuthSession refreshed = await TumblrOAuthApi(
+          dio,
+        ).refresh(current);
+        update(refreshed);
+        return refreshed;
+      } on Object catch (e) {
+        _refreshFailedAt = DateTime.now();
+        onRefreshFailed?.call(e);
+        return null;
+      } finally {
+        _refreshing = null;
+      }
+    }();
+    _refreshing = flight;
+    return flight;
   }
 }

@@ -38,6 +38,8 @@ class PhilomenaWebViewHost extends StatelessWidget {
     websiteDocumentReader ??= FurAffinityWebExecutor.readDocument;
     websiteJsonFetcher ??= FurAffinityWebExecutor.fetchJson;
     websitePageScriptRunner ??= FurAffinityWebExecutor.runPageScript;
+    websiteStandingPageScriptRunner ??=
+        FurAffinityWebExecutor.runStandingPageScript;
     websiteJsonPoster ??= FurAffinityWebExecutor.postJson;
     if (!philomenaWebViewSupported || philomenaDesktopWebView) return child;
     final String host = context.watch<Client>().host;

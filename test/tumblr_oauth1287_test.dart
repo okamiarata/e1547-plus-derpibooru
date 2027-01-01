@@ -112,8 +112,14 @@ void main() {
     expect(session.connected, isTrue);
     expect(session.scopes, tumblrOAuthScopes);
     expect(adapter.requests.first.uri.toString(), tumblrOAuthTokenUrl);
-    final FormData form = adapter.requests.first.data as FormData;
-    final Map<String, String> fields = Map.fromEntries(form.fields);
+    // §1347: form-urlencoded token body like every
+    // sibling OAuth leg, never multipart FormData.
+    expect(
+      adapter.requests.first.contentType,
+      Headers.formUrlEncodedContentType,
+    );
+    final Map<String, String> fields =
+        adapter.requests.first.data as Map<String, String>;
     expect(fields['grant_type'], 'authorization_code');
     expect(fields['redirect_uri'], tumblrOAuthRedirectUri);
     expect(fields['client_id'], 'consumer-test');
@@ -121,8 +127,14 @@ void main() {
 
     final TumblrOAuthSession refreshed = await api.refresh(session);
     expect(refreshed.connected, isTrue);
-    final FormData refreshForm = adapter.requests.last.data as FormData;
-    expect(Map.fromEntries(refreshForm.fields)['grant_type'], 'refresh_token');
+    expect(
+      adapter.requests.last.contentType,
+      Headers.formUrlEncodedContentType,
+    );
+    expect(
+      (adapter.requests.last.data as Map<String, String>)['grant_type'],
+      'refresh_token',
+    );
   });
 
   test('§1287 user/info example shape meta/response/user', () {

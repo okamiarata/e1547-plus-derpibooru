@@ -380,6 +380,20 @@ abstract final class FurAffinityWebExecutor {
   /// window's); the script answers via `post(value)`.
   /// Desktop readiness is the §915 probe — a solved
   /// page carrying Cloudflare's JSD script is ready.
+  /// §1350: [runPageScript] on the page the hidden
+  /// session already stands on, no reload (Hanime
+  /// warm second probe, §1070 shape for real).
+  static Future<String> runStandingPageScript({
+    required String pageUrl,
+    required String script,
+    Duration? timeout,
+  }) => runPageScript(
+    pageUrl: pageUrl,
+    script: script,
+    timeout: timeout,
+    reuseStandingPage: true,
+  );
+
   static Future<String> runPageScript({
     required String pageUrl,
     required String script,
@@ -387,6 +401,7 @@ abstract final class FurAffinityWebExecutor {
     Duration? timeout,
     Map<String, String> seedCookies = const {},
     Map<String, String> seedWebStorage = const {},
+    bool reuseStandingPage = false,
   }) async {
     final Uri? page = Uri.tryParse(pageUrl);
     if (page == null || page.scheme != 'https') {
@@ -457,6 +472,7 @@ abstract final class FurAffinityWebExecutor {
         waitForLoad: waitForLoad,
         seedCookies: seedCookies,
         seedWebStorage: seedWebStorage,
+        reuseStandingPage: reuseStandingPage,
       );
     } else {
       result = await PhilomenaWebExecutor.navigateAndRun(
@@ -465,6 +481,7 @@ abstract final class FurAffinityWebExecutor {
         timeout: timeout ?? const Duration(seconds: 40),
         seedCookies: seedCookies,
         seedWebStorage: seedWebStorage,
+        reuseStandingPage: reuseStandingPage,
       );
     }
     // §922: a probe's `error:<outcome>` post is its

@@ -65,16 +65,33 @@ const String itakuLoginUrl = 'https://itaku.ee/';
 /// the interceptor stripped Authorization and the SPA
 /// token saved in Web Storage (§1191) never seeded the
 /// read, so the site capped maturity for a guest.
-/// Normalize the stored token to the Bearer <redacted>
-/// the hidden legs already use in-page; null stays
-/// guest, never invented.
-String? itakuBearerAuthorization(String? token) {
+/// §1348 (Okami 2026-12-31 20:58 CST, PC build
+/// §1322–§1343: «itaku ya carga bien home, hot y
+/// favoritos pero sigue sin mostrar nsfw» + log
+/// nsfw=0 Home/Hot, like 401 Dio cookie-only and
+/// hidden): Itaku's scheme is DRF `Token <key>`
+/// (localStorage `token`, quoted), never Bearer —
+/// every leg sent Bearer, so the site read guest
+/// (maturity capped, nsfw=0) and the like refused
+/// in both legs; cookie alone is not auth either.
+/// Normalize the stored token to `Token <key>`,
+/// stripping quotes and any Bearer/Token prefix a
+/// stored entry carries; null stays guest.
+String? itakuTokenAuthorization(String? token) {
   String value = (token ?? '').trim();
-  if (value.toLowerCase() == 'bearer') return null;
-  if (value.toLowerCase().startsWith('bearer ')) {
-    value = value.substring(7).trim();
+  if (value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) ||
+          (value.startsWith("'") && value.endsWith("'")))) {
+    value = value.substring(1, value.length - 1).trim();
   }
-  return value.isEmpty ? null : 'Bearer $value';
+  final String lower = value.toLowerCase();
+  if (lower == 'bearer' || lower == 'token') return null;
+  if (lower.startsWith('bearer ')) {
+    value = value.substring(7).trim();
+  } else if (lower.startsWith('token ')) {
+    value = value.substring(6).trim();
+  }
+  return value.isEmpty ? null : 'Token $value';
 }
 
 /// Whether stored headers carry an Itaku website session
@@ -383,7 +400,7 @@ String itakuLikeHiddenScript({required int postId, required bool like}) =>
             if (/token|auth/i.test(k)) {
               const v = store.getItem(k) || '';
               const m = v.match(/[A-Za-z0-9._-]{20,}/);
-              if (m) auth = 'Bearer ' + m[0];
+              if (m) auth = 'Token ' + m[0];
             }
           }
         }
@@ -537,7 +554,7 @@ String itakuStarredHiddenScript(String url) =>
             if (/token|auth/i.test(k)) {
               const v = store.getItem(k) || '';
               const m = v.match(/[A-Za-z0-9._-]{20,}/);
-              if (m) auth = 'Bearer ' + m[0];
+              if (m) auth = 'Token ' + m[0];
             }
           }
         }
@@ -555,14 +572,14 @@ String itakuStarredHiddenScript(String url) =>
       status = 0;
     } finally { clearTimeout(timer); }
     post(JSON.stringify(
-      { outcome: outcome, status: status, body: body }));
+      { outcome: outcome, status: status, body: body,
+        auth: auth ? 'token' : 'none' }));
     ''';
 
 /// §1191: parse the starred hidden-leg envelope;
 /// returns the decoded API payload only on ok.
-({String outcome, int status, Object? data}) itakuStarredHiddenOutcome(
-  String envelope,
-) {
+({String outcome, int status, Object? data, String auth})
+itakuStarredHiddenOutcome(String envelope) {
   try {
     final Object? decoded = jsonDecode(envelope);
     if (decoded is Map) {
@@ -574,10 +591,15 @@ String itakuStarredHiddenScript(String url) =>
       if (outcome == 'ok' && decoded['body'] is String) {
         data = jsonDecode(decoded['body'] as String);
       }
-      return (outcome: outcome, status: status, data: data);
+      return (
+        outcome: outcome,
+        status: status,
+        data: data,
+        auth: decoded['auth']?.toString() ?? 'unknown',
+      );
     }
   } on Object {
     // fall through
   }
-  return (outcome: 'error', status: 0, data: null);
+  return (outcome: 'error', status: 0, data: null, auth: 'unknown');
 }

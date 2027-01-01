@@ -60,13 +60,17 @@ class PostClient {
     BlueskySessionStore? blueskySession,
     DeviantArtSessionStore? deviantArtSession,
     SoFurrySessionStore? soFurrySession,
+    TumblrOAuthSessionStore? tumblrOAuthSession,
   }) : blueskySession =
            blueskySession ?? BlueskySessionStore(headers: identity.headers),
        deviantArtSession =
            deviantArtSession ??
            DeviantArtSessionStore(headers: identity.headers),
        soFurrySession =
-           soFurrySession ?? SoFurrySessionStore(headers: identity.headers);
+           soFurrySession ?? SoFurrySessionStore(headers: identity.headers),
+       tumblrOAuthSession =
+           tumblrOAuthSession ??
+           TumblrOAuthSessionStore(headers: identity.headers);
 
   final Dio dio;
   final PoolClient pools;
@@ -106,6 +110,10 @@ class PostClient {
 
   /// The SoFurry sign-in (PAT/OAuth) for this identity.
   final SoFurrySessionStore soFurrySession;
+
+  /// §1347: the Tumblr OAuth session for this identity,
+  /// shared/persisted like DeviantArt's.
+  final TumblrOAuthSessionStore tumblrOAuthSession;
 
   /// Viewer like-record URIs by post id, from the last fetch of
   /// each post. Unlike the global post-ref registry these are
@@ -8594,7 +8602,8 @@ class PostClient {
     // §1336: route already known Dio-walled — skip
     // both plain attempts, hidden leg only.
     final DateTime? walledAt = _toonkotsuDioWalledAt['$rsc:$path'];
-    final bool dioWalled = walledAt != null &&
+    final bool dioWalled =
+        walledAt != null &&
         DateTime.now().difference(walledAt) < const Duration(minutes: 3);
     try {
       if (dioWalled) throw const _ToonkotsuDioWalled();
@@ -11983,28 +11992,29 @@ class PostClient {
 
   final Map<String, List<String?>> _tumblrNextHrefs = {};
 
-  /// §1304: connected OAuth session, refreshed in
-  /// memory when expired/401 (stored refresh token
-  /// re-mints next launch; values never logged).
-  TumblrOAuthSession? _tumblrOAuthSession;
-
-  Future<TumblrOAuthSession?> _tumblrOAuth({bool forceRefresh = false}) async {
-    TumblrOAuthSession? session =
-        _tumblrOAuthSession ?? tumblrOAuthFromHeaders(identity.headers);
-    if (session == null || !session.connected) return null;
-    if (forceRefresh || session.accessTokenExpired) {
-      try {
-        session = await TumblrOAuthApi(dio).refresh(session);
-      } on Object {
-        Logger(
-          'TumblrFeed',
-        ).info('TumblrFeed leg=oauth outcome=refresh-failed');
-        return forceRefresh ? null : session;
-      }
-    }
-    _tumblrOAuthSession = session;
-    return session;
-  }
+  /// §1304/§1347: connected OAuth session from the
+  /// shared store — refreshed tokens persist, a failed
+  /// refresh cools down, and a known-expired access
+  /// token is never sent (Okami's 20:55 log burned two
+  /// refresh attempts plus a guaranteed 401 per load).
+  /// Values never logged; status/error code only.
+  Future<TumblrOAuthSession?> _tumblrOAuth({
+    bool forceRefresh = false,
+  }) => tumblrOAuthSession.usable(
+    dio,
+    forceRefresh: forceRefresh,
+    onRefreshFailed: (Object e) {
+      final TumblrOAuthException? failure = e is TumblrOAuthException
+          ? e
+          : null;
+      Logger('TumblrFeed').info(
+        'TumblrFeed leg=oauth outcome=refresh-failed '
+        'status=${failure?.status} '
+        'error=${failure?.errorCode ?? 'unknown'} '
+        'refresh=${(tumblrOAuthSession.session?.refreshToken?.isNotEmpty ?? false) ? 'present' : 'absent'}',
+      );
+    },
+  );
 
   /// §1304 official API leg: Bearer only, no cookies,
   /// bounded; null = fall through to website legs.
@@ -12067,8 +12077,7 @@ class PostClient {
             parsed.posts.isNotEmpty &&
             (api?.path == 'tagged' ||
                 (cursorUrl?.contains('/v2/tagged') ?? false))) {
-          final String tag =
-              api?.query['tag'] ?? route.query['query'] ?? '';
+          final String tag = api?.query['tag'] ?? route.query['query'] ?? '';
           final int before = parsed.posts
               .map((post) => post.createdAt.millisecondsSinceEpoch ~/ 1000)
               .where((ts) => ts > 0)
@@ -12650,12 +12659,22 @@ class PostClient {
       final Object? decoded = jsonDecode(envelope);
       int hiddenStatus = 0;
       bool hasToken = false;
+      int hiddenTries = 0;
+      int hiddenDataCount = 0;
       Object? hiddenData;
       if (decoded is Map) {
         hiddenStatus = decoded['status'] is num
             ? (decoded['status'] as num).round()
             : 0;
         hasToken = decoded['hasToken'] == true;
+        // §1349: name tries/dataCount so a 200-empty
+        // leg tells wrong-token from truly empty.
+        hiddenTries = decoded['tries'] is num
+            ? (decoded['tries'] as num).round()
+            : 0;
+        hiddenDataCount = decoded['dataCount'] is num
+            ? (decoded['dataCount'] as num).round()
+            : 0;
         final Object? body = decoded['body'];
         if (body is String && body.isNotEmpty) {
           // §1170: a wall/login HTML body must read as
@@ -12678,6 +12697,7 @@ class PostClient {
         '${hiddenEmpty ? 'empty' : 'ok'} path=$path '
         'status=$hiddenStatus dioStatus=$dioStatus '
         'token=${hasToken ? 'present' : 'none'} '
+        'tries=$hiddenTries data=$hiddenDataCount '
         'seeded=${seed.length} storage=${storage.length}',
       );
       if (!hiddenEmpty) return hiddenData;
@@ -15727,7 +15747,7 @@ class PostClient {
       try {
         final String envelope = await startedHiddenRun;
         if (envelope.isEmpty) return page;
-        final ({String outcome, int status, Object? data}) hidden =
+        final ({String outcome, int status, Object? data, String auth}) hidden =
             itakuStarredHiddenOutcome(envelope);
         final List<Post> posts = [
           if (hidden.data is Map)
@@ -15745,7 +15765,7 @@ class PostClient {
         final int nsfw = posts.where((post) => post.rating == Rating.e).length;
         Logger('ItakuFeed').info(
           'ItakuFeed leg=hidden outcome=nsfw-${hidden.outcome} '
-          'status=${hidden.status} nsfw=$nsfw '
+          'status=${hidden.status} nsfw=$nsfw auth=${hidden.auth} '
           'seeded=${seed.length} storage=${storage.length}',
         );
         if (nsfw == 0) return page;
@@ -15820,11 +15840,11 @@ class PostClient {
           seedCookies: seed,
           seedWebStorage: storage,
         ).timeout(const Duration(seconds: 25));
-        final ({String outcome, int status, Object? data}) hidden =
+        final ({String outcome, int status, Object? data, String auth}) hidden =
             itakuStarredHiddenOutcome(envelope);
         Logger('ItakuFeed').info(
           'ItakuFeed leg=hidden outcome=${hidden.outcome} '
-          'status=${hidden.status} fav=true '
+          'status=${hidden.status} fav=true auth=${hidden.auth} '
           'seeded=${seed.length} storage=${storage.length}',
         );
         if (hidden.data is! Map) rethrow;

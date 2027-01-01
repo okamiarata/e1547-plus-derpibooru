@@ -455,8 +455,30 @@ String? pawpalzXsrfTokenFromHeaders(Map<String, String>? headers) {
     for (final String part in entry.value.split(';')) {
       final int eq = part.indexOf('=');
       if (eq <= 0) continue;
-      if (part.substring(0, eq).trim().toLowerCase() == 'xsrf-token') {
-        final String value = part.substring(eq + 1).trim();
+      final String name = part.substring(0, eq).trim().toLowerCase();
+      // §1349 (Okami 2026-12-31 20:59 CST PC log,
+      // build §1322–§1343): SessionSave saved with
+      // storage=0 and the long HAR token (~340 chars)
+      // mirrored in a prefixed `…token` cookie beside
+      // refresh/dateExpired twins; only the short
+      // Laravel XSRF-TOKEN was read, so Dio and the
+      // hidden leg both answered 200 empty with
+      // token=present. The prefixed token cookie is
+      // a candidate too (refresh/expiry twins never),
+      // longest still wins below.
+      final bool tokenCookie =
+          name == 'xsrf-token' ||
+          (name.endsWith('token') &&
+              !name.contains('refresh') &&
+              !name.contains('dateexpired') &&
+              !name.contains('fcm'));
+      if (tokenCookie) {
+        String value = part.substring(eq + 1).trim();
+        if (value.length >= 2 &&
+            ((value.startsWith('"') && value.endsWith('"')) ||
+                (value.startsWith("'") && value.endsWith("'")))) {
+          value = value.substring(1, value.length - 1).trim();
+        }
         if (value.isEmpty) continue;
         try {
           candidates.add(Uri.decodeComponent(value));
@@ -608,7 +630,10 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
     }
     let status = 0;
     let body = '';
+    let tries = 0;
+    let dataCount = 0;
     for (const token of ordered) {
+      tries++;
       try {
         // §1134 PC log: hidden leg status=200 empty,
         // then failed-timeout run-script 40s — a hung
@@ -633,7 +658,19 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
           // past every bound (§1310 nav twin).
           body = await res.text();
         } finally { clearTimeout(timer); }
-        if (status === 200 && body.includes('"data"')) break;
+        // §1349: a wrong/short token answers 200 with
+        // an empty `data`; breaking on the key alone
+        // never tried the real candidate behind it.
+        // Only non-empty data ends the tries.
+        if (status === 200) {
+          try {
+            const parsed = JSON.parse(body);
+            const d = parsed && parsed.data;
+            dataCount = Array.isArray(d) ? d.length
+              : (d && typeof d === 'object' ? Object.keys(d).length : 0);
+            if (dataCount > 0) break;
+          } catch (e) {}
+        }
       } catch (e) {
         status = 0;
         body = '';
@@ -642,6 +679,8 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
     post(JSON.stringify({
       status: status,
       hasToken: ordered.length > 0,
+      tries: tries,
+      dataCount: dataCount,
       body: body,
     }));
     ''';
@@ -680,23 +719,26 @@ String pawpalzXDate(DateTime now) {
 /// to replay the jar verbatim, twins included, so
 /// the two legs could present different sessions.
 String? pawpalzDedupedCookie(Map<String, String>? headers) {
-  String? raw;
+  // §1349 sister sweep (§1329/§1345): merge every
+  // cookie-cased jar, later jar wins per name,
+  // first wins inside one jar — the last jar alone
+  // could shadow the just-saved token cookie.
+  final Map<String, String> jar = {};
   for (final MapEntry<String, String> entry
       in (headers ?? const {}).entries) {
-    if (entry.key.toLowerCase() == 'cookie' &&
-        entry.value.trim().isNotEmpty) {
-      raw = entry.value.trim();
+    if (entry.key.toLowerCase() != 'cookie' ||
+        entry.value.trim().isEmpty) {
+      continue;
     }
-  }
-  if (raw == null) return null;
-  final Map<String, String> jar = {};
-  for (final String pair in raw.split(';')) {
-    final int eq = pair.indexOf('=');
-    if (eq <= 0) continue;
-    final String name = pair.substring(0, eq).trim();
-    final String value = pair.substring(eq + 1).trim();
-    if (name.isNotEmpty && value.isNotEmpty) {
-      jar.putIfAbsent(name, () => value);
+    final Set<String> inJar = {};
+    for (final String pair in entry.value.split(';')) {
+      final int eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      final String name = pair.substring(0, eq).trim();
+      final String value = pair.substring(eq + 1).trim();
+      if (name.isNotEmpty && value.isNotEmpty && inJar.add(name)) {
+        jar[name] = value;
+      }
     }
   }
   if (jar.isEmpty) return null;

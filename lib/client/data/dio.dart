@@ -631,7 +631,7 @@ Dio createDefaultDio(
             // Bearer 401s the like/detail; cookie stays.
             final String? auth = cookieOnly
                 ? null
-                : itakuBearerAuthorization(
+                : itakuTokenAuthorization(
                     customHostBearerToken(identity.headers),
                   );
             if (auth != null) {

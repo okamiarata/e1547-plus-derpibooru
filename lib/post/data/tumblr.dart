@@ -803,32 +803,20 @@ String tumblrApiShape(Object? data) {
 /// §984 belt), scoped to tumblr.com and blog
 /// subdomains, never the media CDN.
 String? tumblrSessionCookie(Map<String, String>? headers) {
-  for (final MapEntry<String, String> entry
-      in (headers ?? const <String, String>{}).entries) {
-    if (entry.key.toLowerCase() == 'cookie' && entry.value.trim().isNotEmpty) {
-      // §1185/§1164: first occurrence wins — a stale
-      // host/domain duplicate later in the jar must
-      // not shadow the fresh pair Dio/hidden send.
-      final Map<String, String> jar = {};
-      for (final String pair in entry.value.split(';')) {
-        final int i = pair.indexOf('=');
-        if (i <= 0) continue;
-        jar.putIfAbsent(
-          pair.substring(0, i).trim(),
-          () => pair.substring(i + 1).trim(),
-        );
-      }
-      // §1285: never replay Cloudflare transport
-      // cookies on the Dio leg either (§1278 twin);
-      // session cookies stay exactly as stored.
-      jar.removeWhere((name, value) => transportSeedCookieNames.contains(name));
-      if (jar.isNotEmpty) {
-        return jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
-      }
-      return entry.value;
-    }
-  }
-  return null;
+  // §1347 (Okami 2026-12-31 20:55 CST): SessionSave
+  // saved a fresh jar (sid/logged_in present) yet the
+  // Dio timeline leg kept 401 — this reader returned
+  // the FIRST cookie-cased entry whole, so a stale
+  // duplicate jar shadowed the just-saved one (§1329/
+  // §1345 class, unswept here; the hidden seed merged
+  // in §1345). Merge every cookie-cased entry through
+  // the shared reader: later entry wins per name,
+  // first occurrence inside one entry (§1164).
+  // §1285: never replay Cloudflare transport cookies
+  // on the Dio leg either (§1278 twin).
+  final Map<String, String> jar = hiddenSeedCookiesWithoutTransport(headers);
+  if (jar.isEmpty) return null;
+  return jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
 }
 
 /// §1286 (Okami 2026-12-31 11:03 CST PC build

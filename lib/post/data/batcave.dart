@@ -546,6 +546,12 @@ Future<String?> _hiddenLeg(
           : websiteDocumentReader == null
           ? 'no-reader'
           : 'unusable'} '
+      // §1346: outcome=ok only meant usable (a page
+      // mentioning BatCave); content= names whether
+      // real cards/reader/character markers were
+      // there, so a styled 404 no longer reads as a
+      // loaded Home in the log.
+      'content=${hidden != null && batCaveHtmlHasContent(hidden)} '
       'status=$status seeded=$seeded storage=$storage',
     );
     return hidden;
@@ -581,6 +587,51 @@ bool batCaveHtmlHasContent(String html) =>
     html.contains('window.__DATA__') ||
     html.contains('/character/');
 
+/// §1346 (Okami 2026-12-31 20:49 CST, PC build
+/// §1322–§1343, log Dio GET /comix/page/1/ 404,
+/// hidden outcome=ok seeded=8): the §1338 paged
+/// first page 404s on Dio exactly like the bare
+/// form did — neither form was ever proven on Dio,
+/// only /comix/page/N/ (N>=2) in the HARs, and
+/// DataLife's canonical first page is the bare
+/// category root the pagination links back to. A
+/// 404 now tries the hidden leg on both forms
+/// (real content only), so whichever form the site
+/// itself serves page 1 on is the one that loads.
+/// Characters sister, same shape.
+String? batCaveAlternateFirstPageUrl(String url) {
+  const Map<String, String> pairs = {
+    '$batCaveBaseUrl/comix/page/1/': '$batCaveBaseUrl/comix/',
+    '$batCaveBaseUrl/comix/': '$batCaveBaseUrl/comix/page/1/',
+    '$batCaveBaseUrl/characters/page/1/': '$batCaveBaseUrl/characters/',
+    '$batCaveBaseUrl/characters/': '$batCaveBaseUrl/characters/page/1/',
+  };
+  return pairs[url];
+}
+
+/// §1346: a route family whose Dio leg already
+/// 404/walled while the hidden leg served real
+/// content goes straight to the hidden leg for a
+/// while instead of burning the condemned Dio
+/// attempt (and its error log) on every entry —
+/// the ToonKotsu §1336 shape, per first path
+/// segment so a walled listing never hides a
+/// working detail route.
+final Map<String, DateTime> _batCaveDioWalledAt = {};
+
+String _batCaveRouteFamily(String url) =>
+    Uri.tryParse(url)?.pathSegments.firstOrNull ?? '';
+
+bool _batCaveDioWalled(String url) {
+  final DateTime? at = _batCaveDioWalledAt[_batCaveRouteFamily(url)];
+  return at != null &&
+      DateTime.now().difference(at) < const Duration(minutes: 10);
+}
+
+void _batCaveRememberDioWall(String url) {
+  _batCaveDioWalledAt[_batCaveRouteFamily(url)] = DateTime.now();
+}
+
 Future<String> _fetchHtml(
   Dio dio,
   String url, {
@@ -600,6 +651,28 @@ Future<String> _fetchHtml(
     throw BatCaveException(batCaveWalledError(hasSession: hasSession));
   }
 
+  if (_batCaveDioWalled(url)) {
+    final String? hidden = await _hiddenLeg(
+      url,
+      null,
+      sessionHeaders: sessionHeaders,
+    );
+    if (hidden != null && batCaveHtmlHasContent(hidden)) return hidden;
+    final String? alternate = batCaveAlternateFirstPageUrl(url);
+    if (alternate != null) {
+      final String? altHidden = await _hiddenLeg(
+        alternate,
+        null,
+        sessionHeaders: sessionHeaders,
+      );
+      if (altHidden != null && batCaveHtmlHasContent(altHidden)) {
+        return altHidden;
+      }
+    }
+    // Hidden leg failed too: fall through to Dio,
+    // which may have recovered.
+    _batCaveDioWalledAt.remove(_batCaveRouteFamily(url));
+  }
   try {
     final Response<dynamic> response = await dio.get<dynamic>(
       url,
@@ -621,13 +694,31 @@ Future<String> _fetchHtml(
     if (e.response?.statusCode == 404) {
       // §1338: hidden leg may pass where Dio 404s,
       // but only real content counts; else the
-      // honest 404 stands.
+      // honest 404 stands. §1346: both first-page
+      // forms get their hidden chance, and a form
+      // that serves real content remembers the Dio
+      // wall for its route family.
       final String? hidden = await _hiddenLeg(
         url,
         404,
         sessionHeaders: sessionHeaders,
       );
-      if (hidden != null && batCaveHtmlHasContent(hidden)) return hidden;
+      if (hidden != null && batCaveHtmlHasContent(hidden)) {
+        _batCaveRememberDioWall(url);
+        return hidden;
+      }
+      final String? alternate = batCaveAlternateFirstPageUrl(url);
+      if (alternate != null) {
+        final String? altHidden = await _hiddenLeg(
+          alternate,
+          404,
+          sessionHeaders: sessionHeaders,
+        );
+        if (altHidden != null && batCaveHtmlHasContent(altHidden)) {
+          _batCaveRememberDioWall(url);
+          return altHidden;
+        }
+      }
     }
     rethrow;
   }

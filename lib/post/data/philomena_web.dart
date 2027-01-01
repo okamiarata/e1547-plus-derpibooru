@@ -172,6 +172,7 @@ class PhilomenaWebExecutor {
     Duration timeout = const Duration(seconds: 30),
     Map<String, String> seedCookies = const {},
     Map<String, String> seedWebStorage = const {},
+    bool reuseStandingPage = false,
   }) => _queue.run(
     () => _navigateAndRun(
       url,
@@ -179,6 +180,7 @@ class PhilomenaWebExecutor {
       timeout: timeout,
       seedCookies: seedCookies,
       seedWebStorage: seedWebStorage,
+      reuseStandingPage: reuseStandingPage,
     ),
   );
 
@@ -188,6 +190,7 @@ class PhilomenaWebExecutor {
     Duration timeout = const Duration(seconds: 30),
     Map<String, String> seedCookies = const {},
     Map<String, String> seedWebStorage = const {},
+    bool reuseStandingPage = false,
   }) async {
     if (!philomenaWebViewSupported || philomenaDesktopWebView) {
       throw UnsupportedError(
@@ -205,6 +208,31 @@ class PhilomenaWebExecutor {
     }
     if (_pending != null) {
       throw StateError('A website write is already running.');
+    }
+    // §1350: warm probe — already standing on this
+    // page, run without reloading it (poster/
+    // preroll/handshake state kept). A different
+    // standing page navigates normally below.
+    if (reuseStandingPage && seedCookies.isEmpty && seedWebStorage.isEmpty) {
+      String? current;
+      try {
+        current = await controller.currentUrl();
+      } on Object catch (_) {}
+      final Uri? standing = Uri.tryParse(current ?? '');
+      final Uri? wanted = Uri.tryParse(url);
+      if (standing != null &&
+          wanted != null &&
+          standing.host == wanted.host &&
+          standing.path == wanted.path) {
+        final Completer<String> pending = Completer<String>();
+        _pending = pending;
+        try {
+          await controller.runJavaScript('$hiddenWebSessionSilenceJs\n$script');
+          return await pending.future.timeout(timeout);
+        } finally {
+          if (_pending == pending) _pending = null;
+        }
+      }
     }
     // Arm the ready waiter BEFORE navigating: markLoading() (from
     // onPageStarted) reuses it, and without it the pre-navigation

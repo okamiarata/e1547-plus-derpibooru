@@ -2190,11 +2190,10 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
   /// the HTTP status, or null when the probe itself
   /// could not run (timeout/network — inconclusive,
   /// never treated as a refusal).
-  Future<int?> _probeBilibiliStream(String stream) =>
-      _probeIntegratedStream(
-        stream,
-        mediaHttpHeaders(stream) ?? const <String, String>{},
-      );
+  Future<int?> _probeBilibiliStream(String stream) => _probeIntegratedStream(
+    stream,
+    mediaHttpHeaders(stream) ?? const <String, String>{},
+  );
 
   /// §1247: the §916 one-byte range probe with an
   /// explicit header shape — YouTube's googlevideo
@@ -2712,6 +2711,9 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     required String script,
     bool waitForLoad = false,
     Duration timeout = const Duration(seconds: 45),
+    // §1350: run on the standing page, no reload
+    // (Hanime warm second probe).
+    bool reuseStandingPage = false,
   }) async {
     final Stopwatch watch = Stopwatch()..start();
     // §1339: the named budget must reach the executor
@@ -2720,21 +2722,30 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     // and the caller race must cover readiness on top
     // of the script budget (class §1316).
     final Duration race = timeout + const Duration(seconds: 20);
-    try {
-      return await runner(
-        pageUrl: pageUrl,
-        script: script,
-        waitForLoad: waitForLoad,
-        timeout: timeout,
-      ).timeout(race);
-    } on Object {
-      if (watch.elapsed > const Duration(seconds: 10)) rethrow;
+    Future<String> run() {
+      final WebsiteStandingPageScriptRunner? standing = reuseStandingPage
+          ? websiteStandingPageScriptRunner
+          : null;
+      if (standing != null) {
+        return standing(
+          pageUrl: pageUrl,
+          script: script,
+          timeout: timeout,
+        ).timeout(race);
+      }
       return runner(
         pageUrl: pageUrl,
         script: script,
         waitForLoad: waitForLoad,
         timeout: timeout,
       ).timeout(race);
+    }
+
+    try {
+      return await run();
+    } on Object {
+      if (watch.elapsed > const Duration(seconds: 10)) rethrow;
+      return run();
     }
   }
 
@@ -2791,8 +2802,9 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
             // the §972 wrapper window plays it at once
             // instead of a black 00:00 stage. An
             // inconclusive probe keeps the pair.
-            final Map<String, String> probeHeaders =
-                integratedStreamHeaders(DesktopIntegratedKind.youtube);
+            final Map<String, String> probeHeaders = integratedStreamHeaders(
+              DesktopIntegratedKind.youtube,
+            );
             final List<int?> statuses = await Future.wait([
               _probeIntegratedStream(resolved.stream, probeHeaders),
               if (resolved.audio != null)
@@ -2805,9 +2817,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
               stream = resolved.stream;
               audio = resolved.audio;
               subtitle = resolved.subtitle;
-              outcome = androidVr
-                  ? '${resolved.outcome}-vr'
-                  : resolved.outcome;
+              outcome = androidVr ? '${resolved.outcome}-vr' : resolved.outcome;
               break;
             }
             outcome =
@@ -3073,6 +3083,15 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
                 script: hanimeStreamProbeJs,
                 waitForLoad: philomenaDesktopWebView,
                 timeout: const Duration(seconds: 55),
+                // §1350 (Okami 2026-12-31 21:03 CST
+                // PC, build §1322–§1343: «sigue sin
+                // reproducirse bien hanime»): attempt
+                // 1 stands on the warm page attempt 0
+                // earned — no reload, poster/preroll/
+                // handshake state kept (§1070 for
+                // real; the runner always navigated,
+                // so the warm probe restarted cold).
+                reuseStandingPage: attempt > 0,
               );
               stream = hanimeStreamFromProbe(answer);
               outcome = stream != null

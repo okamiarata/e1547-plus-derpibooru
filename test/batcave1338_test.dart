@@ -17,8 +17,10 @@ void main() {
   test('§1338 Characters sister uses paged route', () {
     expect(batCaveCharactersUrl, 'https://batcave.biz/characters/page/1/');
     final String src = File('lib/post/data/batcave.dart').readAsStringSync();
-    expect(src, isNot(contains("'\$batCaveBaseUrl/characters/'")));
-    expect(src, isNot(contains("'\$batCaveBaseUrl/comix/'")));
+    // §1346: bare forms exist only as the alternate
+    // first-page fallback, never as the primary route.
+    expect(batCaveListUrl('', 1), isNot('https://batcave.biz/comix/'));
+    expect(batCaveCharactersUrl, isNot('https://batcave.biz/characters/'));
   });
   test('§1338 Dio 404 falls to hidden leg, real content only', () {
     expect(

@@ -240,6 +240,16 @@ String nhentaiDedupeCookie(String cookie) {
     if (!seen.add(name)) continue;
     kept.add(item);
   }
+  // §1345: the access_token pair Dio sends is the
+  // normalized JWT twin nhentaiAccessToken chose,
+  // never a quoted/stale first twin.
+  final String? access = nhentaiAccessToken(cookie);
+  if (access != null) {
+    final int i = kept.indexWhere(
+      (item) => item.toLowerCase().startsWith('access_token='),
+    );
+    if (i >= 0) kept[i] = 'access_token=$access';
+  }
   return kept.join('; ');
 }
 
@@ -308,15 +318,43 @@ Options? nhentaiFavoritesOptions(String? cookie) {
 /// timeout at the wall. The access_token cookie
 /// value rides as Bearer too (§1098 storage shape,
 /// now from the saved cookie; value never logged).
-String? nhentaiAccessToken(String? cookie) {
-  for (final String part in nhentaiDedupeCookie(cookie ?? '').split(';')) {
-    final String item = part.trim();
-    if (item.startsWith('access_token=')) {
-      final String value = item.substring('access_token='.length).trim();
-      if (value.isNotEmpty) return value;
+/// §1345: normalize a captured access_token —
+/// surrounding quotes and percent-encoded separators
+/// a jar may add are not part of the token; sending
+/// them verbatim 401s and reads token=unknown.
+String nhentaiNormalizeToken(String value) {
+  String normalized = value.trim();
+  if (normalized.length >= 2 &&
+      normalized.startsWith('"') &&
+      normalized.endsWith('"')) {
+    normalized = normalized.substring(1, normalized.length - 1).trim();
+  }
+  if (normalized.contains('%')) {
+    try {
+      normalized = Uri.decodeComponent(normalized);
+    } on Object {
+      // Keep verbatim; shape log names it unknown.
     }
   }
-  return null;
+  return normalized;
+}
+
+String? nhentaiAccessToken(String? cookie) {
+  // §1345: dedupe first-wins could keep a stale
+  // non-JWT twin over the fresh JWT later in the
+  // jar. Prefer a JWT-shaped twin, then first value.
+  String? first;
+  for (final String part in (cookie ?? '').split(';')) {
+    final String item = part.trim();
+    if (!item.startsWith('access_token=')) continue;
+    final String value = nhentaiNormalizeToken(
+      item.substring('access_token='.length),
+    );
+    if (value.isEmpty) continue;
+    first ??= value;
+    if (value.split('.').length == 3) return value;
+  }
+  return first;
 }
 
 /// §1334 log amendment (Okami 2026-12-31 19:31 CST,
@@ -334,7 +372,7 @@ String nhentaiTokenState(String? cookie, {DateTime? now}) {
   final String? access = nhentaiAccessToken(cookie);
   if (access == null) return 'absent';
   final List<String> parts = access.split('.');
-  if (parts.length != 3) return 'unknown';
+  if (parts.length != 3) return 'unknown-${parts.length}';
   try {
     String payload = parts[1].replaceAll('-', '+').replaceAll('_', '/');
     while (payload.length % 4 != 0) {

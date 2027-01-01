@@ -938,28 +938,29 @@ Future<String> _fetchHtml(
 /// k/s/t/a/n/c/h (r34 adds v=1 for animations);
 /// 3d rows carry id/s/t/p/d/m/v. Prohibited titles
 /// never show, in either face.
+/// §1069: tolerate the row containers the guest API
+/// answers with on device (rows list, bare list,
+/// data/items/comics/results).
+List<dynamic> hentaiDbApiRows(String body) {
+  final Object? decoded = jsonDecode(body);
+  if (decoded is List) return decoded;
+  if (decoded is Map) {
+    for (final String key in ['rows', 'data', 'items', 'comics', 'results']) {
+      if (decoded[key] is List) return decoded[key] as List<dynamic>;
+    }
+  }
+  return const [];
+}
+
 List<HentaiDbCard> parseHentaiDbApiCards(
   String body, {
   required String section,
 }) {
-  final Object? decoded = jsonDecode(body);
-  // §1069: tolerate the row containers/field spellings
-  // the guest API answers with on device (rows list,
-  // bare list, data/items/comics/results; t/title/name,
-  // h/href/url/path, c/p/cover/image/thumb). A body the
-  // hidden leg fetched fine must not parse to zero and
-  // fall through to the wall message.
-  List<dynamic> rows = const [];
-  if (decoded is List) {
-    rows = decoded;
-  } else if (decoded is Map) {
-    for (final String key in ['rows', 'data', 'items', 'comics', 'results']) {
-      if (decoded[key] is List) {
-        rows = decoded[key] as List<dynamic>;
-        break;
-      }
-    }
-  }
+  // §1069: field spellings t/title/name, h/href/url/
+  // path, c/p/cover/image/thumb. A body the hidden
+  // leg fetched fine must not parse to zero and fall
+  // through to the wall message.
+  final List<dynamic> rows = hentaiDbApiRows(body);
   String field(Map<dynamic, dynamic> row, List<String> keys) {
     for (final String key in keys) {
       final String value = '${row[key] ?? ''}'.trim();
@@ -1215,6 +1216,25 @@ Map<String, String> parseHentaiDbEnrichBatch(String body) {
   return out;
 }
 
+/// §1344 log amendment: rows=0 alone could not tell
+/// aborted fetches (status 0, the §1344 race) from
+/// refused ones (403 in-page). Count non-200 rows
+/// only; paths/statuses per book never log.
+int hentaiDbEnrichBatchRefused(String body) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(body);
+  } on Object {
+    return 0;
+  }
+  if (decoded is! Map || decoded['rows'] is! List) return 0;
+  int refused = 0;
+  for (final Object? row in decoded['rows'] as List) {
+    if (row is Map && (row['status'] as num?)?.toInt() != 200) refused++;
+  }
+  return refused;
+}
+
 DateTime? _hentaiDbDioWallUntil;
 
 /// §1337 shared enrich transport for books (§1072)
@@ -1284,12 +1304,18 @@ Future<Map<String, String>> _fetchEnrichHtml(
     final String body = await runner(
       pageUrl: '$hentaiDbBaseUrl/comics',
       script: hentaiDbEnrichBatchScript(remaining),
+      // §1344: the batch budget must reach the
+      // executor (§1339 class) — without it the
+      // runner's 40 s default could kill a slow
+      // 60-path pool the caller allowed 90 s.
+      timeout: const Duration(seconds: 80),
     ).timeout(const Duration(seconds: 90));
     final Map<String, String> batch = parseHentaiDbEnrichBatch(body);
     out.addAll(batch);
     _logger.info(
       'HentaiDb leg leg=enrich-hidden outcome=ok '
-      'paths=${remaining.length} rows=${batch.length}',
+      'paths=${remaining.length} rows=${batch.length} '
+      'refused=${hentaiDbEnrichBatchRefused(body)}',
     );
   } on Object catch (error) {
     _logger.info(
@@ -1724,13 +1750,41 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
     try {
       final int beforeR34 = cards.length;
       try {
-        final String body = await _fetchApi(dio, '/api/r34', {
-          'o': '${(page - 1) * 60}',
-          'n': '60',
-          if (popular || q.isNotEmpty) 'sort': 'popular',
-          if (q.isNotEmpty) 'q': q,
-        }, cancelToken: cancelToken);
-        cards.addAll(parseHentaiDbApiCards(body, section: 'R34'));
+        // §1351 (Okami 2026-12-31 21:04 CST, PC build
+        // §1322–§1343 captura): the Streaming R34
+        // folder answered Could not browse while the
+        // same /api/r34 page in Manga (§1344 log) was
+        // 59 galleries. The folder kept only v=1 rows
+        // of ONE 60-row page: a page of galleries
+        // alone left it empty into the wall message
+        // even with animations behind it, and the
+        // /r34 listing fallback carries no duration
+        // signal for them (§1009). The folder scans
+        // the next offsets (bounded, proven n=60
+        // shape) until animations appear or a short
+        // page ends the listing; mixed Home/Hot keep
+        // the single page, Anime H/3D already paint.
+        final int scanPages = onlyR34 ? 5 : 1;
+        for (int scan = 0; scan < scanPages; scan++) {
+          final String body = await _fetchApi(dio, '/api/r34', {
+            'o': '${(page - 1 + scan) * 60}',
+            'n': '60',
+            if (popular || q.isNotEmpty) 'sort': 'popular',
+            if (q.isNotEmpty) 'q': q,
+          }, cancelToken: cancelToken);
+          final int rows = hentaiDbApiRows(body).length;
+          cards.addAll(parseHentaiDbApiCards(body, section: 'R34'));
+          if (cards.length > beforeR34 || rows < 60) {
+            if (scan > 0) {
+              _logger.info(
+                'HentaiDb leg face=video section=r34 '
+                'outcome=scan pages=${scan + 1} '
+                'cards=${cards.length - beforeR34}',
+              );
+            }
+            break;
+          }
+        }
       } on Object catch (e) {
         // §1340: name the API leg, then the listing
         // HTML fallback below still gets its chance
@@ -1757,14 +1811,53 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
         );
         // Video face only: /r34/<id> galleries carry
         // no duration signal and stay out (§1009).
-        final List<HentaiDbCard> fallback = parseHentaiDbVideoList(
-          html,
-        ).where((HentaiDbCard c) => c.section == 'R34').toList();
+        final List<HentaiDbCard> listing = parseHentaiDbCards(html);
+        final List<HentaiDbCard> fallback = listing
+            .where(
+              (HentaiDbCard c) =>
+                  c.face == HentaiDbFace.video && c.section == 'R34',
+            )
+            .toList();
         _logger.info(
           'HentaiDb leg face=video section=r34 '
-          'outcome=html-fallback cards=${fallback.length}',
+          'outcome=html-fallback cards=${fallback.length} '
+          'listing=${listing.length}',
         );
         cards.addAll(fallback);
+        // §1351 log amendment (Okami 2026-12-31
+        // 21:06 CST): api-error, then html-fallback
+        // cards=0 — the listing itself loaded (the
+        // fallback ran) but carries no duration
+        // signal, so its animations parse as
+        // galleries. That listing navigation is also
+        // the challenge-clearing leg: retry the API
+        // once behind it, folder only, bounded.
+        if (onlyR34 && fallback.isEmpty && listing.isNotEmpty) {
+          try {
+            final String body = await _fetchApi(dio, '/api/r34', {
+              'o': '${(page - 1) * 60}',
+              'n': '60',
+              if (popular || q.isNotEmpty) 'sort': 'popular',
+              if (q.isNotEmpty) 'q': q,
+            }, cancelToken: cancelToken);
+            final List<HentaiDbCard> retry = parseHentaiDbApiCards(
+              body,
+              section: 'R34',
+            );
+            _logger.info(
+              'HentaiDb leg face=video section=r34 '
+              'outcome=api-retry cards=${retry.length}',
+            );
+            cards.addAll(retry);
+          } on Object catch (e) {
+            _logger.info(
+              'HentaiDb leg face=video section=r34 '
+              'outcome=api-retry-error '
+              'status=${e is DioException ? e.response?.statusCode : null} '
+              'wall=${e is HentaiDbException}',
+            );
+          }
+        }
       }
     } on Object catch (e) {
       // §1044: name the leg and its status; a bare

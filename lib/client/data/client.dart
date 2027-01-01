@@ -73,6 +73,17 @@ class Client with Disposable {
     onHeadersChanged: onHeadersChanged,
   );
 
+  /// §1347: the Tumblr OAuth session shared by this
+  /// identity's clients; refreshed tokens persist
+  /// silently through [onHeadersChanged], like the
+  /// DeviantArt session — a rotated refresh token kept
+  /// only in memory died in storage (§1304 gap).
+  late final TumblrOAuthSessionStore tumblrOAuthSession =
+      TumblrOAuthSessionStore(
+        headers: identity.headers,
+        onHeadersChanged: onHeadersChanged,
+      );
+
   late final AccountClient accounts = AccountClient(
     dio: dio,
     identity: identity,
@@ -98,6 +109,7 @@ class Client with Disposable {
     blueskySession: blueskySession,
     deviantArtSession: deviantArtSession,
     soFurrySession: soFurrySession,
+    tumblrOAuthSession: tumblrOAuthSession,
   );
 
   late final TagClient tags = TagClient(
