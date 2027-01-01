@@ -48,7 +48,9 @@ class PhilomenaWebExecutor {
   static Completer<void>? _readyWaiter;
   static bool _ready = false;
 
-  static final Logger _logger = Logger('PhilomenaWeb');
+  // §1335: mobile twin of the desktop rename — generic hidden
+  // web session, so the logger names FluffyHoofs, not Philomena.
+  static final Logger _logger = Logger('FluffyHoofsWeb');
 
   /// The name of the JavaScript channel the hidden WebView uses to
   /// post write results back. The widget registers a channel with

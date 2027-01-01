@@ -75,6 +75,6 @@ void main() {
     expect(client, contains('if (nsfw == 0) return page;'));
     // Cache bumped so SFW-only pages do not pose.
     final String query = File('lib/post/data/query.dart').readAsStringSync();
-    expect(query, contains("'itaku-feed-1301'"));
+    expect(query, contains("'itaku-feed-1323'"));
   });
 }

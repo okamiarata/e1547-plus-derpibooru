@@ -100,6 +100,62 @@ bool isPixivFamilySessionCookieName(String name) =>
     pixivFamilySessionCookieNames.contains(name) ||
     isBoothSessionCookieName(name);
 
+/// §1329 (Okami, 2026-12-31 19:13 CST, PC build
+/// §1310–§1321: Pixiv likes work, BOOTH like/Favorites
+/// still 401): §1303 swept the header/seed to the plaza
+/// prefix, but exact-name family sets still decided jar
+/// hygiene elsewhere — the Pixiv rotation persist dropped
+/// a plaza cookie whose suffix differed from the first
+/// captured one, and a BOOTH reconnect left the old
+/// guest plaza variant beside the signed one because
+/// replace-by-exact-name never matched it, so both
+/// travelled and BOOTH judged the guest. Which family
+/// service [name] belongs to, plaza by prefix.
+String? pixivFamilySessionServiceOf(String name) {
+  if (isBoothSessionCookieName(name)) return 'booth';
+  if (fanboxSessionCookieNames.contains(name)) return 'fanbox';
+  if (pixivSessionCookieNames.contains(name)) return 'pixiv';
+  return null;
+}
+
+/// §1330 (Okami, 2026-12-31 19:17 CST, PC build
+/// §1310–§1321: «Tambien me da error al querer guardar
+/// sesión en fanbox» — Confirm answered "session is
+/// incomplete"): the desktop saver's own-session proof
+/// judged by the IDENTITY host, but a FANBOX capture
+/// runs on the Pixiv identity (Edit account's own
+/// FANBOX link, reconnectFanboxSession), so readiness
+/// proved FANBOX (FANBOXSESSID + signed page) while
+/// the saver demanded a signed Pixiv PHPSESSID the
+/// FANBOX harvest need not carry — jar written,
+/// verdict false, page kept open. Judge the service
+/// being captured, never the identity host (§137
+/// own-service rule); sisters BOOTH-on-Pixiv and
+/// Pixiv-on-FANBOX/BOOTH share the defect.
+bool pixivFamilySaveVerdict({
+  required String service,
+  required Map<String, String> cookies,
+}) => switch (service) {
+  'fanbox' => (cookies['FANBOXSESSID'] ?? '').isNotEmpty,
+  'booth' => cookies.entries.any(
+    (entry) => entry.value.isNotEmpty && isBoothSessionCookieName(entry.key),
+  ),
+  _ => isSignedPixivSessionCookieValue(cookies['PHPSESSID']),
+};
+
+/// §1329: a capture carrying a session cookie of a
+/// service replaces the stored one of that service,
+/// whatever the plaza suffix — the old variant must not
+/// survive beside the fresh signed cookie.
+bool pixivFamilyCaptureReplacesStoredCookie(
+  String storedName,
+  Iterable<String> capturedNames,
+) {
+  final String? service = pixivFamilySessionServiceOf(storedName);
+  return service != null &&
+      capturedNames.any((name) => pixivFamilySessionServiceOf(name) == service);
+}
+
 /// BOOTH's age-confirmation cookie (`adult=t`): without it
 /// an `adult=include` listing answers the age-confirmation
 /// page (a dozen recommended safe cards, then nothing —
@@ -167,17 +223,30 @@ const List<String> pixivFamilyCaptureUrls = [
 /// covers every subdomain and replaces the guest mint
 /// of the same name/domain/path in the jar. Same for
 /// Pixiv/FANBOX sisters (PHPSESSID on accounts+www).
-List<({String name, String value, String domain})>
-pixivFamilySeedCookies(Map<String, String> stored) => [
-  for (final MapEntry<String, String> e in stored.entries)
-    if (e.value.isNotEmpty)
-      if (isBoothSessionCookieName(e.key) || e.key == boothAdultCookieName)
-        (name: e.key, value: e.value, domain: '.booth.pm')
-      else if (fanboxSessionCookieNames.contains(e.key))
-        (name: e.key, value: e.value, domain: '.fanbox.cc')
-      else if (pixivSessionCookieNames.contains(e.key))
-        (name: e.key, value: e.value, domain: '.pixiv.net'),
-];
+List<({String name, String value, String domain})> pixivFamilySeedCookies(
+  Map<String, String> stored,
+) {
+  // §1329: a jar saved before the replace-by-service fix
+  // can hold two plaza suffix variants (guest + signed);
+  // seed only the last-saved one, never both.
+  String? lastPlaza;
+  for (final MapEntry<String, String> e in stored.entries) {
+    if (e.value.isNotEmpty && e.key.startsWith('_plaza_session')) {
+      lastPlaza = e.key;
+    }
+  }
+  return [
+    for (final MapEntry<String, String> e in stored.entries)
+      if (e.value.isNotEmpty &&
+          (!e.key.startsWith('_plaza_session') || e.key == lastPlaza))
+        if (isBoothSessionCookieName(e.key) || e.key == boothAdultCookieName)
+          (name: e.key, value: e.value, domain: '.booth.pm')
+        else if (fanboxSessionCookieNames.contains(e.key))
+          (name: e.key, value: e.value, domain: '.fanbox.cc')
+        else if (pixivSessionCookieNames.contains(e.key))
+          (name: e.key, value: e.value, domain: '.pixiv.net'),
+  ];
+}
 
 String _bareHostName(String host) {
   String name = _normalizedHostName(host);
@@ -243,10 +312,21 @@ String? pixivFamilyCookieHeader(
   final Set<String> allowed = pixivFamilySessionCookieNamesForHost(host);
   final bool pixiv = allowed == pixivSessionCookieNames;
   final bool booth = allowed.contains(boothAdultCookieName);
+  // §1329: two plaza suffix variants in one jar (guest
+  // saved before the signed reconnect) both travelled
+  // and BOOTH judged the guest; send only the
+  // last-saved variant, like the seed.
+  String? lastPlaza;
+  for (final MapEntry<String, String> entry in jar.entries) {
+    if (entry.value.isNotEmpty && entry.key.startsWith('_plaza_session')) {
+      lastPlaza = entry.key;
+    }
+  }
   final List<String> pairs = [
     for (final MapEntry<String, String> entry in jar.entries)
-      if (isPixivFamilySessionCookieNameForHost(host, entry.key) ||
-          (pixiv && pixivTransportCookieNames.contains(entry.key)))
+      if ((isPixivFamilySessionCookieNameForHost(host, entry.key) ||
+              (pixiv && pixivTransportCookieNames.contains(entry.key))) &&
+          (!entry.key.startsWith('_plaza_session') || entry.key == lastPlaza))
         '${entry.key}=${entry.value}',
     // The request itself asks for adult content and the
     // jar never harvested the confirmation: carry it
@@ -562,8 +642,7 @@ Map<String, String>? mergedFanboxSessionHeaders(
     // (customHostWebStorageSessionHeader, no import cycle).
     for (final MapEntry<String, String> entry
         in (identity.headers ?? const {}).entries) {
-      if (entry.key.toLowerCase() ==
-              'x-fluffyhoof-web-storage-session' &&
+      if (entry.key.toLowerCase() == 'x-fluffyhoof-web-storage-session' &&
           entry.value.isNotEmpty) {
         webStorage = entry.value;
       }
@@ -572,18 +651,37 @@ Map<String, String>? mergedFanboxSessionHeaders(
   return {
     if (cookie != null) 'Cookie': cookie,
     if (userAgent != null) 'X-Philomena-User-Agent': userAgent,
-    if (webStorage != null)
-      'x-fluffyhoof-web-storage-session': webStorage,
+    if (webStorage != null) 'x-fluffyhoof-web-storage-session': webStorage,
   };
 }
 
-String? _storedCookieHeader(Map<String, String>? headers) {
+/// §1329 log amendment (Okami, 2026-12-31 19:14 CST, PC
+/// build §1310–§1321): BOOTH Confirm saved the plaza
+/// session (`SessionSave outcome=saved`, plaza name in
+/// page) yet seconds later Favorites/like hidden legs
+/// seeded=0, Dio answered 401/422, and SessionDetect
+/// still said stored=absent. The jar can sit under BOTH
+/// `Cookie` (family sync/heal in the identity database)
+/// and `cookie` (desktop saver, HttpHeaders.cookieHeader)
+/// at once; a first-match reader then returns whichever
+/// stale jar was inserted first — the one without the
+/// plaza session — and the just-saved session is
+/// invisible to every leg. Merge every cookie-cased
+/// entry (later non-empty value wins per name) so a
+/// duplicated row heals on read, no re-login needed.
+String? pixivFamilyStoredCookieHeader(Map<String, String>? headers) {
   if (headers == null) return null;
+  String? merged;
   for (final MapEntry<String, String> entry in headers.entries) {
-    if (entry.key.toLowerCase() == 'cookie') return entry.value;
+    if (entry.key.toLowerCase() == 'cookie') {
+      merged = mergePixivFamilyCookieHeaders(merged, entry.value);
+    }
   }
-  return null;
+  return merged;
 }
+
+String? _storedCookieHeader(Map<String, String>? headers) =>
+    pixivFamilyStoredCookieHeader(headers);
 
 /// Normalizes a captured `PHPSESSID` value without corrupting it.
 ///

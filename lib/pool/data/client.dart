@@ -11,6 +11,12 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/foundation.dart';
 
+/// §1336: marker to skip plain Dio on a known-walled ToonKotsu route.
+class _ToonkotsuDioWalled implements Exception {
+  const _ToonkotsuDioWalled();
+}
+
+
 class PoolClient {
   PoolClient({
     required this.dio,
@@ -30,6 +36,11 @@ class PoolClient {
 
   // §1002: same ToonKotsuRead log as the post client.
   static final Logger _toonkotsuLogger = Logger('ToonKotsuRead');
+
+  /// §1336: same Dio-wall memory as the post client —
+  /// a route plain Dio already refused 401/403 goes
+  /// straight to the hidden leg for 3 minutes.
+  static final Map<String, DateTime> _toonkotsuDioWalledAt = {};
 
   /// The DeviantArt OAuth session for this identity (the Pools
   /// page lists collections/gallery folders through it).
@@ -1579,15 +1590,24 @@ class PoolClient {
         )
         .timeout(const Duration(seconds: 12));
     int? refusalStatus;
+    final DateTime? walledAt = _toonkotsuDioWalledAt['$rsc:$path'];
+    final bool dioWalled = walledAt != null &&
+        DateTime.now().difference(walledAt) < const Duration(minutes: 3);
     try {
+      if (dioWalled) throw const _ToonkotsuDioWalled();
       final Response first = await attempt(_toonkotsuHeaders);
-      if (usable(first)) return first;
+      if (usable(first)) {
+        _toonkotsuDioWalledAt.remove('$rsc:$path');
+        return first;
+      }
       refusalStatus = 403;
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
       refusalStatus = error.response?.statusCode;
     } on TimeoutException {
       refusalStatus = null;
+    } on _ToonkotsuDioWalled {
+      refusalStatus = 403;
     }
     if (refusalStatus != 401 && refusalStatus != 403) {
       throw UnsupportedError(
@@ -1605,14 +1625,23 @@ class PoolClient {
         : '*/*';
     int? retryStatus;
     try {
+      if (dioWalled) throw const _ToonkotsuDioWalled();
       final Response retry = await attempt(headers, documentShape: true);
-      if (usable(retry)) return retry;
+      if (usable(retry)) {
+        _toonkotsuDioWalledAt.remove('$rsc:$path');
+        return retry;
+      }
       retryStatus = 403;
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
       retryStatus = error.response?.statusCode;
     } on TimeoutException {
       retryStatus = null;
+    } on _ToonkotsuDioWalled {
+      retryStatus = 403;
+    }
+    if (retryStatus == 401 || retryStatus == 403) {
+      _toonkotsuDioWalledAt['$rsc:$path'] = DateTime.now();
     }
     final Uri uri = Uri.parse('$toonkotsuBaseUrl$path').replace(
       queryParameters: queryParameters?.map(

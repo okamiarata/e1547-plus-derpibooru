@@ -316,7 +316,9 @@ List<int> inkbunnyTypesForContentType(String type) => switch (type) {
 /// - `inkbunny:unread`: Post Updates (signed API only)
 /// - `rating:s|q|e`, `-tag`: filtered locally
 /// - `type:image|video|music|reading|web`: submission types
-/// - `order:date|views|favs|score`: API orderby
+/// - `order:date|views|favs|score|rank|hot|trending`: API
+///   orderby (§1322: Hot sends `order:rank`, which used to
+///   fall back to newest and repeat Home)
 /// - `scraps:only|no|both`
 InkbunnySearchQuery inkbunnySearchQuery(String tags) {
   String? username;
@@ -389,7 +391,7 @@ InkbunnySearchQuery inkbunnySearchQuery(String tags) {
     } else if (lower.startsWith('order:')) {
       orderBy = switch (lower.substring(6)) {
         'views' => 'views',
-        'favs' || 'score' || 'fav' => 'favs',
+        'favs' || 'score' || 'fav' || 'rank' || 'hot' || 'trending' => 'favs',
         'username' => 'username',
         _ => 'create_datetime',
       };

@@ -1332,10 +1332,7 @@ Future<List<Post>> boothWishListPosts(
       csrfToken: boothCsrfToken(html),
       timeout: jsonPhase,
     ).timeout(jsonPhase);
-    final List<Post> posts = boothPostsFromItemListJson(
-      json,
-      favorited: true,
-    );
+    final List<Post> posts = boothPostsFromItemListJson(json, favorited: true);
     if (posts.isNotEmpty) return posts;
     // §1277: an empty JSON on a page that itself proves
     // sign-in (§1259/§1268 markers) is a legitimate empty
@@ -1360,8 +1357,7 @@ Future<List<Post>> boothWishListPosts(
     dioError = _boothTimeoutException('Favorites');
   }
   if (cancelToken?.isCancelled ?? false) {
-    throw dioError ??
-        const BoothException('BOOTH Favorites was cancelled.');
+    throw dioError ?? const BoothException('BOOTH Favorites was cancelled.');
   }
   // Dio 401 even with the saved session (phone
   // 2026-12-12, after the §72 CSRF shape): read the wish
@@ -1624,9 +1620,20 @@ String boothWishHiddenScript(int id) =>
     '(async()=>{try{'
     'var m=document.querySelector("meta[name=csrf-token]");'
     "var csrf=m?m.getAttribute('content'):'';"
-    "if(!csrf){post(JSON.stringify({outcome:'no-csrf'}));return;}"
-    "if(/\\bsign in\\b/i.test(document.body?document.body.innerText:''))"
-    "{post(JSON.stringify({outcome:'guest'}));return;}"
+    // §1329: report the page's own sign-in proof (same
+    // markers as the wish-list script §1277) so a 401
+    // names guest jar vs signed page rejected, instead
+    // of a bare failed toast.
+    "var text=document.body?document.body.innerText:'';"
+    "var hrefs=Array.from(document.querySelectorAll('a'))"
+    ".map(function(a){return a.href;}).join(' ');"
+    "var signed=!/\\bsign in\\b/i.test(text)&&"
+    '(/accounts\\.booth\\.pm\\/(wish_lists|library|following)/'
+    '.test(hrefs)||/\\/sign_out/.test(hrefs)||'
+    '/sign out|log out/i.test(text));'
+    "if(!csrf){post(JSON.stringify({outcome:'no-csrf',signed:signed}));return;}"
+    "if(/\\bsign in\\b/i.test(text))"
+    "{post(JSON.stringify({outcome:'guest',signed:false}));return;}"
     "var r=await fetch('/items/$id/wish_list',"
     "{method:'POST',credentials:'include',"
     "headers:{'Accept':'application/json, text/javascript, */*; q=0.01',"
@@ -1634,13 +1641,12 @@ String boothWishHiddenScript(int id) =>
     'var t=await r.text();var j=null;'
     'try{j=JSON.parse(t);}catch(e){}'
     "post(JSON.stringify({outcome:(r.ok&&j&&j.wished===true)?'ok':'failed',"
-    'status:r.status,count:(j&&j.wish_lists_count)||0,'
+    'status:r.status,signed:signed,count:(j&&j.wish_lists_count)||0,'
     'wished:!!(j&&j.wished)}));'
     "}catch(e){post(JSON.stringify({outcome:'error'}));}})();";
 
-({String outcome, int count, bool wished, int? status}) boothWishHiddenOutcome(
-  String envelope,
-) {
+({String outcome, int count, bool wished, int? status, bool signed})
+boothWishHiddenOutcome(String envelope) {
   try {
     final Object? decoded = jsonDecode(envelope);
     if (decoded is Map) {
@@ -1649,12 +1655,19 @@ String boothWishHiddenScript(int id) =>
         count: (decoded['count'] as num?)?.toInt() ?? 0,
         wished: decoded['wished'] == true,
         status: (decoded['status'] as num?)?.toInt(),
+        signed: decoded['signed'] == true,
       );
     }
   } on Object {
     // fall through
   }
-  return (outcome: 'failed', count: 0, wished: false, status: null);
+  return (
+    outcome: 'failed',
+    count: 0,
+    wished: false,
+    status: null,
+    signed: false,
+  );
 }
 
 /// One BOOTH item by its link, for the shared publication

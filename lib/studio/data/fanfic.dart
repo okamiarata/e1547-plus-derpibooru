@@ -3280,8 +3280,12 @@ FanficStory linpxStoryFromJson(Map<String, dynamic> json) {
   }
   final bool nsfw = _linpxNsfw(tags);
   final String content = '${json['content'] ?? ''}';
+  // §1342: HAR detail content is single-newline paragraphs
+  // (253 lines, 2 blank lines in the capture); splitting
+  // only on blank lines fused the whole chapter into a
+  // couple of giant blocks.
   final List<JournalBlock> blocks = [
-    for (final String para in content.split(RegExp(r'\n\s*\n')))
+    for (final String para in content.split(RegExp(r'\n+')))
       if (para.trim().isNotEmpty) JournalBlock.text(para.trim()),
   ];
   final Object? series = json['series'];
@@ -3305,10 +3309,13 @@ FanficStory linpxStoryFromJson(Map<String, dynamic> json) {
     chapters: [
       FanficChapterMeta(
         externalId: id,
+        // §1342: an empty served title left the chapter
+        // (and its Read link) titled "" — fall back like
+        // the story title does.
         title: seriesTitle.isNotEmpty && seriesTitle != title
-            ? '$seriesTitle — $title'
-            : title,
-        words: (json['length'] as num?)?.toInt() ?? 0,
+            ? '$seriesTitle — ${title.isEmpty ? 'Linpx novel $id' : title}'
+            : (title.isEmpty ? 'Linpx novel $id' : title),
+        words: (json['length'] as num?)?.toInt() ?? content.length,
         link: 'https://linpx.ink/pixiv/novel/$id',
         blocks: blocks,
       ),
@@ -4833,13 +4840,17 @@ class FanficClient {
     }
   }
 
-  /// §1218 Linpx guest detail: full tags + chapter text
-  /// from the cache endpoint the site itself serves.
-  /// Log line names leg/outcome only, never content.
+  /// §1218 Linpx guest detail: full tags + chapter text.
+  /// §1342: the HAR (linpx-open-writing) detail route is
+  /// /pixiv/novel/<id> — the /cache suffix §1218 used is
+  /// in no capture and answered a payload without title
+  /// or content, so every import landed as the metadata-
+  /// only placeholder Okami captured. Log names
+  /// leg/outcome/text presence only, never content.
   Future<FanficStory> _fetchLinpx(String id) async {
     try {
       final Response<String> response = await _dio.get<String>(
-        'https://api.linpx.ink/pixiv/novel/$id/cache',
+        'https://api.linpx.ink/pixiv/novel/$id',
         options: Options(
           responseType: ResponseType.plain,
           headers: const {'Referer': 'https://linpx.ink/'},
@@ -4853,8 +4864,12 @@ class FanficClient {
           'Linpx did not return that novel as guest.',
         );
       }
-      _linpxLogger.info('Linpx leg=detail outcome=ok');
-      return linpxStoryFromJson(decoded);
+      final FanficStory story = linpxStoryFromJson(decoded);
+      _linpxLogger.info(
+        'Linpx leg=detail outcome=ok '
+        'text=${story.hasChapterText ? 'present' : 'absent'}',
+      );
+      return story;
     } on FanficException {
       rethrow;
     } on DioException catch (error) {

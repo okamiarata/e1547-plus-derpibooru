@@ -56,6 +56,10 @@ final _logger = Logger('BatCave');
 
 const String batCaveBaseUrl = 'https://batcave.biz';
 
+/// §1338: HAR-proven paged form, never bare
+/// `/characters/` (sister of the /comix/ 404).
+const String batCaveCharactersUrl = '$batCaveBaseUrl/characters/page/1/';
+
 class BatCaveException implements Exception {
   const BatCaveException(this.message);
   final String message;
@@ -569,6 +573,14 @@ String batCaveWalledError({required bool hasSession}) => hasSession
           'sesión web en Editar cuenta también puede '
           'ayudar.';
 
+/// §1338: strong content markers — a styled 404
+/// page mentioning BatCave never counts.
+bool batCaveHtmlHasContent(String html) =>
+    RegExp(r'/\d+-[a-z0-9-]+\.html').hasMatch(html) ||
+    html.contains('/reader/') ||
+    html.contains('window.__DATA__') ||
+    html.contains('/character/');
+
 Future<String> _fetchHtml(
   Dio dio,
   String url, {
@@ -606,11 +618,33 @@ Future<String> _fetchHtml(
     if (e.response?.statusCode == 403 || e.response?.statusCode == 503) {
       return hiddenOrThrow(e.response?.statusCode);
     }
+    if (e.response?.statusCode == 404) {
+      // §1338: hidden leg may pass where Dio 404s,
+      // but only real content counts; else the
+      // honest 404 stands.
+      final String? hidden = await _hiddenLeg(
+        url,
+        404,
+        sessionHeaders: sessionHeaders,
+      );
+      if (hidden != null && batCaveHtmlHasContent(hidden)) return hidden;
+    }
     rethrow;
   }
 }
 
-/// Listing route: empty = Home `/comix/`,
+/// §1338 (Okami 2026-12-31 19:40 CST, PC build
+/// §1310–§1321, log Dio GET /comix/ 404 twice):
+/// page 1 used the bare `/comix/` the HARs never
+/// proved — they proved `/comix/page/N/` — and
+/// _fetchHtml only fell to the hidden leg on
+/// 403/503, so the 404 was final. Home page 1 now
+/// uses the proven `/comix/page/1/` (Characters
+/// sister `/characters/page/1/`, same HAR shape),
+/// and a Dio 404 falls to the hidden leg, counting
+/// only a page with real cards/reader/character
+/// content, never a styled 404.
+/// Listing route: empty = Home `/comix/page/1/`,
 /// `order:score` = Hot `/watched/` (page 1 only,
 /// pagination unproven), `character:<id>-<slug>`,
 /// `publisher:<id>`/`writer:<name>`/`artist:<name>`/
@@ -631,9 +665,7 @@ String? batCaveListUrl(String tags, int page) {
   ];
   if (rest.isEmpty) {
     if (hot) return page <= 1 ? '$batCaveBaseUrl/watched/' : null;
-    return page <= 1
-        ? '$batCaveBaseUrl/comix/'
-        : '$batCaveBaseUrl/comix/page/$page/';
+    return '$batCaveBaseUrl/comix/page/${page <= 1 ? 1 : page}/';
   }
   if (rest.length == 1 && rest.first.contains(':')) {
     final int colon = rest.first.indexOf(':');
@@ -1007,7 +1039,7 @@ Future<List<({String name, String query})>> batCaveCharacters(
 }) async {
   final String html = await _fetchHtml(
     dio,
-    '$batCaveBaseUrl/characters/',
+    batCaveCharactersUrl,
     cancelToken: cancelToken,
     sessionHeaders: sessionHeaders,
   );

@@ -14,7 +14,7 @@ void main() {
   test('guest marker stripped, cache bumped', () {
     expect(File('lib/client/data/dio.dart').readAsStringSync(), contains('itakuGuestHeader'));
     expect(File('lib/post/data/client.dart').readAsStringSync(), contains('leg=guest-retry'));
-    expect(File('lib/post/data/query.dart').readAsStringSync(), contains('itaku-feed-1301'));
+    expect(File('lib/post/data/query.dart').readAsStringSync(), contains('itaku-feed-1323'));
   });
   // Enmienda §1301 (Okami 2026-12-31 13:02 CST: «si
   // cargo, solo tardo mucho»): slowness, not eternal

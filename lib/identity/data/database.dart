@@ -172,18 +172,16 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
     ];
     for (final Identity other in siblings) {
       final Map<String, String> headers = Map.of(item.headers ?? const {});
-      final String? cookie = other.headers?.entries
-          .where((entry) => entry.key.toLowerCase() == 'cookie')
-          .map((entry) => entry.value)
-          .firstOrNull;
+      final String? cookie = pixivFamilyStoredCookieHeader(other.headers);
       final String? merged = mergePixivFamilyCookieHeaders(
-        headers.entries
-            .where((entry) => entry.key.toLowerCase() == 'cookie')
-            .map((entry) => entry.value)
-            .firstOrNull,
+        pixivFamilyStoredCookieHeader(headers),
         cookie,
       );
-      if (merged != null) headers['Cookie'] = merged;
+      if (merged != null) {
+        // §1329 log amendment: one canonical cookie key.
+        headers.removeWhere((key, value) => key.toLowerCase() == 'cookie');
+        headers['Cookie'] = merged;
+      }
       return IdentityRequest(
         host: item.host,
         username:
@@ -202,20 +200,14 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
   /// in sync whichever source reconnects.
   Future<void> _syncPixivSession(Identity item) async {
     if (!_isPixivFamilyIdentityHost(item.host)) return;
-    final String? cookie = item.headers?.entries
-        .where((entry) => entry.key.toLowerCase() == 'cookie')
-        .map((entry) => entry.value)
-        .firstOrNull;
+    final String? cookie = pixivFamilyStoredCookieHeader(item.headers);
     final List<Identity> all = await select(identitiesTable).get();
     for (final Identity other in all) {
       if (other.id == item.id || !_isPixivFamilyIdentityHost(other.host)) {
         continue;
       }
       final Map<String, String> headers = Map.of(other.headers ?? const {});
-      final String? existing = headers.entries
-          .where((entry) => entry.key.toLowerCase() == 'cookie')
-          .map((entry) => entry.value)
-          .firstOrNull;
+      final String? existing = pixivFamilyStoredCookieHeader(headers);
       headers.removeWhere((key, value) => key.toLowerCase() == 'cookie');
       // Merge, never overwrite: a Pixiv-only reconnect jar
       // carries no BOOTH/FANBOX cookie and verbatim sync
@@ -286,16 +278,10 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
     if (!needsSession && username == item.username) return item;
     final Map<String, String> headers = Map.of(item.headers ?? const {});
     if (needsSession) {
-      final String? cookie = sibling.headers?.entries
-          .where((entry) => entry.key.toLowerCase() == 'cookie')
-          .map((entry) => entry.value)
-          .firstOrNull;
+      final String? cookie = pixivFamilyStoredCookieHeader(sibling.headers);
       if (cookie == null && username == item.username) return item;
       if (cookie != null) {
-        final String? existing = headers.entries
-            .where((entry) => entry.key.toLowerCase() == 'cookie')
-            .map((entry) => entry.value)
-            .firstOrNull;
+        final String? existing = pixivFamilyStoredCookieHeader(headers);
         headers.removeWhere((key, value) => key.toLowerCase() == 'cookie');
         final String? merged = mergePixivFamilyCookieHeaders(existing, cookie);
         if (merged != null) headers['Cookie'] = merged;

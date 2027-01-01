@@ -25,7 +25,9 @@ void main() {
     final String client = File(
       'lib/post/data/client.dart',
     ).readAsStringSync();
-    expect(client, contains('https://api.tumblr.com/v2/\${api.path}'));
+    // §1326: offset route or `_links.next` cursor, both
+    // on the official host.
+    expect(client, contains('https://api.tumblr.com/v2/\${api!.path}'));
     expect(client, contains('https://api.tumblr.com/v2/user/'));
   });
 }

@@ -410,7 +410,11 @@ bool isHentaiDbPartialPost(Post post) {
   final String path = Uri.tryParse(source)?.path ?? source;
   final List<String> seg = path.split('/').where((e) => e.isNotEmpty).toList();
   if (seg.isEmpty) return true;
-  return _mangaSegments.contains(seg.first);
+  // §1343: an R34 gallery card (positive book id;
+  // the Streaming synthetic post is negative and
+  // already excluded above) is a Manga partial
+  // too, or opening it never fetched its detail.
+  return _mangaSegments.contains(seg.first) || seg.first == 'r34';
 }
 
 /// §1072: a «Page not found» document (hidden-leg
@@ -971,6 +975,14 @@ List<HentaiDbCard> parseHentaiDbApiCards(
     if (title.isEmpty) continue;
     final bool isVideoRow = row['v'] == 1 || section == '3D';
     if (section == 'R34' && !isVideoRow) continue;
+    // §1343 (Okami 2026-12-31 20:06 CST PC: «la
+    // sección de r34 no funciona en manga, a pesar
+    // de que en r34 hay tanto videos como comics»):
+    // the same /api/r34 rows split by the v flag —
+    // v=1 animations stay Streaming, v=0 galleries
+    // are Manga books. Before, the galleries fell
+    // between the faces and showed nowhere.
+    if (section == 'R34Comics' && isVideoRow) continue;
     String path = field(row, ['h', 'href', 'url', 'path']);
     if (path.startsWith('http')) {
       path = Uri.tryParse(path)?.path ?? path;
@@ -990,7 +1002,12 @@ List<HentaiDbCard> parseHentaiDbApiCards(
     // Faces never mix: the manga face keeps only book
     // routes, the video face never takes a book route.
     if (section == 'Comics' && !path.startsWith('/comics/')) continue;
-    if (section != 'Comics' && path.startsWith('/comics/')) continue;
+    if (section == 'R34Comics' && !path.startsWith('/r34/')) continue;
+    if (section != 'Comics' &&
+        section != 'R34Comics' &&
+        path.startsWith('/comics/')) {
+      continue;
+    }
     String coverRaw = field(row, [
       'c',
       'p',
@@ -1007,7 +1024,7 @@ List<HentaiDbCard> parseHentaiDbApiCards(
     // instead of painting the placeholder. A wrong
     // guess still lands on the placeholder through
     // the image error builder, never a fake card.
-    if (coverRaw.isEmpty && section == 'R34') {
+    if (coverRaw.isEmpty && (section == 'R34' || section == 'R34Comics')) {
       final String k = field(row, ['k']);
       if (k.isNotEmpty) coverRaw = '/cm/$k/cover.webp';
     }
@@ -1028,14 +1045,52 @@ List<HentaiDbCard> parseHentaiDbApiCards(
       cover: coverRaw.isEmpty
           ? null
           : Uri.parse(hentaiDbBaseUrl).resolve(coverRaw).toString(),
-      face: section == 'Comics' ? HentaiDbFace.manga : HentaiDbFace.video,
-      section: section,
+      face: section == 'Comics' || section == 'R34Comics'
+          ? HentaiDbFace.manga
+          : HentaiDbFace.video,
+      section: section == 'R34Comics' ? 'R34' : section,
       studio: field(row, ['a', 'artist', 'studio']),
       description: '',
       tags: const [],
     ));
   }
   return cards;
+}
+
+/// §1340 (Okami 2026-12-31 19:52 CST, PC build
+/// §1310–§1321 log): Video Home loaded (179 cards)
+/// but the R34 folder answered empty every time —
+/// api-dio 403, then api-hidden error in ~15 ms
+/// standing on the guest home, wall=true, cards=0,
+/// three entries in a row. The comics API already
+/// stands on its own listing page first (§1069);
+/// /api/r34 and /api/3d were the sisters left
+/// standing on home, where the in-page fetch is
+/// refused at once while the section page's own
+/// XHR shape is the one the site itself sends.
+/// Each API stands on its section page first and
+/// retries standing on home, like comics.
+List<String> hentaiDbApiStandings(String path) {
+  final String section = path.contains('comics')
+      ? 'comics'
+      : path.contains('r34')
+      ? 'r34'
+      : path.contains('3d')
+      ? '3d'
+      : '';
+  return [
+    if (section.isNotEmpty) '$hentaiDbBaseUrl/$section',
+    '$hentaiDbBaseUrl/',
+  ];
+}
+
+/// §1340: the hidden JSON fetcher throws with its
+/// HTTP status in the message; the api-hidden log
+/// used to drop it, so a refused fetch and a dead
+/// bridge read the same. Name the status only.
+int? hentaiDbApiHiddenStatus(Object error) {
+  final RegExpMatch? m = RegExp(r'status:(\d{3})').firstMatch(error.toString());
+  return m == null ? null : int.tryParse(m.group(1)!);
 }
 
 Future<String> _fetchApi(
@@ -1077,10 +1132,11 @@ Future<String> _fetchApi(
     // standing on /comics can itself be the walled leg,
     // so the comics API retries standing on the guest
     // home that already clears. Guest only either way.
-    final List<String> standings = path.contains('comics')
-        ? ['$hentaiDbBaseUrl/comics', '$hentaiDbBaseUrl/']
-        : ['$hentaiDbBaseUrl/'];
+    final List<String> standings = hentaiDbApiStandings(path);
     for (final String standing in standings) {
+      final String standingName = standing == '$hentaiDbBaseUrl/'
+          ? 'home'
+          : standing.split('/').last;
       try {
         final String body = await fetcher(
           pageUrl: standing,
@@ -1090,17 +1146,159 @@ Future<String> _fetchApi(
         if (body.isNotEmpty && !_looksLikeWall(body)) {
           _logger.info(
             'HentaiDb leg leg=api-hidden outcome=ok '
-            'standing=${standing.endsWith('/comics') ? 'comics' : 'home'}',
+            'standing=$standingName',
           );
           return body;
         }
-        _logger.info('HentaiDb leg leg=api-hidden outcome=empty');
-      } on Object {
-        _logger.info('HentaiDb leg leg=api-hidden outcome=error');
+        _logger.info(
+          'HentaiDb leg leg=api-hidden outcome=empty '
+          'standing=$standingName',
+        );
+      } on Object catch (error) {
+        _logger.info(
+          'HentaiDb leg leg=api-hidden outcome=error '
+          'standing=$standingName '
+          'status=${hentaiDbApiHiddenStatus(error)}',
+        );
       }
     }
   }
   throw const HentaiDbException(_wallMessage);
+}
+
+/// §1337 (Okami 2026-12-31 19:38 CST, PC build
+/// §1310–§1321 log): the listing itself loaded
+/// (api-dio 403 → api-hidden ok, 60 books, covers
+/// 60), but book enrichment was Dio-only (§1089,
+/// so 60 reads never queued in the hidden session)
+/// and plain HTTP is walled on this host: 60 detail
+/// GETs answered 403 (a few 404), book-enrich
+/// unknown=56 blocked=0 — tags/artist unknown on
+/// every card, so the hard block could not fire
+/// before paint, plus a burst of doomed requests.
+/// Enrichment now circuit-breaks: the first Dio
+/// wall stops the fan-out (and skips Dio for
+/// 10 min), and every still-unknown detail is read
+/// in ONE hidden batch — a single script standing
+/// on /comics fetches the paths same-origin with
+/// an in-page pool and returns only the metadata
+/// snippet (h1, og meta, dl, ld+json, chip links)
+/// the parsers read, never 60 queued legs (§1089
+/// queue lesson kept) and never full pages through
+/// the bridge. Guest only, no session saved.
+String hentaiDbEnrichBatchScript(List<String> paths) =>
+    '(function(){var paths=${jsonEncode(paths)};'
+    r'''
+function snip(html){try{var d=new DOMParser().parseFromString(html,'text/html');var parts=[];var h=d.querySelector('h1');if(h)parts.push(h.outerHTML);d.querySelectorAll('meta[property="og:title"],meta[property="og:description"],meta[name="description"]').forEach(function(m){parts.push(m.outerHTML);});d.querySelectorAll('dl').forEach(function(x){parts.push(x.outerHTML);});d.querySelectorAll('script[type="application/ld+json"]').forEach(function(x){parts.push(x.outerHTML);});d.querySelectorAll('a[href]').forEach(function(a){var href=a.getAttribute('href')||'';if(/[?&](tag|artist|group|parody|studio)=/.test(href))parts.push(a.outerHTML);});return parts.join('\n');}catch(e){return '';}}
+var rows=new Array(paths.length);var next=0;
+async function worker(){while(next<paths.length){var i=next++;var p=paths[i];try{var c=new AbortController();var t=setTimeout(function(){c.abort();},12000);var r=await fetch(p,{credentials:'include',signal:c.signal,headers:{'Accept':'text/html'}});clearTimeout(t);var text=r.ok?await r.text():'';rows[i]={path:p,status:r.status,html:r.ok?snip(text):''};}catch(e){rows[i]={path:p,status:0,html:''};}}}
+Promise.all([worker(),worker(),worker(),worker(),worker(),worker()]).then(function(){post(JSON.stringify({outcome:'ok',rows:rows}));}).catch(function(){post(JSON.stringify({outcome:'error',rows:rows}));});
+})();
+''';
+
+/// §1337: batch answer → path → metadata snippet.
+/// Non-200 rows and wall snippets stay unknown,
+/// never a guessed tag list.
+Map<String, String> parseHentaiDbEnrichBatch(String body) {
+  final Map<String, String> out = {};
+  final Object? decoded = jsonDecode(body);
+  if (decoded is! Map || decoded['rows'] is! List) return out;
+  for (final Object? row in decoded['rows'] as List) {
+    if (row is! Map) continue;
+    final String path = '${row['path'] ?? ''}';
+    final String html = '${row['html'] ?? ''}';
+    if (path.isEmpty || html.isEmpty) continue;
+    if ((row['status'] as num?)?.toInt() != 200) continue;
+    if (_looksLikeWall(html)) continue;
+    out[path] = html;
+  }
+  return out;
+}
+
+DateTime? _hentaiDbDioWallUntil;
+
+/// §1337 shared enrich transport for books (§1072)
+/// and series (§1071): Dio first while it answers,
+/// one hidden batch for whatever the wall refused.
+Future<Map<String, String>> _fetchEnrichHtml(
+  Dio dio,
+  List<String> paths, {
+  CancelToken? cancelToken,
+}) async {
+  final Map<String, String> out = {};
+  final List<String> pending = paths.toSet().toList();
+  if (pending.isEmpty) return out;
+  final DateTime now = DateTime.now();
+  if (_hentaiDbDioWallUntil != null && now.isBefore(_hentaiDbDioWallUntil!)) {
+    _logger.info(
+      'HentaiDb leg leg=enrich-dio outcome=skipped-wall '
+      'paths=${pending.length}',
+    );
+  } else {
+    int next = 0;
+    bool walled = false;
+    Future<void> worker() async {
+      while (!walled && next < pending.length) {
+        final String path = pending[next++];
+        try {
+          out[path] = await _fetchHtml(
+            dio,
+            '$hentaiDbBaseUrl$path',
+            cancelToken: cancelToken,
+            hiddenLeg: false,
+          );
+        } on HentaiDbException {
+          // First wall breaks the circuit: the rest
+          // of the fan-out would only repeat the 403
+          // burst in Okami's log.
+          walled = true;
+          _hentaiDbDioWallUntil = DateTime.now().add(
+            const Duration(minutes: 10),
+          );
+        } on Object {
+          // 404/other: unknown for this path, the
+          // hidden batch still gets its chance.
+        }
+      }
+    }
+
+    await Future.wait([for (int i = 0; i < 8; i++) worker()]);
+  }
+  final List<String> remaining = [
+    for (final String path in pending)
+      if (!out.containsKey(path)) path,
+  ];
+  if (remaining.isEmpty) return out;
+  final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+  if (runner == null) {
+    _logger.info(
+      'HentaiDb leg leg=enrich-hidden outcome=no-runner '
+      'paths=${remaining.length}',
+    );
+    return out;
+  }
+  try {
+    // Caller bound covers desktop readiness (~30 s)
+    // plus the in-page pool (60 paths, 6 workers,
+    // 12 s abort each) — class §1316.
+    final String body = await runner(
+      pageUrl: '$hentaiDbBaseUrl/comics',
+      script: hentaiDbEnrichBatchScript(remaining),
+    ).timeout(const Duration(seconds: 90));
+    final Map<String, String> batch = parseHentaiDbEnrichBatch(body);
+    out.addAll(batch);
+    _logger.info(
+      'HentaiDb leg leg=enrich-hidden outcome=ok '
+      'paths=${remaining.length} rows=${batch.length}',
+    );
+  } on Object catch (error) {
+    _logger.info(
+      'HentaiDb leg leg=enrich-hidden '
+      'outcome=${hiddenSessionFailureOutcome(error)} '
+      'paths=${remaining.length}',
+    );
+  }
+  return out;
 }
 
 final Map<String, HentaiDbBookMeta> _bookMetaByPath = {};
@@ -1120,64 +1318,62 @@ Future<List<Post>> hentaiDbEnrichBookPosts(
   CancelToken? cancelToken,
 }) async {
   final List<Post?> out = List.filled(books.length, null);
-  int next = 0;
   int blocked = 0;
   int unknown = 0;
-  Future<void> worker() async {
-    while (next < books.length) {
-      final int i = next++;
-      final Post book = books[i];
-      final String? path = hentaiDbPathForId(book.id);
-      if (path == null) {
+  // §1337: one shared transport (Dio circuit-break
+  // + one hidden batch), never 60 Dio detail GETs
+  // into the wall.
+  final Map<String, String> fetched = await _fetchEnrichHtml(dio, [
+    for (final Post book in books)
+      if (hentaiDbPathForId(book.id) case final String path)
+        if (!_bookMetaByPath.containsKey(path) &&
+            !_bookBlockedPaths.contains(path))
+          path,
+  ], cancelToken: cancelToken);
+  for (int i = 0; i < books.length; i++) {
+    final Post book = books[i];
+    final String? path = hentaiDbPathForId(book.id);
+    if (path == null) {
+      out[i] = book;
+      continue;
+    }
+    if (_bookBlockedPaths.contains(path)) {
+      blocked++;
+      continue;
+    }
+    HentaiDbBookMeta? meta = _bookMetaByPath[path];
+    if (meta == null) {
+      final String? html = fetched[path];
+      if (html == null) {
+        unknown++;
         out[i] = book;
         continue;
       }
-      if (_bookBlockedPaths.contains(path)) {
-        blocked++;
+      meta = parseHentaiDbBookMeta(html, path);
+      if (hentaiDbTitleIsNotFound(meta.title)) {
+        unknown++;
+        out[i] = book;
         continue;
       }
-      HentaiDbBookMeta? meta = _bookMetaByPath[path];
-      if (meta == null) {
-        try {
-          final String html = await _fetchHtml(
-            dio,
-            '$hentaiDbBaseUrl$path',
-            cancelToken: cancelToken,
-            hiddenLeg: false,
-          );
-          meta = parseHentaiDbBookMeta(html, path);
-          if (hentaiDbTitleIsNotFound(meta.title)) {
-            unknown++;
-            out[i] = book;
-            continue;
-          }
-          _bookMetaByPath[path] = meta;
-        } on Object {
-          unknown++;
-          out[i] = book;
-          continue;
-        }
-      }
-      final Post filled = _bookPost(
-        path: path,
-        title: meta.title,
-        // §1209: preview is the thumbnail now; the
-        // enriched book keeps the full cover as file.
-        cover: book.file ?? book.preview,
-        artist: meta.artist.isEmpty ? book.uploaderName : meta.artist,
-        description: meta.description,
-        tagMap: meta.tagMap,
-      );
-      if (_prohibited(filled)) {
-        _bookBlockedPaths.add(path);
-        blocked++;
-        continue;
-      }
-      out[i] = filled;
+      _bookMetaByPath[path] = meta;
     }
+    final Post filled = _bookPost(
+      path: path,
+      title: meta.title,
+      // §1209: preview is the thumbnail now; the
+      // enriched book keeps the full cover as file.
+      cover: book.file ?? book.preview,
+      artist: meta.artist.isEmpty ? book.uploaderName : meta.artist,
+      description: meta.description,
+      tagMap: meta.tagMap,
+    );
+    if (_prohibited(filled)) {
+      _bookBlockedPaths.add(path);
+      blocked++;
+      continue;
+    }
+    out[i] = filled;
   }
-
-  await Future.wait([for (int i = 0; i < 8; i++) worker()]);
   _logger.info(
     'HentaiDb leg face=manga outcome=book-enrich '
     'books=${books.length} blocked=$blocked unknown=$unknown',
@@ -1201,8 +1397,7 @@ String hentaiDbSiteCase(String value) {
   return v
       .split(' ')
       .map(
-        (String w) =>
-            w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}',
+        (String w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}',
       )
       .join(' ');
 }
@@ -1229,6 +1424,11 @@ Map<String, String> hentaiDbMangaQuery(String tags, {int page = 1}) {
       query['artist'] = chip('artist:');
     } else if (lower.startsWith('group:')) {
       query['group'] = chip('group:');
+    } else if (lower == 'section:r34') {
+      // §1343: Manga R34 section (galleries only).
+      query['section'] = 'r34';
+    } else if (lower == 'section:comics') {
+      query['section'] = 'comics';
     } else if (lower.startsWith('order:')) {
       if (lower.contains('rank') ||
           lower.contains('score') ||
@@ -1242,7 +1442,9 @@ Map<String, String> hentaiDbMangaQuery(String tags, {int page = 1}) {
     }
   }
   if (words.isNotEmpty) query['q'] = words.join(' ');
-  if (!hot && !query.containsKey('sort') && query.length == 2) {
+  if (!hot &&
+      !query.containsKey('sort') &&
+      query.length == (query.containsKey('section') ? 3 : 2)) {
     query['sort'] = 'new';
   }
   return query;
@@ -1271,13 +1473,72 @@ Future<List<Post>> hentaiDbMangaSearch(
   }
   Future<List<Post>> attempt(Map<String, String> attemptQuery) async {
     List<Post> posts = const [];
+    // §1343: Manga R34 section — the galleries
+    // (v=0) of /api/r34 as books, enriched and
+    // hard-blocked like comics; the v=1 animations
+    // stay in Streaming, faces never mix.
+    if (attemptQuery['section'] == 'r34') {
+      try {
+        final String body = await _fetchApi(dio, '/api/r34', {
+          'o': attemptQuery['o'] ?? '0',
+          'n': attemptQuery['n'] ?? '60',
+          if (!attemptQuery.containsKey('sort')) 'sort': 'popular',
+          if (attemptQuery.containsKey('q')) 'q': attemptQuery['q']!,
+        }, cancelToken: cancelToken);
+        posts = [
+          for (final HentaiDbCard card in parseHentaiDbApiCards(
+            body,
+            section: 'R34Comics',
+          ))
+            _bookPost(
+              path: card.path,
+              title: card.title,
+              cover: card.cover,
+              artist: card.studio.isEmpty ? null : card.studio,
+            ),
+        ].where((Post p) => !_prohibited(p)).toList();
+      } on Object catch (e) {
+        _logger.info(
+          'HentaiDb leg face=manga section=r34 '
+          'outcome=api-error '
+          'status=${e is DioException ? e.response?.statusCode : null} '
+          'wall=${e is HentaiDbException}',
+        );
+      }
+      if (posts.isEmpty && page == 1) {
+        final Uri uri = Uri.parse('$hentaiDbBaseUrl/r34').replace(
+          queryParameters: {
+            if (attemptQuery.containsKey('q')) 'q': attemptQuery['q']!,
+          },
+        );
+        final String html = await _fetchHtml(
+          dio,
+          uri.toString(),
+          cancelToken: cancelToken,
+        );
+        posts = [
+          for (final HentaiDbCard card in parseHentaiDbCards(html))
+            if (card.face == HentaiDbFace.manga &&
+                card.path.startsWith('/r34/'))
+              _bookPost(
+                path: card.path,
+                title: card.title,
+                cover: card.cover,
+                artist: card.studio.isEmpty ? null : card.studio,
+              ),
+        ].where((Post p) => !_prohibited(p)).toList();
+        _logger.info(
+          'HentaiDb leg face=manga section=r34 '
+          'outcome=html-fallback posts=${posts.length}',
+        );
+      }
+      return posts;
+    }
     try {
-      final String body = await _fetchApi(
-        dio,
-        '/api/comics',
-        attemptQuery,
-        cancelToken: cancelToken,
-      );
+      final String body = await _fetchApi(dio, '/api/comics', {
+        for (final MapEntry<String, String> e in attemptQuery.entries)
+          if (e.key != 'section') e.key: e.value,
+      }, cancelToken: cancelToken);
       posts = [
         for (final HentaiDbCard card in parseHentaiDbApiCards(
           body,
@@ -1301,7 +1562,8 @@ Future<List<Post>> hentaiDbMangaSearch(
       final Uri uri = Uri.parse('$hentaiDbBaseUrl/comics').replace(
         queryParameters: {
           for (final MapEntry<String, String> e in attemptQuery.entries)
-            if (e.key != 'o' && e.key != 'n') e.key: e.value,
+            if (e.key != 'o' && e.key != 'n' && e.key != 'section')
+              e.key: e.value,
         },
       );
       try {
@@ -1316,7 +1578,8 @@ Future<List<Post>> hentaiDbMangaSearch(
         // while plain /comics clears; one plain retry
         // before the honest wall message. Search/tag
         // queries keep their own route (no fake results).
-        if (attemptQuery.containsKey('q') || attemptQuery.containsKey('tag')) rethrow;
+        if (attemptQuery.containsKey('q') || attemptQuery.containsKey('tag'))
+          rethrow;
         final String html = await _fetchHtml(
           dio,
           '$hentaiDbBaseUrl/comics',
@@ -1364,10 +1627,14 @@ Future<List<Post>> hentaiDbMangaSearch(
   }
   _logger.info(
     'HentaiDb leg face=manga outcome=${posts.isEmpty ? 'empty' : 'ok'} '
+    'section=${query['section'] ?? 'comics'} '
     'page=$page posts=${posts.length} '
     'covers=${posts.where((Post p) => (p.preview ?? '').isNotEmpty).length}',
   );
-  if (!hadPosts && !hasWords && !query.containsKey('tag')) {
+  // §1343: an empty scroll page (an /api/r34 page of
+  // animations only, say) is the honest end, never
+  // the wall message under cards already painted.
+  if (!hadPosts && page == 1 && !hasWords && !query.containsKey('tag')) {
     throw const HentaiDbException(_wallMessage);
   }
   return posts;
@@ -1455,13 +1722,50 @@ Future<List<HentaiDbCard>> hentaiDbVideoSearch(
   // R34 videos only (v=1), never galleries.
   if (!oneKind || onlyR34)
     try {
-      final String body = await _fetchApi(dio, '/api/r34', {
-        'o': '${(page - 1) * 60}',
-        'n': '60',
-        if (popular || q.isNotEmpty) 'sort': 'popular',
-        if (q.isNotEmpty) 'q': q,
-      }, cancelToken: cancelToken);
-      cards.addAll(parseHentaiDbApiCards(body, section: 'R34'));
+      final int beforeR34 = cards.length;
+      try {
+        final String body = await _fetchApi(dio, '/api/r34', {
+          'o': '${(page - 1) * 60}',
+          'n': '60',
+          if (popular || q.isNotEmpty) 'sort': 'popular',
+          if (q.isNotEmpty) 'q': q,
+        }, cancelToken: cancelToken);
+        cards.addAll(parseHentaiDbApiCards(body, section: 'R34'));
+      } on Object catch (e) {
+        // §1340: name the API leg, then the listing
+        // HTML fallback below still gets its chance
+        // (3D already had one; R34 was the sister
+        // whose folder died empty when the API leg
+        // was refused).
+        _logger.info(
+          'HentaiDb leg face=video section=r34 outcome=api-error '
+          'status=${e is DioException ? e.response?.statusCode : null} '
+          'wall=${e is HentaiDbException}',
+        );
+      }
+      if (cards.length == beforeR34 && page == 1) {
+        final Uri uriR34 = Uri.parse('$hentaiDbBaseUrl/r34').replace(
+          queryParameters: {
+            if (q.isNotEmpty) 'q': q,
+            if (popular && q.isEmpty) 'sort': 'popular',
+          },
+        );
+        final String html = await _fetchHtml(
+          dio,
+          uriR34.toString(),
+          cancelToken: cancelToken,
+        );
+        // Video face only: /r34/<id> galleries carry
+        // no duration signal and stay out (§1009).
+        final List<HentaiDbCard> fallback = parseHentaiDbVideoList(
+          html,
+        ).where((HentaiDbCard c) => c.section == 'R34').toList();
+        _logger.info(
+          'HentaiDb leg face=video section=r34 '
+          'outcome=html-fallback cards=${fallback.length}',
+        );
+        cards.addAll(fallback);
+      }
     } on Object catch (e) {
       // §1044: name the leg and its status; a bare
       // outcome=error could not tell wall from parser.
@@ -1683,57 +1987,53 @@ Future<List<HentaiDbCard>> hentaiDbEnrichSeriesCards(
   CancelToken? cancelToken,
 }) async {
   final List<HentaiDbCard?> out = List.filled(cards.length, null);
-  int next = 0;
   int blocked = 0;
   int unknown = 0;
-  Future<void> worker() async {
-    while (next < cards.length) {
-      final int i = next++;
-      final HentaiDbCard card = cards[i];
-      if (!card.path.startsWith('/s/')) {
+  // §1337: same shared transport as books.
+  final Map<String, String> fetched = await _fetchEnrichHtml(dio, [
+    for (final HentaiDbCard card in cards)
+      if (card.path.startsWith('/s/') &&
+          !_seriesMetaByPath.containsKey(card.path) &&
+          !_seriesBlockedPaths.contains(card.path))
+        card.path,
+  ], cancelToken: cancelToken);
+  for (int i = 0; i < cards.length; i++) {
+    final HentaiDbCard card = cards[i];
+    if (!card.path.startsWith('/s/')) {
+      out[i] = card;
+      continue;
+    }
+    if (_seriesBlockedPaths.contains(card.path)) {
+      blocked++;
+      continue;
+    }
+    HentaiDbSeriesMeta? meta = _seriesMetaByPath[card.path];
+    if (meta == null) {
+      final String? html = fetched[card.path];
+      if (html == null) {
+        unknown++;
         out[i] = card;
         continue;
       }
-      if (_seriesBlockedPaths.contains(card.path)) {
-        blocked++;
-        continue;
-      }
-      HentaiDbSeriesMeta? meta = _seriesMetaByPath[card.path];
-      if (meta == null) {
-        try {
-          final String html = await _fetchHtml(
-            dio,
-            '$hentaiDbBaseUrl${card.path}',
-            cancelToken: cancelToken,
-            hiddenLeg: false,
-          );
-          meta = parseHentaiDbSeriesMeta(html);
-          _seriesMetaByPath[card.path] = meta;
-        } on Object {
-          unknown++;
-          out[i] = card;
-          continue;
-        }
-      }
-      if (hentaiDbMetaProhibited(meta)) {
-        _seriesBlockedPaths.add(card.path);
-        blocked++;
-        continue;
-      }
-      out[i] = (
-        path: card.path,
-        title: card.title,
-        cover: card.cover,
-        face: card.face,
-        section: card.section,
-        studio: meta.studio,
-        description: meta.description,
-        tags: meta.tags,
-      );
+      meta = parseHentaiDbSeriesMeta(html);
+      _seriesMetaByPath[card.path] = meta;
     }
+    if (hentaiDbMetaProhibited(meta)) {
+      _seriesBlockedPaths.add(card.path);
+      blocked++;
+      continue;
+    }
+    out[i] = (
+      path: card.path,
+      title: card.title,
+      cover: card.cover,
+      face: card.face,
+      section: card.section,
+      studio: meta.studio,
+      description: meta.description,
+      tags: meta.tags,
+    );
   }
-
-  await Future.wait([for (int i = 0; i < 8; i++) worker()]);
   _logger.info(
     'HentaiDb leg face=video outcome=series-enrich '
     'cards=${cards.length} blocked=$blocked unknown=$unknown',
@@ -1938,6 +2238,58 @@ List<HentaiDbCategory> parseHentaiDbCategories(String html) {
   return categories;
 }
 
+/// §1343 (Okami 2026-12-31 20:05 CST PC Manga
+/// Categories, captura Parodies «No categories
+/// answered yet.»: «no aparece nada en parodies en
+/// manga de hentaidb»): the /comics listing serves
+/// ?tag= filter chips but no ?parody= chips — those
+/// live only on each book's detail (dl Parody +
+/// ?parody= chip, HAR §1009/§1072). Parodies are
+/// gathered from the listing books' own details
+/// (already-enriched cache first, then the §1337
+/// one-batch enrich transport), never invented.
+/// Prohibited names never listed, hard block intact.
+List<HentaiDbCategory> hentaiDbCategoriesWithParodies(
+  List<HentaiDbCategory> base,
+  Iterable<String> parodyNames,
+) {
+  final Map<String, HentaiDbCategory> byQuery = {
+    for (final HentaiDbCategory c in base) c.query: c,
+  };
+  for (final String raw in parodyNames) {
+    final String name = raw.trim();
+    if (name.isEmpty) continue;
+    if (prohibitedSignals(
+      host: hentaiDbBaseUrl,
+      tags: [name],
+      description: name,
+      rating: Rating.e,
+    )) {
+      continue;
+    }
+    final String query = 'parody:${_tag(name)}';
+    byQuery.putIfAbsent(
+      query,
+      () => (name: name, group: 'Parodies', query: query),
+    );
+  }
+  return byQuery.values.toList()..sort((a, b) {
+    final int byGroup = a.group.compareTo(b.group);
+    return byGroup != 0
+        ? byGroup
+        : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  });
+}
+
+/// §1343: the Manga sections of the host — Comics
+/// (/comics books) and R34 (its galleries; the
+/// animations stay in Streaming). Opening one runs
+/// the section: search in the Manga face.
+const List<HentaiDbCategory> hentaiDbMangaSections = [
+  (name: 'Comics', group: 'Sections', query: 'section:comics'),
+  (name: 'R34', group: 'Sections', query: 'section:r34'),
+];
+
 Future<List<HentaiDbCategory>> hentaiDbCategories(
   Dio dio, {
   CancelToken? cancelToken,
@@ -1947,11 +2299,49 @@ Future<List<HentaiDbCategory>> hentaiDbCategories(
     '$hentaiDbBaseUrl/comics',
     cancelToken: cancelToken,
   );
-  final List<HentaiDbCategory> categories = parseHentaiDbCategories(html);
+  List<HentaiDbCategory> categories = parseHentaiDbCategories(html);
+  int parodyBooks = 0;
+  if (!categories.any((c) => c.group == 'Parodies')) {
+    // §1343: no parody chips on the listing — read
+    // them off the books themselves. Cache from an
+    // earlier Home enrich answers for free; the
+    // rest go through the one hidden batch (§1337),
+    // never 60 queued legs.
+    final List<String> paths = [
+      for (final HentaiDbCard card in parseHentaiDbCards(html))
+        if (card.face == HentaiDbFace.manga && card.path.startsWith('/comics/'))
+          card.path,
+    ].take(60).toList();
+    final List<String> names = [
+      for (final HentaiDbBookMeta meta in _bookMetaByPath.values) meta.parody,
+    ];
+    final Map<String, String> fetched = await _fetchEnrichHtml(dio, [
+      for (final String path in paths)
+        if (!_bookMetaByPath.containsKey(path) &&
+            !_bookBlockedPaths.contains(path))
+          path,
+    ], cancelToken: cancelToken);
+    for (final MapEntry<String, String> e in fetched.entries) {
+      final HentaiDbBookMeta meta = parseHentaiDbBookMeta(e.value, e.key);
+      if (hentaiDbTitleIsNotFound(meta.title)) continue;
+      _bookMetaByPath[e.key] = meta;
+      names.add(meta.parody);
+      // The detail snippet also carries its own
+      // ?parody= chip link (§1337 snip).
+      names.addAll([
+        for (final HentaiDbCategory c in parseHentaiDbCategories(e.value))
+          if (c.group == 'Parodies') c.name,
+      ]);
+      parodyBooks++;
+    }
+    categories = hentaiDbCategoriesWithParodies(categories, names);
+  }
+  categories = [...hentaiDbMangaSections, ...categories];
   _logger.info(
     'HentaiDb leg outcome=categories '
     'tags=${categories.where((c) => c.group == 'Tags').length} '
-    'parodies=${categories.where((c) => c.group == 'Parodies').length}',
+    'parodies=${categories.where((c) => c.group == 'Parodies').length} '
+    'parodyBooks=$parodyBooks',
   );
   return categories;
 }

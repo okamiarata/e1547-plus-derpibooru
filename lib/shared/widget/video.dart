@@ -2714,19 +2714,27 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
     Duration timeout = const Duration(seconds: 45),
   }) async {
     final Stopwatch watch = Stopwatch()..start();
+    // §1339: the named budget must reach the executor
+    // (it hardcoded 40 s, so Hanime's 90 s probe died
+    // at 41 s — Okami log resolveMs=41084 fallback)
+    // and the caller race must cover readiness on top
+    // of the script budget (class §1316).
+    final Duration race = timeout + const Duration(seconds: 20);
     try {
       return await runner(
         pageUrl: pageUrl,
         script: script,
         waitForLoad: waitForLoad,
-      ).timeout(timeout);
+        timeout: timeout,
+      ).timeout(race);
     } on Object {
       if (watch.elapsed > const Duration(seconds: 10)) rethrow;
       return runner(
         pageUrl: pageUrl,
         script: script,
         waitForLoad: waitForLoad,
-      ).timeout(timeout);
+        timeout: timeout,
+      ).timeout(race);
     }
   }
 
@@ -3035,6 +3043,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         final WebsitePageScriptRunner? runner = websitePageScriptRunner;
         if (runner == null) return null;
         String outcome = 'no-stream';
+        int attempts = 0;
         try {
           // §1070 (Okami 2026-12-26 10:27 CST PC:
           // «Recuerdas que hanime ya se reproduce bien
@@ -3056,17 +3065,38 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
           // window stuck on the thumbnail. Bounded:
           // never a third probe, references untouched.
           for (int attempt = 0; attempt < 2; attempt++) {
-            final String answer = await _runProbeWithFastRetry(
-              runner,
-              pageUrl: url,
-              script: hanimeStreamProbeJs,
-              waitForLoad: philomenaDesktopWebView,
-              timeout: const Duration(seconds: 90),
-            );
-            stream = hanimeStreamFromProbe(answer);
-            outcome = stream != null
-                ? (attempt == 0 ? 'stream' : 'stream-retry')
-                : answer.trim().replaceFirst('error:', '');
+            attempts = attempt + 1;
+            try {
+              final String answer = await _runProbeWithFastRetry(
+                runner,
+                pageUrl: url,
+                script: hanimeStreamProbeJs,
+                waitForLoad: philomenaDesktopWebView,
+                timeout: const Duration(seconds: 55),
+              );
+              stream = hanimeStreamFromProbe(answer);
+              outcome = stream != null
+                  ? (attempt == 0 ? 'stream' : 'stream-retry')
+                  : answer.trim().replaceFirst('error:', '');
+            } on Object catch (error) {
+              // §1339 (Okami 2026-12-31 19:46 CST PC,
+              // build §1310–§1321: «En hanime otra vez
+              // el video se abrio por fuera y no
+              // integrado, con el problema del boton
+              // que no deja reproducir, como antes»,
+              // log fallback-window resolveMs=41084):
+              // the warm second probe §1070 promised
+              // only ran when attempt 0 *answered*
+              // no-stream — a timeout exception (the
+              // executor's hardcoded 40 s, §1339
+              // typedef fix) escaped the loop and the
+              // §852 window opened on the dead poster.
+              // A failed attempt now falls to the warm
+              // retry; only attempt 1's failure is
+              // final. Bounded: never a third probe.
+              stream = null;
+              outcome = hiddenSessionFailureOutcome(error);
+            }
             if (stream != null) break;
           }
         } on Object catch (error) {
@@ -3076,6 +3106,7 @@ class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
         _aniPmLogger.info('HanimeIntegrated probe leg', {
           'leg': 'hidden-web-session',
           'outcome': outcome,
+          'attempts': attempts,
         });
       case DesktopIntegratedKind.hentaiHaven:
         // §918: Haven's page names no stream (player

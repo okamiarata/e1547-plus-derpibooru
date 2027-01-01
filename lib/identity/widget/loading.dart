@@ -217,9 +217,13 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
               : isFanboxHost(host)
               ? fanboxSessionCookieNames
               : pixivSessionCookieNames;
-          final Map<String, String> cookies = parseCookieHeader(
-            headers[HttpHeaders.cookieHeader],
-          )..removeWhere((name, value) => ownCookies.contains(name));
+          final Map<String, String> cookies =
+              parseCookieHeader(headers[HttpHeaders.cookieHeader])..removeWhere(
+                // §1329: plaza by prefix, not the exact set.
+                (name, value) =>
+                    ownCookies.contains(name) ||
+                    (isBoothHost(host) && isBoothSessionCookieName(name)),
+              );
           if (cookies.isEmpty) {
             headers.remove(HttpHeaders.cookieHeader);
           } else {

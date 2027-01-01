@@ -1456,7 +1456,15 @@ Future<List<Post>> myGallerySearch(
         'favorites=true host=${config.name} posts=${posts.length} '
         'seeded=${seed.length} storage=$storage',
       );
-      if (outcome == 'ok' || outcome == 'empty') return posts;
+      if (outcome == 'ok') return posts;
+      // §1331: an empty attempt is not final while
+      // a fuller seed attempt remains — the log's
+      // stripped attempt=0 empty returned at once
+      // and the full-jar retry never ran. Only the
+      // last attempt's empty is honest-empty.
+      if (outcome == 'empty' && attempt == attempts.length - 1) {
+        return posts;
+      }
       lastOutcome = outcome;
     }
     throw MyGalleryException(
@@ -1635,11 +1643,55 @@ String? myGalleryFavoritesProfileUrl(
 /// Only #favorites section when profile tabs are
 /// server-rendered, so Uploads cards on same
 /// profile never pass as favourites (§1243).
+/// §1331 (Okami 2026-12-31 19:21 CST, PC build
+/// §1310–§1321 log: Home hidden ok posts=23 and
+/// like hidden ok, but Favorites hidden
+/// outcome=empty attempt=0 posts=0 twice, ~13.8 s
+/// each): the §1311 favourites HAR page shape is
+/// a heading-only `<div id="favorites"
+/// class="profile-favorites-heading">` whose
+/// cards live in the FOLLOWING sibling
+/// `.comic-listing`, never inside the section.
+/// Reading section.innerHtml alone parsed the
+/// heading as an honest empty, and the script
+/// scope below polled that heading for its whole
+/// 12 s deadline. Keep a card-bearing section
+/// (tab-panel shape) as-is; a heading-only one
+/// reads the first following sibling that carries
+/// work links (the listing), stopping there so
+/// pagination/Latest Comments never pollute.
+/// §1332 (Okami 2026-12-31 19:23 CST, PC build
+/// §1310–§1321 log: MyMangaGallery Dio
+/// empty/profile-tab posts=0, hidden empty
+/// attempt=0 seeded=3 twice ~13.5 s): same
+/// heading-only shape on the sister (prefix z),
+/// same 12 s script deadline burned on the
+/// heading scope. The sibling read above covers
+/// both prefixes; the scan now also stops at
+/// profile chrome (uploads/comments/recommended)
+/// so a truly empty favourites list never borrows
+/// cards from a later sibling.
 String myGalleryFavoritesSection(String html) {
   final Document doc = parse(html);
   final Element? section =
       doc.querySelector('#favorites') ?? doc.querySelector('#favourites');
-  return section?.innerHtml ?? html;
+  if (section == null) return html;
+  final RegExp cardLink = RegExp(r'/(?:a|z)/[0-9]+');
+  if (cardLink.hasMatch(section.innerHtml)) return section.innerHtml;
+  final RegExp chrome = RegExp(
+    r'latest comments|recommended|uploads|pagination',
+    caseSensitive: false,
+  );
+  Element? sibling = section.nextElementSibling;
+  while (sibling != null) {
+    final String marker =
+        '${sibling.className} ${sibling.id} '
+        '${sibling.querySelector('h1,h2,h3')?.text ?? ''}';
+    if (chrome.hasMatch(marker)) break;
+    if (cardLink.hasMatch(sibling.outerHtml)) return sibling.outerHtml;
+    sibling = sibling.nextElementSibling;
+  }
+  return section.innerHtml;
 }
 
 /// §1262: the favourites link the site's own nav
@@ -1921,15 +1973,40 @@ String myGalleryFavoritesScript(String prefix) =>
         }
         if (tab) tab.click();
       }
+      // §1331: #favorites can be heading-only with
+      // the cards in the following sibling listing
+      // (HAR shape); scope that sibling, never the
+      // heading alone, or the poll burns its whole
+      // deadline on an empty scope.
       var scope = section ? section.innerHTML : document.body.innerHTML;
+      if (section && !new RegExp('/$prefix/[0-9]+').test(scope)) {
+        var sib = section.nextElementSibling;
+        while (sib) {
+          // §1332: stop at profile chrome so an
+          // empty favourites list never borrows
+          // cards from a later sibling.
+          var marker = (sib.className || '') + ' ' + (sib.id || '');
+          var head = sib.querySelector('h1,h2,h3');
+          if (head) marker += ' ' + head.textContent;
+          if (/latest comments|recommended|uploads|pagination/i.test(marker)) break;
+          if (new RegExp('/$prefix/[0-9]+').test(sib.innerHTML)) {
+            scope = sib.innerHTML; break;
+          }
+          sib = sib.nextElementSibling;
+        }
+      }
       var cards = new RegExp('/$prefix/[0-9]+').test(scope);
       if (cards) {
         post(JSON.stringify({outcome: 'ok', html: scope})); return;
       }
       if (Date.now() > deadline) {
-        var lower = scope.toLowerCase();
+        var lower = (document.body ? document.body.innerHTML : scope).toLowerCase();
         var wall = /just a moment|checking your browser|cf-challenge|attention required/.test(lower);
-        post(JSON.stringify({outcome: wall ? 'wall' : 'empty', html: scope})); return;
+        var login = /sign in|log in|login/.test(lower) &&
+          lower.indexOf('type="password"') !== -1;
+        post(JSON.stringify({
+          outcome: wall ? 'wall' : login ? 'login' : 'empty',
+          html: scope})); return;
       }
       setTimeout(poll, 700); return;
     }

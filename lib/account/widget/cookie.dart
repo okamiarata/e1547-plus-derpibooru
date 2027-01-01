@@ -1811,7 +1811,15 @@ String? mergeCapturedCookies({
   for (final MapEntry<String, String> entry in parseCookieHeader(
     existing,
   ).entries) {
-    if (isCloudflareCookie(entry.key) || replaceNames.contains(entry.key)) {
+    if (isCloudflareCookie(entry.key) ||
+        replaceNames.contains(entry.key) ||
+        // §1329: same-service replace by predicate, plaza
+        // by prefix — the old guest suffix must not
+        // survive beside the signed reconnect.
+        pixivFamilyCaptureReplacesStoredCookie(entry.key, [
+          for (final Cookie cookie in captured)
+            if (cookie.value.isNotEmpty) cookie.name,
+        ])) {
       continue;
     }
     if (keep(entry.key)) jar[entry.key] = entry.value;

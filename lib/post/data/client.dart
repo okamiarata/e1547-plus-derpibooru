@@ -37,6 +37,11 @@ typedef FurAffinityWebToggleFavorite =
     });
 
 /// §1304 control-flow marker: OAuth leg answered.
+/// §1336: marker to skip plain Dio on a known-walled ToonKotsu route.
+class _ToonkotsuDioWalled implements Exception {
+  const _ToonkotsuDioWalled();
+}
+
 class _TumblrOAuthAnswered implements Exception {
   const _TumblrOAuthAnswered();
 }
@@ -151,6 +156,17 @@ class PostClient {
   // JSON fetch): a refused JSON fetch never blocks
   // the document read, and vice versa.
   final Map<bool, DateTime> _toonkotsuWebViewRefusedAt = {};
+
+  /// §1336 (Okami 2026-12-31 19:36 CST log PC):
+  /// every Home load re-burned the whole refused
+  /// chain — Dio /api/latest 403 twice, hidden
+  /// refused, Dio /latest 403 twice — before the
+  /// hidden document read answered ok. The plain
+  /// Dio wall is remembered statically (clients are
+  /// recreated per page) per route for 3 minutes:
+  /// a walled route goes straight to the hidden
+  /// leg, and a Dio success forgets the wall.
+  static final Map<String, DateTime> _toonkotsuDioWalledAt = {};
 
   /// §991: resolved chapter page bundles per chapter
   /// id, registered as known posts (MangaDex §735
@@ -5406,16 +5422,46 @@ class PostClient {
       );
     }
     final Logger logger = Logger('ItakuLike');
+    // §1324 (Okami 2026-12-31 18:55 CST, PC build
+    // §1310–§1321, snackbar refused/sign-in): the saved
+    // Bearer can be stale/wrong — the feed survives via
+    // the §1301 guest retry (nsfw=0, §1320 log) but the
+    // like detail/toggle 401'd with it and the hidden
+    // leg was abandoned at 25 s. A 401/403 never
+    // toggled, so retry once cookie-only per leg;
+    // saved session is never deleted.
+    Future<T> cookieOnlyRetry<T>(
+      Future<T> Function(Map<String, String> extra) run,
+    ) async {
+      try {
+        return await run(const {});
+      } on ItakuException catch (e) {
+        if (e.status != 401 && e.status != 403) rethrow;
+        logger.info(
+          'ItakuLike leg=dio outcome=cookie-only-retry '
+          'status=${e.status} like=$like',
+        );
+        return run(const {itakuCookieOnlyHeader: '1'});
+      }
+    }
+
     try {
-      final Post current = await itakuSubmission(dio, postId);
+      final Post current = await cookieOnlyRetry(
+        (extra) => itakuSubmission(dio, postId, headers: extra),
+      );
       if (current.isFavorited == like) {
         logger.info('ItakuLike leg outcome=already like=$like');
         return;
       }
-      final Object? data = await itakuApi(
-        dio,
-        '/api/galleries/images/$postId/like/',
-        headers: itakuLikeHeaders(identity.headers, postId: postId),
+      final Object? data = await cookieOnlyRetry(
+        (extra) => itakuApi(
+          dio,
+          '/api/galleries/images/$postId/like/',
+          headers: {
+            ...itakuLikeHeaders(identity.headers, postId: postId),
+            ...extra,
+          },
+        ),
       );
       if (data is! Map || data['liked_by_you'] != like) {
         logger.info('ItakuLike leg outcome=unconfirmed like=$like');
@@ -5466,10 +5512,12 @@ class PostClient {
         waitForLoad: true,
         seedCookies: seed,
         seedWebStorage: storage,
-      ).timeout(const Duration(seconds: 25));
+        // §1324: 25 s < desktop readiness + two fetches.
+      ).timeout(itakuLikeHiddenTimeout);
       final String outcome = itakuLikeHiddenOutcome(envelope);
       logger.info(
-        'ItakuLike leg=hidden outcome=$outcome like=$like '
+        'ItakuLike leg=hidden outcome=$outcome '
+        'status=${itakuLikeHiddenStatus(envelope)} like=$like '
         'seeded=${seed.length} storage=${storage.length}',
       );
       return outcome == 'ok' || outcome == 'already';
@@ -8543,9 +8591,18 @@ class PostClient {
         )
         .timeout(const Duration(seconds: 12));
     int? refusalStatus;
+    // §1336: route already known Dio-walled — skip
+    // both plain attempts, hidden leg only.
+    final DateTime? walledAt = _toonkotsuDioWalledAt['$rsc:$path'];
+    final bool dioWalled = walledAt != null &&
+        DateTime.now().difference(walledAt) < const Duration(minutes: 3);
     try {
+      if (dioWalled) throw const _ToonkotsuDioWalled();
       final Response first = await attempt(_toonkotsuHeaders);
-      if (usable(first)) return first;
+      if (usable(first)) {
+        _toonkotsuDioWalledAt.remove('$rsc:$path');
+        return first;
+      }
       refusalStatus = 403;
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
@@ -8553,6 +8610,8 @@ class PostClient {
     } on TimeoutException {
       // §885: bounded attempt; honest error below.
       refusalStatus = null;
+    } on _ToonkotsuDioWalled {
+      refusalStatus = 403;
     }
     {
       final int? status = refusalStatus;
@@ -8581,14 +8640,25 @@ class PostClient {
             : '*/*';
         int? retryStatus;
         try {
+          if (dioWalled) throw const _ToonkotsuDioWalled();
           final Response retry = await attempt(headers, documentShape: true);
-          if (usable(retry)) return retry;
+          if (usable(retry)) {
+            _toonkotsuDioWalledAt.remove('$rsc:$path');
+            return retry;
+          }
           retryStatus = 403;
         } on DioException catch (retryError) {
           if (CancelToken.isCancel(retryError)) rethrow;
           retryStatus = retryError.response?.statusCode;
         } on TimeoutException {
           retryStatus = null;
+        } on _ToonkotsuDioWalled {
+          retryStatus = 403;
+        }
+        // §1336: both plain shapes refused — remember
+        // the wall so the next load skips Dio here.
+        if (retryStatus == 401 || retryStatus == 403) {
+          _toonkotsuDioWalledAt['$rsc:$path'] = DateTime.now();
         }
         {
           // §811 (Okami 2026-12-20 14:11 CST: Home bot
@@ -8612,7 +8682,7 @@ class PostClient {
             'leg': 'hidden-webview',
             'outcome': viaWebView != null ? 'ok' : 'refused',
             'hasSession': hasCustomHostSession(identity.headers),
-            if (retryStatus != null) 'status': retryStatus,
+            if (retryStatus != null) 'dioStatus': retryStatus,
           });
           if (viaWebView != null) return viaWebView;
           throw UnsupportedError(
@@ -11941,13 +12011,25 @@ class PostClient {
   Future<({List<Post> posts, String? nextHref})?> _tumblrOAuthFeed(
     ({String path, Map<String, String> query}) route, {
     required int pageNumber,
+    String? nextHref,
     CancelToken? cancelToken,
   }) async {
     final ({String path, Map<String, String> query})? api = tumblrOAuthApiRoute(
       route,
       page: pageNumber,
     );
-    if (api == null) return null;
+    // §1326: tagged page 2+ follows the official
+    // `_links.next` cursor with Bearer; offset routes
+    // recompute from the page number.
+    final String? cursorUrl =
+        nextHref != null &&
+            (nextHref.startsWith('https://api.tumblr.com/v2/') ||
+                nextHref.startsWith('/v2/'))
+        ? nextHref.startsWith('/v2/')
+              ? 'https://api.tumblr.com$nextHref'
+              : nextHref
+        : null;
+    if (api == null && cursorUrl == null) return null;
     for (int attempt = 0; attempt < 2; attempt++) {
       final TumblrOAuthSession? session = await _tumblrOAuth(
         forceRefresh: attempt > 0,
@@ -11955,8 +12037,8 @@ class PostClient {
       if (session == null) return null;
       try {
         final Response response = await dio.get(
-          'https://api.tumblr.com/v2/${api.path}',
-          queryParameters: api.query,
+          cursorUrl ?? 'https://api.tumblr.com/v2/${api!.path}',
+          queryParameters: cursorUrl == null ? api!.query : null,
           options: Options(
             sendTimeout: const Duration(seconds: 15),
             receiveTimeout: const Duration(seconds: 15),
@@ -11972,15 +12054,40 @@ class PostClient {
         Logger('TumblrFeed').info(
           'TumblrFeed leg=oauth outcome='
           '${parsed.posts.isEmpty ? 'empty' : 'ok'} '
-          'route=${api.path} page=$pageNumber '
+          'route=${api?.path ?? route.path} page=$pageNumber '
           'posts=${parsed.posts.length} attempt=$attempt',
         );
+        // §1327 enmienda: tagged answers a bare list
+        // with no _links cursor; its official paging
+        // is `before=<oldest timestamp>`. Mint that
+        // cursor here so page 2+ stays on the Bearer
+        // leg instead of falling to website search
+        // (401 in Okami's 19:04 log).
+        if (parsed.nextHref == null &&
+            parsed.posts.isNotEmpty &&
+            (api?.path == 'tagged' ||
+                (cursorUrl?.contains('/v2/tagged') ?? false))) {
+          final String tag =
+              api?.query['tag'] ?? route.query['query'] ?? '';
+          final int before = parsed.posts
+              .map((post) => post.createdAt.millisecondsSinceEpoch ~/ 1000)
+              .where((ts) => ts > 0)
+              .fold<int>(0, (a, b) => a == 0 || b < a ? b : a);
+          if (tag.isNotEmpty && before > 0) {
+            return (
+              posts: parsed.posts,
+              nextHref:
+                  '/v2/tagged?tag=${Uri.encodeQueryComponent(tag)}'
+                  '&limit=20&npf=true&before=$before',
+            );
+          }
+        }
         return parsed;
       } on DioException catch (e) {
         Logger('TumblrFeed').info(
           'TumblrFeed leg=oauth outcome=error '
           'status=${e.response?.statusCode} '
-          'route=${api.path} page=$pageNumber attempt=$attempt',
+          'route=${api?.path ?? route.path} page=$pageNumber attempt=$attempt',
         );
         if (e.response?.statusCode != 401 || attempt > 0) return null;
       }
@@ -12186,7 +12293,14 @@ class PostClient {
         final int pageNumber = page ?? 1;
         final String cacheKey = '${route.path}?${route.query}';
         String? url;
-        if (pageNumber > 1) {
+        // §1326: OAuth offset routes (dashboard/likes/
+        // blog) paginate from the page number; waiting
+        // for a website cursor ended the grid after
+        // page 1 («No more posts», captura 19:01 CST).
+        final bool oauthOffset =
+            hasTumblrOAuth(identity.headers) &&
+            tumblrOAuthOffsetPaginated(route);
+        if (pageNumber > 1 && !oauthOffset) {
           final List<String?> chain = _tumblrNextHrefs[cacheKey] ?? const [];
           if (pageNumber - 2 >= chain.length || chain[pageNumber - 2] == null) {
             return const [];
@@ -12211,13 +12325,32 @@ class PostClient {
         // §1304: OAuth official API first; only an
         // empty/failed answer falls to the website
         // Dio + hidden legs below.
-        if (url == null) {
+        if (url == null ||
+            url.startsWith('/v2/') ||
+            url.contains('api.tumblr.com/v2/')) {
           parsed = await _tumblrOAuthFeed(
             route,
             pageNumber: pageNumber,
+            nextHref: url,
             cancelToken: cancelToken,
           );
           if (parsed != null && parsed.posts.isNotEmpty) leg = 'oauth';
+          // §1326: page 2+ by offset/cursor has no
+          // website cursor to fall back to — replaying
+          // the route would duplicate page 1. An empty
+          // or failed OAuth answer ends this page
+          // honestly instead.
+          if (pageNumber > 1 && (oauthOffset || url != null)) {
+            if (parsed == null || parsed.posts.isEmpty) {
+              Logger('TumblrFeed').info(
+                'TumblrFeed leg=oauth outcome='
+                '${parsed == null ? 'error' : 'empty'} '
+                'route=${route.path} page=$pageNumber posts=0',
+              );
+              return const [];
+            }
+            leg = 'oauth';
+          }
         }
         // §1029: explicit session cookie, any
         // capitalization (PawPalz §984 belt).
@@ -14806,12 +14939,13 @@ class PostClient {
         waitForLoad: true,
         seedCookies: seed,
         seedWebStorage: storage,
-      ).timeout(const Duration(seconds: 25));
-      final ({String outcome, int count, bool wished, int? status}) hidden =
-          boothWishHiddenOutcome(envelope);
+        // §1329: caller bound covers desktop readiness
+        // (~30 s) + script fetch, class §1316.
+      ).timeout(const Duration(seconds: 55));
+      final hidden = boothWishHiddenOutcome(envelope);
       logger.info(
         'BoothLike leg=hidden outcome=${hidden.outcome} '
-        'status=${hidden.status} '
+        'status=${hidden.status} signed=${hidden.signed} '
         'seeded=${seed.length} storage=${storage.length}',
       );
       if (hidden.outcome != 'ok' || !hidden.wished) {
@@ -14819,10 +14953,12 @@ class PostClient {
         // Failed toast — a guest plaza jar (§1259) can
         // never wish; reconnecting BOOTH's own link with
         // the §1268 capture proof saves the signed jar.
+        // §1329: a 401 on a page with no sign-in proof is
+        // that same guest jar, named as such.
         throw UnsupportedError(
           'BOOTH did not confirm the wish'
           '${hidden.status == null ? '' : ' (HTTP ${hidden.status})'}'
-          '${hidden.outcome == 'guest' ? ': the saved BOOTH session is not signed in' : ''}. '
+          '${hidden.outcome == 'guest' || (hidden.status == 401 && !hidden.signed) ? ': the saved BOOTH session is not signed in' : ''}. '
           'Reconnect the BOOTH website session (its own '
           'link in Edit account), then try again. Your '
           'saved session was not deleted.',

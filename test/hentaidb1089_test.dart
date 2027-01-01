@@ -25,7 +25,11 @@ void main() {
 
   test('§1089 enrichment never occupies hidden queue, detail does', () {
     final String src = File('lib/post/data/hentaidb.dart').readAsStringSync();
-    expect('hiddenLeg: false'.allMatches(src).length, 2);
+    // §1337 supersedes the count: enrichment Dio is
+    // one shared circuit-broken transport plus ONE
+    // hidden batch, never 60 queued legs.
+    expect('hiddenLeg: false'.allMatches(src).length, 1);
+    expect(src, contains('leg=enrich-hidden'));
     expect(src, contains('bool hiddenLeg = true'));
     // Detail + reader keep the default hidden leg.
     final String detail = src.substring(src.indexOf('hentaiDbDetail('));

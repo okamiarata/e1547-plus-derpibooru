@@ -95,7 +95,7 @@ void main() {
     expect(homeQuery.containsKey('is_video'), isFalse);
     expect(homeQuery['by_following'], 'false'); // §1276 HAR shape
     // Enmienda 19:24: app Hot sends order:rank; it
-    // must read Images Trending (-num_likes) with
+    // must read Images Trending (-hotness_score, §1322) with
     // NSFW maturity, never Feed/text leg, and All
     // chip keeps images+videos (no is_video).
     final int beforeHot = adapter.paths.length;
@@ -106,7 +106,7 @@ void main() {
     expect(hot.posts.map((p) => p.id), [7]);
     expect(adapter.paths[beforeHot], endsWith('/api/galleries/images/'));
     final Map<String, dynamic> hotQuery = adapter.queries[beforeHot];
-    expect(hotQuery['ordering'], '-num_likes');
+    expect(hotQuery['ordering'], '-hotness_score');
     expect(
       hotQuery['maturity_rating'],
       containsAll(<String>['SFW', 'Questionable', 'NSFW']),

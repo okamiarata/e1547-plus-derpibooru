@@ -46,7 +46,7 @@ void main() {
     final String query = File(
       'lib/post/data/query.dart',
     ).readAsStringSync();
-    expect(query, contains("'itaku-feed-1276'"));
+    expect(query, contains("'itaku-feed-1323'")); // §1322 bump
     expect(query, isNot(contains('itaku-newest-1192')));
     expect(
       'onPageRefetched: itakuNewest ? itakuFirstPageOnlyRefetch : null'
@@ -55,12 +55,12 @@ void main() {
       1,
     );
     expect(query, contains('isItakuHost(identity.host)'));
-    // Home/Hot ordering contract §1255 untouched.
+    // Home/Hot ordering contract §1255, trending value §1322.
     final String itaku = File(
       'lib/post/data/itaku.dart',
     ).readAsStringSync();
     expect(itaku, contains("ordering = '-date_added'"));
     expect(itaku, contains("'rank'"));
-    expect(itaku, contains("'-num_likes'"));
+    expect(itaku, contains("'-hotness_score'"));
   });
 }

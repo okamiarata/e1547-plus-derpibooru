@@ -184,13 +184,18 @@ bool _nhentaiQueryBlocked(List<String> terms) {
 /// header from its own store, so the saved session
 /// never reached the API as saved.
 String? nhentaiSessionCookie(Map<String, String>? headers) {
-  if (headers == null) return null;
-  for (final entry in headers.entries) {
-    if (entry.key.toLowerCase() == 'cookie' && entry.value.trim().isNotEmpty) {
-      return entry.value;
-    }
-  }
-  return null;
+  // §1333 (Okami 2026-12-31 19:25 CST, PC build
+  // §1310–§1321: «nhentai no guarda bien la sesión»,
+  // home still Sign in/Register, heart failed):
+  // first-match read — the §1329 duplicated-jar class
+  // unswept here. A row carrying both `Cookie` (stale
+  // guest jar) and `cookie` (just-saved signed jar)
+  // read whichever came first, so the saved
+  // access_token never reached Favorites/heart.
+  // Merge every cookie-cased entry, later value wins
+  // per name, healing the row on read.
+  final String? merged = pixivFamilyStoredCookieHeader(headers);
+  return merged == null || merged.trim().isEmpty ? null : merged;
 }
 
 Options? _nhentaiOptions(String? cookie, {bool guest = false}) => guest
@@ -312,6 +317,40 @@ String? nhentaiAccessToken(String? cookie) {
     }
   }
   return null;
+}
+
+/// §1334 log amendment (Okami 2026-12-31 19:31 CST,
+/// PC build §1310–§1321): like/Favorites 401 in every
+/// leg (Dio Bearer, hidden credentials-include,
+/// seeded=4) with access_token + refresh_token in the
+/// jar, and still 401 right after SessionDetect ready
+/// + SessionSave not-saved (the §1334 verdict, old
+/// build). Token present yet rejected everywhere is
+/// either an expired JWT (no refresh route is proven
+/// by the served HARs, none is invented) or a fresh
+/// token the API refuses — the log must name which,
+/// never a value. JWT exp is read locally only.
+String nhentaiTokenState(String? cookie, {DateTime? now}) {
+  final String? access = nhentaiAccessToken(cookie);
+  if (access == null) return 'absent';
+  final List<String> parts = access.split('.');
+  if (parts.length != 3) return 'unknown';
+  try {
+    String payload = parts[1].replaceAll('-', '+').replaceAll('_', '/');
+    while (payload.length % 4 != 0) {
+      payload += '=';
+    }
+    final Object? decoded = jsonDecode(
+      utf8.decode(base64Decode(payload)),
+    );
+    final Object? exp = decoded is Map ? decoded['exp'] : null;
+    if (exp is! num) return 'unknown';
+    final int nowSeconds =
+        (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+    return exp <= nowSeconds ? 'expired' : 'valid';
+  } on Object {
+    return 'unknown';
+  }
 }
 
 /// §1312 like HAR amendment (Okami 2026-12-31
@@ -1253,7 +1292,8 @@ Future<List<Post>> nhentaiFavorites(
             _logger.info(
               'Nhentai leg leg=hidden outcome=favorites-empty '
               'attempt=$attempt seeded=${seedCookies.length} '
-              'status=$status auth=$auth',
+              'status=$status auth=$auth '
+              'token=${nhentaiTokenState(cookie)}',
             );
           } on Object {
             _logger.info(
@@ -1523,7 +1563,8 @@ Future<void> nhentaiSetFavorite(
     if (CancelToken.isCancel(e)) rethrow;
     _logger.info(
       'NhentaiLike leg outcome=error status=${e.response?.statusCode} '
-      'cookies=${nhentaiCookieNames(cookie)}',
+      'cookies=${nhentaiCookieNames(cookie)} '
+      'token=${nhentaiTokenState(cookie)}',
     );
     failure = (e.response?.statusCode == 401 || e.response?.statusCode == 403)
         ? const NhentaiException(

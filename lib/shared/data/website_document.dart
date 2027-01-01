@@ -83,6 +83,11 @@ typedef WebsitePageScriptRunner =
       // executor's onPageFinished gate. Default keeps
       // the §920 start-while-loading probes untouched.
       bool waitForLoad,
+      // §1339: caller script budget. Null keeps the
+      // executor default; a caller naming a longer
+      // probe (Hanime 90 s) must reach the executor,
+      // not die on its hardcoded 40 s (class §1316).
+      Duration? timeout,
       Map<String, String> seedCookies,
       // §1191: Itaku like/Favorites still refused on PC
       // after §1161 cookie seeding — its SPA token can

@@ -37,7 +37,8 @@ void main() {
       'lib/pool/widget/manga_categories.dart',
     ).readAsStringSync();
     expect(page, contains('hentaiDbCategoryList'));
-    expect(page, contains("const ['Tags', 'Parodies']"));
+    // §1343: Sections (Comics/R34) joined the groups.
+    expect(page, contains("const ['Sections', 'Tags', 'Parodies']"));
     expect(page, contains('!hentaiDb'));
   });
 }

@@ -111,7 +111,17 @@ class PhilomenaDesktopWebExecutor {
 
   static final Map<String, _DesktopWebview> _webviews = {};
 
-  static final Logger _logger = Logger('PhilomenaDesktopWeb');
+  // §1335 (Okami 2026-12-31 19:32 CST): «por que el webview
+  // integrado aparece en los logs como philomenadesktopweb si la
+  // app se llama fluffyhoofs». This executor was born for
+  // Philomena writes (Derpibooru family) and was later reused as
+  // the generic hidden web session for every source, so its log
+  // name kept saying Philomena on nhentai/PawPalz/etc. lines.
+  // The logger now names the app; class/file/channel names stay
+  // (internal only, renaming them is churn with no log gain).
+  // `Philomena`/`PhilomenaLike` loggers stay: those really are
+  // the Philomena sources.
+  static final Logger _logger = Logger('FluffyHoofsDesktopWeb');
 
   /// The name of the JavaScript bridge channel the hidden window
   /// uses to post write results back. Must match the mobile

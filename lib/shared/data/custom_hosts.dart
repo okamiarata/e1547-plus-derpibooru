@@ -949,7 +949,12 @@ CustomHostSearchPlan customHostSearchPlan(
       switch (sort) {
         'score' || 'likes' => '>likes',
         'views' => '>views',
-        'hot' || 'trending' => '>trending',
+        // §1328 (Okami 2026-12-31 19:10 CST: «home y hot
+        // de sheezy son iguales»): the app Hot section
+        // sends order:rank, which was unmapped and fell
+        // through to >date — Home repeated. HAR §1316
+        // hot is /browse?q=>trending.
+        'rank' || 'hot' || 'trending' => '>trending',
         'old' || 'created_asc' => '<date',
         _ => '>date',
       },

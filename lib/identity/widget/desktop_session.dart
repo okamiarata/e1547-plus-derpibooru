@@ -48,6 +48,10 @@ typedef DesktopSessionSaver =
       String? userAgent,
       Map<String, String> webStorage,
       String? pageHtml,
+      // §1330: family service being captured
+      // ('pixiv'/'fanbox'/'booth'), which may differ
+      // from the identity host.
+      String? pixivFamilyService,
     });
 
 /// The desktop page that captures a website session — the desktop
@@ -1111,6 +1115,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         userAgent: _userAgent,
         webStorage: _usesWebStorageProof ? _webStorage : const {},
         pageHtml: _pageHtml,
+        pixivFamilyService: _pixivService,
       );
       // §1314 amendment (Okami 2026-12-31 15:21 CST, PC
       // log): BOOTH page signed in with plaza cookie,
@@ -1471,6 +1476,7 @@ Future<bool> saveDesktopWebSession({
   String? userAgent,
   Map<String, String> webStorage = const {},
   String? pageHtml,
+  String? pixivFamilyService,
 }) async {
   // Re-read the stored row: the snapshot may predate other
   // edits, and a deleted identity saves nothing.
@@ -1491,12 +1497,25 @@ Future<bool> saveDesktopWebSession({
   // "session already saved" banner). Replace only the
   // session cookies this capture actually carries
   // (§137 own-service rule); siblings stay saved.
+  // §1329 log amendment (19:14 CST log): stored jar may
+  // sit under `Cookie` (family sync) while this saver
+  // writes `cookie`; reading only lowercase left BOTH
+  // keys and first-match readers kept the stale jar
+  // (plaza saved yet seeded=0/stored=absent). Merge
+  // every cookie-cased entry; canonicalize below.
   final Map<String, String> jar =
-      parseCookieHeader(headers[HttpHeaders.cookieHeader])..removeWhere(
+      parseCookieHeader(pixivFamilyStoredCookieHeader(headers))..removeWhere(
         (name, value) =>
             isCloudflareCookie(name) ||
             (sessionCookieNames.contains(name) &&
-                (cookies[name] ?? '').isNotEmpty),
+                (cookies[name] ?? '').isNotEmpty) ||
+            // §1329: same-service replace by predicate —
+            // a signed plaza variant must evict the old
+            // guest suffix, not sit beside it.
+            pixivFamilyCaptureReplacesStoredCookie(name, [
+              for (final MapEntry<String, String> e in cookies.entries)
+                if (e.value.isNotEmpty) e.key,
+            ]),
       );
   jar.addAll({
     for (final MapEntry<String, String> entry in cookies.entries)
@@ -1511,6 +1530,9 @@ Future<bool> saveDesktopWebSession({
     headers[philomenaBrowserUserAgentHeader] = userAgent;
   }
   if (jar.isNotEmpty) {
+    // §1329 log amendment: exactly one canonical cookie
+    // key survives the save.
+    headers.removeWhere((key, value) => key.toLowerCase() == 'cookie');
     headers[HttpHeaders.cookieHeader] = jar.entries
         .map((entry) => '${entry.key}=${entry.value}')
         .join('; ');
@@ -1527,38 +1549,60 @@ Future<bool> saveDesktopWebSession({
   if (isFurAffinityHost(identity.host)) {
     return furAffinityCaptureHasSession(cookies.keys);
   }
-  // §1303: each family host reports its OWN session
+  // §1303: each family service reports its OWN session
   // saved; a signed PHPSESSID never proves BOOTH/FANBOX.
-  if (isBoothHost(identity.host)) {
-    return cookies.entries.any(
-      (entry) => entry.value.isNotEmpty && isBoothSessionCookieName(entry.key),
+  // §1330: judge the service being captured, not the
+  // identity host — a FANBOX capture on the Pixiv
+  // identity proved FANBOX at readiness, then this
+  // verdict demanded Pixiv's PHPSESSID and answered
+  // "session is incomplete" over a written jar.
+  if (isBoothHost(identity.host) ||
+      isFanboxHost(identity.host) ||
+      isPixivHost(identity.host)) {
+    return pixivFamilySaveVerdict(
+      service:
+          pixivFamilyService ??
+          (isBoothHost(identity.host)
+              ? 'booth'
+              : isFanboxHost(identity.host)
+              ? 'fanbox'
+              : 'pixiv'),
+      cookies: cookies,
     );
-  }
-  if (isFanboxHost(identity.host)) {
-    return (cookies['FANBOXSESSID'] ?? '').isNotEmpty;
-  }
-  if (isPixivHost(identity.host)) {
-    return isSignedPixivSessionCookieValue(cookies['PHPSESSID']);
   }
   if (isRedditHost(identity.host)) {
     return redditCaptureHasSession(cookies.keys);
   }
-  if (isCustomHostWebsiteSessionHost(identity.host) ||
-      isFListHost(identity.host) ||
-      isTailspaceHost(identity.host) ||
-      isWildDreamHost(identity.host) ||
-      // §1166: Inkbunny/Weasyl/Itch/Danbooru route through
-      // the custom saver with no session cookie names, so
-      // the fallthrough reported unsaved even though the
-      // jar above was written.
-      isInkbunnyHost(identity.host) ||
-      isWeasylHost(identity.host) ||
-      isItchHost(identity.host) ||
-      isDanbooruUploadHost(identity.host) ||
-      isSoFurryHost(identity.host)) {
-    return cookies.isNotEmpty || encodedStorage != null;
+  // §1325 (Okami 2026-12-31 18:58 CST, PC build
+  // §1310–§1321): PawPalz signed in, Confirm lit, tap
+  // answered "session is incomplete" — the jar above
+  // WAS written, but PawPalz was missing from the
+  // hand-kept host list here (§1166 class again), so
+  // the verdict fell through to the empty
+  // sessionCookieNames check and reported unsaved.
+  // Every custom-saver host passes NO session cookie
+  // names (PawPalz, Sheezy, Tumblr, Picarto, Itaku,
+  // MyGallery, nhentai, TMOHentai, Comix, BatCave,
+  // Hanimu, MangaDex, ToonKotsu, Newgrounds, Hanime,
+  // Pawchive, Artist Alley, VGen…): for them a
+  // written jar/storage IS the save, like mobile
+  // saveCapturedCookiesToIdentity. Named-cookie
+  // savers (Philomena) keep their name check; the
+  // own-session proofs above stay untouched.
+  // §1327 (Okami 2026-12-31 19:03 CST, PC build
+  // §1310–§1321): Tumblr Confirm answered the same
+  // "session is incomplete" — the sister §1325 named,
+  // confirmed on device; this verdict is its fix too.
+  // §1334 (Okami 2026-12-31 19:29 CST, PC build
+  // §1310–§1321): nhentai Confirm answered it too —
+  // another sister §1325 named (custom saver, no
+  // cookie names), confirmed on device; jar/storage
+  // written is its save, access_token included.
+  if (sessionCookieNames.isEmpty) {
+    return cookies.values.any((value) => value.isNotEmpty) ||
+        encodedStorage != null;
   }
-  return sessionCookieNames.any(cookies.containsKey);
+  return sessionCookieNames.any((name) => (cookies[name] ?? '').isNotEmpty);
 }
 
 /// Saves a Philomena website session captured from a desktop
@@ -1570,6 +1614,7 @@ Future<bool> savePhilomenaDesktopWebSession({
   String? userAgent,
   Map<String, String> webStorage = const {},
   String? pageHtml,
+  String? pixivFamilyService,
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
@@ -1589,6 +1634,7 @@ Future<bool> saveFurAffinityDesktopWebSession({
   String? userAgent,
   Map<String, String> webStorage = const {},
   String? pageHtml,
+  String? pixivFamilyService,
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
@@ -1607,6 +1653,7 @@ Future<bool> savePixivDesktopWebSession({
   String? userAgent,
   Map<String, String> webStorage = const {},
   String? pageHtml,
+  String? pixivFamilyService,
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
@@ -1614,6 +1661,7 @@ Future<bool> savePixivDesktopWebSession({
   sessionCookieNames: pixivFamilySessionCookieNames,
   userAgent: userAgent,
   webStorage: webStorage,
+  pixivFamilyService: pixivFamilyService,
 );
 
 /// Saves a Reddit website session captured from a desktop
@@ -1625,6 +1673,7 @@ Future<bool> saveRedditDesktopWebSession({
   String? userAgent,
   Map<String, String> webStorage = const {},
   String? pageHtml,
+  String? pixivFamilyService,
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
@@ -1644,6 +1693,7 @@ Future<bool> saveCustomHostDesktopWebSession({
   String? userAgent,
   Map<String, String> webStorage = const {},
   String? pageHtml,
+  String? pixivFamilyService,
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
@@ -1662,6 +1712,7 @@ Future<bool> saveRule34DesktopWebSession({
   String? userAgent,
   Map<String, String> webStorage = const {},
   String? pageHtml,
+  String? pixivFamilyService,
 }) async {
   final ({String userId, String apiKey})? credentials =
       parseRule34CredentialsFromPage(pageHtml);

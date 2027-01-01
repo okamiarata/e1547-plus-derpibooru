@@ -345,7 +345,9 @@ class _MangaCategoriesPageState extends State<MangaCategoriesPage> {
         : hanimu
         ? const ['Tags']
         : hentaiDb
-        ? const ['Tags', 'Parodies']
+        // §1343: Sections (Comics/R34 galleries)
+        // beside the site's Tags/Parodies.
+        ? const ['Sections', 'Tags', 'Parodies']
         : ['Genres', 'Themes', 'Formats', if (mangaDex) 'Content'];
     if (!groups.contains(_group)) _group = groups.first;
     return RouterDrawerEntry<MangaCategoriesPage>(

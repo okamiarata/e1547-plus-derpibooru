@@ -897,12 +897,30 @@ String captureAdblockScript(String targetHost) {
       "if (action && !ok(action)) {"
       "e.preventDefault(); e.stopPropagation(); }"
       "}, true);"
+      // §1333 (Okami 2026-12-31 19:25 CST, PC build
+      // §1310–§1321: «su adblocker no funciona bien»,
+      // nhentai capture with banner ads + live-cam
+      // widget over Popular Now): sweep only removed
+      // alien iframes present at insertion. Banner ads
+      // are alien <a><img> pairs, and widgets insert
+      // the iframe first and set src after — the
+      // childList-only observer never saw that src.
+      // Sweep alien iframes, alien images and alien
+      // anchors wrapping media / opening a new tab,
+      // and watch src/href attribute changes too.
+      // Same-host and auth/captcha hosts stay (ok()).
       "const sweep = () => {"
       "document.querySelectorAll('iframe[src]').forEach(f => {"
-      "if (!ok(f.src)) f.remove(); }); };"
+      "if (!ok(f.src)) f.remove(); });"
+      "document.querySelectorAll('img[src]').forEach(i => {"
+      "if (!ok(i.src)) i.remove(); });"
+      "document.querySelectorAll('a[href]').forEach(a => {"
+      "if (!ok(a.href) && (a.target === '_blank' ||"
+      " a.querySelector('img,iframe,video'))) a.remove(); }); };"
       "sweep();"
       "new MutationObserver(sweep).observe("
-      "document.documentElement, {childList: true, subtree: true});"
+      "document.documentElement, {childList: true, subtree: true,"
+      " attributes: true, attributeFilter: ['src', 'href']});"
       "return 'on'; })()";
 }
 

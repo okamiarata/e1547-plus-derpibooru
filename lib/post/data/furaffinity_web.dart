@@ -384,6 +384,7 @@ abstract final class FurAffinityWebExecutor {
     required String pageUrl,
     required String script,
     bool waitForLoad = false,
+    Duration? timeout,
     Map<String, String> seedCookies = const {},
     Map<String, String> seedWebStorage = const {},
   }) async {
@@ -443,7 +444,7 @@ abstract final class FurAffinityWebExecutor {
           "'${PhilomenaDesktopWebExecutor.channelName}', value)",
         ),
         readyScript: desktopReadyScript,
-        timeout: const Duration(seconds: 40),
+        timeout: timeout ?? const Duration(seconds: 40),
         // §920: stream probes poll for the playlist
         // themselves; start them as soon as the DOM is
         // parsed instead of after the full page load.
@@ -461,7 +462,7 @@ abstract final class FurAffinityWebExecutor {
       result = await PhilomenaWebExecutor.navigateAndRun(
         pageUrl,
         wrap('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
-        timeout: const Duration(seconds: 40),
+        timeout: timeout ?? const Duration(seconds: 40),
         seedCookies: seedCookies,
         seedWebStorage: seedWebStorage,
       );

@@ -330,7 +330,8 @@ class PixivWebSessionSection extends StatelessWidget {
     if (cookie == null) return;
     final Map<String, String> cookies = parseCookieHeader(cookie)
       ..removeWhere(
-        (name, value) => pixivFamilySessionCookieNames.contains(name),
+        // §1329: family by predicate, plaza by prefix.
+        (name, value) => isPixivFamilySessionCookieName(name),
       );
     if (cookies.isEmpty) {
       headers.remove(HttpHeaders.cookieHeader);

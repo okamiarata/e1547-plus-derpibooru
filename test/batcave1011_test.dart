@@ -83,7 +83,7 @@ void main() {
     expect(reader.pages.first.file, contains('img.batcave.biz'));
     expect(reader.pages.first.description, contains('página 1'));
 
-    expect(batCaveListUrl('', 1), 'https://batcave.biz/comix/');
+    expect(batCaveListUrl('', 1), 'https://batcave.biz/comix/page/1/'); // §1338
     expect(batCaveListUrl('', 3), 'https://batcave.biz/comix/page/3/');
     expect(batCaveListUrl('order:score', 1), 'https://batcave.biz/watched/');
     expect(batCaveListUrl('order:score', 2), isNull);

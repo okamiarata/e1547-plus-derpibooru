@@ -399,13 +399,17 @@ extension PostQuerying on PostClient {
     // §1276: bumped once more — §1266–§1275 pages
     // served no NSFW and must not pose as the
     // NSFW-inclusive feed.
+    // §1323: bumped again — stored Hot pages were
+    // Newest repeated / failed all-time `-num_likes`
+    // and must not pose as Trending
+    // (`-hotness_score` + `date_range=3_days`).
     final bool itakuNewest = isItakuHost(identity.host);
     return InfiniteQuery<List<int>, int>(
       cache: queryCache,
       key: [
         ...queryKey,
         if (faRecent) 'fa-recent',
-        if (itakuNewest) 'itaku-feed-1301',
+        if (itakuNewest) 'itaku-feed-1323',
         _nsfwCacheKey,
         query,
       ],

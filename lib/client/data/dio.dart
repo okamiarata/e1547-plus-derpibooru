@@ -619,15 +619,21 @@ Dio createDefaultDio(
           options.headers.remove(HttpHeaders.authorizationHeader);
           options.headers.remove(customHostWebStorageSessionHeader);
           final String host = options.uri.host.toLowerCase();
+          final bool cookieOnly =
+              options.headers.remove(itakuCookieOnlyHeader) != null;
           if (options.headers.remove(itakuGuestHeader) != null) {
             // §1301: guest retry, saved session stays home.
             options.headers.remove(HttpHeaders.cookieHeader);
           } else if (host != 'itaku.ee' && host != 'www.itaku.ee') {
             options.headers.remove(HttpHeaders.cookieHeader);
           } else {
-            final String? auth = itakuBearerAuthorization(
-              customHostBearerToken(identity.headers),
-            );
+            // §1324: cookie-only retry — a stale stored
+            // Bearer 401s the like/detail; cookie stays.
+            final String? auth = cookieOnly
+                ? null
+                : itakuBearerAuthorization(
+                    customHostBearerToken(identity.headers),
+                  );
             if (auth != null) {
               options.headers[HttpHeaders.authorizationHeader] = auth;
             }
@@ -980,9 +986,14 @@ Dio createDefaultDio(
       final Map<String, String> jar = parseCookieHeader(
         persisted[HttpHeaders.cookieHeader],
       );
+      // §1329: family by predicate, plaza by prefix — the
+      // exact-name set dropped a plaza cookie whose
+      // suffix differed whenever Pixiv rotated, so BOOTH
+      // like/Favorites 401'd while Pixiv worked.
       jar.removeWhere(
         (name, value) =>
-            !pixivFamilySessionCookieNames.contains(name) ||
+            !(isPixivFamilySessionCookieName(name) ||
+                name == boothAdultCookieName) ||
             pixivSessionCookieNames.contains(name),
       );
       jar.addAll(parseCookieHeader(cookie));

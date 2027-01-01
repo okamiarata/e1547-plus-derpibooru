@@ -387,13 +387,62 @@ const String tumblrBlogFields =
     case 'timeline/search':
       final String query = (route.query['query'] ?? '').trim();
       if (query.isEmpty || page > 1) return null;
-      return (path: 'tagged', query: {'tag': query, 'limit': '20'});
+      return (
+        path: 'tagged',
+        query: {'tag': query, 'limit': '20', 'npf': 'true'},
+      );
     default:
       if (route.path.startsWith('blog/') && route.path.endsWith('/posts')) {
         return (path: route.path, query: pageQuery);
       }
       return null;
   }
+}
+
+/// §1326 (Okami 2026-12-31 19:01 CST PC build
+/// §1310–§1321: «Tumblr ya carga pero incompleto y
+/// con thumbnails de muy baja calidad», grid ending
+/// in «No more posts» after one page): dashboard,
+/// likes and blog posts paginate the official API
+/// by offset, so page 2+ must not wait for a website
+/// cursor (`nextHref`) the OAuth answer never mints
+/// for the client chain — that returned [] and the
+/// grid honestly-but-wrongly ended. Tagged keeps
+/// its cursor (`_links.next`), followed with Bearer.
+bool tumblrOAuthOffsetPaginated(
+  ({String path, Map<String, String> query}) route,
+) {
+  final ({String path, Map<String, String> query})? api = tumblrOAuthApiRoute(
+    route,
+    page: 2,
+  );
+  return api != null && api.query.containsKey('offset');
+}
+
+/// §1326 thumbnail tier: the grid tile is ~200 CSS px
+/// on PC (more on tablet/phone zoom), so the smallest
+/// rendition (75–100 px in NPF media / alt_sizes.last)
+/// painted visibly blurry. Preview/sample take the
+/// smallest rendition at least 500 px wide, else the
+/// largest available; `file` stays the largest.
+const int tumblrPreviewMinWidth = 500;
+
+String? tumblrPreviewUrlFromMedia(Object? media) {
+  if (media is Map) return _tbStr(media, 'url');
+  if (media is! List) return null;
+  Map<dynamic, dynamic>? best;
+  Map<dynamic, dynamic>? adequate;
+  for (final Object? m in media) {
+    if (m is! Map || _tbStr(m, 'url') == null) continue;
+    final int width = _tbInt(m['width']);
+    if (best == null || width > _tbInt(best['width'])) best = m;
+    if (width >= tumblrPreviewMinWidth &&
+        (adequate == null || width < _tbInt(adequate['width']))) {
+      adequate = m;
+    }
+  }
+  final Map<dynamic, dynamic>? chosen = adequate ?? best;
+  return chosen == null ? null : _tbStr(chosen, 'url');
 }
 
 /// Like target registry: Post.id is a stable hash, the
@@ -448,6 +497,19 @@ String tumblrApiShape(Object? data) {
   }
   if (data is! Map) return (posts: posts, nextHref: null);
   final Object? response = data['response'];
+  // §1327 enmienda (Okami 2026-12-31 19:04 CST PC log:
+  // leg=oauth outcome=empty route=tagged posts=0, then
+  // website timeline/search 401 Dio+hidden): official
+  // /v2/tagged answers `response` as a BARE LIST of
+  // posts, unlike dashboard/likes/blog `response.posts`
+  // — the Map-only gate below read a full 200 as empty
+  // and the client fell through to the website search
+  // leg, which 401s on the saved cookie. Bare list IS
+  // the elements; no _links cursor rides it (the
+  // client mints the official `before` cursor).
+  if (response is List) {
+    return _tumblrPostsFromElements(response, nextHref: null);
+  }
   if (response is! Map) return (posts: posts, nextHref: null);
   final Object? timeline = response['timeline'];
   List<dynamic> elements = const [];
@@ -479,6 +541,25 @@ String tumblrApiShape(Object? data) {
   } else if (response['posts'] is List) {
     elements = response['posts'] as List;
   }
+  // §1326: official API cursor lives in `_links.next`
+  // (tagged/dashboard), website timeline in `links`.
+  if (nextHref == null) {
+    for (final String key in ['_links', 'links']) {
+      final Object? links = response[key];
+      if (links is Map && links['next'] is Map) {
+        nextHref = _tbStr(links['next'] as Map, 'href');
+        if (nextHref != null) break;
+      }
+    }
+  }
+  return _tumblrPostsFromElements(elements, nextHref: nextHref);
+}
+
+({List<Post> posts, String? nextHref}) _tumblrPostsFromElements(
+  List<dynamic> elements, {
+  required String? nextHref,
+}) {
+  final List<Post> posts = [];
   for (final Object? element in elements) {
     if (element is! Map) continue;
     // §1140: wrapped rows nest the post itself.
@@ -515,20 +596,16 @@ String tumblrApiShape(Object? data) {
     void considerMedia(Object? media, {bool video = false}) {
       if (media is! List) return;
       Map<dynamic, dynamic>? best;
-      Map<dynamic, dynamic>? smallest;
       for (final Object? m in media) {
         if (m is! Map || _tbStr(m, 'url') == null) continue;
         if (best == null || _tbInt(m['width']) > _tbInt(best['width'])) {
           best = m;
         }
-        if (smallest == null ||
-            _tbInt(m['width']) < _tbInt(smallest['width'])) {
-          smallest = m;
-        }
       }
       if (best == null || file != null) return;
       file = _tbStr(best, 'url');
-      preview = _tbStr(smallest ?? best, 'url') ?? file;
+      // §1326: never the smallest rendition.
+      preview = tumblrPreviewUrlFromMedia(media) ?? file;
       width = _tbInt(best['width']) > 0 ? _tbInt(best['width']) : 1000;
       height = _tbInt(best['height']) > 0 ? _tbInt(best['height']) : 1000;
       final String type = _tbStr(best, 'type') ?? '';
@@ -553,33 +630,48 @@ String tumblrApiShape(Object? data) {
             considerMedia(block['media']);
           case 'video':
             final Object? media = block['media'];
-            if (media is Map && file == null) {
-              file = _tbStr(media, 'url') ?? _tbStr(block, 'url');
-              final Object? poster = block['poster'];
-              preview =
-                  poster is List && poster.isNotEmpty && poster.first is Map
-                  ? _tbStr(poster.first as Map, 'url')
-                  : file;
-              width = _tbInt(media['width']) > 0
-                  ? _tbInt(media['width'])
+            if (file == null && (media is Map || media is List)) {
+              // §1326: media can be a rendition list;
+              // poster takes the §1326 preview tier,
+              // never poster.first/smallest.
+              final Map<dynamic, dynamic>? best = media is Map
+                  ? media
+                  : (media! as List)
+                        .whereType<Map<dynamic, dynamic>>()
+                        .fold<Map<dynamic, dynamic>?>(
+                          null,
+                          (a, m) =>
+                              a == null ||
+                                  _tbInt(m['width']) > _tbInt(a['width'])
+                              ? m
+                              : a,
+                        );
+              file =
+                  (best == null ? null : _tbStr(best, 'url')) ??
+                  _tbStr(block, 'url');
+              preview = tumblrPreviewUrlFromMedia(block['poster']) ?? file;
+              width = best != null && _tbInt(best['width']) > 0
+                  ? _tbInt(best['width'])
                   : 1000;
-              height = _tbInt(media['height']) > 0
-                  ? _tbInt(media['height'])
+              height = best != null && _tbInt(best['height']) > 0
+                  ? _tbInt(best['height'])
                   : 1000;
               ext = 'mp4';
             }
           case 'audio':
             if (file == null) {
               file = _tbStr(block, 'url');
-              final Object? poster = block['poster'];
-              preview =
-                  poster is List && poster.isNotEmpty && poster.first is Map
-                  ? _tbStr(poster.first as Map, 'url')
-                  : null;
+              preview = tumblrPreviewUrlFromMedia(block['poster']);
               ext = 'mp3';
               final String? title = _tbStr(block, 'title');
               if (title != null) texts.add(title);
             }
+          case 'link':
+            // §1326: link posts painted the bare `t`
+            // placeholder; their poster is the cover.
+            preview ??= tumblrPreviewUrlFromMedia(block['poster']);
+            final String? title = _tbStr(block, 'title');
+            if (title != null) texts.add(title);
           case 'poll':
             final String? question = _tbStr(block, 'question');
             if (question != null) texts.add(question);
@@ -610,10 +702,13 @@ String tumblrApiShape(Object? data) {
               ? _tbInt(original['height'])
               : 1000;
           ext = file!.toLowerCase().contains('.gif') ? 'gif' : 'jpg';
-          final Object? alts = photo['alt_sizes'];
-          preview = alts is List && alts.isNotEmpty && alts.last is Map
-              ? _tbStr(alts.last as Map, 'url') ?? file
-              : file;
+          // §1326: alt_sizes.last is the 75px tier.
+          preview =
+              tumblrPreviewUrlFromMedia([
+                if (photo['alt_sizes'] is List) ...(photo['alt_sizes'] as List),
+                original,
+              ]) ??
+              file;
           break;
         }
       }

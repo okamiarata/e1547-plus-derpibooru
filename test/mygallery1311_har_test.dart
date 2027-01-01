@@ -32,15 +32,22 @@ class _Adapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+// §1331: real HAR shape — #favorites is the
+// heading only, cards in the following sibling
+// .comic-listing (the old fixture nested them
+// inside the section, hiding the empty bug).
 const String _favPage2 =
     '<title>cuenta1\'s Profile – Page 2</title>'
     '<a href="/logout">Log out</a>'
-    '<div id="favorites">'
-    '<div class="item"><div class="comic-inner">'
+    '<div class="col-main">'
+    '<div id="favorites" class="profile-favorites-heading">'
+    '<h2>Favorites</h2></div>'
+    '<div class="comic-listing"><ul class="comics-grid clear">'
+    '<li class="item"><div class="comic-inner">'
     '<a href="/a/59462"><img src="https://img.myhentaicomics.com/mhc/images/Obra/thumbnail/1.jpg"></a>'
     '<div class="comic-info"><h2 class="comic-name">Obra fav</h2></div>'
-    '</div></div></div>'
-    '<a href="/user/cuenta1/profile/3">3</a>';
+    '</div></li></ul></div>'
+    '<a href="/user/cuenta1/profile/3">3</a></div>';
 
 const String _followingFeed =
     '<h1>Following</h1><h2>Latest comics</h2>'

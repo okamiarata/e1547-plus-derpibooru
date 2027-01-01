@@ -315,6 +315,9 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
   // §1109: refused-navigation verification (see _openLinux).
   Timer? _refusedCheck;
   final Set<String> _refusedHostsLogged = {};
+  // §1334 log amendment: consecutive hijack recoveries
+  // per refused host (see _verifyRefusedNavigation).
+  final Map<String, int> _hijackRecoveries = {};
 
   @override
   void initState() {
@@ -436,7 +439,18 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
     // allowed page (the authorize page) over a captured
     // callback. Only web navigations need the §1109 check.
     if (!refusedNavigationNeedsVerify(refused)) return;
-    _refusedCheck?.cancel();
+    // §1333 (Okami 2026-12-31 19:25 CST, PC build
+    // §1310–§1321: nhentai capture landed on an
+    // AliExpress 404, «Not signed in yet»): cancelling
+    // and re-arming on every refused report starved
+    // the check — ad iframes report in a steady burst,
+    // so the 1.2 s timer never fired and the hijacked
+    // main frame stayed on the ad host, where no
+    // session could ever be proved or saved. The
+    // check reads the real location.href, so the
+    // first armed timer already judges every report
+    // in the burst; later ones must not postpone it.
+    if (_refusedCheck?.isActive ?? false) return;
     _refusedCheck = Timer(const Duration(milliseconds: 1200), () async {
       if (!mounted || _embedded != embedded) return;
       String? href;
@@ -465,11 +479,26 @@ class _InlineDesktopWebViewState extends State<InlineDesktopWebView> {
         }
         return;
       }
+      // §1334 log amendment (Okami 2026-12-31 19:31
+      // CST): hijack-recovered fired five-plus times
+      // in a row — relaunching the last allowed page
+      // (the ad-carrying home) re-hijacked instantly,
+      // cookies read empty while waiting, and no
+      // session could settle. After two recoveries
+      // to the same host, return to the sign-in page
+      // itself instead of the page that keeps
+      // bouncing. The count is per capture: clearing
+      // it on the recovery relaunch itself (an allowed
+      // navigation) would restart the loop forever.
+      final int recoveries = (_hijackRecoveries[current.host] ?? 0) + 1;
+      _hijackRecoveries[current.host] = recoveries;
       Logger('SessionDetect').info(
         'SessionDetect leg host=${current.host} '
-        'outcome=hijack-recovered',
+        'outcome=hijack-recovered recoveries=$recoveries',
       );
-      embedded.launch(lastAllowed());
+      embedded.launch(
+        recoveries >= 3 ? widget.initialUrl : lastAllowed(),
+      );
     });
   }
 

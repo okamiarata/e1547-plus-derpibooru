@@ -218,12 +218,14 @@ Future<Post> itakuSubmission(
   Dio dio,
   int id, {
   CancelToken? cancelToken,
+  Map<String, String> headers = const {},
 }) async {
   if (id < 0) {
     final Object? data = await itakuApi(
       dio,
       '/api/posts/${-id}/',
       cancelToken: cancelToken,
+      headers: headers,
     );
     final Post? post = itakuPostFromPost(_map(data));
     if (post == null) {
@@ -237,6 +239,7 @@ Future<Post> itakuSubmission(
     dio,
     '/api/galleries/images/$id/',
     cancelToken: cancelToken,
+    headers: headers,
   );
   final Post? post = itakuPostFromImage(_map(data));
   if (post == null) {
@@ -314,6 +317,7 @@ class ItakuSearchQuery {
     this.rating,
     this.contentType,
     this.ordering = '-date_added',
+    this.dateRange = '',
     this.textPosts = false,
     this.byFollowing = false,
     this.maturityRatings = const ['SFW', 'Questionable', 'NSFW'],
@@ -337,6 +341,10 @@ class ItakuSearchQuery {
   /// Gallery chip: image/video/reading/music/web.
   final String? contentType;
   final String ordering;
+
+  /// §1323: site Trending window (`3_days`); '' = all
+  /// time (Newest/Home HAR shape §1276).
+  final String dateRange;
 
   /// `type:reading` reads text posts instead of images.
   final bool textPosts;
@@ -366,6 +374,7 @@ class ItakuSearchQuery {
     rating: rating,
     contentType: contentType,
     ordering: ordering,
+    dateRange: dateRange,
     textPosts: textPosts,
     byFollowing: byFollowing,
     maturityRatings: maturityRatings,
@@ -383,6 +392,7 @@ class ItakuSearchQuery {
         rating: rating,
         contentType: contentType,
         ordering: ordering,
+        dateRange: dateRange,
         textPosts: textPosts,
         byFollowing: byFollowing,
         maturityRatings: ratings,
@@ -405,7 +415,7 @@ class ItakuSearchQuery {
   /// Enmienda 19:24 CST: «Lo mismo para hot, solo
   /// que en hot es usando trending» — Hot is the
   /// same Images section with Trending ordering
-  /// (`-num_likes`, reached via the app Hot query
+  /// (`-hotness_score`, reached via the app Hot query
   /// `order:rank`) and the same maturity incl.
   /// NSFW, never the Feed either.
   bool get allTypes => false;
@@ -421,6 +431,7 @@ class ItakuSearchQuery {
     rating: rating,
     contentType: 'reading',
     ordering: ordering,
+    dateRange: dateRange,
     textPosts: true,
     byFollowing: byFollowing,
     maturityRatings: maturityRatings,
@@ -576,7 +587,7 @@ Map<String, Object?> itakuImagesQueryParams(
 }) => {
   'by_following': query.byFollowing ? 'true' : 'false',
   'ordering': starsOf != null ? '-like_date' : query.ordering,
-  'date_range': '',
+  'date_range': starsOf != null ? '' : query.dateRange,
   'maturity_rating': query.maturityRatings,
   'liked_status': '',
   'text': '',
@@ -612,7 +623,7 @@ Map<String, Object?> itakuPostsQueryParams(
   String? cursor,
   int? ownerId,
 }) => {
-  'date_range': '',
+  'date_range': query.dateRange,
   'maturity_rating': query.maturityRatings,
   'ordering': query.ordering,
   'page': '1',
@@ -636,10 +647,19 @@ Map<String, Object?> itakuPostsQueryParams(
 ///   `fav:<username>` that user's starred images
 /// - `rating:s|q|e`, `type:image|video|reading` local/API
 /// - `order:date|score|hot|rank|trending`:
-///   `-date_added` / `-num_likes` (§1255: the app
+///   `-date_added` / `-hotness_score` (§1255: the app
 ///   Hot section sends `order:rank`, which must land
 ///   on the site Images Trending ordering, not fall
-///   back to Newest)
+///   back to Newest. §1322 Okami 2026-12-31 18:51 CST
+///   PC build §1310–§1321: «home y hot en itaku son
+///   iguales, en vez de ser newest en home y trending
+///   en hot» — §1255 guessed `-num_likes`, which the
+///   galleries/images endpoint does not honor, so it
+///   silently served its `-date_added` default and Hot
+///   repeated Home. The site's own trending ordering
+///   is `-hotness_score` (its feed links carry
+///   `ordering=-hotness_score`); `order:score|likes|
+///   favs` keep `-num_likes` as the most-liked sort)
 ItakuSearchQuery itakuSearchQuery(String tags) {
   final List<String> required = [];
   final List<String> negative = [];
@@ -651,6 +671,7 @@ ItakuSearchQuery itakuSearchQuery(String tags) {
   String? rating;
   String? contentType;
   String ordering = '-date_added';
+  String dateRange = '';
   bool textPosts = false;
   bool byFollowing = false;
   for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
@@ -678,13 +699,22 @@ ItakuSearchQuery itakuSearchQuery(String tags) {
     } else if (lower == 'itaku:by-following') {
       byFollowing = true;
     } else if (lower.startsWith('order:')) {
+      // §1323 (Okami 2026-12-31 18:54 CST, PC build
+      // §1310–§1321: «En itaku si carga home pero hot
+      // no»): shipped Hot ordered `-num_likes` over
+      // all time — the expensive leg that 429'd/timed
+      // out (§1270 log) while Home Newest loaded. The
+      // site's own Trending shape pairs
+      // `-hotness_score` with `date_range=3_days`
+      // (its feed links); Hot sends both, never the
+      // all-time likes sort.
+      dateRange = switch (lower.substring(6)) {
+        'hot' || 'rank' || 'trending' => '3_days',
+        _ => '',
+      };
       ordering = switch (lower.substring(6)) {
-        'score' ||
-        'hot' ||
-        'rank' ||
-        'trending' ||
-        'likes' ||
-        'favs' => '-num_likes',
+        'hot' || 'rank' || 'trending' => '-hotness_score',
+        'score' || 'likes' || 'favs' => '-num_likes',
         'date_asc' || 'oldest' => 'date_added',
         _ => '-date_added',
       };
@@ -711,6 +741,7 @@ ItakuSearchQuery itakuSearchQuery(String tags) {
     rating: rating,
     contentType: contentType,
     ordering: ordering,
+    dateRange: dateRange,
     textPosts: textPosts,
     byFollowing: byFollowing,
   );

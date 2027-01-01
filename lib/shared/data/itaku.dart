@@ -23,6 +23,17 @@ const String itakuBaseUrl = 'https://itaku.ee';
 /// interceptor; never leaves the app.
 const String itakuGuestHeader = 'x-fluffyhoofs-itaku-guest';
 
+/// §1324 cookie-only marker, stripped by the dio
+/// interceptor; never leaves the app. Keeps the saved
+/// cookie, drops only the saved Bearer.
+const String itakuCookieOnlyHeader = 'x-fluffyhoofs-itaku-cookie-only';
+
+/// §1324: caller bound for the hidden like leg —
+/// desktop readiness (~30 s) + detail fetch (12 s) +
+/// toggle fetch (12 s). The old 25 s abandoned the
+/// leg in the serial hidden queue (class §1316).
+const Duration itakuLikeHiddenTimeout = Duration(seconds: 60);
+
 class ItakuException implements Exception {
   const ItakuException(this.message, {this.status});
 
@@ -377,11 +388,19 @@ String itakuLikeHiddenScript({required int postId, required bool like}) =>
           }
         }
       } catch (e) {}
-      const detail = await timedFetch(
-        '/api/galleries/images/$postId/',
-        { credentials: 'include',
-          headers: { 'Accept': 'application/json',
-            ...(auth ? { 'Authorization': auth } : {}) } });
+      // §1324: a stale/wrong stored Bearer 401s even
+      // the public detail; retry cookie-only before
+      // giving up (401 never toggled anything).
+      const detailInit = (useAuth) => ({ credentials: 'include',
+        headers: { 'Accept': 'application/json',
+          ...(useAuth && auth ? { 'Authorization': auth } : {}) } });
+      let detail = await timedFetch(
+        '/api/galleries/images/$postId/', detailInit(true));
+      if ((detail.status === 401 || detail.status === 403) && auth) {
+        auth = '';
+        detail = await timedFetch(
+          '/api/galleries/images/$postId/', detailInit(false));
+      }
       status = detail.status;
       const current = detail.ok ? await detail.json() : null;
       if (!current || typeof current.liked_by_you !== 'boolean') {
@@ -393,13 +412,18 @@ String itakuLikeHiddenScript({required int postId, required bool like}) =>
           .map((pair) => pair.trim())
           .find((pair) => pair.startsWith('csrftoken=')) || '')
           .slice('csrftoken='.length);
-        const res = await timedFetch(
-          '/api/galleries/images/$postId/like/',
-          { credentials: 'include',
-            headers: { 'Accept': 'application/json',
-              'x-requested-with': 'XMLHttpRequest',
-              ...(csrf ? { 'x-csrftoken': csrf } : {}),
-              ...(auth ? { 'Authorization': auth } : {}) } });
+        const likeInit = (useAuth) => ({ credentials: 'include',
+          headers: { 'Accept': 'application/json',
+            'x-requested-with': 'XMLHttpRequest',
+            ...(csrf ? { 'x-csrftoken': csrf } : {}),
+            ...(useAuth && auth ? { 'Authorization': auth } : {}) } });
+        let res = await timedFetch(
+          '/api/galleries/images/$postId/like/', likeInit(true));
+        if ((res.status === 401 || res.status === 403) && auth) {
+          // §1324: refused, not toggled — cookie-only once.
+          res = await timedFetch(
+            '/api/galleries/images/$postId/like/', likeInit(false));
+        }
         status = res.status;
         const data = res.ok ? await res.json().catch(() => null) : null;
         outcome = (data && data.liked_by_you === ${like ? 'true' : 'false'})
@@ -434,6 +458,20 @@ String itakuLikeHiddenOutcome(String envelope) {
     // fall through
   }
   return 'error';
+}
+
+/// §1324: HTTP status riding the hidden-like envelope,
+/// for the log line only; 0 when unreadable.
+int itakuLikeHiddenStatus(String envelope) {
+  try {
+    final Object? decoded = jsonDecode(envelope);
+    if (decoded is Map && decoded['status'] is num) {
+      return (decoded['status'] as num).round();
+    }
+  } on Object {
+    // fall through
+  }
+  return 0;
 }
 
 /// §1191 (Okami 2026-12-30 11:51 CST, PC build
