@@ -51,7 +51,8 @@ import 'package:webview_cookie_manager_plus/webview_cookie_manager_plus.dart';
 /// committed https document required).
 const String mobileHiddenReadyProbeJs =
     "(function(){if(location.protocol!=='https:'"
-    "||!document.documentElement)return 'NO';"
+    "||!document.documentElement"
+    "||document.readyState==='loading')return 'NO';"
     "var h=document.documentElement.innerHTML"
     ".toLowerCase().split('challenge-platform/scripts/jsd')"
     ".join('');return (h.indexOf('challenge-platform')!==-1"
@@ -59,6 +60,75 @@ const String mobileHiddenReadyProbeJs =
     "||h.indexOf('_cf_chl')!==-1"
     "||document.title.toLowerCase()"
     ".indexOf('just a moment')!==-1)?'NO':'YES';})()";
+
+/// §1436: stamped probe — the §1344 desktop
+/// nav-stamp twin. Probing from navigation
+/// start would answer YES on the OLD standing
+/// document (same host, complete, no challenge)
+/// and the committing navigation would destroy
+/// the script context before post(). The old
+/// document is stamped before loadRequest/
+/// reload; readiness requires the stamp gone
+/// (a new document committed) on the target
+/// host or its www twin (§1310 shape).
+String mobileHiddenStampJs(String token) =>
+    "window.__fluffyNavStamp = '$token'; 'stamped'";
+
+String mobileHiddenReadyProbeFor(String host, String token) {
+  final String bare = host.startsWith('www.') ? host.substring(4) : host;
+  return "window.__fluffyNavStamp === '$token' || "
+      "!(location.hostname === '$bare' || "
+      "location.hostname === 'www.$bare' || "
+      "location.hostname.endsWith('.$bare')) "
+      "? 'NO' : $mobileHiddenReadyProbeJs";
+}
+
+/// §1436 (Okami 2027-01-02 01:26 CST, Android
+/// build §1407–§1432 log: MyHentaiGallery Home
+/// hidden ok posts=23 readiness-probed 863 ms,
+/// then gpage/2 Dio 403, like Dio 403 + hidden
+/// failed-timeout, Favorites hidden
+/// failed-timeout, listing leg=hidden unusable
+/// kind=failed-timeout ms=70004, detail Dio
+/// 403): §1410's probe sat BEHIND a full-budget
+/// onPageFinished wait. Home's load tail
+/// finished, so the probe answered in 863 ms;
+/// the account/detail navigations' load tail
+/// (ads/trackers) never finished, so waitReady
+/// burned the whole 50/55 s leg and neither
+/// probe nor script ever ran — then the queued
+/// listing leg hit its caller bound (55+15 s =
+/// the logged 70004 ms) while still queued/
+/// running on the one serial queue, poisoning
+/// the legs behind it (class §1306/§1354).
+/// Desktop never had this shape: §920 probes
+/// while loading, §1356 caps load+probe so the
+/// script always starts inside its budget.
+/// Mobile twin now: probe from navigation
+/// start (readyState guard above keeps a blank
+/// committed document from answering YES),
+/// reserving script time inside the same total
+/// budget — the MyGallery scripts poll/abort
+/// at 12–22 s, so the reserve covers their own
+/// answer instead of the pending timeout
+/// killing them mid-poll.
+Duration mobileHiddenScriptReserve(Duration timeout) {
+  final Duration half = timeout ~/ 2;
+  return half < const Duration(seconds: 25)
+      ? half
+      : const Duration(seconds: 25);
+}
+
+/// §1436: a leg still queued this long past its
+/// own budget has already been abandoned by
+/// every bounded caller (MyGallery waits
+/// runner+15 s from enqueue); running it anyway
+/// only poisons the serial queue for another
+/// full budget. Skip it at dequeue, honestly.
+const Duration mobileHiddenQueueSlack = Duration(seconds: 15);
+
+bool mobileHiddenQueueExpired(Duration waited, Duration timeout) =>
+    waited > timeout + mobileHiddenQueueSlack;
 
 class PhilomenaWebExecutor {
   // One hidden engine, one page at a time: concurrent operations
@@ -72,6 +142,7 @@ class PhilomenaWebExecutor {
   static Completer<String>? _pending;
   static Completer<void>? _readyWaiter;
   static bool _ready = false;
+  static int _navStamp = 0;
 
   // §1335: mobile twin of the desktop rename — generic hidden
   // web session, so the logger names FluffyHoofs, not Philomena.
@@ -213,16 +284,36 @@ class PhilomenaWebExecutor {
     Map<String, String> seedCookies = const {},
     Map<String, String> seedWebStorage = const {},
     bool reuseStandingPage = false,
-  }) => _queue.run(
-    () => _navigateAndRun(
-      url,
-      script,
-      timeout: timeout,
-      seedCookies: seedCookies,
-      seedWebStorage: seedWebStorage,
-      reuseStandingPage: reuseStandingPage,
-    ),
-  );
+  }) {
+    // §1436: stamp enqueue so a leg abandoned in
+    // the serial queue is skipped at dequeue
+    // (mobileHiddenQueueExpired) instead of
+    // poisoning the legs behind it.
+    final DateTime enqueued = DateTime.now();
+    return _queue.run(() {
+      final Duration waited = DateTime.now().difference(enqueued);
+      if (mobileHiddenQueueExpired(waited, timeout)) {
+        _logger.info('Hidden web session leg', {
+          'host': Uri.tryParse(url)?.host ?? '',
+          'outcome': 'queue-expired',
+          'ms': waited.inMilliseconds,
+          'engine': 'webview-mobile',
+        });
+        throw TimeoutException(
+          'Hidden web session leg expired in queue.',
+          timeout,
+        );
+      }
+      return _navigateAndRun(
+        url,
+        script,
+        timeout: timeout,
+        seedCookies: seedCookies,
+        seedWebStorage: seedWebStorage,
+        reuseStandingPage: reuseStandingPage,
+      );
+    });
+  }
 
   static Future<String> _navigateAndRun(
     String url,
@@ -329,47 +420,77 @@ class PhilomenaWebExecutor {
       return left;
     }
 
+    // §1436: stamp the standing document so the
+    // probe cannot pass on it (see
+    // mobileHiddenReadyProbeFor).
+    final String navToken =
+        '${DateTime.now().microsecondsSinceEpoch}-${_navStamp++}';
+    try {
+      await controller
+          .runJavaScriptReturningResult(mobileHiddenStampJs(navToken))
+          .timeout(const Duration(seconds: 3));
+    } on Object catch (_) {}
     try {
       await controller.loadRequest(Uri.parse(url));
-      await _waitReady(timeout: remaining());
       // §1181: storage-lived sessions (Sheezy) — seed
       // local/session storage, then reload so page
-      // scripts boot signed-in.
+      // scripts boot signed-in. §1436: the seed
+      // needs a committed document, not the load
+      // tail — capped wait, swallowed, the probe
+      // below still gates the script.
       final String storageJs = hiddenSeedWebStorageJs(seedWebStorage);
       if (storageJs.isNotEmpty) {
+        try {
+          await _waitReady(
+            timeout: remaining() < const Duration(seconds: 10)
+                ? remaining()
+                : const Duration(seconds: 10),
+          );
+        } on Object catch (_) {}
         _ready = false;
         _readyWaiter = _newReadyWaiter();
         await controller.runJavaScript(storageJs);
+        try {
+          await controller
+              .runJavaScriptReturningResult(mobileHiddenStampJs(navToken))
+              .timeout(const Duration(seconds: 3));
+        } on Object catch (_) {}
         await controller.reload();
-        await _waitReady(timeout: remaining());
       }
-      // §1410: desktop readiness twin — poll the
-      // not-challenge probe (re-waiting ready when
-      // the solved page reloads) before running
-      // the script, reserving script time inside
-      // the same total budget.
+      // §1410/§1436: poll the not-challenge probe
+      // from navigation start (desktop §920 shape),
+      // never behind a full-budget onPageFinished
+      // wait — a load tail that never finishes
+      // must not burn the leg before probe/script.
+      // Each evaluate is bounded so a busy page
+      // cannot hang the poll; the solved page
+      // reloading reads readyState=loading = NO.
+      final Duration reserve = mobileHiddenScriptReserve(timeout);
       final Stopwatch probeWatch = Stopwatch()..start();
+      bool probeReady = false;
       while (probeWatch.elapsed < const Duration(seconds: 30) &&
-          remaining() > const Duration(seconds: 15)) {
-        if (!_ready) {
-          try {
-            await _waitReady(timeout: remaining());
-          } on Object catch (_) {
-            break;
-          }
-        }
+          remaining() > reserve) {
         Object? answer;
         try {
-          answer = await controller.runJavaScriptReturningResult(
-            mobileHiddenReadyProbeJs,
-          );
+          answer = await controller
+              .runJavaScriptReturningResult(
+                mobileHiddenReadyProbeFor(
+                  Uri.tryParse(url)?.host ?? '',
+                  navToken,
+                ),
+              )
+              .timeout(const Duration(seconds: 3));
         } on Object catch (_) {}
-        if ('$answer'.replaceAll('"', '') == 'YES') break;
+        if ('$answer'.replaceAll('"', '') == 'YES') {
+          probeReady = true;
+          break;
+        }
         await Future<void>.delayed(const Duration(milliseconds: 500));
       }
       _logger.info('Hidden web session leg', {
         'host': Uri.tryParse(url)?.host ?? '',
         'outcome': 'readiness-probed',
+        'ready': probeReady,
         'ms': probeWatch.elapsedMilliseconds,
         'engine': 'webview-mobile',
       });

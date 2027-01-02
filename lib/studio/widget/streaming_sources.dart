@@ -2661,7 +2661,11 @@ class _StreamingWebSessionPageState extends State<StreamingWebSessionPage> {
             final Uri? uri = Uri.tryParse(request.url);
             if (uri == null) return NavigationDecision.prevent;
             final String navHost = uri.host.toLowerCase();
-            if (navHost == 'accounts.google.com' ||
+            // §1445: Poniverse OAuth round-trip for
+            // Pony.fm (HAR ponyfm-login).
+            if (navHost == 'poniverse.net' ||
+                navHost.endsWith('.poniverse.net') ||
+                navHost == 'accounts.google.com' ||
                 navHost == 'appleid.apple.com' ||
                 navHost.endsWith('.supabase.co') ||
                 navHost.endsWith('.firebaseapp.com') ||

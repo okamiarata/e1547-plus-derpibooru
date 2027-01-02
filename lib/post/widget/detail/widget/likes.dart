@@ -88,7 +88,15 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // account (Okami 2026-12-23 20:14 CST), submitted
     // through the form the work page serves; the
     // separate site fave is not the heart.
-    !isTumblrHost(host) &&
+    // §1433 (Okami 2027-01-01 21:23 CST Android,
+    // build §1407–§1432, Home OAuth cargado: «Aun
+    // no tiene like tumblr»): the account like was
+    // wired (§978 website, §1304/§1408 OAuth) but
+    // this gate still excluded Tumblr, so no heart
+    // ever rendered in tile/detail/FAB — only the
+    // bookmark in Okami's capture. Heart = account
+    // like; guest taps get the sign-in hint, tile
+    // bubble is session-only (OAuth or website).
     // §965: PawPalz heart = account like (HAR
     // like/unlike POST/DELETE /api/v1/like).
     !isRedditHost(host) &&
@@ -160,6 +168,12 @@ bool postFavoriteSessionReady(Client client) {
   // §1204: Picarto like rides the website session,
   // which may carry no username.
   if (isPicartoHost(host)) return hasPicartoSession(headers);
+  // §1433: Tumblr like rides OAuth (consumer key)
+  // or the website session, either may carry no
+  // username on this identity.
+  if (isTumblrHost(host)) {
+    return hasTumblrOAuth(headers) || hasCustomHostSession(headers);
+  }
   // §1198: BOOTH heart rides its website session,
   // which may live in Web Storage and carry no
   // username; check before the username gate.

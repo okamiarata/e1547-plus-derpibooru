@@ -2629,11 +2629,36 @@ Future<StreamingSource> validateOwnServerSignIn(
 /// directories expose, so it is resolved from the
 /// official page Okami pasted, never invented.
 String? zenoRadioStreamUrl(String html) {
-  final String unescaped = html.replaceAll(r'\/', '/').replaceAll('&amp;', '&');
-  final RegExpMatch? match = RegExp(
-    r'https://stream(?:-\d+)?\.zeno\.fm/[A-Za-z0-9]+',
+  // §1439: Okami's Android log (2027-01-02 01:47 CST)
+  // was ZenoRadio no-mount while icecast/azuracast/
+  // shoutcast now-playing legs answered. The §1420
+  // parser only knew one literal shape
+  // (https://stream.zeno.fm/<alnum>); the station page
+  // payload also escapes slashes as unicode, serves
+  // http/link hosts, mounts with -/_ and names the
+  // mount only inside the metadata-subscribe URL.
+  // Read every public shape, never invent a mount.
+  final String unescaped = html
+      .replaceAll(r'\/', '/')
+      .replaceAll(r'\u002f', '/')
+      .replaceAll(r'\u002F', '/')
+      .replaceAll('%2F', '/')
+      .replaceAll('%2f', '/')
+      .replaceAll('&amp;', '&');
+  final RegExpMatch? direct = RegExp(
+    r'https?://((?:stream(?:-\d+)?|link)\.zeno\.fm)/([A-Za-z0-9][A-Za-z0-9_-]*)',
   ).firstMatch(unescaped);
-  return match?.group(0);
+  if (direct != null) {
+    final String host = direct.group(1)!.startsWith('link.')
+        ? 'stream.zeno.fm'
+        : direct.group(1)!;
+    return 'https://$host/${direct.group(2)}';
+  }
+  final RegExpMatch? meta = RegExp(
+    r'api\.zeno\.fm/mounts/metadata/subscribe/([A-Za-z0-9][A-Za-z0-9_-]*)',
+  ).firstMatch(unescaped);
+  if (meta != null) return 'https://stream.zeno.fm/${meta.group(1)}';
+  return null;
 }
 
 Future<String> _zenoRadioResolvedUrl(StreamingSource source, {Dio? dio}) async {
@@ -2646,7 +2671,10 @@ Future<String> _zenoRadioResolvedUrl(StreamingSource source, {Dio? dio}) async {
   try {
     final Response<String> response = await (dio ?? streamingDio()).get<String>(
       source.baseUrl,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: const {'Accept': 'text/html,application/xhtml+xml,*/*'},
+      ),
     );
     final String? stream = zenoRadioStreamUrl(response.data ?? '');
     Logger(
@@ -6591,6 +6619,69 @@ Future<List<StreamingEntry>> searchStreamingSource(
 /// the session, never a local like.
 const String ponyFmOrigin = 'https://pony.fm';
 
+/// §1444: Inertia asset version, learned from the
+/// public page (HAR requests carry X-Inertia-Version;
+/// without it guest catalogue answers 409). Never
+/// hardcoded: it rotates with site deploys.
+String _ponyFmInertiaVersion = '';
+Future<String>? _ponyFmVersionFlight;
+
+void ponyFmResetInertiaVersionForTest() {
+  _ponyFmInertiaVersion = '';
+  _ponyFmVersionFlight = null;
+}
+
+String ponyFmInertiaVersionFromHtml(String html) {
+  final RegExpMatch? m = RegExp(
+    r'<script[^>]*data-page="app"[^>]*>(.*?)</script>',
+    dotAll: true,
+  ).firstMatch(html);
+  if (m == null) return '';
+  try {
+    final Object? page = jsonDecode(m.group(1)!);
+    return page is Map ? '${page['version'] ?? ''}'.trim() : '';
+  } on Object {
+    return '';
+  }
+}
+
+Future<String> _ponyFmVersion(
+  StreamingSource source,
+  Dio client, {
+  bool refresh = false,
+}) {
+  if (!refresh && _ponyFmInertiaVersion.isNotEmpty) {
+    return Future<String>.value(_ponyFmInertiaVersion);
+  }
+  return _ponyFmVersionFlight ??= () async {
+    try {
+      final Response<Object?> r = await client.get<Object?>(
+        '$ponyFmOrigin/',
+        options: Options(
+          headers: {
+            'Accept': 'text/html',
+            'Referer': '$ponyFmOrigin/',
+            if (source.secret.trim().contains('='))
+              'Cookie': source.secret.trim(),
+          },
+          responseType: ResponseType.plain,
+          validateStatus: (_) => true,
+        ),
+      );
+      final String version = ponyFmInertiaVersionFromHtml('${r.data ?? ''}');
+      if (version.isNotEmpty) _ponyFmInertiaVersion = version;
+      Logger('PonyFm').info(
+        'PonyFm leg section=version outcome='
+        '${version.isEmpty ? 'empty' : 'ok'} '
+        'status=${r.statusCode} signed=${source.isSignedIn}',
+      );
+      return _ponyFmInertiaVersion;
+    } finally {
+      _ponyFmVersionFlight = null;
+    }
+  }();
+}
+
 Map<String, String> ponyFmHeaders(
   StreamingSource source, {
   bool inertia = true,
@@ -6611,6 +6702,8 @@ Map<String, String> ponyFmHeaders(
     'Accept': 'application/json',
     'X-Requested-With': 'XMLHttpRequest',
     if (inertia) 'X-Inertia': 'true',
+    if (inertia && _ponyFmInertiaVersion.isNotEmpty)
+      'X-Inertia-Version': _ponyFmInertiaVersion,
     'Referer': '$ponyFmOrigin/',
     if (hasCookie) 'Cookie': secret,
     if (xsrf.isNotEmpty) 'x-xsrf-token': xsrf,
@@ -6726,15 +6819,26 @@ Future<Map<String, dynamic>> _ponyFmProps(
   Dio? dio,
   String section = 'home',
 }) async {
-  final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
+  final Dio client = dio ?? streamingDio();
+  await _ponyFmVersion(source, client);
+  Future<Response<Object?>> fetch() => client.get<Object?>(
     url,
     options: Options(
       headers: ponyFmHeaders(source),
       validateStatus: (_) => true,
     ),
   );
+  Response<Object?> r = await fetch();
+  if (r.statusCode == 409) {
+    // Asset version rotated since bootstrap: relearn
+    // from the public page and retry exactly once.
+    await _ponyFmVersion(source, client, refresh: true);
+    r = await fetch();
+  }
   final Object? body = r.data is String ? _jsonBody(r.data) : r.data;
   final Map<String, dynamic> props = _ponyFmMap(_ponyFmMap(body)['props']);
+  final String version = '${_ponyFmMap(body)['version'] ?? ''}'.trim();
+  if (version.isNotEmpty) _ponyFmInertiaVersion = version;
   Logger('PonyFm').info(
     'PonyFm leg section=$section outcome='
     '${props.isEmpty ? 'empty' : 'ok'} status=${r.statusCode} '
@@ -6743,8 +6847,8 @@ Future<Map<String, dynamic>> _ponyFmProps(
   if ((r.statusCode ?? 500) >= 400 || props.isEmpty) {
     throw StateError(
       'Pony.fm answered without catalogue data '
-      '(${r.statusCode}). Try again, or reconnect the '
-      'website session in Edit account.',
+      '(${r.statusCode}). Try again'
+      '${source.isSignedIn ? ', or reconnect the website session in Edit account' : ''}.',
     );
   }
   return props;

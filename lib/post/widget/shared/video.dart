@@ -947,11 +947,28 @@ class PostAudioCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §1440: detail/fullscreen top follows the live radio
+    // session cover (song art, else source icon) like the
+    // bar, instead of the snapshot preview the synthetic
+    // post was opened with.
+    return ListenableBuilder(
+      listenable: PlaylistPlayback.of(context),
+      builder: (context, _) => _build(context),
+    );
+  }
+
+  Widget _build(BuildContext context) {
+    final String? liveCover = liveRadioCoverUrl(
+      PlaylistPlayback.of(context),
+      post,
+    );
     final String? sourceHost = post.sources.isEmpty
         ? null
         : Uri.tryParse(post.sources.first)?.host;
     final List<String> covers = [
-      if (_isImageLikeUrl(post.preview)) post.preview!,
+      if (liveCover != null && liveCover.isNotEmpty) liveCover,
+      if (_isImageLikeUrl(post.preview) && post.preview != liveCover)
+        post.preview!,
       if (_isImageLikeUrl(post.sample) && post.sample != post.preview)
         post.sample!,
       if (authorAvatarFor(host: sourceHost, username: post.uploaderName)

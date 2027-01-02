@@ -10,7 +10,10 @@ import 'package:flutter_test/flutter_test.dart';
 // desktop polls a not-challenge probe first.
 void main() {
   test('§1410 probe strips JSD, requires https doc', () {
-    expect(mobileHiddenReadyProbeJs, contains('challenge-platform/scripts/jsd'));
+    expect(
+      mobileHiddenReadyProbeJs,
+      contains('challenge-platform/scripts/jsd'),
+    );
     expect(mobileHiddenReadyProbeJs, contains("location.protocol!=='https:'"));
     expect(mobileHiddenReadyProbeJs, contains("'NO':'YES'"));
   });
@@ -19,7 +22,7 @@ void main() {
     final String src = File(
       'lib/post/data/philomena_web.dart',
     ).readAsStringSync();
-    final int probe = src.indexOf('mobileHiddenReadyProbeJs,');
+    final int probe = src.indexOf('mobileHiddenReadyProbeFor(');
     final int script = src.indexOf(
       "runJavaScript('\$hiddenWebSessionSilenceJs",
       probe,

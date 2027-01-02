@@ -270,12 +270,20 @@ class PlaylistPlayback extends ChangeNotifier {
   StreamSubscription<RadioNowPlayingInfo>? _radioInfoSubscription;
   bool _radioSongReceived = false;
 
+  /// §1440: true while [item.thumbnailUrl] holds a live
+  /// song cover / source icon this session applied, so a
+  /// later song with no art reverts to the source icon
+  /// instead of keeping the previous song's cover. A
+  /// saved station thumbnail is never marked live.
+  bool _liveCoverApplied = false;
+
   /// Session-only song cover: paints the bar
   /// background, fullscreen and synthetic detail;
   /// never persisted over a saved station cover
   /// (coverPath still wins on those surfaces).
   void _applySongCover(String coverUrl) {
     if (coverUrl.isEmpty || item == null) return;
+    _liveCoverApplied = true;
     if (item!.thumbnailUrl == coverUrl) return;
     item = item!.copyWith(thumbnailUrl: coverUrl);
     if (queueIndex >= 0 && queueIndex < queue.length) {
@@ -292,7 +300,11 @@ class PlaylistPlayback extends ChangeNotifier {
       if (item == null || this.playerKey != playerKey) return;
       _listenSongReceived = true;
       nowPlaying = song.display;
-      _applySongCover(song.coverUrl);
+      if (song.coverUrl.isNotEmpty) {
+        _applySongCover(song.coverUrl);
+      } else if (_liveCoverApplied) {
+        _applySongCover(radioSourceIconUrl(playerKey));
+      }
       notifyListeners();
     });
   }
@@ -301,6 +313,7 @@ class PlaylistPlayback extends ChangeNotifier {
     unawaited(_radioInfoSubscription?.cancel());
     _radioInfoSubscription = null;
     _radioSongReceived = false;
+    _liveCoverApplied = false;
     if (!playing.isRadio) return;
     // §1432: no song art yet — the source icon is the
     // cover, never the generic radio glyph. A saved
@@ -313,7 +326,15 @@ class PlaylistPlayback extends ChangeNotifier {
       if (item == null || this.playerKey != playerKey) return;
       _radioSongReceived = true;
       nowPlaying = info.display;
-      _applySongCover(info.coverUrl);
+      // §1440: a song with no art falls back to the
+      // source icon, never the previous song's cover
+      // (only when this session applied that cover; a
+      // saved station thumbnail stays).
+      if (info.coverUrl.isNotEmpty) {
+        _applySongCover(info.coverUrl);
+      } else if (_liveCoverApplied) {
+        _applySongCover(radioSourceIconUrl(playerKey));
+      }
       notifyListeners();
     });
   }
@@ -1304,6 +1325,37 @@ void registerGalleryMediaPlayback(
 /// streaming, direct link): same viewer, artist, tags,
 /// player, file and source sections as Gallery, built from
 /// what Multimedia knows about the item.
+
+/// §1440 (Okami 2027-01-02 01:50 CST, Mew Wave: «Si la
+/// radio tiene imagen solo se ve en la barra de
+/// reproduccion abajo pero no en la parte de arriba»):
+/// the live cover for the radio detail/fullscreen top.
+/// The bar paints the session item, whose thumbnail the
+/// now-playing leg keeps updating (§1432 song art, else
+/// source icon); the synthetic detail post is a snapshot
+/// taken when it opened, so its preview kept the blurred
+/// source icon while the bar showed the song cover.
+/// Detail and fullscreen resolve through here on every
+/// session notify instead: saved manual cover first
+/// (same as the bar), then the live song cover, then
+/// the source icon. Null when [post] is not the radio
+/// playing now — other posts keep their own cover.
+String? liveRadioCoverUrl(PlaylistPlayback playback, Post post) {
+  final PlaylistItem? item = playback.item;
+  if (item == null || !item.isRadio) return null;
+  final bool mine =
+      post.file == item.playableUrl ||
+      post.sources.contains(item.url) ||
+      post.sources.contains(item.playableUrl);
+  if (!mine) return null;
+  if (item.coverPath.isNotEmpty) return item.coverPath;
+  if (item.thumbnailUrl.isNotEmpty) return item.thumbnailUrl;
+  final String icon = radioSourceIconUrl(
+    item.url.isNotEmpty ? item.url : item.playableUrl,
+  );
+  return icon.isEmpty ? null : icon;
+}
+
 Post playlistItemPost(PlaylistItem item, {String? nowPlaying}) {
   final String playable = item.playableUrl;
   // §754: items saved before the clean-Artist fix carry
@@ -3894,14 +3946,54 @@ class PlaylistPlaybackBar extends StatelessWidget {
                           Positioned(
                             right: 4,
                             top: 0,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                if (!expanded ||
-                                    !_expandedPageAliveIn(
-                                      navigatorKey?.currentState,
-                                    ))
+                            // §1443 (Okami 2027-01-02
+                            // 01:57 CST log): tapping
+                            // this overlay flechita/X
+                            // crashed Material.of in
+                            // the InkResponse splash —
+                            // the row is a sibling of
+                            // the bar, outside its
+                            // Material. It brings its
+                            // own transparent one.
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  if (!expanded ||
+                                      !_expandedPageAliveIn(
+                                        navigatorKey?.currentState,
+                                      ))
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 40,
+                                        minHeight: 40,
+                                      ),
+                                      iconSize: 26,
+                                      icon: Icon(
+                                        expanded
+                                            ? Icons.keyboard_arrow_down
+                                            : Icons.keyboard_arrow_up,
+                                      ),
+                                      tooltip: expanded
+                                          ? context.tr('Minimize')
+                                          : context.tr('Expand'),
+                                      onPressed: () {
+                                        if (expanded) {
+                                          minimizePlaybackExpanded();
+                                        } else {
+                                          expandPlaybackFullscreen(
+                                            context,
+                                            navigator:
+                                                navigatorKey?.currentState,
+                                            hasInlineMenu: hasInlineMenu,
+                                          );
+                                        }
+                                      },
+                                    ),
                                   IconButton(
                                     visualDensity: VisualDensity.compact,
                                     padding: EdgeInsets.zero,
@@ -3909,45 +4001,18 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                       minWidth: 40,
                                       minHeight: 40,
                                     ),
-                                    iconSize: 26,
-                                    icon: Icon(
-                                      expanded
-                                          ? Icons.keyboard_arrow_down
-                                          : Icons.keyboard_arrow_up,
-                                    ),
-                                    tooltip: expanded
-                                        ? context.tr('Minimize')
-                                        : context.tr('Expand'),
+                                    iconSize: 24,
+                                    icon: const Icon(Icons.close),
+                                    tooltip: context.tr('Close bar'),
                                     onPressed: () {
                                       if (expanded) {
                                         minimizePlaybackExpanded();
-                                      } else {
-                                        expandPlaybackFullscreen(
-                                          context,
-                                          navigator: navigatorKey?.currentState,
-                                          hasInlineMenu: hasInlineMenu,
-                                        );
                                       }
+                                      _closeBar(context);
                                     },
                                   ),
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(
-                                    minWidth: 40,
-                                    minHeight: 40,
-                                  ),
-                                  iconSize: 24,
-                                  icon: const Icon(Icons.close),
-                                  tooltip: context.tr('Close bar'),
-                                  onPressed: () {
-                                    if (expanded) {
-                                      minimizePlaybackExpanded();
-                                    }
-                                    _closeBar(context);
-                                  },
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                       ],

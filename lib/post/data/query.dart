@@ -279,6 +279,17 @@ extension PostQuerying on PostClient {
       // §1097: Hanimu list cards carry no tags;
       // detail fetches on open, never the card.
       isHanimuHost(identity.host) ||
+      // §1437 (Okami 2027-01-02 01:38 CST, Android
+      // build §1407–§1432: «Vercomicsporno y
+      // vermangaporno sigue sin tags ni artista»,
+      // detalle «no artist» sin tags ambas hermanas):
+      // §1395 wired gallery/loading/merge but not this
+      // gate, so useGet served the seeded listing card
+      // from the stale window as a successful query
+      // and the detail fetch (tags/artist/pages)
+      // never ran — the nhentai §1050 shape.
+      isVerComicsPornoHost(identity.host) ||
+      isVerMangaPornoHost(identity.host) ||
       isYerfHost(identity.host) ||
       isRedditHost(identity.host);
 

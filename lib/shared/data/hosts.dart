@@ -767,6 +767,16 @@ bool captureHostNavigationAllowed(String targetHost, Uri uri) {
     // destination for other captures, and ad hosts
     // stay refused.
     'ych.art': ['e621.net'],
+    // §1445 (Okami 2027-01-02 02:00 CST Android:
+    // Pony.fm Login stuck on the yellow loading
+    // line): its Login is a Poniverse OAuth hop
+    // (HAR ponyfm-login: poniverse.net/oauth/
+    // authorize -> pony.fm/auth/oauth -> /).
+    // poniverse.net was in no auth list, so the
+    // guard refused that main-frame hop and the
+    // capture sat on the home shell. Scoped to
+    // pony.fm only; ad hosts stay refused.
+    'pony.fm': ['poniverse.net'],
   };
   for (final String alias in aliasFamilies[target] ?? const <String>[]) {
     if (host == alias || host.endsWith('.$alias')) return true;
@@ -856,7 +866,8 @@ String captureAdblockScript(String targetHost) {
       // §1183: e621 only for the ych.art capture that
       // offers it as sign-in provider; every other
       // capture keeps refusing it as an alien click.
-      "${bare == 'ych.art' ? ", 'e621.net'" : ''}];"
+      "${bare == 'ych.art' ? ", 'e621.net'" : ''}"
+      "${bare == 'pony.fm' ? ", 'poniverse.net'" : ''}];"
       "const ok = (raw) => { try {"
       "const u = new URL(raw, location.href);"
       "if (u.protocol !== 'http:' && u.protocol !== 'https:')"
@@ -886,6 +897,7 @@ String captureAdblockScript(String targetHost) {
       // same frame instead, so the round-trip returns
       // to ych.art where Confirm can light.
       "${bare == 'ych.art' ? "try { const u = new URL(url, location.href); if (u.hostname.replace(/^www\\./, '') === 'e621.net') { location.href = u.href; return window; } } catch (e) {}" : ''}"
+      "${bare == 'pony.fm' ? "try { const u = new URL(url, location.href); if (u.hostname.replace(/^www\\./, '') === 'poniverse.net') { location.href = u.href; return window; } } catch (e) {}" : ''}"
       "return nativeOpen.call(window, url, ...rest); };"
       "document.addEventListener('click', (e) => {"
       "const a = e.target && e.target.closest"
@@ -1059,6 +1071,14 @@ bool captureExternalAuthHost(String targetHost, Uri uri) {
   // that capture only.
   if (target == 'ych.art' &&
       (bareHost == 'e621.net' || bareHost.endsWith('.e621.net'))) {
+    return true;
+  }
+  // §1445: Poniverse is Pony.fm's sign-in provider
+  // (HAR ponyfm-login); its authorize page is an
+  // external round-trip, scoped to pony.fm only.
+  if (target == 'pony.fm' &&
+      (bareHost == 'poniverse.net' ||
+          bareHost.endsWith('.poniverse.net'))) {
     return true;
   }
   if (host == 'accounts.google.com' ||

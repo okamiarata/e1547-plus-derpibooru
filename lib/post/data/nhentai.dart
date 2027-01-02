@@ -1387,6 +1387,7 @@ Future<List<Post>> nhentaiFavorites(
             bool signed = false;
             bool refreshed = false;
             int candidateCount = 0;
+            int configStatus = 0;
             if (runner != null) {
               final String envelope = await runner(
                 pageUrl: '$nhentaiBaseUrl$nhentaiFavoritesPagePath',
@@ -1403,6 +1404,7 @@ Future<List<Post>> nhentaiFavorites(
                 signed = probe['signed'] == true;
                 refreshed = probe['refreshed'] == true;
                 candidateCount = nhentaiInt(probe['candidates']) ?? 0;
+                configStatus = nhentaiInt(probe['config']) ?? 0;
                 final Object? body = probe['body'];
                 if (body is String && body.isNotEmpty) {
                   try {
@@ -1441,7 +1443,7 @@ Future<List<Post>> nhentaiFavorites(
               'attempt=$attempt seeded=${seedCookies.length} '
               'storage=${seedStorage.length} '
               'status=$status auth=$auth signed=$signed '
-              'refreshed=$refreshed candidates=$candidateCount '
+              'refreshed=$refreshed candidates=$candidateCount config=$configStatus '
               'token=${nhentaiTokenState(cookie)}',
             );
           } on Object catch (error) {
@@ -1499,6 +1501,7 @@ String nhentaiFavoritesHiddenScript({required int page}) =>
     const signedPage = () => !!document.querySelector('a[href*="logout"], a[href*="/user/favorites"]');
     let signed = signedPage();
     let refreshed = false;
+    let configStatus = 0;
     const accessCookie = () => {
       // §1405: last twin wins (§1388 Dart merge);
       // .find kept the stale first twin, so a rotated
@@ -1530,11 +1533,28 @@ String nhentaiFavoritesHiddenScript({required int page}) =>
         // before any Bearer candidate. No refresh route
         // is proven by the served HARs; none is called.
         const before = accessCookie();
+        // §1435 (Okami 2027-01-01 21:29 CST Android
+        // build §1407–§1432: Home ok, like/Favorites
+        // 401 signed=true refreshed=false): seed landed
+        // and page is signed, but the opaque access
+        // token is rejected and never rotated during
+        // the poll. The favourite HAR boots the SPA
+        // with GET /api/v2/config before the gallery
+        // and favourite calls; run that proven boot
+        // call in-page first, then poll the full 8 s
+        // (signed alone no longer cuts it short).
+        try {
+          const cfg = await fetch(
+            ${jsonEncode('$nhentaiBaseUrl/api/v2/config')},
+            { credentials: 'include', headers: headers },
+          );
+          configStatus = cfg.status;
+          await cfg.text();
+        } catch (e) {}
         for (let i = 0; i < 16; i++) {
           await new Promise((r) => setTimeout(r, 500));
           signed = signedPage();
           if (accessCookie() !== before) { refreshed = true; break; }
-          if (signed && i >= 10) break; // §1405: signed alone at 2.5 s raced refresh
         }
         res = await fetch(url, { credentials: 'include', headers: headers });
         status = res.status;
@@ -1591,7 +1611,7 @@ String nhentaiFavoritesHiddenScript({required int page}) =>
         }
       }
     } catch (e) {}
-    post(JSON.stringify({ status: status, body: body, auth: auth, signed: signed, candidates: candidateCount, refreshed: refreshed }));
+    post(JSON.stringify({ status: status, body: body, auth: auth, signed: signed, candidates: candidateCount, refreshed: refreshed, config: configStatus }));
     ''';
 
 /// §1064 hidden-session heart script: the same HAR
@@ -1614,6 +1634,7 @@ String nhentaiFavoriteHiddenScript({
     const signedPage = () => !!document.querySelector('a[href*="logout"], a[href*="/user/favorites"]');
     let signed = signedPage();
     let refreshed = false;
+    let configStatus = 0;
     const accessCookie = () => {
       // §1405: last twin wins (§1388 Dart merge);
       // .find kept the stale first twin, so a rotated
@@ -1643,11 +1664,28 @@ String nhentaiFavoriteHiddenScript({
         // Favorites script), then one cookie retry
         // (set op, cannot double-toggle).
         const before = accessCookie();
+        // §1435 (Okami 2027-01-01 21:29 CST Android
+        // build §1407–§1432: Home ok, like/Favorites
+        // 401 signed=true refreshed=false): seed landed
+        // and page is signed, but the opaque access
+        // token is rejected and never rotated during
+        // the poll. The favourite HAR boots the SPA
+        // with GET /api/v2/config before the gallery
+        // and favourite calls; run that proven boot
+        // call in-page first, then poll the full 8 s
+        // (signed alone no longer cuts it short).
+        try {
+          const cfg = await fetch(
+            ${jsonEncode('$nhentaiBaseUrl/api/v2/config')},
+            { credentials: 'include', headers: headers },
+          );
+          configStatus = cfg.status;
+          await cfg.text();
+        } catch (e) {}
         for (let i = 0; i < 16; i++) {
           await new Promise((r) => setTimeout(r, 500));
           signed = signedPage();
           if (accessCookie() !== before) { refreshed = true; break; }
-          if (signed && i >= 10) break; // §1405: signed alone at 2.5 s raced refresh
         }
         res = await fetch(url, {
           method: method,
@@ -1725,7 +1763,7 @@ String nhentaiFavoriteHiddenScript({
       status = 0;
       body = '';
     }
-    post(JSON.stringify({ status: status, body: body, auth: auth, signed: signed, candidates: candidateCount, refreshed: refreshed }));
+    post(JSON.stringify({ status: status, body: body, auth: auth, signed: signed, candidates: candidateCount, refreshed: refreshed, config: configStatus }));
     ''';
 
 /// §1014 heart = account favourite (HAR
@@ -1885,6 +1923,7 @@ Future<void> nhentaiSetFavorite(
       bool signed = false;
       bool refreshed = false;
       int candidateCount = 0;
+      int configStatus = 0;
       if (decoded is Map) {
         status = nhentaiInt(decoded['status']) ?? 0;
         // §1098: which auth shape answered, never a value.
@@ -1892,6 +1931,7 @@ Future<void> nhentaiSetFavorite(
         signed = decoded['signed'] == true;
         refreshed = decoded['refreshed'] == true;
         candidateCount = nhentaiInt(decoded['candidates']) ?? 0;
+        configStatus = nhentaiInt(decoded['config']) ?? 0;
         final Object? body = decoded['body'];
         if (body is String && body.isNotEmpty) {
           try {
@@ -1906,7 +1946,7 @@ Future<void> nhentaiSetFavorite(
         'NhentaiLike leg=hidden '
         'outcome=${state == favorite ? 'ok' : 'unconfirmed'} '
         'status=$status auth=$auth signed=$signed '
-        'refreshed=$refreshed candidates=$candidateCount '
+        'refreshed=$refreshed candidates=$candidateCount config=$configStatus '
         'attempts=${attempts.length} seeded=$lastSeeded '
         'storage=${customHostWebStorageRawEntries(sessionHeaders).length}',
       );

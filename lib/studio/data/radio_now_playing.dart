@@ -136,6 +136,20 @@ List<RadioMetadataEndpoint> radioMetadataEndpoints(String streamUrl) {
     );
     endpoints.add(RadioMetadataEndpoint('shoutcast7', '${uri.origin}/7.html'));
   }
+  // §1439: Zeno mount (stream.zeno.fm/<mount>): the
+  // public metadata-subscribe SSE names the song;
+  // without it Radio Equestria kept only the station
+  // name. Cover stays the source icon (§1432).
+  if (RegExp(r'^(stream(-\d+)?|link)\.zeno\.fm$').hasMatch(uri.host) &&
+      segments.isNotEmpty) {
+    endpoints.add(
+      RadioMetadataEndpoint(
+        'zeno',
+        'https://api.zeno.fm/mounts/metadata/subscribe/${segments.first}',
+      ),
+    );
+    return endpoints;
+  }
   // Icecast status for every other mount shape. A page
   // URL (Zeno station page before its mount resolves)
   // is skipped: its origin is the directory, not the
@@ -248,6 +262,31 @@ RadioNowPlayingInfo? parseShoutcast7NowPlaying(String body) {
   return RadioNowPlayingInfo(display: title, source: 'shoutcast');
 }
 
+/// Zeno metadata-subscribe SSE: `data: {"streamTitle":
+/// "Artist - Song"}` (title/artist fields also seen).
+RadioNowPlayingInfo? parseZenoNowPlaying(Object? raw) {
+  final String body = '${raw ?? ''}';
+  for (final String line in body.split('\n')) {
+    final String text = line.trim().startsWith('data:')
+        ? line.trim().substring(5).trim()
+        : line.trim();
+    final Object? decoded = _decode(text);
+    if (decoded is! Map) continue;
+    final String title = _text(
+      decoded['streamTitle'] ?? decoded['title'] ?? decoded['song'],
+    );
+    if (title.isEmpty) continue;
+    final String artist = _text(decoded['artist']);
+    return RadioNowPlayingInfo(
+      display: artist.isEmpty || title.startsWith('$artist -')
+          ? title
+          : _display(artist, title),
+      source: 'zeno',
+    );
+  }
+  return null;
+}
+
 Object? _decode(Object? raw) {
   if (raw is String) {
     try {
@@ -269,6 +308,7 @@ RadioNowPlayingInfo? _parseEndpoint(
   'icecast' => parseIcecastNowPlaying(body, streamUrl: streamUrl),
   'shoutcast' => parseShoutcastNowPlaying(body),
   'shoutcast7' => parseShoutcast7NowPlaying('${body ?? ''}'),
+  'zeno' => parseZenoNowPlaying(body),
   _ => null,
 };
 

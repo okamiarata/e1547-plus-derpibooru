@@ -651,11 +651,17 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
           const eq = part.indexOf('=');
           if (eq <= 0) continue;
           const name = part.slice(0, eq).trim().toLowerCase();
-          if (name !== 'xsrf-token' &&
-              !(name.endsWith('token') &&
-                !name.includes('refresh') &&
-                !name.includes('dateexpired') &&
-                !name.includes('fcm'))) continue;
+          // §1434 (Okami 2027-01-01 21:26 CST Android,
+          // build §1407–§1432: feed empty data=0
+          // me=0 signed=true lens=340,988,340,340):
+          // no *token-named candidate passed the §1412
+          // /me probe, so the live token may sit under
+          // another cookie name. Scan every long cookie
+          // value except refresh/expiry/fcm twins; the
+          // /me probe filters junk before feeding.
+          if (name.includes('refresh') ||
+              name.includes('dateexpired') ||
+              name.includes('fcm')) continue;
           scan(decodeURIComponent(part.slice(eq + 1)), 0);
         }
       } catch (e) {}
@@ -721,8 +727,19 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
             },
           });
           if (res.status !== 200) return false;
+          // §1434: HAR /me carried authentication-status:
+          // active; accept it and nested id shapes, not
+          // only data.id, so me= never false-negatives.
+          try {
+            if (res.headers && res.headers.get &&
+                res.headers.get('authentication-status') === 'active') {
+              return true;
+            }
+          } catch (e) {}
           const parsed = JSON.parse(await res.text());
-          return !!(parsed && parsed.data && parsed.data.id);
+          const d = parsed && parsed.data;
+          return !!(d && (d.id || d.user_id ||
+            (d.user && d.user.id)));
         } finally { clearTimeout(timer); }
       } catch (e) { return false; }
     };

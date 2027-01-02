@@ -795,14 +795,20 @@ class VideoServiceVolumeControl extends StatelessWidget {
   Widget build(BuildContext context) {
     VideoService service = context.watch<VideoService>();
     bool muted = service.muteVideos;
-    return InkWell(
-      onTap: () => service.muteVideos = !muted,
-      child: Padding(
-        padding: const EdgeInsets.all(4),
-        child: Icon(
-          muted ? Icons.volume_off : Icons.volume_up,
-          size: 24,
-          color: Colors.white,
+    // §1443: bare InkWell — detail/media overlays and
+    // the shell bar can sit outside any Material, and
+    // the splash crashed Material.of on tap.
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: () => service.muteVideos = !muted,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Icon(
+            muted ? Icons.volume_off : Icons.volume_up,
+            size: 24,
+            color: Colors.white,
+          ),
         ),
       ),
     );
@@ -1147,7 +1153,14 @@ class _VideoBarState extends State<VideoBar> {
         ),
       ],
     );
-    return widget.safeArea ? SafeArea(child: bar) : bar;
+    // §1443: the bar's InkWells (volume, fullscreen
+    // exit) need a Material ancestor even on stages
+    // and shell overlays that bring none.
+    final Widget material = Material(
+      type: MaterialType.transparency,
+      child: bar,
+    );
+    return widget.safeArea ? SafeArea(child: material) : material;
   }
 }
 

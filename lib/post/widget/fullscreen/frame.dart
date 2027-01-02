@@ -203,45 +203,60 @@ class PostFullscreenFrame extends StatelessWidget {
                                 // Playback fullscreen blurs
                                 // the post preview; images
                                 // keep the scaffold ground.
-                                child:
-                                    (post.type == PostType.video ||
-                                            post.type == PostType.audio) &&
-                                        (post.preview ?? post.sample) != null
-                                    ? Stack(
-                                        fit: StackFit.expand,
-                                        children: [
-                                          ClipRect(
-                                            child: Transform.scale(
-                                              scale: 1.25,
-                                              child: ImageFiltered(
-                                                imageFilter: ImageFilter.blur(
-                                                  sigmaX: 28,
-                                                  sigmaY: 28,
-                                                ),
-                                                child: Image.network(
-                                                  (post.preview ??
-                                                      post.sample)!,
-                                                  fit: BoxFit.cover,
-                                                  errorBuilder: (_, _, _) =>
-                                                      ColoredBox(
-                                                        color: Theme.of(
-                                                          context,
-                                                        ).scaffoldBackgroundColor,
-                                                      ),
+                                child: ListenableBuilder(
+                                  listenable: PlaylistPlayback.of(context),
+                                  builder: (context, _) {
+                                    // §1440: fullscreen blur follows
+                                    // the live radio cover like the
+                                    // bar/detail top, not the
+                                    // snapshot preview.
+                                    final String? blurCover =
+                                        liveRadioCoverUrl(
+                                          PlaylistPlayback.of(context),
+                                          post,
+                                        ) ??
+                                        post.preview ??
+                                        post.sample;
+                                    return (post.type == PostType.video ||
+                                                post.type == PostType.audio) &&
+                                            blurCover != null
+                                        ? Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              ClipRect(
+                                                child: Transform.scale(
+                                                  scale: 1.25,
+                                                  child: ImageFiltered(
+                                                    imageFilter:
+                                                        ImageFilter.blur(
+                                                          sigmaX: 28,
+                                                          sigmaY: 28,
+                                                        ),
+                                                    child: Image.network(
+                                                      blurCover,
+                                                      fit: BoxFit.cover,
+                                                      errorBuilder: (_, _, _) =>
+                                                          ColoredBox(
+                                                            color: Theme.of(
+                                                              context,
+                                                            ).scaffoldBackgroundColor,
+                                                          ),
+                                                    ),
+                                                  ),
                                                 ),
                                               ),
-                                            ),
-                                          ),
-                                          const ColoredBox(
-                                            color: Color(0x59000000),
-                                          ),
-                                        ],
-                                      )
-                                    : ColoredBox(
-                                        color: Theme.of(
-                                          context,
-                                        ).scaffoldBackgroundColor,
-                                      ),
+                                              const ColoredBox(
+                                                color: Color(0x59000000),
+                                              ),
+                                            ],
+                                          )
+                                        : ColoredBox(
+                                            color: Theme.of(
+                                              context,
+                                            ).scaffoldBackgroundColor,
+                                          );
+                                  },
+                                ),
                               ),
                             ),
                             if (player != null && post.type != PostType.audio)

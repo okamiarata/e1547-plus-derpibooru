@@ -52,6 +52,7 @@ Map<String, Object?> _track(int id, String title) => {
 };
 
 void main() {
+  setUp(ponyFmResetInertiaVersionForTest);
   const guest = StreamingSource(
     name: 'Pony.fm',
     kind: StreamingSourceKind.ponyFm,
@@ -86,10 +87,10 @@ void main() {
     expect(home.first.url, 'https://pony.fm/t1/stream.mp3');
     expect(home.first.originId, 'track:1');
     expect(home.first.author, 'Artist');
-    expect(fake.requests.single.uri.path, '/tracks');
-    expect(fake.requests.single.uri.queryParameters['page'], '2');
-    expect(fake.requests.single.headers['X-Inertia'], 'true');
-    expect(fake.requests.single.headers.containsKey('Cookie'), isFalse);
+    expect(fake.requests.last.uri.path, '/tracks');
+    expect(fake.requests.last.uri.queryParameters['page'], '2');
+    expect(fake.requests.last.headers['X-Inertia'], 'true');
+    expect(fake.requests.last.headers.containsKey('Cookie'), isFalse);
 
     final hot = await browseStreamingDefinedSection(
       guest,

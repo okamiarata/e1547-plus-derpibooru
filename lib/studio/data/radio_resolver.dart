@@ -1,4 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
+
+import 'listen_moe.dart';
 
 /// Radio stream resolver: a station *page* URL (for example
 /// an OnlineRadioBox player link like
@@ -20,6 +25,18 @@ const Set<String> _streamExtensions = {
 };
 
 bool radioUrlLooksLikeDirectStream(String url) {
+  // §1442 (Okami 2027-01-02 01:55 CST Listen Moe Jpop
+  // tampoco reproduce): the official LISTEN.moe mounts
+  // (§693) are known direct streams — /stream (Opus) and
+  // /fallback (MP3), J-Pop and K-Pop alike. /fallback
+  // matched no shape below, so the resolver probed it as
+  // a station page and waited on the endless audio/mpeg
+  // body (verified live) before playback could start,
+  // and the tap appeared dead while the previous station
+  // kept playing. Known channel mounts pass through
+  // untouched; the generic audio-header probe (§1441)
+  // still covers extensionless mounts of other stations.
+  if (listenMoeChannelForUrl(url) != null) return true;
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null) return false;
   final String path = uri.path.toLowerCase();
@@ -192,14 +209,32 @@ Future<String?> resolveRadioStreamUrl(String url, {Dio? dio}) async {
 
 Future<String?> _resolveRadioPage(String trimmed, Dio client) async {
   try {
-    final Response<String> response = await client.get<String>(
+    // §1441 (Okami 2027-01-02 01:52 CST Furry Pirate
+    // Radio no reproduce): an extensionless Icecast mount
+    // on 443 (…/furry_pirate_radio, laut.fm mounts) does
+    // not look like a direct stream, so this probe used
+    // to GET it as plain text — downloading the endless
+    // audio body before playback could start, and the
+    // tap appeared dead while the previous station kept
+    // playing. Probe as a stream instead: an audio
+    // content type verdicts from the headers alone and
+    // the body is never consumed; a page/playlist body
+    // is read bounded.
+    final Response<ResponseBody> response = await client.get<ResponseBody>(
       trimmed,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(responseType: ResponseType.stream),
     );
-    final String body = response.data ?? '';
     final String contentType =
         response.headers.value(Headers.contentTypeHeader) ?? '';
-    if (contentType.startsWith('audio/')) return trimmed;
+    final ResponseBody? responseBody = response.data;
+    if (contentType.startsWith('audio/') &&
+        !radioUrlLooksLikePlaylist(trimmed) &&
+        !contentType.contains('mpegurl') &&
+        !contentType.contains('scpls')) {
+      await responseBody?.stream.listen((_) {}).cancel();
+      return trimmed;
+    }
+    final String body = await _boundedBodyText(responseBody);
     if (radioUrlLooksLikePlaylist(trimmed) ||
         contentType.contains('mpegurl') ||
         contentType.contains('scpls')) {
@@ -225,4 +260,39 @@ Future<String?> _resolveRadioPage(String trimmed, Dio client) async {
   } on Object {
     return null;
   }
+}
+
+/// §1441: page/playlist bodies are read with a hard cap
+/// so a mislabelled endless stream can never hang the
+/// resolver (or grow memory) before playback.
+Future<String> _boundedBodyText(ResponseBody? body) async {
+  if (body == null) return '';
+  const int cap = 512 * 1024;
+  final List<int> bytes = [];
+  final Completer<void> done = Completer<void>();
+  late final StreamSubscription<List<int>> subscription;
+  subscription = body.stream.listen(
+    (List<int> chunk) {
+      bytes.addAll(chunk);
+      if (bytes.length >= cap && !done.isCompleted) {
+        subscription.cancel();
+        done.complete();
+      }
+    },
+    onError: (Object _) {
+      if (!done.isCompleted) done.complete();
+    },
+    onDone: () {
+      if (!done.isCompleted) done.complete();
+    },
+    cancelOnError: true,
+  );
+  await done.future.timeout(
+    const Duration(seconds: 12),
+    onTimeout: () => subscription.cancel(),
+  );
+  return utf8.decode(
+    bytes.length > cap ? bytes.sublist(0, cap) : bytes,
+    allowMalformed: true,
+  );
 }
