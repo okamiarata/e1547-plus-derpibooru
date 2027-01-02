@@ -28,6 +28,10 @@ void main() {
           FeedCategory.news,
         ),
         'Flayrah': ('https://www.flayrah.com/rss.xml', FeedCategory.news),
+        'The Furrest': (
+          'https://bsky.app/profile/furrest.net/rss',
+          FeedCategory.music,
+        ),
         'Canterlot Comics': (
           'https://www.canterlotcomics.com/news/rss',
           FeedCategory.news,

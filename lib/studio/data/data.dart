@@ -50,6 +50,7 @@ export 'note_draft.dart';
 export 'offline_feed.dart';
 export 'playlist.dart';
 export 'lyrics_subtitles.dart';
+export 'radio_now_playing.dart';
 export 'radio_resolver.dart';
 export 'streaming_sources.dart';
 export 'overdue.dart';

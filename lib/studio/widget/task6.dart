@@ -654,6 +654,10 @@ class _ResourcesPageState extends State<ResourcesPage> {
   Future<List<StudioResource>> _load() async {
     await ensureUsefulSeed372(_repository.database);
     await ensureUsefulSeed1187(_repository.database);
+    await ensureBronyMusicianDatabase1420(_repository.database);
+    await ensureBronyMusicianDirectory1422(_repository.database);
+    await ensureAwoominatiRecords1423(_repository.database);
+    await ensureFurryFandomNews1430(_repository.database);
     // §1269 (Okami 2026-12-31 01:18 CST: «Se trabo la
     // version de pc al abrirla»): network directory seeds
     // (GoFurry games + eight categories, FurryGuides) run

@@ -3457,6 +3457,19 @@ String linpxHiddenDetailScript(String id) =>
     }
     return null;
   };
+  const meta = () => {
+    const cover = document.querySelector('meta[property="og:image"],meta[name="twitter:image"]')?.content
+      || [...document.images].map(i => i.currentSrc || i.src || '')
+        .find(u => /pximg/.test(u)) || '';
+    const title = (document.querySelector('h1')?.innerText || '').trim();
+    const authorEl = document.querySelector('a[href*="/pixiv/user/"]');
+    const tags = [...new Set([...document.querySelectorAll(
+      'a[href*="tag"],[class*="tag"] a,[class*="Tag"] a')]
+      .map(a => (a.innerText || '').trim())
+      .filter(t => t && t.length <= 40 && !/\s{2,}/.test(t)))].slice(0, 30);
+    return {cover, title, author: (authorEl?.innerText || '').trim(),
+      authorUrl: authorEl?.href || '', tags};
+  };
   const domText = () => {
     let best = '';
     const sels = 'article, main, [class*="content"], [class*="reader"], [class*="novel"], div, section';
@@ -3470,7 +3483,7 @@ String linpxHiddenDetailScript(String id) =>
   if (api) { send(api); return; }
   for (let i = 0; i < 40; i++) {
     const text = domText();
-    if (text.length >= 500) { send({kind: 'dom', status: 200, text}); return; }
+    if (text.length >= 500) { send({kind: 'dom', status: 200, text, meta: meta()}); return; }
     if (i === 10 || i === 24) {
       api = await tryApi();
       if (api) { send(api); return; }
@@ -3478,7 +3491,7 @@ String linpxHiddenDetailScript(String id) =>
     await sleep(500);
   }
   const text = domText();
-  send({kind: text ? 'dom' : 'none', status: 0, text});
+  send({kind: text ? 'dom' : 'none', status: 0, text, meta: meta()});
 })();
 ''';
 
@@ -3497,6 +3510,56 @@ FanficStory linpxStoryWithReaderText(FanficStory story, String text) {
     chapters: [
       chapter.copyWith(blocks: blocks, words: text.length),
       ...story.chapters.skip(1),
+    ],
+  );
+}
+
+/// §1413 (Okami 2027-01-01 17:25 CST PC): site shows
+/// cover/tags, import had neither and title was the
+/// fallback. §1406 proxied a served coverUrl, but the
+/// cache payload behind hidden-dom carries no
+/// title/tags/cover and the script extracted reader
+/// text only, discarding the metadata rendered on the
+/// page. Merge DOM meta into missing/generic fields;
+/// hard block re-judged on merged tags/title.
+FanficStory linpxStoryWithDomMeta(
+  FanficStory story,
+  Map<String, dynamic> meta,
+) {
+  final List<String> tags = _mergeTags([
+    story.tags,
+    normalizeFanficTags((meta['tags'] as List?) ?? const []),
+  ]);
+  final String domTitle = '${meta['title'] ?? ''}'.trim();
+  final bool genericTitle =
+      story.title == 'Linpx novel ${story.externalId}';
+  final String title = genericTitle && domTitle.isNotEmpty
+      ? domTitle
+      : story.title;
+  if (linpxTagsProhibited(tags, title: title)) {
+    throw const FanficException(prohibitedContentMessage);
+  }
+  final String author = '${meta['author'] ?? ''}'.trim();
+  final String authorUrl = '${meta['authorUrl'] ?? ''}'.trim();
+  return story.copyWith(
+    title: title,
+    author: story.author.isEmpty && author.isNotEmpty
+        ? author
+        : story.author,
+    authorUrl: story.authorUrl ??
+        (authorUrl.startsWith('https://linpx.ink/')
+            ? authorUrl
+            : null),
+    coverUrl: story.coverUrl ??
+        linpxCoverUrl({'coverUrl': meta['cover']}),
+    tags: tags,
+    nsfw: story.nsfw || _linpxNsfw(tags),
+    chapters: [
+      for (final FanficChapterMeta c in story.chapters)
+        c.title == 'Linpx novel ${story.externalId}' &&
+                title != c.title
+            ? c.copyWith(title: title)
+            : c,
     ],
   );
 }
@@ -5063,7 +5126,7 @@ class FanficClient {
         if (!story.hasChapterText) {
           // §1383: cache text=absent is not success; keep
           // metadata for hard-block/merge, then hidden leg.
-          if (variant == 'cache') cacheStory = story;
+          cacheStory ??= story;
           lastError = 'empty';
           _linpxLogger.info(
             'Linpx leg=detail outcome=ok variant=$variant '
@@ -5119,14 +5182,21 @@ class FanficClient {
             'cover=${story.coverUrl == null ? 'absent' : 'present'}',
               );
               if (story.hasChapterText) return story;
+              cacheStory ??= story;
             }
           } else if (kind == 'dom' &&
               envelope['text'] is String &&
               cacheStory != null) {
-            final FanficStory story = linpxStoryWithReaderText(
+            FanficStory story = linpxStoryWithReaderText(
               cacheStory,
               envelope['text'] as String,
             );
+            if (envelope['meta'] is Map<String, dynamic>) {
+              story = linpxStoryWithDomMeta(
+                story,
+                envelope['meta'] as Map<String, dynamic>,
+              );
+            }
             _linpxLogger.info(
               'Linpx leg=detail outcome=ok variant=hidden-dom '
               'status=$status '

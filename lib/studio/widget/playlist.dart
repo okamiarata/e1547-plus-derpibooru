@@ -260,6 +260,29 @@ class PlaylistPlayback extends ChangeNotifier {
   StreamSubscription<ListenMoeNowPlaying>? _listenSubscription;
   bool _listenSongReceived = false;
 
+  /// §1432: rich now-playing for every other radio
+  /// shape (AzuraCast/laut.fm/Icecast/Shoutcast public
+  /// metadata, song art included). Same rule as §693:
+  /// ICY is the backstop until the first rich song
+  /// lands, then the rich leg wins so bar/detail/cover
+  /// never flap. A station with no rich leg keeps ICY
+  /// plus the source icon as its cover.
+  StreamSubscription<RadioNowPlayingInfo>? _radioInfoSubscription;
+  bool _radioSongReceived = false;
+
+  /// Session-only song cover: paints the bar
+  /// background, fullscreen and synthetic detail;
+  /// never persisted over a saved station cover
+  /// (coverPath still wins on those surfaces).
+  void _applySongCover(String coverUrl) {
+    if (coverUrl.isEmpty || item == null) return;
+    if (item!.thumbnailUrl == coverUrl) return;
+    item = item!.copyWith(thumbnailUrl: coverUrl);
+    if (queueIndex >= 0 && queueIndex < queue.length) {
+      queue = [...queue]..[queueIndex] = item!;
+    }
+  }
+
   void _watchListenMoe(String playerKey) {
     unawaited(_listenSubscription?.cancel());
     _listenSubscription = null;
@@ -269,15 +292,28 @@ class PlaylistPlayback extends ChangeNotifier {
       if (item == null || this.playerKey != playerKey) return;
       _listenSongReceived = true;
       nowPlaying = song.display;
-      // Session-only cover: paints the bar background
-      // and the synthetic detail; never persisted over
-      // a saved station cover (coverPath still wins).
-      if (song.coverUrl.isNotEmpty && item!.thumbnailUrl != song.coverUrl) {
-        item = item!.copyWith(thumbnailUrl: song.coverUrl);
-        if (queueIndex >= 0 && queueIndex < queue.length) {
-          queue = [...queue]..[queueIndex] = item!;
-        }
-      }
+      _applySongCover(song.coverUrl);
+      notifyListeners();
+    });
+  }
+
+  void _watchRadioInfo(PlaylistItem playing, String playerKey) {
+    unawaited(_radioInfoSubscription?.cancel());
+    _radioInfoSubscription = null;
+    _radioSongReceived = false;
+    if (!playing.isRadio) return;
+    // §1432: no song art yet — the source icon is the
+    // cover, never the generic radio glyph. A saved
+    // thumbnail/manual cover is left alone.
+    if (playing.thumbnailUrl.isEmpty && playing.coverPath.isEmpty) {
+      _applySongCover(radioSourceIconUrl(playerKey));
+    }
+    if (listenMoeChannelForUrl(playerKey) != null) return;
+    _radioInfoSubscription = radioNowPlayingStream(playerKey).listen((info) {
+      if (item == null || this.playerKey != playerKey) return;
+      _radioSongReceived = true;
+      nowPlaying = info.display;
+      _applySongCover(info.coverUrl);
       notifyListeners();
     });
   }
@@ -524,6 +560,7 @@ class PlaylistPlayback extends ChangeNotifier {
     embedPaused = false;
     embedMuted = false;
     _watchListenMoe(playerKey);
+    _watchRadioInfo(item, playerKey);
     // §698: an embed never leases (or creates) a native
     // player; the WebView surface is its player.
     _leasePlayer(
@@ -605,6 +642,9 @@ class PlaylistPlayback extends ChangeNotifier {
     unawaited(_listenSubscription?.cancel());
     _listenSubscription = null;
     _listenSongReceived = false;
+    unawaited(_radioInfoSubscription?.cancel());
+    _radioInfoSubscription = null;
+    _radioSongReceived = false;
     notifyListeners();
   }
 
@@ -640,9 +680,9 @@ class PlaylistPlayback extends ChangeNotifier {
       if (item == null || playerKey != playing.playableUrl) {
         return;
       }
-      // §693: once the LISTEN.moe gateway delivered a
-      // song, its metadata wins over the ICY title.
-      if (_listenSongReceived) return;
+      // §693/§1432: once a rich metadata leg delivered
+      // a song, it wins over the ICY title.
+      if (_listenSongReceived || _radioSongReceived) return;
       if (nowPlaying == title) return;
       nowPlaying = title;
       notifyListeners();
@@ -3119,7 +3159,11 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
                   child: IgnorePointer(
                     child: isVideo
                         ? _FullscreenBlurBackground(player: player)
-                        : _FullscreenCover(item: item, blurred: true),
+                        : _FullscreenCover(
+                            item: item,
+                            blurred: true,
+                            player: player,
+                          ),
                   ),
                 ),
                 Column(
@@ -3150,7 +3194,10 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage>
                             child: IgnorePointer(
                               child: isVideo
                                   ? _FullscreenVideo(player: player)
-                                  : _FullscreenCover(item: item),
+                                  : _FullscreenCover(
+                                      item: item,
+                                      player: player,
+                                    ),
                             ),
                           ),
                           if (_flashPlaying != null)
@@ -3329,9 +3376,19 @@ class _FullscreenBlurBackground extends StatelessWidget {
 }
 
 class _FullscreenCover extends StatelessWidget {
-  const _FullscreenCover({required this.item, this.blurred = false});
+  const _FullscreenCover({
+    required this.item,
+    this.blurred = false,
+    this.player,
+  });
 
   final PlaylistItem item;
+
+  /// §1432: a radio stream that carries a video track
+  /// (or attached picture) shows it live here instead
+  /// of a static cover; audio-only stations keep the
+  /// song art, then the source icon.
+  final VideoPlayer? player;
 
   /// §951: as the one general background the cover is
   /// blurred/darkened full-screen; as the foreground
@@ -3354,69 +3411,114 @@ class _FullscreenCover extends StatelessWidget {
         final double height = constraints.maxHeight.isFinite
             ? constraints.maxHeight
             : MediaQuery.sizeOf(context).height;
-        Widget image;
-        if (item.coverPath.isNotEmpty) {
-          image = Image.file(
-            File(item.coverPath),
-            fit: BoxFit.cover,
-            width: width,
-            height: height,
-            errorBuilder: (_, _, _) => _icon(context, width, height),
-          );
-        } else if (item.thumbnailUrl.isNotEmpty) {
-          image = Image.network(
-            item.thumbnailUrl,
-            fit: BoxFit.cover,
-            width: width,
-            height: height,
-            errorBuilder: (_, _, _) => _icon(context, width, height),
-          );
-        } else {
-          image = _icon(context, width, height);
-        }
-        final Widget sized = SizedBox(
-          key: const ValueKey('playback-fullscreen-cover'),
-          width: width,
-          height: height,
-          child: image,
-        );
-        if (!blurred) return sized;
-        final double blurSigma = MediaQuery.sizeOf(context).shortestSide < 600
-            ? 16
-            : 28;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            ClipRect(
-              child: Transform.scale(
-                scale: 1.25,
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(
-                    sigmaX: blurSigma,
-                    sigmaY: blurSigma,
+        // §1432: live video track wins over static art.
+        if (item.isRadio && player != null) {
+          return StreamBuilder(
+            stream: player!.stream.videoParams,
+            builder: (context, snapshot) {
+              final params = snapshot.data ?? player!.state.videoParams;
+              if ((params.dw ?? 0) > 0 && (params.dh ?? 0) > 0) {
+                return SizedBox(
+                  key: const ValueKey('playback-fullscreen-cover'),
+                  width: width,
+                  height: height,
+                  child: LeasedVideo(
+                    player: player!,
+                    fill: Colors.transparent,
+                    controls: null,
+                    pauseUponEnteringBackgroundMode: false,
+                    fit: BoxFit.cover,
+                    alignment: Alignment.center,
                   ),
-                  child: sized,
-                ),
-              ),
-            ),
-            const ColoredBox(color: Color(0x59000000)),
-          ],
-        );
+                );
+              }
+              return _coverImage(context, width, height);
+            },
+          );
+        }
+        return _coverImage(context, width, height);
       },
     );
   }
 
-  Widget _icon(BuildContext context, double width, double height) => Center(
-    child: Icon(
-      item.isRadio
-          ? Icons.radio
-          : item.mediaKind == PlaylistMediaKind.video
-          ? Icons.movie_outlined
-          : Icons.music_note,
-      color: Colors.white54,
-      size: (width < height ? width : height) * 0.5,
-    ),
-  );
+  Widget _coverImage(BuildContext context, double width, double height) {
+    Widget image;
+    if (item.coverPath.isNotEmpty) {
+      image = Image.file(
+        File(item.coverPath),
+        fit: BoxFit.cover,
+        width: width,
+        height: height,
+        errorBuilder: (_, _, _) => _icon(context, width, height),
+      );
+    } else if (item.thumbnailUrl.isNotEmpty) {
+      image = Image.network(
+        item.thumbnailUrl,
+        fit: BoxFit.cover,
+        width: width,
+        height: height,
+        errorBuilder: (_, _, _) => _icon(context, width, height),
+      );
+    } else {
+      image = _icon(context, width, height);
+    }
+    final Widget sized = SizedBox(
+      key: const ValueKey('playback-fullscreen-cover'),
+      width: width,
+      height: height,
+      child: image,
+    );
+    if (!blurred) return sized;
+    final double blurSigma = MediaQuery.sizeOf(context).shortestSide < 600
+        ? 16
+        : 28;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ClipRect(
+          child: Transform.scale(
+            scale: 1.25,
+            child: ImageFiltered(
+              imageFilter: ImageFilter.blur(
+                sigmaX: blurSigma,
+                sigmaY: blurSigma,
+              ),
+              child: sized,
+            ),
+          ),
+        ),
+        const ColoredBox(color: Color(0x59000000)),
+      ],
+    );
+  }
+
+  Widget _icon(BuildContext context, double width, double height) {
+    // §1432: no song art — the source icon, large,
+    // before any generic glyph.
+    if (item.isRadio) {
+      final String url = item.url.isNotEmpty ? item.url : item.playableUrl;
+      if (url.startsWith('http')) {
+        return Center(
+          child: SiteFavicon(
+            url: url,
+            size: (width < height ? width : height) * 0.4,
+            networkFallback: true,
+          ),
+        );
+      }
+    }
+    return Center(
+      child: Icon(
+        item.isRadio
+            ? Icons.radio
+            : item.mediaKind == PlaylistMediaKind.video
+            ? Icons.movie_outlined
+            : Icons.music_note,
+        color: Colors.white54,
+        size: (width < height ? width : height) * 0.5,
+      ),
+    );
+  }
 }
 
 /// §648: bar like on the exact origin account. No heart
@@ -4736,7 +4838,14 @@ class _PlaybackBarBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Widget? media;
-    if (item.isVideo && player != null) {
+    // §1432: a radio stream with a video track paints
+    // the live video in the bar like a video item;
+    // audio-only radio falls to song art/source icon.
+    if ((item.isVideo ||
+            (item.isRadio &&
+                player != null &&
+                ((player!.state.videoParams.dw ?? 0) > 0))) &&
+        player != null) {
       media = StreamBuilder<bool>(
         stream: player!.initialized,
         initialData: player!.isInitialized,

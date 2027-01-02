@@ -325,12 +325,7 @@ Options? nhentaiFavoritesOptions(String? cookie) {
     'Accept': '*/*',
     'Referer': '$nhentaiBaseUrl/',
   };
-  for (final String part in deduped.split(';')) {
-    final String item = part.trim();
-    if (item.startsWith('csrftoken=')) {
-      headers['x-csrftoken'] = item.substring('csrftoken='.length);
-    }
-  }
+  // §1411 HAR: no x-csrftoken header on account legs.
   final String? access = nhentaiBearerToken(deduped);
   if (access != null) headers['Authorization'] = 'Bearer $access';
   return Options(headers: headers);
@@ -490,12 +485,7 @@ Options? nhentaiFavoriteOptions(
         ? '$nhentaiBaseUrl/'
         : '$nhentaiBaseUrl/g/$galleryId/',
   };
-  for (final String part in cookie.split(';')) {
-    final String item = part.trim();
-    if (item.startsWith('csrftoken=')) {
-      headers['x-csrftoken'] = item.substring('csrftoken='.length);
-    }
-  }
+  // §1411 HAR: no x-csrftoken header on the heart write.
   // §1308/§1352: Bearer only from a JWT-shaped
   // access_token; opaque rides cookie-only (HAR).
   final String? access = nhentaiBearerToken(cookie);
@@ -1141,6 +1131,10 @@ Future<({Post post, List<Post> pages})> nhentaiDetail(
     data = await _getJson(
       dio,
       '/api/v2/galleries/$galleryId',
+      // §1411 HAR 2027-01-01: detail read carries
+      // include=related,suggestions,comments,favorite;
+      // only that shape proves is_favorited in the answer.
+      query: const {'include': 'related,suggestions,comments,favorite'},
       cancelToken: cancelToken,
       retryTransient: true,
       cookie: cookie,
@@ -1159,8 +1153,9 @@ Future<({Post post, List<Post> pages})> nhentaiDetail(
       try {
         final String body = await fetcher(
           pageUrl: '$nhentaiBaseUrl/g/$galleryId/',
-          url: '$nhentaiBaseUrl/api/v2/galleries/$galleryId',
-          headers: const {'Accept': 'application/json'},
+          url:
+              '$nhentaiBaseUrl/api/v2/galleries/$galleryId?include=related,suggestions,comments,favorite',
+          headers: const {'Accept': '*/*'},
           // §1210: seed saved session (cookies + Web
           // Storage); unseeded hidden leg born guest PC.
           seedCookies: hiddenSeedCookiesWithoutTransport(sessionHeaders),
@@ -1284,6 +1279,43 @@ List<Map<String, String>> nhentaiFavoritesSeedAttempts(
     headers,
   );
   final Map<String, String> full = hiddenSeedCookies(headers);
+  // §1407 (Okami 2027-01-01 16:33 CST Android build
+  // §1395–§1406: Home ok, like/Favorites 401,
+  // hidden signed=false refreshed=false
+  // candidates=0 seeded=3): Dio dedupe is last-twin
+  // (§1388) but the generic hidden seed is
+  // first-twin inside one entry (§1164), so the
+  // hidden page was seeded the stale access/refresh
+  // twins and born guest while Dio sent the rotated
+  // pair. Seed the same last twins Dio sends;
+  // session never deleted, values never log.
+  final Map<String, String> lastTwins = {};
+  for (final MapEntry<String, String> e in (headers ?? const {}).entries) {
+    if (e.key.toLowerCase() != 'cookie') continue;
+    for (final String part in e.value.split(';')) {
+      final String item = part.trim();
+      final int i = item.indexOf('=');
+      if (i <= 0) continue;
+      final String name = item.substring(0, i).trim().toLowerCase();
+      if (name != 'access_token' &&
+          name != 'refresh_token' &&
+          name != 'age_verified') {
+        continue;
+      }
+      final String value = nhentaiNormalizeToken(item.substring(i + 1));
+      if (value.isNotEmpty) lastTwins[name] = value;
+    }
+  }
+  // JWT twin still preferred for access (§1388).
+  final String? access = nhentaiAccessToken(
+    (headers ?? const {}).entries
+        .where((e) => e.key.toLowerCase() == 'cookie')
+        .map((e) => e.value)
+        .join('; '),
+  );
+  if (access != null) lastTwins['access_token'] = access;
+  stripped.addAll(lastTwins);
+  full.addAll(lastTwins);
   return [stripped, if (full.length != stripped.length) full];
 }
 
@@ -1464,7 +1496,8 @@ String nhentaiFavoritesHiddenScript({required int page}) =>
     // auth=cookie alone cannot tell a seed that never
     // landed (guest page) from a signed page the API
     // rejects. Name the page state, never a value.
-    let signed = !!document.querySelector('a[href*="logout"]');
+    const signedPage = () => !!document.querySelector('a[href*="logout"], a[href*="/user/favorites"]');
+    let signed = signedPage();
     let refreshed = false;
     const accessCookie = () => {
       // §1405: last twin wins (§1388 Dart merge);
@@ -1499,14 +1532,14 @@ String nhentaiFavoritesHiddenScript({required int page}) =>
         const before = accessCookie();
         for (let i = 0; i < 16; i++) {
           await new Promise((r) => setTimeout(r, 500));
-          signed = !!document.querySelector('a[href*="logout"]');
+          signed = signedPage();
           if (accessCookie() !== before) { refreshed = true; break; }
           if (signed && i >= 10) break; // §1405: signed alone at 2.5 s raced refresh
         }
         res = await fetch(url, { credentials: 'include', headers: headers });
         status = res.status;
         body = await res.text();
-        signed = !!document.querySelector('a[href*="logout"]');
+        signed = signedPage();
       }
       if (status === 401 || status === 403) {
         const candidates = [];
@@ -1578,7 +1611,8 @@ String nhentaiFavoriteHiddenScript({
     let candidateCount = 0;
     // §1360: page state named, never a value (see
     // Favorites script).
-    let signed = !!document.querySelector('a[href*="logout"]');
+    const signedPage = () => !!document.querySelector('a[href*="logout"], a[href*="/user/favorites"]');
+    let signed = signedPage();
     let refreshed = false;
     const accessCookie = () => {
       // §1405: last twin wins (§1388 Dart merge);
@@ -1592,16 +1626,7 @@ String nhentaiFavoriteHiddenScript({
     };
     try {
       const headers = { 'accept': '*/*' };
-      // §1073: csrftoken cookie may be HttpOnly on
-      // desktop; page meta/input carries it too.
-      let csrf = document.cookie.split(';')
-        .map((part) => part.trim())
-        .find((part) => part.startsWith('csrftoken='));
-      csrf = csrf ? csrf.slice('csrftoken='.length) :
-        (document.querySelector('meta[name="csrf-token"]')?.content ||
-         document.querySelector('input[name="csrfmiddlewaretoken"]')?.value ||
-         '');
-      if (csrf) headers['x-csrftoken'] = csrf;
+      // §1411 HAR: empty-body POST, accept/origin/referer only; no x-csrftoken.
       const url =
         ${jsonEncode('$nhentaiBaseUrl/api/v2/galleries/$galleryId/favorite')};
       const method = ${jsonEncode(favorite ? 'POST' : 'DELETE')};
@@ -1620,7 +1645,7 @@ String nhentaiFavoriteHiddenScript({
         const before = accessCookie();
         for (let i = 0; i < 16; i++) {
           await new Promise((r) => setTimeout(r, 500));
-          signed = !!document.querySelector('a[href*="logout"]');
+          signed = signedPage();
           if (accessCookie() !== before) { refreshed = true; break; }
           if (signed && i >= 10) break; // §1405: signed alone at 2.5 s raced refresh
         }
@@ -1631,7 +1656,7 @@ String nhentaiFavoriteHiddenScript({
         });
         status = res.status;
         body = await res.text();
-        signed = !!document.querySelector('a[href*="logout"]');
+        signed = signedPage();
       }
       // §1098: 401 on both legs is unauthenticated,
       // not CSRF — the cookie alone does not carry

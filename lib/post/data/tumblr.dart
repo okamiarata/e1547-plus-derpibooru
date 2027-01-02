@@ -453,6 +453,29 @@ _tumblrLikeTargets = {};
 ({String id, String reblogKey, String blog, String placementId})?
 tumblrLikeTargetForPost(int postId) => _tumblrLikeTargets[postId];
 
+/// §1408 (Okami 2027-01-01 16:41 CST, Android):
+/// «En android no funciona solo con login, pero con
+/// consumer key si me cargo aunque sin funcion de
+/// like». The OAuth feed leg loads, so the grant is
+/// alive; the like leg was the odd one out — a single
+/// JSON-map POST (Dio encodes a bare Map as JSON) with
+/// the id as a string and no 401 force-refresh retry,
+/// unlike the feed leg (§1304 attempt loop). The
+/// official API write takes form parameters with a
+/// numeric id. Values never logged.
+Map<String, Object> tumblrOAuthLikeForm(
+  ({String id, String reblogKey, String blog, String placementId}) target,
+) => {
+  'id': int.tryParse(target.id) ?? target.id,
+  'reblog_key': target.reblogKey,
+};
+
+bool tumblrOAuthLikeConfirmed(int? statusCode, Object? data) =>
+    statusCode == 200 &&
+    data is Map &&
+    data['meta'] is Map &&
+    (data['meta'] as Map)['status'] == 200;
+
 String? _tbStr(Map<dynamic, dynamic> map, String key) {
   final Object? value = map[key];
   return value is String && value.trim().isNotEmpty ? value.trim() : null;

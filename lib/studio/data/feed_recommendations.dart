@@ -38,6 +38,7 @@ class FeedRecommendation {
     this.note,
     this.topic = FeedTopic.general,
     this.nsfw = false,
+    this.iconUrl,
   });
 
   /// Display name on the card.
@@ -63,6 +64,12 @@ class FeedRecommendation {
   /// NSFW mark and subscribing always keeps it, so the
   /// feed hides with NSFW off like any NSFW feed.
   final bool nsfw;
+
+  /// §1427: the site's own icon when the feed URL lives on
+  /// another host (The Furrest's RSS is its Bluesky account),
+  /// so the card and the subscription show the site, not the
+  /// feed host. Null keeps the category icon / host favicon.
+  final String? iconUrl;
 }
 
 /// The FurAffinity feed: not a URL feed — the virtual
@@ -146,6 +153,25 @@ const List<FeedRecommendation> recommendedFeeds = [
     url: 'https://www.flayrah.com/rss.xml',
     category: FeedCategory.news,
     description: 'Furry news and culture, very active.',
+  ),
+  // §1427 (Okami 2027-01-01): The Furrest (furrest.net) —
+  // furry music events (DJ sets, shows, song releases, tours)
+  // and the furry artist index. The site publishes no RSS, so
+  // the preset subscribes to the official Bluesky account's
+  // public profile RSS (@furrest.net, where its event/index
+  // updates post); the icon stays furrest.net's own.
+  FeedRecommendation(
+    name: 'The Furrest',
+    topic: FeedTopic.furry,
+    url: 'https://bsky.app/profile/furrest.net/rss',
+    category: FeedCategory.music,
+    description:
+        'Furry music events and artist index updates '
+        'from furrest.net.',
+    note:
+        'The site publishes no RSS — official Bluesky '
+        'posts (@furrest.net) via RSS.',
+    iconUrl: 'https://furrest.net/favicon.ico',
   ),
   FeedRecommendation(
     name: 'Canterlot Comics',
@@ -334,6 +360,18 @@ const List<FeedRecommendation> recommendedFeeds = [
     note: 'Hidden .xml RSS of the devlogs page.',
   ),
 ];
+
+/// §1427: the preset icon for a subscribed feed URL, when the
+/// recommendation carries one (feed host differs from the
+/// site). Null keeps the feed host's favicon.
+String? knownFeedIconUrl(String feedUrl) {
+  for (final FeedRecommendation recommendation in recommendedFeeds) {
+    if (recommendation.url == feedUrl && recommendation.iconUrl != null) {
+      return recommendation.iconUrl;
+    }
+  }
+  return null;
+}
 
 /// What kind of input a resolver card asks for, and how the
 /// answer becomes a feed URL.

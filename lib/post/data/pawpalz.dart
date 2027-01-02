@@ -693,6 +693,51 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
     let body = '';
     let tries = 0;
     let dataCount = 0;
+    // §1412 (Okami 2027-01-01 17:17 CST, HAR PawPalz
+    // login Drive): capture starts already signed in
+    // (no login POST; Cookie/Set-Cookie stripped in
+    // export), and the SPA proves the session first:
+    // GET /api/v1/me then GET /api/v1/feed?sort=recent
+    // &page=1, both x-xsrf-token (340) + x-date, no
+    // Cookie, authentication-status: active, feed
+    // data=10. §1399 ranked candidates by shape, but
+    // a 340 twin can still be stale (feed 200 data=0
+    // signed=true). Probe candidates against /me
+    // in-page (token never leaves) and feed the
+    // active one first; me= names the verdict.
+    let meActive = 0;
+    const probeMe = async (token) => {
+      try {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 3000);
+        try {
+          const res = await fetch('/api/v1/me', {
+            credentials: 'omit',
+            signal: ctl.signal,
+            headers: {
+              'accept': 'application/json, text/plain, */*',
+              'x-date': new Date().toString().slice(0, 33),
+              'x-xsrf-token': token,
+            },
+          });
+          if (res.status !== 200) return false;
+          const parsed = JSON.parse(await res.text());
+          return !!(parsed && parsed.data && parsed.data.id);
+        } finally { clearTimeout(timer); }
+      } catch (e) { return false; }
+    };
+    if (ordered.length > 1) {
+      const active = [];
+      const rest = [];
+      for (const token of ordered.slice(0, 4)) {
+        if (await probeMe(token)) { active.push(token); meActive++; }
+        else rest.push(token);
+      }
+      ordered.length = 0;
+      ordered.push(...active, ...rest);
+    } else if (ordered.length === 1 && await probeMe(ordered[0])) {
+      meActive = 1;
+    }
     // §1357 (Okami 2027-01-01 09:24 CST PC log, build
     // §1344–§1351): tries=3 data=0 even right after
     // SessionSave saved — the §1349 limit fired. The
@@ -777,6 +822,7 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
       dataCount: dataCount,
       rotated: rotated,
       signed: signed,
+      me: meActive,
       lens: ordered.map((t) => t.length).join(','),
       body: body,
     }));

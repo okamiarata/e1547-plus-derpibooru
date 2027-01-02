@@ -8,6 +8,7 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart' as urls;
 
 /// The WebView page that captures a Philomena website session
 /// (used both by [PhilomenaWebSessionSection] on the Edit account
@@ -2912,6 +2913,22 @@ class TumblrOAuthSection extends StatelessWidget {
               '(intercepted inside the app; no page needed). '
               'Credentials and tokens stay on this device.',
               style: Theme.of(context).textTheme.bodySmall,
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => urls.launchUrl(
+                  Uri.parse(tumblrOAuthRegisterAppUrl),
+                  mode: urls.LaunchMode.externalApplication,
+                ),
+                icon: const Icon(Icons.open_in_browser),
+                label: Text(
+                  context.tr(
+                    'Register your Tumblr app '
+                    '(tumblr.com/oauth/apps)',
+                  ),
+                ),
+              ),
             ),
           ],
         );

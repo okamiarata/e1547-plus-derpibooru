@@ -35,6 +35,31 @@ import 'package:webview_cookie_manager_plus/webview_cookie_manager_plus.dart';
 /// layer (`PostClient`) reaches it through this static registry
 /// because a WebView can only live in the widget tree, while the
 /// client is built by the factory below it.
+/// §1410 (Okami 2027-01-01 16:45 CST, Android
+/// build §1395–§1406: «Aun no carga
+/// myhentaigallery», skeleton; PC same build
+/// loads Home ok hidden attempts=2 seeded=3):
+/// desktop replicates readiness by polling a
+/// not-challenge probe before running the
+/// script (§915/§1191), mobile only waited
+/// onPageFinished — which fires for the
+/// Cloudflare interstitial itself, so the
+/// script started on the challenge page and
+/// its context died when the solved page
+/// reloaded, post never arriving. Same probe
+/// shape as desktop (JSD script stripped,
+/// committed https document required).
+const String mobileHiddenReadyProbeJs =
+    "(function(){if(location.protocol!=='https:'"
+    "||!document.documentElement)return 'NO';"
+    "var h=document.documentElement.innerHTML"
+    ".toLowerCase().split('challenge-platform/scripts/jsd')"
+    ".join('');return (h.indexOf('challenge-platform')!==-1"
+    "||h.indexOf('cf-challenge')!==-1"
+    "||h.indexOf('_cf_chl')!==-1"
+    "||document.title.toLowerCase()"
+    ".indexOf('just a moment')!==-1)?'NO':'YES';})()";
+
 class PhilomenaWebExecutor {
   // One hidden engine, one page at a time: concurrent operations
   // queue in order instead of failing. Rejecting the second one
@@ -318,6 +343,36 @@ class PhilomenaWebExecutor {
         await controller.reload();
         await _waitReady(timeout: remaining());
       }
+      // §1410: desktop readiness twin — poll the
+      // not-challenge probe (re-waiting ready when
+      // the solved page reloads) before running
+      // the script, reserving script time inside
+      // the same total budget.
+      final Stopwatch probeWatch = Stopwatch()..start();
+      while (probeWatch.elapsed < const Duration(seconds: 30) &&
+          remaining() > const Duration(seconds: 15)) {
+        if (!_ready) {
+          try {
+            await _waitReady(timeout: remaining());
+          } on Object catch (_) {
+            break;
+          }
+        }
+        Object? answer;
+        try {
+          answer = await controller.runJavaScriptReturningResult(
+            mobileHiddenReadyProbeJs,
+          );
+        } on Object catch (_) {}
+        if ('$answer'.replaceAll('"', '') == 'YES') break;
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      _logger.info('Hidden web session leg', {
+        'host': Uri.tryParse(url)?.host ?? '',
+        'outcome': 'readiness-probed',
+        'ms': probeWatch.elapsedMilliseconds,
+        'engine': 'webview-mobile',
+      });
       await controller.runJavaScript('$hiddenWebSessionSilenceJs\n$script');
       return await pending.future.timeout(remaining());
     } finally {

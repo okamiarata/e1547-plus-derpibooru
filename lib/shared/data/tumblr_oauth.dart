@@ -12,6 +12,11 @@ import 'package:dio/dio.dart';
 /// Twitch: never okamiarata.xyz); the in-app WebView
 /// intercepts it, so no server/page needs to exist there.
 const String tumblrOAuthRedirectUri = 'http://localhost:3000/oauth/tumblr';
+
+/// §1409 (Okami 2027-01-01 16:42 CST): official page where
+/// each person registers their own Tumblr app to get the
+/// Consumer/Secret keys for OAuth.
+const String tumblrOAuthRegisterAppUrl = 'https://www.tumblr.com/oauth/apps';
 const String tumblrOAuthAuthorizeUrl =
     'https://www.tumblr.com/oauth2/authorize';
 const String tumblrOAuthTokenUrl = 'https://api.tumblr.com/v2/oauth2/token';

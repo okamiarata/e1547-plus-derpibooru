@@ -2750,14 +2750,14 @@ bool customHostCaptureSessionReady({
   // intact; nothing saves itself, only Okami's
   // tap on the lit check.
   if (pageHost.endsWith('nhentai.net') || bareHost == 'nhentai.net') {
-    final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+    // §1411 HAR login: POST /auth/login (JSON, POW +
+    // captcha) answers success/user and the SPA stays
+    // on /login (galleries referer /login), so path
+    // alone must not veto a fresh token pair once the
+    // password form is gone. Guest login still vetoes
+    // via password field + guest prompt below.
     final bool loginPage =
-        path.contains('login') ||
-        path.contains('sign-in') ||
-        path.contains('signin') ||
-        path.contains('register') ||
-        html.contains('type="password"') ||
-        html.contains("type='password'");
+        html.contains('type="password"') || html.contains("type='password'");
     final bool guestPrompt =
         html.contains('sign in') ||
         html.contains('log in') ||
@@ -2773,6 +2773,8 @@ bool customHostCaptureSessionReady({
         .toLowerCase();
     final bool signedMarker =
         logoutMarker ||
+        html.contains('nhentai.net/user/favorites') ||
+        html.contains('/user/favorites') ||
         html.contains('nhentai.net/favorites') ||
         html.contains('/favorites/') ||
         html.contains('nhentai.net/users/') ||

@@ -529,10 +529,15 @@ class PhilomenaDesktopWebExecutor {
       // copy, so no duplicate pair rides one request (the
       // §1166 Inkbunny duplicate was www+apex in one jar read
       // by one host; host-only copies cannot collide).
-      final List<String> seedDomains = [
-        host,
-        if (!host.startsWith('www.') && host.contains('.')) 'www.$host',
-      ];
+      // §1411: nhentai capture seeds parent domain only
+      // (§1394); hidden apex+www copies could compete
+      // after a canonical redirect. One parent copy.
+      final List<String> seedDomains = host == 'nhentai.net'
+          ? const ['.nhentai.net']
+          : [
+              host,
+              if (!host.startsWith('www.') && host.contains('.')) 'www.$host',
+            ];
       wk.WebkitCookie seedCookie(MapEntry<String, String> e, String domain) =>
           wk.WebkitCookie(
             name: e.key,

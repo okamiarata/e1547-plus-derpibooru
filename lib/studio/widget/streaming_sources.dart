@@ -4043,6 +4043,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                   // 2026-12-27 02:13 CST).
                   (_source.kind == StreamingSourceKind.hanimu &&
                       (_mode == StreamingBrowseMode.newStreams ||
+                          _mode == StreamingBrowseMode.popular)) ||
+                  // §1422: Pony.fm Home/Hot paginate
+                  // ?page=<n> (HAR page 2).
+                  (_source.kind == StreamingSourceKind.ponyFm &&
+                      (_mode == StreamingBrowseMode.newStreams ||
                           _mode == StreamingBrowseMode.popular))) ||
               // §859: Anikoto rooms paginate ?page=<n>.
               (_source.kind == StreamingSourceKind.anikoto &&
@@ -4255,7 +4260,10 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     // Profile is /api/me with its counts; both read
     // the defined section instead of the local/
     // generic-card fallbacks below.
-    if (_source.kind == StreamingSourceKind.hanimu &&
+    if ((_source.kind == StreamingSourceKind.hanimu ||
+            // §1422: Pony.fm Favourites/Profile are the
+            // account's; guest gets the sign-in notice.
+            _source.kind == StreamingSourceKind.ponyFm) &&
         (_mode == StreamingBrowseMode.favourites ||
             _mode == StreamingBrowseMode.profile) &&
         widget.path == null &&
@@ -5826,6 +5834,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
           : Uri.tryParse(entry.url)?.pathSegments.lastOrNull ?? '';
       await hanimuSetLike(cookie: _source.secret, slug: slug, liked: liked);
     }
+    if (_source.kind == StreamingSourceKind.ponyFm && _source.isSignedIn) {
+      // §1422: heart = account favourite toggle
+      // (HAR), confirmed by is_favourited.
+      await ponyFmSetFavourite(_source, entry, favourite: liked);
+    }
     final List<String> next = List.of(settings.likedStreamingEntries.value);
     if (liked) {
       if (!next.contains(key)) next.add(key);
@@ -5869,6 +5882,10 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                 ? (nowLiked ? 'Liked on Hanime' : 'Removed Hanime like')
                 : _source.kind == StreamingSourceKind.hanimu
                 ? (nowLiked ? 'Liked on Hanimu' : 'Removed Hanimu like')
+                : _source.kind == StreamingSourceKind.ponyFm
+                ? (nowLiked
+                      ? 'Saved to Pony.fm favourites'
+                      : 'Removed Pony.fm favourite')
                 : 'Liked on Hentai Haven',
           ),
         ),

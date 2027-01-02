@@ -41,6 +41,8 @@ export 'package:e1547/studio/data/hanimu_streaming.dart';
 import 'package:e1547/studio/data/picarto_feed.dart'
     show picartoLiveThumbnailUrl;
 import 'package:e1547/studio/data/playlist.dart';
+import 'package:e1547/studio/data/radio_now_playing.dart'
+    show radioSourceIconUrl;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// §700: every Streaming browse fetch times out — a
@@ -76,6 +78,12 @@ enum StreamingSourceKind {
   vimeo,
   soundcloud,
   bandcamp,
+  // §1414: Pony.fm (pony.fm) — brony fan-music
+  // catalogue (tracks/albums/playlists on demand),
+  // so Multimedia Music like SoundCloud/Bandcamp,
+  // never the Streaming mode (live/series) nor Radio
+  // (a continuous station stream).
+  ponyFm,
   podcastRss,
   spotifyPodcast,
   podcastSearch,
@@ -411,6 +419,24 @@ const List<StreamingPreset> streamingPresets = [
     note: 'Official album/track page; purchases stay Bandcamp\'s.',
     authOptions: ['none', 'web'],
   ),
+  // §1414 (Okami 2027-01-01 17:33 CST): Pony.fm is
+  // a Spotify-like brony music catalogue, so it lands
+  // in Multimedia Music beside SoundCloud/Bandcamp —
+  // not Streaming (live/series mode) and not Radio
+  // (continuous station). Guest catalogue is public;
+  // web session optional for the account. Favicon
+  // icon comes from the official defaultUrl host.
+  StreamingPreset(
+    kind: StreamingSourceKind.ponyFm,
+    category: MultimediaSourceCategory.music,
+    name: 'Pony.fm',
+    defaultUrl: 'https://pony.fm',
+    group: 'External',
+    note:
+        'Brony fan-music catalogue: tracks, albums and '
+        'playlists on the official Pony.fm page.',
+    authOptions: ['none', 'web'],
+  ),
   StreamingPreset(
     kind: StreamingSourceKind.podcastRss,
     category: MultimediaSourceCategory.podcast,
@@ -476,16 +502,277 @@ const List<StreamingPreset> streamingPresets = [
     note: 'Luna Radio — the chill station, reborn.',
     defaultUrl: 'https://luna.ponyvillefm.com/listen/lunaradio/radio.mp3',
   ),
+  // §1415 (Okami 2027-01-01 17:36 CST): Brony Radio
+  // Germany (bronyradiogermany.com) as a Radio source.
+  // Continuous Icecast station like PonyvilleFM, guest
+  // only, no account. Mane Stream (MP3 128) HTTPS
+  // verified by radio-browser stream checks; DayDJ is
+  // its second station. The 64 kbps Mobile mount is
+  // listed HTTP-only, so it is not preloaded. Favicon
+  // icon comes from the stream host.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'Brony Radio Germany',
+    group: 'Radio',
+    note:
+        'Brony Radio Germany Mane Stream (MP3 128) — '
+        'German brony web radio, no account needed.',
+    defaultUrl: 'https://radio.bronyradiogermany.com:8000/stream',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'Brony Radio Germany DayDJ',
+    group: 'Radio',
+    note:
+        'Brony Radio Germany DayDJ (MP3 128) — daytime '
+        'DJ stream, no account needed.',
+    defaultUrl: 'https://radio.bronyradiogermany.com:8006/daydj',
+  ),
+  // §1416 (Okami 2027-01-01 17:38 CST): Celestia
+  // Radio as a Radio source, stream URL given by
+  // Okami. Continuous station like PonyvilleFM, guest
+  // only, no account. HTTP-only stream (no HTTPS
+  // mount known); playback on phone still needs
+  // Okami's verdict. Favicon icon from the host.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'Celestia Radio',
+    group: 'Radio',
+    note:
+        'Celestia Radio — brony web radio stream, '
+        'no account needed.',
+    defaultUrl: 'http://celestia.aiverse.org:8000/radio.mp3',
+  ),
+  // §1417 (Okami 2027-01-01 17:39 CST): Everhoof
+  // (https://everhoof.ru/) is a continuous brony
+  // web-radio station (pony music, MP3 mounts
+  // 320/64/32 on :8000), so Multimedia Radio like
+  // PonyvilleFM — not Music catalogue nor Streaming
+  // mode. Guest only, no account. Main 320 mount
+  // preloaded; HTTP-only stream (no HTTPS mount
+  // known), phone playback needs Okami's verdict.
+  // Favicon icon from the stream host.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'Everhoof',
+    group: 'Radio',
+    note:
+        'Everhoof (MP3 320) — brony web radio, '
+        'pony music, no account needed.',
+    defaultUrl: 'http://everhoof.ru:8000/320',
+  ),
+  // §1418 (Okami 2027-01-01 17:44 CST): PowerPonies
+  // (http://powerponies.cz:8000/) is a continuous
+  // brony web-radio station (Shoutcast MP3 256, pony
+  // music), so Multimedia Radio like
+  // PonyvilleFM/Everhoof — not Music catalogue nor
+  // Streaming mode. Guest only, no account. The
+  // verified ;stream.mp3 mount is preloaded instead
+  // of the Shoutcast HTML root Okami pasted;
+  // HTTP-only stream (no HTTPS mount known), phone
+  // playback needs Okami's verdict. Favicon icon
+  // from the stream host.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'PowerPonies Radio',
+    group: 'Radio',
+    note:
+        'PowerPonies Radio (MP3 256) — Czech brony '
+        'web radio, pony music, no account needed.',
+    defaultUrl: 'http://powerponies.cz:8000/;stream.mp3',
+  ),
+  // §1419 (Okami 2027-01-01 17:46 CST): Radio Brony
+  // (https://radiobrony.fr/) is a continuous French
+  // brony web-radio station (pony music since 2012);
+  // the station was archived 2024-08-01 but its
+  // automatic playlist keeps streaming, so Multimedia
+  // Radio like PonyvilleFM/Everhoof — not Music
+  // catalogue nor Streaming mode. Guest only, no
+  // account. Verified HTTPS MP3 128 mount
+  // radiobrony.live/mp3 (radio-browser stream checks)
+  // preloaded instead of the archive homepage Okami
+  // pasted. Favicon icon from the stream host.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'Radio Brony',
+    group: 'Radio',
+    note:
+        'Radio Brony (MP3 128) — French brony web '
+        'radio playlist, pony music, no account needed.',
+    defaultUrl: 'https://radiobrony.live/mp3',
+  ),
+  // §1420 (Okami 2027-01-01 17:47 CST): Radio
+  // Equestria (https://zeno.fm/radio/equestria/) is
+  // a continuous MLP-themed brony web-radio station
+  // on Zeno.FM (MP3 128 in radio directories), so
+  // Multimedia Radio like PonyvilleFM/Everhoof — not
+  // Music catalogue nor Streaming mode. Guest only,
+  // no account. Zeno does not expose the mount in
+  // the station page text, so the official page URL
+  // Okami pasted is preloaded and browse resolves
+  // the public stream.zeno.fm mount from that page
+  // (zenoRadioStreamUrl); playback needs Okami's
+  // verdict. Favicon icon from the zeno.fm host.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'Radio Equestria',
+    group: 'Radio',
+    note:
+        'Radio Equestria (Zeno.FM) — My Little Pony '
+        'themed brony web radio, no account needed.',
+    defaultUrl: 'https://zeno.fm/radio/equestria/',
+  ),
+  // §1421 (Okami 2027-01-01 17:48 CST): Senderjf
+  // Radio is a continuous German brony web-radio
+  // station on laut.fm (pony music, MP3 128 in radio
+  // directories), so Multimedia Radio like
+  // PonyvilleFM/Everhoof — not Music catalogue nor
+  // Streaming mode. Guest only, no account. Okami
+  // pasted a stream URL carrying a temporary uuid
+  // query; the stable laut.fm mount (same host/path,
+  // no query) is preloaded instead — temporary
+  // values are never stored. Favicon icon from the
+  // stream host.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'Senderjf Radio',
+    group: 'Radio',
+    note:
+        'Senderjf Radio (laut.fm, MP3 128) — German '
+        'brony web radio, pony music, no account needed.',
+    defaultUrl: 'https://senderjf.stream.laut.fm/senderjf',
+  ),
+  // §1424 (Okami 2027-01-01 18:17 CST): Mew Wave
+  // Radio (https://radio.furry-feline.com/public/
+  // mewwaveradio) is a continuous furry web-radio
+  // station (Furry Feline Creatives, original music
+  // 24/7 on AzuraCast), so Multimedia Radio like
+  // PonyvilleFM/Everhoof — not Music catalogue nor
+  // Streaming mode. Guest only, no account. The
+  // official opus mount linked from the station's
+  // own site is preloaded instead of the AzuraCast
+  // public page Okami pasted; opus playback needs
+  // Okami's verdict. Favicon icon from the stream
+  // host.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'Mew Wave Radio',
+    group: 'Radio',
+    note:
+        'Mew Wave Radio — furry web radio, original '
+        'music 24/7, no account needed.',
+    defaultUrl: 'https://radio.furry-feline.com/listen/mewwaveradio/radio.opus',
+  ),
+  // §1425 (Okami 2027-01-01 18:17 CST): Furry
+  // Radio (https://laut.fm/furryradio) is a
+  // continuous German furry web-radio station on
+  // laut.fm (MP3 128 in radio directories), so
+  // Multimedia Radio like Senderjf/Mew Wave — not
+  // Music catalogue nor Streaming mode. Guest
+  // only, no account. The stable laut.fm mount
+  // (station subdomain, no temporary query) is
+  // preloaded instead of the station page Okami
+  // pasted. Favicon icon from the stream host.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'Furry Radio',
+    group: 'Radio',
+    note:
+        'Furry Radio (laut.fm, MP3 128) — German '
+        'furry web radio, no account needed.',
+    defaultUrl: 'https://furryradio.stream.laut.fm/furryradio',
+  ),
+  // §1426 (Okami 2027-01-01 18:21 CST): Fluff
+  // Radio is a continuous furry web-radio station;
+  // Okami pasted both mounts. The direct MP3 mount
+  // is preloaded over HLS (live.m3u8): same station,
+  // direct audio like sibling radio presets, ICY
+  // song title in the bar. Multimedia Radio like
+  // Senderjf/Mew Wave — not Music catalogue nor
+  // Streaming mode. Guest only, no account.
+  // Favicon icon from the stream host.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'Fluff Radio',
+    group: 'Radio',
+    note:
+        'Fluff Radio — furry web radio, '
+        'no account needed.',
+    defaultUrl: 'https://diffusion.fluffradio.com/live.mp3',
+  ),
+  // §1428 (Okami 2027-01-01 18:25 CST): Furry
+  // Pirate Radio is a continuous automated furry
+  // web-radio station (bungles.net/furry_pirate_radio
+  // links the Icecast mount for media players), so
+  // Multimedia Radio like Fluff/Furry Radio — not
+  // Music catalogue nor Streaming mode. Guest only,
+  // no account. The Icecast mount Okami pasted is
+  // preloaded instead of the station page. Favicon
+  // icon from the stream host.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'Furry Pirate Radio',
+    group: 'Radio',
+    note:
+        'Furry Pirate Radio — automated furry web '
+        'radio, no account needed.',
+    defaultUrl: 'https://icecast.bungles.net/furry_pirate_radio',
+  ),
+  // §1431 (Okami 2027-01-01 18:29 CST): Furries
+  // United Germany (https://laut.fm/
+  // furries-united-germany) is a continuous German
+  // furry web-radio station on laut.fm (dance/EDM,
+  // "Your daily Furdance"), so Multimedia Radio like
+  // Furry Radio/Senderjf — not Music catalogue nor
+  // Streaming mode. Guest only, no account. The
+  // stable laut.fm mount (station subdomain, no
+  // autoplay query) is preloaded instead of the
+  // station page Okami pasted. Favicon icon from
+  // the stream host.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'Furries United Germany',
+    group: 'Radio',
+    note:
+        'Furries United Germany (laut.fm) — German '
+        'furry dance web radio, no account needed.',
+    defaultUrl:
+        'https://furries-united-germany.stream.laut.fm/furries-united-germany',
+  ),
   // §442 research: verified candidate stations; playback
   // still needs Okami's phone verdict before calling them
-  // proven. SomaFM is user-added only (personal-use terms),
-  // Celestia Radio is HTTP-only and not preloaded.
+  // proven. SomaFM is user-added only (personal-use terms).
+  // §1429 (Okami 2027-01-01 18:26 CST): Okami pasted
+  // https://stream.furryrefuge.com/index.html — the
+  // Furry Refuge Radio station page, which names
+  // radio.furryrefuge.com as its feed. That is this
+  // same station, already preset here since §442 with
+  // the AzuraCast MP3 mount (MP3 128 in radio
+  // directories), so no duplicate preset: Multimedia
+  // Radio like Fluff/Furry Pirate Radio — not Music
+  // catalogue nor Streaming mode. Guest only, no
+  // account. Favicon icon from the stream host.
   StreamingPreset(
     kind: StreamingSourceKind.radio,
     category: MultimediaSourceCategory.radio,
     name: 'Furry Refuge Radio',
     group: 'Radio',
-    note: 'Furry radio stream; verify playback on your phone.',
+    note:
+        'Furry Refuge Radio — furry web radio, '
+        'no account needed.',
     defaultUrl: 'https://radio.furryrefuge.com/listen/furry_refuge/radio.mp3',
   ),
   StreamingPreset(
@@ -2336,6 +2623,42 @@ Future<StreamingSource> validateOwnServerSignIn(
   return normalized;
 }
 
+/// §1420: Zeno.FM station pages carry their public
+/// stream mount (stream.zeno.fm/<mount>) in the page
+/// payload; the mount itself is not in the page text
+/// directories expose, so it is resolved from the
+/// official page Okami pasted, never invented.
+String? zenoRadioStreamUrl(String html) {
+  final String unescaped = html.replaceAll(r'\/', '/').replaceAll('&amp;', '&');
+  final RegExpMatch? match = RegExp(
+    r'https://stream(?:-\d+)?\.zeno\.fm/[A-Za-z0-9]+',
+  ).firstMatch(unescaped);
+  return match?.group(0);
+}
+
+Future<String> _zenoRadioResolvedUrl(StreamingSource source, {Dio? dio}) async {
+  final Uri? uri = Uri.tryParse(source.baseUrl);
+  if (uri == null ||
+      uri.host.toLowerCase() != 'zeno.fm' ||
+      !uri.path.startsWith('/radio/')) {
+    return externalMediaResolvedUrl(source.baseUrl);
+  }
+  try {
+    final Response<String> response = await (dio ?? streamingDio()).get<String>(
+      source.baseUrl,
+      options: Options(responseType: ResponseType.plain),
+    );
+    final String? stream = zenoRadioStreamUrl(response.data ?? '');
+    Logger(
+      'ZenoRadio',
+    ).info('ZenoRadio leg outcome=${stream == null ? 'no-mount' : 'ok'}');
+    return stream ?? externalMediaResolvedUrl(source.baseUrl);
+  } catch (_) {
+    Logger('ZenoRadio').info('ZenoRadio leg outcome=error');
+    return externalMediaResolvedUrl(source.baseUrl);
+  }
+}
+
 /// Browse one own-server source. [path] is a folder URL/path
 /// for WebDAV/FTP; Jellyfin lists the library flat.
 Future<List<StreamingEntry>> browseStreamingSource(
@@ -2424,6 +2747,8 @@ Future<List<StreamingEntry>> browseStreamingSource(
       return _browseHentaiDb(source, dio: dio, path: path);
     case StreamingSourceKind.hanimu:
       return _browseHanimu(source, dio: dio, path: path);
+    case StreamingSourceKind.ponyFm:
+      return _browsePonyFm(source, dio: dio, path: path);
     case StreamingSourceKind.hanime:
     case StreamingSourceKind.hentaiHaven:
       // §706: Hanime Popular = HAR /browse/trending.
@@ -2441,7 +2766,12 @@ Future<List<StreamingEntry>> browseStreamingSource(
       return [
         StreamingEntry(
           title: source.name,
-          url: externalMediaResolvedUrl(source.baseUrl),
+          // §1420: a Zeno.FM radio page resolves its
+          // public stream mount; every other default
+          // source keeps its official page/stream URL.
+          url: source.category == MultimediaSourceCategory.radio
+              ? await _zenoRadioResolvedUrl(source, dio: dio)
+              : externalMediaResolvedUrl(source.baseUrl),
           mediaKind:
               source.category == MultimediaSourceCategory.music ||
                   source.category == MultimediaSourceCategory.podcast ||
@@ -2457,6 +2787,12 @@ Future<List<StreamingEntry>> browseStreamingSource(
             MultimediaSourceCategory.radio => PlaylistSourceKind.radio,
             _ => PlaylistSourceKind.streaming,
           },
+          // §1432: a radio tile/bar/detail shows the
+          // source icon until the playing song brings
+          // its own art — never the generic radio glyph.
+          thumbnailUrl: source.category == MultimediaSourceCategory.radio
+              ? radioSourceIconUrl(source.baseUrl)
+              : '',
         ),
       ];
   }
@@ -6124,6 +6460,8 @@ Future<List<StreamingEntry>> searchStreamingSource(
       return _browseHentaiDb(source, dio: dio, query: q);
     case StreamingSourceKind.hanimu:
       return _searchHanimu(source, q, dio: dio);
+    case StreamingSourceKind.ponyFm:
+      return _searchPonyFm(source, q, dio: dio);
     case StreamingSourceKind.hentaiHaven:
       // §835: never the latest rail as «results».
       return searchHentaiHaven(source, q, dio: dio);
@@ -6226,6 +6564,429 @@ Future<List<StreamingEntry>> searchStreamingSource(
       return entries
           .where((entry) => streamingEntryMatchesQuery(entry, q))
           .toList();
+  }
+}
+
+/// §1422 (HARs Okami 2027-01-01 18:09 CST, login
+/// included): Pony.fm is a Laravel/Inertia app.
+/// Catalogue reads are Inertia JSON props
+/// (`X-Inertia: true`): Home GET /tracks?page=<n>,
+/// Hot GET /tracks/popular (page 2+ =
+/// /tracks?filter=sort-trending&page=<n>), Albums
+/// /albums, Playlists /playlists, Artists /artists,
+/// album /albums/<id>-<slug> (album.tracks),
+/// playlist /playlist/<id>-<slug>
+/// (playlist.tracks), artist /<slug>/content
+/// (singles+albumTracks), Favourites
+/// /<user>/favourites. Search GET
+/// /api/web/search?query=<q> (tracks/albums/
+/// playlists/users). Playback is the track's own
+/// stream (streams.mp3, else opus — HAR played
+/// /t<id>/stream.opus). Heart POST
+/// /api/web/favourites/toggle {type,id} confirmed
+/// by is_favourited; account writes ride the saved
+/// website session cookie plus its XSRF-TOKEN as
+/// x-xsrf-token (HAR shape), values never logged.
+/// Guest catalogue is public; Favourites/heart need
+/// the session, never a local like.
+const String ponyFmOrigin = 'https://pony.fm';
+
+Map<String, String> ponyFmHeaders(
+  StreamingSource source, {
+  bool inertia = true,
+}) {
+  final String secret = source.secret.trim();
+  final bool hasCookie = secret.contains('=');
+  String xsrf = '';
+  if (hasCookie) {
+    for (final String pair in secret.split(';')) {
+      final int eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      if (pair.substring(0, eq).trim() == 'XSRF-TOKEN') {
+        xsrf = Uri.decodeComponent(pair.substring(eq + 1).trim());
+      }
+    }
+  }
+  return {
+    'Accept': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+    if (inertia) 'X-Inertia': 'true',
+    'Referer': '$ponyFmOrigin/',
+    if (hasCookie) 'Cookie': secret,
+    if (xsrf.isNotEmpty) 'x-xsrf-token': xsrf,
+  };
+}
+
+Map<String, dynamic> _ponyFmMap(Object? value) =>
+    value is Map ? value.cast<String, dynamic>() : const {};
+
+List<Map<String, dynamic>> _ponyFmRows(Object? value) => [
+  for (final Object? row in value is List ? value : const [])
+    if (row is Map) row.cast<String, dynamic>(),
+];
+
+String _ponyFmStr(Map<String, dynamic> row, String key) =>
+    row[key]?.toString().trim() ?? '';
+
+bool _ponyFmBlocked(String title, List<String> tags) => prohibitedSignals(
+  host: 'pony.fm',
+  tags: [title, ...tags],
+  description: title,
+  rating: Rating.e,
+);
+
+/// §1422: one track prop -> playable audio entry.
+/// Hard block judged on title+genre, no unlock.
+StreamingEntry? ponyFmTrackEntry(
+  Map<String, dynamic> track,
+  StreamingSource source,
+) {
+  final String title = _ponyFmStr(track, 'title');
+  final Map<String, dynamic> streams = _ponyFmMap(track['streams']);
+  final String stream = [
+    _ponyFmStr(streams, 'mp3'),
+    _ponyFmStr(streams, 'opus'),
+  ].firstWhere((url) => url.startsWith('http'), orElse: () => '');
+  if (title.isEmpty || stream.isEmpty) return null;
+  final Map<String, dynamic> genre = _ponyFmMap(track['genre']);
+  final String genreName = _ponyFmStr(genre, 'name');
+  if (_ponyFmBlocked(title, [if (genreName.isNotEmpty) genreName])) {
+    return null;
+  }
+  final Map<String, dynamic> covers = _ponyFmMap(track['covers']);
+  final Map<String, dynamic> user = _ponyFmMap(track['user']);
+  return StreamingEntry(
+    title: title,
+    url: stream,
+    mediaKind: PlaylistMediaKind.audio,
+    thumbnailUrl: [
+      _ponyFmStr(covers, 'normal'),
+      _ponyFmStr(covers, 'small'),
+      _ponyFmStr(covers, 'thumbnail'),
+    ].firstWhere((url) => url.startsWith('http'), orElse: () => ''),
+    nsfw: track['is_explicit'] == true,
+    author: _ponyFmStr(user, 'name'),
+    category: genreName,
+    creatorId: _ponyFmStr(user, 'url'),
+    originId: 'track:${track['id']}',
+    tags: [if (genreName.isNotEmpty) genreName],
+  );
+}
+
+StreamingEntry? ponyFmCollectionFolder(
+  Map<String, dynamic> row,
+  StreamingSource source, {
+  required String type,
+}) {
+  final String title = _ponyFmStr(row, 'title');
+  final String url = _ponyFmStr(row, 'url');
+  if (title.isEmpty || !url.startsWith('http')) return null;
+  if (_ponyFmBlocked(title, const [])) return null;
+  final Map<String, dynamic> covers = _ponyFmMap(row['covers']);
+  final Map<String, dynamic> user = _ponyFmMap(row['user']);
+  return StreamingEntry(
+    title: title,
+    url: url,
+    isFolder: true,
+    mediaKind: PlaylistMediaKind.audio,
+    thumbnailUrl: [
+      _ponyFmStr(covers, 'normal'),
+      _ponyFmStr(covers, 'small'),
+    ].firstWhere((u) => u.startsWith('http'), orElse: () => ''),
+    author: _ponyFmStr(user, 'name'),
+    category: type == 'album' ? 'Album' : 'Playlist',
+    originId: '$type:${row['id']}',
+  );
+}
+
+StreamingEntry? ponyFmArtistFolder(Map<String, dynamic> row) {
+  final String name = _ponyFmStr(row, 'name');
+  final String slug = _ponyFmStr(row, 'slug');
+  if (name.isEmpty || slug.isEmpty) return null;
+  if (_ponyFmBlocked(name, const [])) return null;
+  final Map<String, dynamic> avatars = _ponyFmMap(row['avatars']);
+  return StreamingEntry(
+    title: name,
+    url: '$ponyFmOrigin/$slug/content',
+    isFolder: true,
+    mediaKind: PlaylistMediaKind.audio,
+    thumbnailUrl: [
+      _ponyFmStr(avatars, 'normal'),
+      _ponyFmStr(avatars, 'small'),
+    ].firstWhere((u) => u.startsWith('http'), orElse: () => ''),
+    category: 'Artist',
+    creatorId: slug,
+    originId: 'artist:${row['id']}',
+  );
+}
+
+Future<Map<String, dynamic>> _ponyFmProps(
+  StreamingSource source,
+  String url, {
+  Dio? dio,
+  String section = 'home',
+}) async {
+  final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
+    url,
+    options: Options(
+      headers: ponyFmHeaders(source),
+      validateStatus: (_) => true,
+    ),
+  );
+  final Object? body = r.data is String ? _jsonBody(r.data) : r.data;
+  final Map<String, dynamic> props = _ponyFmMap(_ponyFmMap(body)['props']);
+  Logger('PonyFm').info(
+    'PonyFm leg section=$section outcome='
+    '${props.isEmpty ? 'empty' : 'ok'} status=${r.statusCode} '
+    'signed=${source.isSignedIn}',
+  );
+  if ((r.statusCode ?? 500) >= 400 || props.isEmpty) {
+    throw StateError(
+      'Pony.fm answered without catalogue data '
+      '(${r.statusCode}). Try again, or reconnect the '
+      'website session in Edit account.',
+    );
+  }
+  return props;
+}
+
+List<StreamingEntry> _ponyFmTracks(Object? rows, StreamingSource source) => [
+  for (final Map<String, dynamic> row in _ponyFmRows(rows))
+    if (ponyFmTrackEntry(row, source) case final StreamingEntry entry) entry,
+];
+
+Future<List<StreamingEntry>> _browsePonyFm(
+  StreamingSource source, {
+  Dio? dio,
+  String? path,
+}) async {
+  if (path == 'popular') {
+    return _browsePonyFmSection(source, StreamingBrowseMode.popular, dio: dio);
+  }
+  if (path != null && path.startsWith('http')) {
+    final Uri uri = Uri.parse(path);
+    final Map<String, dynamic> props = await _ponyFmProps(
+      source,
+      path,
+      dio: dio,
+      section: 'folder',
+    );
+    if (uri.path == '/albums') {
+      return [
+        for (final row in _ponyFmRows(props['albums']))
+          if (ponyFmCollectionFolder(row, source, type: 'album')
+              case final StreamingEntry e)
+            e,
+      ];
+    }
+    if (uri.path == '/playlists') {
+      return [
+        for (final row in _ponyFmRows(props['playlists']))
+          if (ponyFmCollectionFolder(row, source, type: 'playlist')
+              case final StreamingEntry e)
+            e,
+      ];
+    }
+    if (uri.path == '/artists') {
+      return [
+        for (final row in _ponyFmRows(props['artists']))
+          if (ponyFmArtistFolder(row) case final StreamingEntry e) e,
+      ];
+    }
+    final Map<String, dynamic> album = _ponyFmMap(props['album']);
+    if (album.isNotEmpty) return _ponyFmTracks(album['tracks'], source);
+    final Map<String, dynamic> playlist = _ponyFmMap(props['playlist']);
+    if (playlist.isNotEmpty) {
+      return _ponyFmTracks(playlist['tracks'], source);
+    }
+    return [
+      ..._ponyFmTracks(props['singles'], source),
+      ..._ponyFmTracks(props['albumTracks'], source),
+      ..._ponyFmTracks(props['latestTracks'], source),
+      ..._ponyFmTracks(props['tracks'], source),
+    ];
+  }
+  return _browsePonyFmSection(source, StreamingBrowseMode.newStreams, dio: dio);
+}
+
+Future<List<StreamingEntry>> _browsePonyFmSection(
+  StreamingSource source,
+  StreamingBrowseMode mode, {
+  Dio? dio,
+  int page = 1,
+}) async {
+  switch (mode) {
+    case StreamingBrowseMode.categories:
+      return const [
+        StreamingEntry(
+          title: 'Albums',
+          url: '$ponyFmOrigin/albums',
+          isFolder: true,
+          mediaKind: PlaylistMediaKind.audio,
+          category: 'Categories',
+          author: 'Pony.fm',
+        ),
+        StreamingEntry(
+          title: 'Playlists',
+          url: '$ponyFmOrigin/playlists',
+          isFolder: true,
+          mediaKind: PlaylistMediaKind.audio,
+          category: 'Categories',
+          author: 'Pony.fm',
+        ),
+        StreamingEntry(
+          title: 'Artists',
+          url: '$ponyFmOrigin/artists',
+          isFolder: true,
+          mediaKind: PlaylistMediaKind.audio,
+          category: 'Categories',
+          author: 'Pony.fm',
+        ),
+      ];
+    case StreamingBrowseMode.favourites:
+      final String user = source.username.trim();
+      if (!source.isSignedIn || user.isEmpty) {
+        throw StateError(
+          'Pony.fm Favourites needs your website '
+          'session and username. Sign in on Pony.fm '
+          'inside FluffyHoofs; Bookmarks keeps local '
+          'saves without an account.',
+        );
+      }
+      final Map<String, dynamic> props = await _ponyFmProps(
+        source,
+        '$ponyFmOrigin/${Uri.encodeComponent(user)}/favourites',
+        dio: dio,
+        section: 'favourites',
+      );
+      return [
+        ..._ponyFmTracks(props['tracks'], source),
+        for (final row in _ponyFmRows(props['albums']))
+          if (ponyFmCollectionFolder(row, source, type: 'album')
+              case final StreamingEntry e)
+            e,
+        for (final row in _ponyFmRows(props['playlists']))
+          if (ponyFmCollectionFolder(row, source, type: 'playlist')
+              case final StreamingEntry e)
+            e,
+      ];
+    case StreamingBrowseMode.profile:
+      final String user = source.username.trim();
+      return [
+        StreamingEntry(
+          title: user.isEmpty ? source.name : user,
+          url: user.isEmpty ? ponyFmOrigin : '$ponyFmOrigin/$user',
+          mediaKind: PlaylistMediaKind.audio,
+          author: 'Pony.fm',
+          needsSignIn: !source.isSignedIn,
+        ),
+      ];
+    case StreamingBrowseMode.popular:
+      final String url = page <= 1
+          ? '$ponyFmOrigin/tracks/popular'
+          : '$ponyFmOrigin/tracks?filter=sort-trending&page=$page';
+      final Map<String, dynamic> props = await _ponyFmProps(
+        source,
+        url,
+        dio: dio,
+        section: 'hot',
+      );
+      return _ponyFmTracks(props['tracks'], source);
+    default:
+      final Map<String, dynamic> props = await _ponyFmProps(
+        source,
+        '$ponyFmOrigin/tracks?page=$page',
+        dio: dio,
+        section: 'home',
+      );
+      return _ponyFmTracks(props['tracks'], source);
+  }
+}
+
+Future<List<StreamingEntry>> _searchPonyFm(
+  StreamingSource source,
+  String query, {
+  Dio? dio,
+}) async {
+  final Response<Object?> r = await (dio ?? streamingDio()).get<Object?>(
+    '$ponyFmOrigin/api/web/search',
+    queryParameters: {'query': query},
+    options: Options(
+      headers: ponyFmHeaders(source, inertia: false),
+      validateStatus: (_) => true,
+    ),
+  );
+  final Object? body = r.data is String ? _jsonBody(r.data) : r.data;
+  final Map<String, dynamic> results = _ponyFmMap(_ponyFmMap(body)['results']);
+  final List<StreamingEntry> entries = [
+    ..._ponyFmTracks(results['tracks'], source),
+    for (final row in _ponyFmRows(results['albums']))
+      if (ponyFmCollectionFolder(row, source, type: 'album')
+          case final StreamingEntry e)
+        e,
+    for (final row in _ponyFmRows(results['playlists']))
+      if (ponyFmCollectionFolder(row, source, type: 'playlist')
+          case final StreamingEntry e)
+        e,
+    for (final row in _ponyFmRows(results['users']))
+      if (ponyFmArtistFolder(row) case final StreamingEntry e) e,
+  ];
+  Logger('PonyFm').info(
+    'PonyFm leg section=search outcome='
+    '${entries.isEmpty ? 'empty' : 'ok'} cards=${entries.length} '
+    'status=${r.statusCode}',
+  );
+  return entries;
+}
+
+/// §1422: heart = account favourite toggle (HAR
+/// POST /api/web/favourites/toggle {type,id}),
+/// painted only when is_favourited confirms.
+Future<void> ponyFmSetFavourite(
+  StreamingSource source,
+  StreamingEntry entry, {
+  required bool favourite,
+  Dio? dio,
+}) async {
+  if (!source.isSignedIn) {
+    throw StateError(
+      'Pony.fm favourites need your website session; '
+      'sign in in Edit account. Bookmarks saves '
+      'locally meanwhile.',
+    );
+  }
+  final List<String> parts = entry.originId.split(':');
+  final int? id = parts.length == 2 ? int.tryParse(parts[1]) : null;
+  if (id == null ||
+      !const {'track', 'album', 'playlist'}.contains(parts.first)) {
+    throw StateError('This Pony.fm entry has no favourite target.');
+  }
+  final Response<Object?> r = await (dio ?? streamingDio()).post<Object?>(
+    '$ponyFmOrigin/api/web/favourites/toggle',
+    data: {'type': parts.first, 'id': id},
+    options: Options(
+      headers: {
+        ...ponyFmHeaders(source, inertia: false),
+        'Content-Type': 'application/json',
+        'Origin': ponyFmOrigin,
+      },
+      validateStatus: (_) => true,
+    ),
+  );
+  final Object? body = r.data is String ? _jsonBody(r.data) : r.data;
+  final Object? confirmed = _ponyFmMap(body)['is_favourited'];
+  Logger('PonyFm').info(
+    'PonyFmLike leg outcome='
+    '${confirmed == favourite ? 'ok' : 'unconfirmed'} '
+    'status=${r.statusCode} type=${parts.first}',
+  );
+  if (confirmed != favourite) {
+    throw StateError(
+      'Pony.fm did not confirm the favourite '
+      '(${r.statusCode}). Your saved session was not '
+      'deleted; reconnect it in Edit account if it '
+      'persists.',
+    );
   }
 }
 
@@ -7839,6 +8600,12 @@ List<StreamingMenuItem> streamingMenuFor(StreamingSource source) {
         bookmarks,
         profile,
       ];
+    case StreamingSourceKind.ponyFm:
+      // §1422 (HARs Okami 2027-01-01 18:09 CST):
+      // Home=/tracks, Hot=/tracks/popular,
+      // Categories=Albums/Playlists/Artists folders,
+      // Favourites=account /<user>/favourites.
+      return [home, hot, categories, search, favourites, bookmarks, profile];
     default:
       break;
   }
@@ -8408,6 +9175,19 @@ String? streamingDefinedSectionUrl(
       'https://kick.com/following#categories',
     (StreamingSourceKind.kick, StreamingBrowseMode.profile) =>
       user.isEmpty ? null : 'https://kick.com/$user',
+    // §1422: Pony.fm Inertia routes (HAR); the
+    // defined-section browse reads props, never
+    // scrapes the SPA shell.
+    (StreamingSourceKind.ponyFm, StreamingBrowseMode.newStreams) =>
+      'https://pony.fm/tracks',
+    (StreamingSourceKind.ponyFm, StreamingBrowseMode.popular) =>
+      'https://pony.fm/tracks/popular',
+    (StreamingSourceKind.ponyFm, StreamingBrowseMode.categories) =>
+      'https://pony.fm/albums',
+    (StreamingSourceKind.ponyFm, StreamingBrowseMode.favourites) =>
+      user.isEmpty ? null : 'https://pony.fm/$user/favourites',
+    (StreamingSourceKind.ponyFm, StreamingBrowseMode.profile) =>
+      user.isEmpty ? null : 'https://pony.fm/$user',
     _ => null,
   };
 }
@@ -11276,6 +12056,18 @@ Future<List<StreamingEntry>> browseStreamingDefinedSection(
       }.contains(mode)) {
     return _browseHanimuSection(source, mode, dio: dio, page: page);
   }
+  // §1422: Pony.fm sections read Inertia props /
+  // /api/web JSON (HARs), never the SPA shell.
+  if (source.kind == StreamingSourceKind.ponyFm &&
+      const {
+        StreamingBrowseMode.newStreams,
+        StreamingBrowseMode.popular,
+        StreamingBrowseMode.categories,
+        StreamingBrowseMode.favourites,
+        StreamingBrowseMode.profile,
+      }.contains(mode)) {
+    return _browsePonyFmSection(source, mode, dio: dio, page: page);
+  }
   // §749: Twitch My Categories are the categories the
   // account really follows (HAR FollowingGames), never
   // scraped SPA links titled "following".
@@ -11987,6 +12779,8 @@ bool streamingKindHasPopularRoute(StreamingSourceKind kind) => const {
   StreamingSourceKind.anipm,
   StreamingSourceKind.tiktok,
   StreamingSourceKind.bilibili,
+  // §1422: Hot = /tracks/popular (HAR).
+  StreamingSourceKind.ponyFm,
 }.contains(kind);
 
 /// §711 (Okami 2026-12-19 00:09 CST: Categories
@@ -12725,7 +13519,10 @@ bool streamingLikeSyncsWithAccount(StreamingSource source) =>
         // §1097: Hanimu heart = account vote
         // (PUT /api/library/votes/<slug>), confirmed
         // by the site's 204; guest keeps Bookmarks.
-        source.kind == StreamingSourceKind.hanimu);
+        source.kind == StreamingSourceKind.hanimu ||
+        // §1422: heart = POST /api/web/favourites/toggle
+        // confirmed by is_favourited (HAR), account only.
+        source.kind == StreamingSourceKind.ponyFm);
 
 String twitchOAuthAuthorizeUrl({String state = ''}) =>
     Uri.https('id.twitch.tv', '/oauth2/authorize', {

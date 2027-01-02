@@ -2371,3 +2371,372 @@ Future<void> _ensureDirectoryLinks1264(
   // 2026-12-31 15:31 CST, Useful Pages and Resources).
   await _ensureUsefulTags1291(database);
 }
+
+/// §1420 Brony Musician Database (Okami 2027-01-01
+/// 17:51 CST: «https://bronymusiciandatabase.crd.co/ Esta
+/// hay que agregarla a useful pages, es una database de
+/// musica, radio y musicos brony»). Its own Useful Pages
+/// entry — Music section, Brony audience — never a generic
+/// directory card: official URL, automatic site favicon,
+/// own description and own tags (§1291/§1292: no
+/// gofurry/semilla, no generic copy). The site describes
+/// itself as a free, volunteer fan project sharing links
+/// to Brony musicians' media, browsable A–Z, with social,
+/// music-information and music-content links per musician.
+const String bronyMusicianDatabase1420Version =
+    'brony-musician-database-1420-2027-01-01';
+
+UsefulPage bronyMusicianDatabase1420Page() => UsefulPage(
+  title: 'The Brony Musician Database',
+  url: 'https://bronymusiciandatabase.crd.co/',
+  category: UsefulPageCategory.brony,
+  sectionKind: UsefulSectionKind.pages,
+  sectionName: 'Music',
+  audience: UsefulAudience.brony,
+  description:
+      'Base de datos de músicos brony: proyecto de fans '
+      'gratuito y voluntario que reúne enlaces actualizados '
+      'a la música de cada músico, navegable de la A a la '
+      'Z, con sus redes, páginas de información musical y '
+      'enlaces de contenido (Bandcamp, YouTube, SoundCloud, '
+      'Pony.fm, Spotify y más). Útil para descubrir músicos '
+      'brony y seguir su música y radio.',
+  tags: const [
+    'brony',
+    'musica',
+    'musicos',
+    'base-de-datos',
+    'enlaces',
+    'pony-music',
+    'radio',
+  ],
+);
+
+/// Applies §1420 once, insert-only: a URL Okami already
+/// saved (any scheme/www/trailing-slash spelling) keeps
+/// Okami's own entry and metadata untouched, and reopening
+/// never resurrects the entry if Okami deleted it.
+Future<void> ensureBronyMusicianDatabase1420(AppDatabase database) async {
+  await database.customStatement(
+    'CREATE TABLE IF NOT EXISTS useful_seed_state '
+    '(seed_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
+  );
+  final rows = await database
+      .customSelect(
+        'SELECT seed_key FROM useful_seed_state WHERE seed_key = ?',
+        variables: [Variable.withString(bronyMusicianDatabase1420Version)],
+      )
+      .get();
+  if (rows.isNotEmpty) return;
+  final UsefulPage page = bronyMusicianDatabase1420Page();
+  final Set<String> pageUrls = {
+    for (final row
+        in await database.customSelect('SELECT url FROM useful_pages').get())
+      usefulSeed1187NormalizeUrl(row.read<String>('url')),
+  };
+  if (!pageUrls.contains(usefulSeed1187NormalizeUrl(page.url))) {
+    await database.customStatement(
+      'INSERT INTO useful_pages (title, url, category, '
+      'description, tags, custom_category, section_kind, '
+      'section_name, audience, nsfw, icon, created_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        page.title,
+        page.url,
+        page.category.name,
+        page.description,
+        encodeTagList(page.tags),
+        page.customCategory,
+        page.sectionKind.name,
+        page.sectionName,
+        page.audience.name,
+        if (page.nsfw) 1 else 0,
+        encodeNoteImageField(page.icon),
+        DateTime.now().toIso8601String(),
+      ],
+    );
+  }
+  await database.customStatement(
+    'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
+    'VALUES (?, ?)',
+    [bronyMusicianDatabase1420Version, DateTime.now().toIso8601String()],
+  );
+}
+
+/// §1422 Brony Musician Directory (Okami 2027-01-01
+/// 18:10 CST: «https://bronymusiciandirectory.blogspot.com/
+/// ponlo junto a la database»). Its own Useful Pages entry
+/// beside The Brony Musician Database §1420 — Music section,
+/// Brony audience — never a generic directory card: official
+/// URL, automatic site favicon, own description and own tags
+/// (§1291/§1292). The site is an inactive archive of brony
+/// musicians (profiles with links, genres, notable tracks),
+/// kept up as history of pony music since 2011.
+const String bronyMusicianDirectory1422Version =
+    'brony-musician-directory-1422-2027-01-01';
+
+UsefulPage bronyMusicianDirectory1422Page() => UsefulPage(
+  title: 'Brony Musician Directory',
+  url: 'https://bronymusiciandirectory.blogspot.com/',
+  category: UsefulPageCategory.brony,
+  sectionKind: UsefulSectionKind.pages,
+  sectionName: 'Music',
+  audience: UsefulAudience.brony,
+  description:
+      'Directorio-archivo de músicos brony junto a The Brony '
+      'Musician Database: perfiles de artistas pony music con '
+      'enlaces (YouTube, SoundCloud, Bandcamp, Pony.fm), '
+      'géneros, ubicación y pista notable de cada músico. '
+      'Sitio inactivo conservado como archivo histórico de la '
+      'música brony desde 2011.',
+  tags: const [
+    'brony',
+    'musica',
+    'musicos',
+    'directorio',
+    'archivo',
+    'pony-music',
+    'enlaces',
+  ],
+);
+
+/// Applies §1422 once, insert-only, same contract as §1420:
+/// a URL Okami already saved keeps Okami's entry untouched,
+/// and reopening never resurrects a deleted entry.
+Future<void> ensureBronyMusicianDirectory1422(AppDatabase database) async {
+  await database.customStatement(
+    'CREATE TABLE IF NOT EXISTS useful_seed_state '
+    '(seed_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
+  );
+  final rows = await database
+      .customSelect(
+        'SELECT seed_key FROM useful_seed_state WHERE seed_key = ?',
+        variables: [Variable.withString(bronyMusicianDirectory1422Version)],
+      )
+      .get();
+  if (rows.isNotEmpty) return;
+  final UsefulPage page = bronyMusicianDirectory1422Page();
+  final Set<String> pageUrls = {
+    for (final row
+        in await database.customSelect('SELECT url FROM useful_pages').get())
+      usefulSeed1187NormalizeUrl(row.read<String>('url')),
+  };
+  if (!pageUrls.contains(usefulSeed1187NormalizeUrl(page.url))) {
+    await database.customStatement(
+      'INSERT INTO useful_pages (title, url, category, '
+      'description, tags, custom_category, section_kind, '
+      'section_name, audience, nsfw, icon, created_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        page.title,
+        page.url,
+        page.category.name,
+        page.description,
+        encodeTagList(page.tags),
+        page.customCategory,
+        page.sectionKind.name,
+        page.sectionName,
+        page.audience.name,
+        if (page.nsfw) 1 else 0,
+        encodeNoteImageField(page.icon),
+        DateTime.now().toIso8601String(),
+      ],
+    );
+  }
+  await database.customStatement(
+    'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
+    'VALUES (?, ?)',
+    [bronyMusicianDirectory1422Version, DateTime.now().toIso8601String()],
+  );
+}
+
+/// §1423 Awoominati Records (Okami 2027-01-01 18:14 CST:
+/// official site + Bandcamp). Artist collective / record
+/// label "dedicated to putting furries on playlists and
+/// stages" — Furry audience, not Brony, and not a Multimedia
+/// source preset (one label's pages, Bandcamp itself already
+/// being the Music source). Two own Useful Pages entries in
+/// Music beside the brony-music entries: official site and
+/// Bandcamp label page, each with own URL, automatic site
+/// favicon, own description and own tags (§1291/§1292).
+const String awoominatiRecords1423Version =
+    'awoominati-records-1423-2027-01-01';
+
+List<UsefulPage> awoominatiRecords1423Pages() => [
+  UsefulPage(
+    title: 'Awoominati Records',
+    url: 'https://www.awoominatirecords.com/',
+    category: UsefulPageCategory.furry,
+    sectionKind: UsefulSectionKind.pages,
+    sectionName: 'Music',
+    audience: UsefulAudience.furry,
+    description:
+        'Sitio oficial de Awoominati Records, colectivo y '
+        'sello de artistas furry dedicado a poner furries en '
+        'playlists y escenarios: lanzamientos, artistas del '
+        'sello y enlaces para escuchar su música.',
+    tags: const [
+      'furry',
+      'musica',
+      'sello',
+      'colectivo',
+      'artistas',
+      'lanzamientos',
+    ],
+  ),
+  UsefulPage(
+    title: 'Awoominati Records en Bandcamp',
+    url: 'https://awoominati.bandcamp.com/',
+    category: UsefulPageCategory.furry,
+    sectionKind: UsefulSectionKind.pages,
+    sectionName: 'Music',
+    audience: UsefulAudience.furry,
+    description:
+        'Página de Awoominati Records en Bandcamp: catálogo '
+        'del colectivo/sello furry con sus artistas y '
+        'lanzamientos para escuchar y descargar, junto a su '
+        'sitio oficial.',
+    tags: const [
+      'furry',
+      'musica',
+      'sello',
+      'colectivo',
+      'bandcamp',
+      'artistas',
+      'albumes',
+    ],
+  ),
+];
+
+/// Applies §1423 once, insert-only per entry, same contract
+/// as §1420: a URL Okami already saved (any spelling) keeps
+/// Okami's entry untouched, and reopening never resurrects
+/// a deleted entry.
+Future<void> ensureAwoominatiRecords1423(AppDatabase database) async {
+  await database.customStatement(
+    'CREATE TABLE IF NOT EXISTS useful_seed_state '
+    '(seed_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
+  );
+  final rows = await database
+      .customSelect(
+        'SELECT seed_key FROM useful_seed_state WHERE seed_key = ?',
+        variables: [Variable.withString(awoominatiRecords1423Version)],
+      )
+      .get();
+  if (rows.isNotEmpty) return;
+  final Set<String> pageUrls = {
+    for (final row
+        in await database.customSelect('SELECT url FROM useful_pages').get())
+      usefulSeed1187NormalizeUrl(row.read<String>('url')),
+  };
+  for (final UsefulPage page in awoominatiRecords1423Pages()) {
+    if (pageUrls.contains(usefulSeed1187NormalizeUrl(page.url))) continue;
+    await database.customStatement(
+      'INSERT INTO useful_pages (title, url, category, '
+      'description, tags, custom_category, section_kind, '
+      'section_name, audience, nsfw, icon, created_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        page.title,
+        page.url,
+        page.category.name,
+        page.description,
+        encodeTagList(page.tags),
+        page.customCategory,
+        page.sectionKind.name,
+        page.sectionName,
+        page.audience.name,
+        if (page.nsfw) 1 else 0,
+        encodeNoteImageField(page.icon),
+        DateTime.now().toIso8601String(),
+      ],
+    );
+  }
+  await database.customStatement(
+    'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
+    'VALUES (?, ?)',
+    [awoominatiRecords1423Version, DateTime.now().toIso8601String()],
+  );
+}
+
+
+/// §1430 Furry Fandom News Spotify show (Okami 2027-01-01
+/// 18:27 CST: open.spotify.com/show/...). Podcast by Global
+/// Furry Television (GFTV), multilingual furry fandom news
+/// service. Its own Useful Pages entry — Podcasts section,
+/// Furry audience — not a Multimedia preset (one show's page;
+/// Spotify itself is not wired as a source here): official
+/// URL, automatic site favicon, own description and tags.
+const String furryFandomNews1430Version =
+    'furry-fandom-news-1430-2027-01-01';
+
+UsefulPage furryFandomNews1430Page() => UsefulPage(
+  title: 'Furry Fandom News 兽圈新闻',
+  url: 'https://open.spotify.com/show/1q4thjSEYlDGrOsuXCY8EB',
+  category: UsefulPageCategory.furry,
+  sectionKind: UsefulSectionKind.pages,
+  sectionName: 'Podcasts',
+  audience: UsefulAudience.furry,
+  description:
+      'Podcast de noticias del fandom furry de Global Furry '
+      'Television (GFTV) en Spotify: servicio multilingüe de '
+      'noticias furry, del sudeste asiático para todo el '
+      'mundo, para escuchar sus episodios.',
+  tags: const [
+    'furry',
+    'podcast',
+    'noticias',
+    'fandom',
+    'gftv',
+    'spotify',
+    'multilingue',
+  ],
+);
+
+/// Applies §1430 once, insert-only, same contract as §1420.
+Future<void> ensureFurryFandomNews1430(AppDatabase database) async {
+  await database.customStatement(
+    'CREATE TABLE IF NOT EXISTS useful_seed_state '
+    '(seed_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
+  );
+  final rows = await database
+      .customSelect(
+        'SELECT seed_key FROM useful_seed_state WHERE seed_key = ?',
+        variables: [Variable.withString(furryFandomNews1430Version)],
+      )
+      .get();
+  if (rows.isNotEmpty) return;
+  final UsefulPage page = furryFandomNews1430Page();
+  final Set<String> pageUrls = {
+    for (final row
+        in await database.customSelect('SELECT url FROM useful_pages').get())
+      usefulSeed1187NormalizeUrl(row.read<String>('url')),
+  };
+  if (!pageUrls.contains(usefulSeed1187NormalizeUrl(page.url))) {
+    await database.customStatement(
+      'INSERT INTO useful_pages (title, url, category, '
+      'description, tags, custom_category, section_kind, '
+      'section_name, audience, nsfw, icon, created_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        page.title,
+        page.url,
+        page.category.name,
+        page.description,
+        encodeTagList(page.tags),
+        page.customCategory,
+        page.sectionKind.name,
+        page.sectionName,
+        page.audience.name,
+        if (page.nsfw) 1 else 0,
+        encodeNoteImageField(page.icon),
+        DateTime.now().toIso8601String(),
+      ],
+    );
+  }
+  await database.customStatement(
+    'INSERT OR IGNORE INTO useful_seed_state (seed_key, applied_at) '
+    'VALUES (?, ?)',
+    [furryFandomNews1430Version, DateTime.now().toIso8601String()],
+  );
+}

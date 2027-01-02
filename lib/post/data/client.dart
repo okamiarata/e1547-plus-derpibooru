@@ -12284,39 +12284,76 @@ class PostClient {
     // connected (id + reblog_key, Bearer, confirmed
     // meta 200 only); website legs stay as fallback.
     final target = tumblrLikeTargetForPost(postId);
-    final TumblrOAuthSession? oauth = await _tumblrOAuth();
-    if (target != null && oauth != null) {
-      try {
-        final Response response = await dio.post(
-          'https://api.tumblr.com/v2/user/${like ? 'like' : 'unlike'}',
-          data: {'id': target.id, 'reblog_key': target.reblogKey},
-          options: Options(
-            sendTimeout: const Duration(seconds: 15),
-            receiveTimeout: const Duration(seconds: 15),
-            headers: {
-              'Accept': 'application/json',
-              'Authorization': 'Bearer ${oauth.accessToken}',
-            },
-            validateStatus: (status) => status != null && status < 500,
-          ),
+    // §1408: feed loads on the consumer-key/OAuth leg
+    // but like did not — single JSON-map POST, string
+    // id, no 401 force-refresh retry (feed §1304 has
+    // one). Official write is form parameters with a
+    // numeric id; retry once after a forced refresh.
+    bool oauthAttempted = false;
+    if (target == null) {
+      Logger('TumblrLike').info(
+        'TumblrLike leg=oauth outcome=no-target like=$like',
+      );
+    } else {
+      for (int attempt = 0; attempt < 2; attempt++) {
+        final TumblrOAuthSession? oauth = await _tumblrOAuth(
+          forceRefresh: attempt > 0,
         );
-        final Object? data = response.data;
-        final bool ok =
-            response.statusCode == 200 &&
-            data is Map &&
-            data['meta'] is Map &&
-            (data['meta'] as Map)['status'] == 200;
-        Logger('TumblrLike').info(
-          'TumblrLike leg=oauth outcome=${ok ? 'ok' : 'unconfirmed'} '
-          'status=${response.statusCode} like=$like',
-        );
-        if (ok) return;
-      } on Object catch (e) {
-        Logger(
-          'TumblrLike',
-        ).info('TumblrLike leg=oauth outcome=error like=$like');
-        if (e is! DioException) rethrow;
+        if (oauth == null) {
+          Logger('TumblrLike').info(
+            'TumblrLike leg=oauth outcome=no-session like=$like '
+            'attempt=$attempt '
+            'oauth=${hasTumblrOAuth(identity.headers) ? 'present' : 'absent'} '
+            'refreshDead=${tumblrOAuthSession.refreshDead}',
+          );
+          break;
+        }
+        oauthAttempted = true;
+        try {
+          final Response response = await dio.post(
+            'https://api.tumblr.com/v2/user/${like ? 'like' : 'unlike'}',
+            data: tumblrOAuthLikeForm(target),
+            options: Options(
+              sendTimeout: const Duration(seconds: 15),
+              receiveTimeout: const Duration(seconds: 15),
+              contentType: Headers.formUrlEncodedContentType,
+              headers: {
+                'Accept': 'application/json',
+                'Authorization': 'Bearer ${oauth.accessToken}',
+              },
+              validateStatus: (status) => status != null && status < 500,
+            ),
+          );
+          final bool ok = tumblrOAuthLikeConfirmed(
+            response.statusCode,
+            response.data,
+          );
+          Logger('TumblrLike').info(
+            'TumblrLike leg=oauth outcome=${ok ? 'ok' : 'unconfirmed'} '
+            'status=${response.statusCode} like=$like attempt=$attempt '
+            'write=${oauth.scopes.contains('write')}',
+          );
+          if (ok) return;
+          if (response.statusCode != 401 || attempt > 0) break;
+        } on Object catch (e) {
+          Logger(
+            'TumblrLike',
+          ).info('TumblrLike leg=oauth outcome=error like=$like');
+          if (e is! DioException) rethrow;
+          break;
+        }
       }
+    }
+    // §1408: with no website session the website legs
+    // below can only burn the hidden queue and end in
+    // a misleading sign-in error; name the OAuth leg.
+    if (oauthAttempted && !hasCustomHostSession(identity.headers)) {
+      throw UnsupportedError(
+        'Tumblr no confirmó el like con tu conexión '
+        'OAuth (consumer key); reconecta OAuth en '
+        'Editar cuenta y reintenta. Tu sesión guardada '
+        'no se borró.',
+      );
     }
     try {
       await _tumblrSetLikeDio(postId, like: like);
@@ -12897,6 +12934,7 @@ class PostClient {
       String hiddenLens = '';
       bool hiddenRotated = false;
       bool hiddenSigned = false;
+      int hiddenMe = 0;
       Object? hiddenData;
       if (decoded is Map) {
         hiddenStatus = decoded['status'] is num
@@ -12916,6 +12954,9 @@ class PostClient {
         // seed-not-landing, never values.
         hiddenRotated = decoded['rotated'] == true;
         hiddenSigned = decoded['signed'] == true;
+        hiddenMe = decoded['me'] is num
+            ? (decoded['me'] as num).round()
+            : 0;
         final Object? body = decoded['body'];
         if (body is String && body.isNotEmpty) {
           // §1170: a wall/login HTML body must read as
@@ -12939,7 +12980,7 @@ class PostClient {
         'status=$hiddenStatus dioStatus=$dioStatus '
         'token=${hasToken ? 'present' : 'none'} '
         'tries=$hiddenTries data=$hiddenDataCount lens=$hiddenLens '
-        'rotated=$hiddenRotated signed=$hiddenSigned '
+        'rotated=$hiddenRotated signed=$hiddenSigned me=$hiddenMe '
         'seeded=${seed.length} storage=${storage.length}',
       );
       if (!hiddenEmpty) return hiddenData;

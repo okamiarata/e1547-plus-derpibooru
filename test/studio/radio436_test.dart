@@ -37,6 +37,32 @@ void main() {
       'PonyvilleFM Two': 'https://luna.ponyvillefm.com/listen/pvfm2/radio.mp3',
       'PonyvilleFM Free': 'https://dj.bronyradio.com/pvfmfree.ogg',
       'Luna Radio': 'https://luna.ponyvillefm.com/listen/lunaradio/radio.mp3',
+      // §1415 Brony Radio Germany Mane Stream + DayDJ.
+      'Brony Radio Germany': 'https://radio.bronyradiogermany.com:8000/stream',
+      'Brony Radio Germany DayDJ':
+          'https://radio.bronyradiogermany.com:8006/daydj',
+      'Celestia Radio': 'http://celestia.aiverse.org:8000/radio.mp3',
+      'Everhoof': 'http://everhoof.ru:8000/320',
+      'PowerPonies Radio': 'http://powerponies.cz:8000/;stream.mp3',
+      'Radio Brony': 'https://radiobrony.live/mp3',
+      // §1420 Radio Equestria official Zeno page;
+      // stream mount resolved at browse.
+      'Radio Equestria': 'https://zeno.fm/radio/equestria/',
+      // §1421 Senderjf Radio stable laut.fm mount,
+      // no temporary uuid query.
+      'Senderjf Radio': 'https://senderjf.stream.laut.fm/senderjf',
+      // §1424 Mew Wave Radio official opus mount.
+      'Mew Wave Radio':
+          'https://radio.furry-feline.com/listen/mewwaveradio/radio.opus',
+      // §1425 Furry Radio stable laut.fm mount.
+      'Furry Radio': 'https://furryradio.stream.laut.fm/furryradio',
+      // §1426 Fluff Radio direct MP3 over HLS.
+      'Fluff Radio': 'https://diffusion.fluffradio.com/live.mp3',
+      // §1428 Furry Pirate Radio Icecast mount.
+      'Furry Pirate Radio': 'https://icecast.bungles.net/furry_pirate_radio',
+      // §1431 Furries United Germany stable laut.fm mount.
+      'Furries United Germany':
+          'https://furries-united-germany.stream.laut.fm/furries-united-germany',
       'Furry Refuge Radio':
           'https://radio.furryrefuge.com/listen/furry_refuge/radio.mp3',
       'KEXP 90.3': 'https://kexp.streamguys1.com/kexp160.aac',
@@ -102,6 +128,8 @@ void main() {
     await tester.pump();
     expect(find.text('PhonyBrony - Beyond The Stars'), findsNothing);
     expect(tester.takeException(), isNull);
+    // §1432: stopping cancels the metadata poll timer.
+    PlaylistPlayback.instance.clear();
     await tester.pump(const Duration(seconds: 26));
   });
 

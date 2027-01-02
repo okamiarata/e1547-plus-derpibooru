@@ -989,6 +989,22 @@ class _AccountFormState extends State<AccountForm> {
                                   ),
                                 ),
                               ),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                  onPressed: () => urls.launchUrl(
+                                    Uri.parse(tumblrOAuthRegisterAppUrl),
+                                    mode: urls.LaunchMode.externalApplication,
+                                  ),
+                                  icon: const Icon(Icons.open_in_browser),
+                                  label: Text(
+                                    context.tr(
+                                      'Register your Tumblr app '
+                                      '(tumblr.com/oauth/apps)',
+                                    ),
+                                  ),
+                                ),
+                              ),
                               TumblrOAuthCredentialFormField(
                                 controller: tumblrConsumerKeyController,
                                 labelText: 'OAuth Consumer Key',

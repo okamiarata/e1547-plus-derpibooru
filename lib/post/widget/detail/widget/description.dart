@@ -551,7 +551,29 @@ class _RadioNowPlayingCard extends StatelessWidget {
         return Card(
           margin: const EdgeInsets.only(bottom: 8),
           child: ListTile(
-            leading: const Icon(Icons.radio),
+            // §1432: song art when the station publishes
+            // it, else the source icon — never the bare
+            // generic radio glyph.
+            leading: item.thumbnailUrl.startsWith('http')
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: Image.network(
+                      item.thumbnailUrl,
+                      width: 44,
+                      height: 44,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => SiteFavicon(
+                        url: item.url.isNotEmpty ? item.url : item.playableUrl,
+                        size: 44,
+                        networkFallback: true,
+                      ),
+                    ),
+                  )
+                : SiteFavicon(
+                    url: item.url.isNotEmpty ? item.url : item.playableUrl,
+                    size: 44,
+                    networkFallback: true,
+                  ),
             title: Text(song),
             subtitle: Text('Now playing · ${item.title}'),
           ),

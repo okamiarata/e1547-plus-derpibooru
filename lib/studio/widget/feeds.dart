@@ -2893,9 +2893,7 @@ class _FeedsPageState extends State<FeedsPage> {
                                       // opens the story detail (the
                                       // card's default tap).
                                       StoryCard(
-                                        key: ValueKey(
-                                          'story:${row.story!.id}',
-                                        ),
+                                        key: ValueKey('story:${row.story!.id}'),
                                         story: row.story!,
                                       )
                                     else
@@ -3628,9 +3626,7 @@ class _FeedsPageState extends State<FeedsPage> {
         }
         // §1116: same two Card columns as the stream.
         return FeedCardColumns(
-          cards: [
-            for (final FeedMark mark in marks) FeedMarkCard(mark: mark),
-          ],
+          cards: [for (final FeedMark mark in marks) FeedMarkCard(mark: mark)],
         );
       },
     );
@@ -3868,7 +3864,7 @@ class FeedSourceIcon extends StatelessWidget {
       return FanboxSubscriptionIcon(creatorId: creatorId, size: size);
     }
     return SiteLinkFavicon(
-      url: feedUrl!,
+      url: knownFeedIconUrl(feedUrl!) ?? feedUrl!,
       size: size,
       fallbackIcon: Icons.rss_feed,
     );
@@ -3979,17 +3975,13 @@ class FeedCardColumns extends StatelessWidget {
           children: [
             Expanded(
               child: Column(
-                children: [
-                  for (int i = 0; i < cards.length; i += 2) cards[i],
-                ],
+                children: [for (int i = 0; i < cards.length; i += 2) cards[i]],
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
-                children: [
-                  for (int i = 1; i < cards.length; i += 2) cards[i],
-                ],
+                children: [for (int i = 1; i < cards.length; i += 2) cards[i]],
               ),
             ),
           ],
@@ -6183,6 +6175,13 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   List<Widget> _recommendedCardWidgets(FeedRecommendation recommendation) => [
     _RecommendationCard(
       icon: _feedCategoryIcon(recommendation.category),
+      leading: recommendation.iconUrl == null
+          ? null
+          : SiteLinkFavicon(
+              url: recommendation.iconUrl!,
+              size: 24,
+              fallbackIcon: _feedCategoryIcon(recommendation.category),
+            ),
       title: recommendation.name,
       description: recommendation.description,
       note: recommendation.note,
@@ -7169,6 +7168,7 @@ class _FeedSourceGroup extends StatelessWidget {
 class _RecommendationCard extends StatelessWidget {
   const _RecommendationCard({
     required this.icon,
+    this.leading,
     required this.title,
     required this.description,
     required this.note,
@@ -7177,6 +7177,10 @@ class _RecommendationCard extends StatelessWidget {
   });
 
   final IconData icon;
+
+  /// §1427: site favicon leading, when the preset has one;
+  /// null keeps the category [icon].
+  final Widget? leading;
 
   final String title;
 
@@ -7196,7 +7200,7 @@ class _RecommendationCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       color: selected ? theme.colorScheme.primaryContainer : null,
       child: ListTile(
-        leading: Icon(icon),
+        leading: leading ?? Icon(icon),
         title: Text(title),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

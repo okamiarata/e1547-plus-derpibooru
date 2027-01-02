@@ -35,6 +35,10 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
   Future<List<UsefulPage>> _load() async {
     await ensureUsefulSeed372(_repository.database);
     await ensureUsefulSeed1187(_repository.database);
+    await ensureBronyMusicianDatabase1420(_repository.database);
+    await ensureBronyMusicianDirectory1422(_repository.database);
+    await ensureAwoominatiRecords1423(_repository.database);
+    await ensureFurryFandomNews1430(_repository.database);
     // §1269: same non-blocking directory seeding as
     // Resources — stored pages paint now, seeded links
     // land with one refresh, single-flight behind.
