@@ -2192,52 +2192,110 @@ String myGalleryFavoritesScript(String prefix, {String? profileUrl}) =>
 })();
 ''';
 
-/// §1215: hidden like leg. The HAR endpoint
-/// toggles and answers the new state; run it
-/// same-origin in the seeded page (the Dio leg
-/// dies on the PC wall/clearance), toggling a
-/// second time when the first lands opposite, so
-/// the wanted state is what confirms. Bounded by
-/// AbortController; no value leaves the page.
+/// §1215/§1450: hidden like leg. Site JS in the
+/// served HAR (main-badges222.js) maps the toggle
+/// answer as status '0' = No data (error), '1' =
+/// added, anything else = removed — never treat
+/// '0' as the removed state. Pre-check the served
+/// .js__modify_favorite button (data-user gate +
+/// favourite_added class) so an already-wanted
+/// state never toggles, and confirm a No-data
+/// answer by reading the detail page back.
+/// Bounded by AbortController; no value leaves
+/// the page, only outcome/http/favStatus codes.
 String myGalleryLikeScript(int workId, {required bool favorite}) =>
     '''
 (function(){
   var want = '${favorite ? '1' : '0'}';
-  var toggle = function(){
+  var stateOf = function(status){
+    if (status === null || status === '0' ||
+        status === 'undefined') return null;
+    return status === '1' ? '1' : '0';
+  };
+  var buttonState = function(doc){
+    var btn = doc.querySelector('.js__modify_favorite');
+    if (!btn) return {found: false};
+    return {found: true,
+      user: btn.getAttribute('data-user'),
+      state: btn.classList.contains('favourite_added')
+        ? '1' : '0'};
+  };
+  var fetchText = function(url){
     var ctrl = new AbortController();
     var timer = setTimeout(function(){ ctrl.abort(); }, 12000);
-    return fetch('/modify/favorite/$workId?gallery_id=$workId', {
-      credentials: 'include',
+    return fetch(url, {credentials: 'include',
       headers: {'X-Requested-With': 'XMLHttpRequest',
         'Accept': 'application/json, text/plain, */*'},
-      signal: ctrl.signal
-    }).then(function(r){
+      signal: ctrl.signal}).then(function(r){
       clearTimeout(timer);
       return r.text().then(function(t){
-        var status = null;
-        try { status = String(JSON.parse(t).status); } catch (e) {}
-        return {http: r.status, status: status};
-      });
+        return {http: r.status, text: t}; });
     }).catch(function(e){
       clearTimeout(timer);
-      return {http: 0, status: null,
-        error: (e && e.name === 'AbortError') ? 'timeout' : 'fetch'};
+      return {http: 0, text: '',
+        error: (e && e.name === 'AbortError')
+          ? 'timeout' : 'fetch'};
     });
   };
+  var toggle = function(){
+    return fetchText(
+      '/modify/favorite/$workId?gallery_id=$workId')
+      .then(function(r){
+        var status = null;
+        try { status = String(JSON.parse(r.text).status); }
+        catch (e) {}
+        return {http: r.http, status: status,
+          state: stateOf(status), error: r.error};
+      });
+  };
+  var readback = function(http, favStatus){
+    return fetchText(location.pathname).then(function(r){
+      var doc = new DOMParser()
+        .parseFromString(r.text, 'text/html');
+      var btn = buttonState(doc);
+      post(JSON.stringify({
+        outcome: btn.found && btn.state === want
+          ? 'ok' : 'no-data',
+        http: http, favStatus: favStatus}));
+    });
+  };
+  var before = buttonState(document);
+  if (before.found && before.user !== '1') {
+    post(JSON.stringify({outcome: 'login', http: 0,
+      favStatus: null}));
+    return;
+  }
+  if (before.found && before.state === want) {
+    post(JSON.stringify({outcome: 'ok', http: 200,
+      favStatus: null}));
+    return;
+  }
   toggle().then(function(first){
-    if (first.status === want) {
-      post(JSON.stringify({outcome: 'ok', http: first.http}));
+    if (first.state === want) {
+      post(JSON.stringify({outcome: 'ok',
+        http: first.http, favStatus: first.status}));
       return;
     }
-    if (first.status !== '0' && first.status !== '1') {
-      post(JSON.stringify({outcome: first.error || 'unconfirmed',
-        http: first.http}));
-      return;
+    if (first.state === null) {
+      if (first.error) {
+        post(JSON.stringify({outcome: first.error,
+          http: first.http, favStatus: first.status}));
+        return;
+      }
+      return readback(first.http, first.status);
     }
     return toggle().then(function(second){
+      if (second.state === want) {
+        post(JSON.stringify({outcome: 'ok',
+          http: second.http, favStatus: second.status}));
+        return;
+      }
+      if (second.state === null && !second.error) {
+        return readback(second.http, second.status);
+      }
       post(JSON.stringify({
-        outcome: second.status === want ? 'ok' : 'unconfirmed',
-        http: second.http}));
+        outcome: second.error || 'unconfirmed',
+        http: second.http, favStatus: second.status}));
     });
   });
 })();
@@ -2289,7 +2347,11 @@ Future<void> myGallerySetFavorite(
               return null;
             }
           }();
-    return json?['status']?.toString();
+    // §1450 site JS: '0' = No data, '1' = added,
+    // anything else = removed.
+    final String? raw = json?['status']?.toString();
+    if (raw == null || raw == '0') return null;
+    return raw == '1' ? '1' : '0';
   }
 
   final String wanted = favorite ? '1' : '0';
@@ -2345,9 +2407,13 @@ Future<void> myGallerySetFavorite(
             ? '${decoded['outcome'] ?? 'error'}'
             : 'error';
         final Object? http = decoded is Map ? decoded['http'] : null;
+        final Object? favStatus = decoded is Map
+            ? decoded['favStatus']
+            : null;
         _logger.info(
           'MyGalleryLike leg=hidden outcome=$outcome attempt=$attempt '
-          'favorite=$favorite http=$http host=${config.name} '
+          'favorite=$favorite http=$http favStatus=$favStatus '
+          'host=${config.name} '
           'seeded=${seed.length} storage=$storage',
         );
         if (outcome == 'ok') return;

@@ -718,7 +718,17 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
         const timer = setTimeout(() => ctl.abort(), 3000);
         try {
           const res = await fetch('/api/v1/me', {
-            credentials: 'omit',
+            // §1448 (Okami 2027-01-02 09:54 CST Android,
+            // build §1433-§1445: reconnected before the
+            // log, still me=0 data=0 signed=true
+            // lens=340,988,340,340): the HARs are
+            // sanitized exports with every Cookie line
+            // stripped, so §1021/§1357 token-only was
+            // never proven - the SPA fetch sends its
+            // cookies same-origin by default. Probe and
+            // feed each candidate WITH cookies first;
+            // omit stays as the fallback leg.
+            credentials: 'include',
             signal: ctl.signal,
             headers: {
               'accept': 'application/json, text/plain, */*',
@@ -797,8 +807,9 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
       }
       return dataCount > 0;
     };
+    let cred = 'include';
     for (const token of ordered) {
-      if (await tryToken(token, 'omit')) break;
+      if (await tryToken(token, 'include')) break;
     }
     let rotated = false;
     if (!dataCount && ordered.length) {
@@ -823,12 +834,14 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
           if (ordered.includes(c)) continue;
           rotated = true;
           ordered.push(c);
-          if (await tryToken(c, 'omit')) break;
+          if (await tryToken(c, 'include')) break;
         }
       }
     }
     if (!dataCount && ordered.length) {
-      await tryToken(ordered[ordered.length - 1], 'include');
+      // §1448: token-only fallback, best candidate.
+      cred = 'omit';
+      await tryToken(ordered[0], 'omit');
     }
     const signed = /token=|just_logged_in|logout/i.test(document.cookie || '') ||
       !!document.querySelector('a[href*="logout"]');
@@ -840,6 +853,7 @@ String pawpalzHiddenScript({required String url, String savedToken = ''}) =>
       rotated: rotated,
       signed: signed,
       me: meActive,
+      cred: cred,
       lens: ordered.map((t) => t.length).join(','),
       body: body,
     }));
@@ -912,12 +926,12 @@ Map<String, String> pawpalzApiHeaders(
   // explicitly on every API call, not only as the Dio
   // base header a transport can regenerate away.
   final String? cookie = pawpalzDedupedCookie(sessionHeaders);
-  // §1357: HAR shape is token-only (no Cookie). With
-  // the long token present the jar stays home — a
-  // stale laravel/guest cookie could judge the
-  // request before the token (class §1352). The
-  // §984 cookie belt stays for short-token sessions.
-  final bool longToken = xsrf != null && xsrf.length >= 100;
+  // §1448 (Okami 2027-01-02 09:54 CST Android, build
+  // §1433-§1445: reconnected, still me=0 data=0): the
+  // HARs are sanitized (every Cookie line stripped),
+  // so §1357 token-only was never proven and the
+  // §984 cookie belt returns beside the long token,
+  // the shape the SPA itself sends same-origin.
   return {
     'Accept': 'application/json, text/plain, */*',
     'Referer': 'https://www.pawpalz.us/',
@@ -925,8 +939,7 @@ Map<String, String> pawpalzApiHeaders(
     'Content-Type': 'application/json',
     'x-date': pawpalzXDate(now ?? DateTime.now()),
     if (xsrf != null) 'x-xsrf-token': xsrf,
-    if (cookie != null && !longToken) 'Cookie': cookie,
-    if (longToken) pawpalzTokenOnlyHeader: '1',
+    if (cookie != null) 'Cookie': cookie,
   };
 }
 
@@ -980,11 +993,11 @@ String pawpalzLikeHiddenScript({
           const eq = part.indexOf('=');
           if (eq <= 0) continue;
           const name = part.slice(0, eq).trim().toLowerCase();
-          if (name !== 'xsrf-token' &&
-              !(name.endsWith('token') &&
-                !name.includes('refresh') &&
-                !name.includes('dateexpired') &&
-                !name.includes('fcm'))) continue;
+          // §1448: §1434 widened the feed scan to every
+          // long cookie value; the like twin never got it.
+          if (name.includes('refresh') ||
+              name.includes('dateexpired') ||
+              name.includes('fcm')) continue;
           scan(decodeURIComponent(part.slice(eq + 1)), 0);
         }
       } catch(e) {}
@@ -1001,8 +1014,9 @@ String pawpalzLikeHiddenScript({
         if (!ordered.includes(c)) ordered.push(c);
       }
       let lastStatus = 0;
-      const attempts = ordered.map((t) => [t, 'omit']);
-      if (ordered.length) attempts.push([ordered[0], 'include']);
+      // §1448: cookies first like the SPA (feed twin).
+      const attempts = ordered.map((t) => [t, 'include']);
+      if (ordered.length) attempts.push([ordered[0], 'omit']);
       for (const [token, credentials] of attempts) {
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 5000);

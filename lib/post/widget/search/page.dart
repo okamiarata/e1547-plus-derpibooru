@@ -1,3 +1,4 @@
+import 'package:e1547/app/data/drawer_mode.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/pool/pool.dart';
@@ -81,27 +82,33 @@ class PostsPage extends StatelessWidget {
                             ),
                           ],
                         ),
-                        body: Column(
-                          children: [
-                            ?header,
-                            const GalleryContentTypeBar(),
-                            Expanded(
-                              child: LimitedWidthLayout(
-                                child: ListenableBuilder(
-                                  listenable: context
-                                      .watch<Settings>()
-                                      .tileSize,
-                                  builder: (context, child) => TileLayout(
-                                    tileSize: context
+                        body: ChangeNotifierProvider(
+                          key: ValueKey('posts-reading-${client.identity.id}'),
+                          create: (_) => MangaReadingFilterController(),
+                          child: Column(
+                            children: [
+                              ?header,
+                              const GalleryContentTypeBar(),
+                              Expanded(
+                                child: LimitedWidthLayout(
+                                  child: ListenableBuilder(
+                                    listenable: context
                                         .watch<Settings>()
-                                        .tileSize
-                                        .value,
-                                    child: const PostList(),
+                                        .tileSize,
+                                    builder: (context, child) => TileLayout(
+                                      tileSize: context
+                                          .watch<Settings>()
+                                          .tileSize
+                                          .value,
+                                      child: const MangaReadingBody(
+                                        child: PostList(),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -124,6 +131,15 @@ class GalleryContentTypeBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §1461 (Okami 2027-01-02 10:29 CST): en Manga no
+    // van botones de tipo de archivo arriba; solo All /
+    // Continue Reading / Readed. Gallery intacta.
+    final DrawerMode mode =
+        DrawerModeScope.maybeOf(context)?.mode ??
+        context.read<Settings>().drawerMode.value;
+    if (mode == DrawerMode.manga) {
+      return const _MangaReadingBar();
+    }
     final GalleryContentTypeController controller = context
         .watch<GalleryContentTypeController>();
     // §653: chip + query restore atomically. When the
@@ -400,5 +416,89 @@ class GalleryContentTypeBar extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+/// §1461: fila superior Manga — All (lista normal de la
+/// fuente), Continue Reading (pools empezados) y Readed
+/// (pools al 100 %), progreso local de esta fuente.
+class _MangaReadingBar extends StatelessWidget {
+  const _MangaReadingBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final MangaReadingFilterController? controller = context
+        .watch<MangaReadingFilterController?>();
+    final MangaReadingFilter selected =
+        controller?.value ?? MangaReadingFilter.all;
+    // All en Manga nunca hereda un chip de tipo de
+    // Gallery que esconda posts de la lista normal.
+    final GalleryContentTypeController? type = context
+        .watch<GalleryContentTypeController?>();
+    if (type != null && type.value != GalleryContentType.all) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (type.value != GalleryContentType.all) {
+          type.value = GalleryContentType.all;
+        }
+      });
+    }
+    const List<(MangaReadingFilter, IconData, String)> options = [
+      (MangaReadingFilter.all, Icons.apps, 'All'),
+      (MangaReadingFilter.continueReading, Icons.menu_book, 'Continue Reading'),
+      (MangaReadingFilter.readed, Icons.done_all, 'Readed'),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Row(
+        children: [
+          for (final (filter, icon, label) in options) ...[
+            Expanded(
+              child: CenteredChoiceChip(
+                icon: icon,
+                label: context.tr(label),
+                expand: true,
+                selected: selected == filter,
+                onSelected: (_) {
+                  controller?.value = filter;
+                  if (filter == MangaReadingFilter.all) {
+                    final PostParamsController? params = context
+                        .read<PostParamsController?>();
+                    params?.update(
+                      (value) => value.copyWith(
+                        tags: stripGalleryChipTokens(value.tags),
+                      ),
+                    );
+                  }
+                },
+              ),
+            ),
+            if (filter != options.last.$1) const SizedBox(width: 8),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// §1461: en Manga con Continue Reading/Readed el cuerpo
+/// es la rejilla de pools por progreso; All (y Gallery)
+/// muestra la lista normal sin tocar.
+class MangaReadingBody extends StatelessWidget {
+  const MangaReadingBody({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final DrawerMode mode =
+        DrawerModeScope.maybeOf(context)?.mode ??
+        context.read<Settings>().drawerMode.value;
+    final MangaReadingFilter filter =
+        context.watch<MangaReadingFilterController?>()?.value ??
+        MangaReadingFilter.all;
+    if (mode != DrawerMode.manga || filter == MangaReadingFilter.all) {
+      return child;
+    }
+    return MangaReadingPoolsView(filter: filter);
   }
 }

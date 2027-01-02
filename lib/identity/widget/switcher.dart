@@ -582,7 +582,13 @@ Future<void> showAddSourceSheet(BuildContext context) {
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      sourceDefaultClassLabel(preset.host),
+                      // §1454: solo-pools dual sources say
+                      // so in Manga/Series; Gallery keeps
+                      // the plain classification.
+                      mangaMode && isPoolsOnlyDualSource(preset.host)
+                          ? '${sourceDefaultClassLabel(preset.host)}'
+                                ' · ${sheetContext.tr('Pools only')}'
+                          : sourceDefaultClassLabel(preset.host),
                       style: Theme.of(sheetContext).textTheme.labelSmall
                           ?.copyWith(
                             color: Theme.of(sheetContext).colorScheme.primary,
@@ -635,13 +641,16 @@ Future<void> showAddSourceSheet(BuildContext context) {
           // §660: NSFW Custom Hosts (E-Hentai/ExHentai) hide
           // silently while NSFW is off, like NSFW presets —
           // no sign, no tile.
-          for (final CustomHostSource source in offeredCustomHostGallerySources.where(
-            (source) =>
-                source.id != CustomHostSourceId.sheezy &&
-                (!mangaMode || isDualGalleryMangaSource(source.baseUrl)) &&
-                (!sourceHiddenWhenNsfwOff(source.baseUrl) ||
-                    !settings.hideNsfwPublished.value),
-          ))
+          for (final CustomHostSource source
+              in offeredCustomHostGallerySources.where(
+                (source) =>
+                    source.id != CustomHostSourceId.sheezy &&
+                    (!mangaMode ||
+                        isDualGalleryMangaSource(source.baseUrl) ||
+                        isPoolsOnlyDualSource(source.baseUrl)) &&
+                    (!sourceHiddenWhenNsfwOff(source.baseUrl) ||
+                        !settings.hideNsfwPublished.value),
+              ))
             SourceMenuTile(
               leading: SiteFavicon(url: source.baseUrl, size: 32),
               title: source.name,
@@ -913,6 +922,14 @@ class IdentitySwitcherSheet extends StatelessWidget {
     final bool selected =
         context.watch<IdentityClient>().identity.id == identity.id;
     final bool pinned = pins.contains(identity.id.toString());
+    // §1454: solo-pools dual sources carry the label
+    // only in the Manga/Series list; the same identity
+    // in Gallery is complete and unlabelled.
+    final DrawerMode tileMode =
+        DrawerModeScope.maybeOf(context)?.mode ?? settings.drawerMode.value;
+    final bool poolsOnly =
+        tileMode == DrawerMode.manga &&
+        isPoolsOnlyDualSource(identity.host, headers: identity.headers);
     return SourceMenuTile(
       leading: IdentityStatusBadgeForIdentity(
         identity: identity,
@@ -942,7 +959,10 @@ class IdentitySwitcherSheet extends StatelessWidget {
             ],
           ),
           Text(
-            sourceDefaultClassLabel(identity.host),
+            poolsOnly
+                ? '${sourceDefaultClassLabel(identity.host)}'
+                      ' · ${context.tr('Pools only')}'
+                : sourceDefaultClassLabel(identity.host),
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: Theme.of(context).colorScheme.primary,
               fontWeight: FontWeight.bold,

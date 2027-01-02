@@ -983,14 +983,18 @@ String sourceMarksLabel(String host, {bool? nsfw, bool? ai}) {
 String sourceDefaultClassLabel(String host, {bool? nsfw, bool? ai}) =>
     sourceMarksLabel(host, nsfw: nsfw, ai: ai);
 
-/// §992 (Okami 2026-12-24 19:24 CST): E-Hentai,
-/// ExHentai and Tailspace centre on community manga and
-/// comics, so they appear in Manga/Series too, not only
-/// in Gallery. Dual membership, not a move: the same
-/// saved identity lists in both variants. They stay
-/// Custom Host only — no preset entry is added here.
-bool isDualGalleryMangaSource(String host) =>
-    isEhentaiFamilyHost(host) || isTailspaceHost(host);
+/// §992 (Okami 2026-12-24 19:24 CST): E-Hentai and
+/// ExHentai centre on community manga and comics, so
+/// they appear in Manga/Series too, not only in
+/// Gallery, complete in both. Dual membership, not a
+/// move: the same saved identity lists in both
+/// variants. They stay Custom Host only — no preset
+/// entry is added here. §1455 (Okami 2027-01-02
+/// 10:09 CST): Tailspace left this full-dual class —
+/// in Manga it shows only its pools, never the Home
+/// posts; in Gallery it stays complete (see
+/// [isPoolsOnlyDualSource]).
+bool isDualGalleryMangaSource(String host) => isEhentaiFamilyHost(host);
 
 /// §707 (Okami 2026-12-18 22:27-22:32 CST): Gallery is
 /// the community variant; Manga/Series is the publishers
@@ -1059,14 +1063,64 @@ bool isCommunityGallerySource(String host, {Map<String, String>? headers}) =>
     isDualGalleryMangaSource(host) ||
     !isMangaSeriesSource(host, headers: headers);
 
-/// §992: whether [host] lists in the Gallery variant
-/// ([mangaMode] false) or the Manga/Series variant
-/// (true). Dual sources answer true to both; every
-/// other source keeps its §707 single variant.
+/// §1454 (Okami 2027-01-02 10:07 CST): dual solo-pools.
+/// A community Gallery source that already has a pools
+/// page wired in the app (native pools like e621 and
+/// Philomena comic:/series:, or the synthetic pools the
+/// Pools page already lists — FurAffinity chains, Pixiv
+/// Collections, SoFurry folders, DeviantArt collections,
+/// Yerf artist pools, F-List character images, Pawchive
+/// multi-image posts, itch.io collections, Itaku
+/// sections, Newgrounds Comics, WildDream Collection)
+/// also lists in Manga/Series, where it shows only its
+/// pools. Sources without pools (Tumblr, PawPalz,
+/// Hanime, Reddit, BOOTH, anthro.art, Bluesky feeds,
+/// Twitter lists, Inkbunny with no pool list, Weasyl,
+/// Rule34, Sheezy.Art, Picarto, Yiff Party, Custom
+/// Hosts) never enter: no pool is invented for them.
+/// Native Manga/Series and §992 dual sources are not
+/// solo-pools; they keep their full Manga menu.
+/// §1455: real and synthetic pools both enter, and
+/// Tailspace joins them — Manga Home shows its pools
+/// like a manga source Home shows series covers.
+bool isPoolsOnlyDualSource(String host, {Map<String, String>? headers}) {
+  if (isMangaSeriesSource(host, headers: headers)) return false;
+  final String bare = _bareHost(host);
+  const Set<String> booruPoolHosts = {
+    'e621.net',
+    'e926.net',
+    'blep.art',
+    'danbooru.donmai.us',
+  };
+  return booruPoolHosts.contains(bare) ||
+      isPhilomenaHost(host) ||
+      isFurAffinityHost(host) ||
+      isDeviantArtHost(host) ||
+      isYerfHost(host) ||
+      isPixivHost(host) ||
+      isWildDreamHost(host) ||
+      isSoFurryHost(host) ||
+      isFListHost(host) ||
+      isNewgroundsHost(host) ||
+      isPawchiveHost(host) ||
+      isItchHost(host) ||
+      isTailspaceHost(host) ||
+      isItakuHost(host);
+}
+
+/// §992/§1454: whether [host] lists in the Gallery
+/// variant ([mangaMode] false) or the Manga/Series
+/// variant (true). Dual sources answer true to both;
+/// §1454 solo-pools sources list in Gallery complete
+/// and in Manga/Series with pools only; every other
+/// source keeps its §707 single variant. The same
+/// saved identity lists in both — never a second
+/// account, session or favourites store.
 bool galleryVariantSourceVisible(
   String host, {
   Map<String, String>? headers,
   required bool mangaMode,
 }) => mangaMode
-    ? isMangaSeriesSource(host, headers: headers)
+    ? isMangaSeriesSource(host, headers: headers) ||
+          isPoolsOnlyDualSource(host, headers: headers)
     : isCommunityGallerySource(host, headers: headers);

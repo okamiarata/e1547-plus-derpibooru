@@ -89,6 +89,46 @@ final Map<int, String> _slugById = {};
 final Map<int, _Site> _siteById = {};
 final Map<int, Post> _knownPosts = {};
 
+/// §1460 (Okami 2027-01-02 10:20 CST, Android build
+/// §1433–§1445: «Al tocar un tag en vercomicsporno
+/// da error», No posts): detail/list chips were
+/// stored by visible label only and the href slug
+/// thrown away, so the tap rebuilt a guessed slug —
+/// chip `#Furry` href `/tags/furry-xxx/` searched
+/// `/tags/furry/`, chip `#Artista: Mr E` href
+/// `/tags/artista-mr-e/` searched `/artistas/mr-e/`
+/// (§1151 fixtures carry both shapes). Exact search
+/// token per site+category+normalized label, learned
+/// from the chip href itself; display tag unchanged.
+final Map<String, String> _tagSearchByKey = {};
+
+void _learnTagSearch(_Site site, String category, String label, String? href) {
+  if (href == null || href.trim().isEmpty) return;
+  final List<String> seg =
+      Uri.tryParse(Uri.parse(site.base).resolve(href).toString())?.pathSegments
+          .map(Uri.decodeComponent)
+          .where((e) => e.isNotEmpty)
+          .toList() ??
+      const [];
+  if (seg.length < 2) return;
+  final String first = seg.first.toLowerCase();
+  final String? token =
+      const {'tags', 'etiquetas', 'etiqueta', 'tag'}.contains(first)
+      ? 'tag:${seg[1]}'
+      : const {
+          'artistas',
+          'artista',
+          'autor',
+          'autores',
+          'artist',
+          'author',
+        }.contains(first)
+      ? 'artist:${seg[1]}'
+      : null;
+  if (token == null) return;
+  _tagSearchByKey['${site.base}|$category|${_tag(label)}'] = token;
+}
+
 /// §1395 (Okami 2027-01-01 14:53 CST, Android:
 /// «En ver comics porno no estan los tags», detalle
 /// «no artist» sin tags con el sitio mostrando chips
@@ -103,8 +143,7 @@ final Map<int, Post> _knownPosts = {};
 /// detail with no tags never skeletons forever
 /// (§1090).
 bool isVerPartialPost(Post post) =>
-    post.relationships.parentId == null &&
-    post.relationships.children.isEmpty;
+    post.relationships.parentId == null && post.relationships.children.isEmpty;
 
 void _register(_Site site, Post post, String slug) {
   _slugById[post.id] = slug;
@@ -415,8 +454,15 @@ List<Post> _parseList(_Site site, String html) {
       ).firstMatch(label);
       if (artistChip != null) {
         cardArtist ??= artistChip.group(1)!.trim();
+        _learnTagSearch(
+          site,
+          'artist',
+          artistChip.group(1)!.trim(),
+          chip.attributes['href'],
+        );
       } else if (!cardTags.contains(label)) {
         cardTags.add(label);
+        _learnTagSearch(site, 'general', label, chip.attributes['href']);
       }
     }
     add(
@@ -474,7 +520,7 @@ List<Post> parseVerMangaPornoList(String html) => _parseList(_manga, html);
   // title bracket `[Circle (Artist)]` / `[Artist]`.
   final List<String> tags = [];
   String? artist;
-  void addTag(String raw) {
+  void addTag(String raw, {String? href}) {
     String label = raw.trim().replaceFirst(RegExp(r'^#'), '').trim();
     if (label.isEmpty) return;
     final RegExpMatch? artistChip = RegExp(
@@ -483,8 +529,10 @@ List<Post> parseVerMangaPornoList(String html) => _parseList(_manga, html);
     ).firstMatch(label);
     if (artistChip != null) {
       artist ??= artistChip.group(1)!.trim();
+      _learnTagSearch(site, 'artist', artistChip.group(1)!.trim(), href);
       return;
     }
+    _learnTagSearch(site, 'general', label, href);
     if (!tags.any((t) => _tag(t) == _tag(label))) tags.add(label);
   }
 
@@ -501,7 +549,7 @@ List<Post> parseVerMangaPornoList(String html) => _parseList(_manga, html);
     'a.pp-tag[href], a[rel~="tag"][href], a[class*="tag"][href]',
   )) {
     if (inRelatedCard(a)) continue;
-    addTag(a.text);
+    addTag(a.text, href: a.attributes['href']);
   }
   // §1395: current PanelPress chips can be plain
   // button/span pills, not anchors.
@@ -523,7 +571,10 @@ List<Post> parseVerMangaPornoList(String html) => _parseList(_manga, html);
             seg.first == 'etiquetas' ||
             seg.first == 'etiqueta' ||
             seg.first == 'tag')) {
-      addTag(a.text.trim().isEmpty ? seg[1].replaceAll('-', ' ') : a.text);
+      addTag(
+        a.text.trim().isEmpty ? seg[1].replaceAll('-', ' ') : a.text,
+        href: a.attributes['href'],
+      );
     }
     if (seg.length >= 2 &&
         (seg.first == 'artistas' ||
@@ -544,6 +595,9 @@ List<Post> parseVerMangaPornoList(String html) => _parseList(_manga, html);
                   '',
                 )
                 .trim();
+      if (artist != null) {
+        _learnTagSearch(site, 'artist', artist!, a.attributes['href']);
+      }
     }
   }
   for (final Element meta in doc.querySelectorAll(
@@ -570,9 +624,7 @@ List<Post> parseVerMangaPornoList(String html) => _parseList(_manga, html);
     ).firstMatch(title.trim());
     final String? inside = bracket?.group(1)?.trim();
     if (inside != null && inside.isNotEmpty) {
-      final RegExpMatch? circle = RegExp(
-        r'\(([^)]+)\)\s*$',
-      ).firstMatch(inside);
+      final RegExpMatch? circle = RegExp(r'\(([^)]+)\)\s*$').firstMatch(inside);
       artist = (circle?.group(1) ?? inside).trim();
     }
   }
@@ -778,14 +830,17 @@ Future<String> _fetchHtml(
 }) async {
   // Guest-honest: no sign-in exists to reconnect
   // (§1042), so the error names the answer and Retry.
-  String guestError(int? status) =>
-      verGuestError(site.name, status);
+  String guestError(int? status) => verGuestError(site.name, status);
   Future<String> hiddenOrThrow(int? status) async {
     try {
       final String? hidden = await verGuestHiddenDocument(site, url);
       site.logger.info(
         '${site.name} leg=hidden '
-        'outcome=${hidden != null ? 'ok' : websiteDocumentReader == null ? 'no-reader' : 'unusable'} '
+        'outcome=${hidden != null
+            ? 'ok'
+            : websiteDocumentReader == null
+            ? 'no-reader'
+            : 'unusable'} '
         'status=$status '
         'cards=${hidden == null ? 0 : 'pp-card'.allMatches(hidden).length}',
       );
@@ -864,10 +919,10 @@ String _listUrl(_Site site, String tags, int page) {
   }
   final String suffix = page > 1 ? 'page/$page/' : '';
   if (artist != null && text.isEmpty && site.detailPrefix.isEmpty) {
-    return '${site.base}/artistas/$artist/$suffix';
+    return '${site.base}/artistas/${Uri.encodeComponent(artist)}/$suffix';
   }
   if (tag != null && text.isEmpty) {
-    return '${site.base}/tags/$tag/$suffix';
+    return '${site.base}/tags/${Uri.encodeComponent(tag)}/$suffix';
   }
   if (text.isEmpty && tag == null && artist == null) {
     return page > 1
@@ -888,6 +943,17 @@ String _listUrl(_Site site, String tags, int page) {
 /// `/artistas/<x>`; VerMangaPorno artist chips are
 /// tags, so `tag:artist-<x>`), never a bare title word.
 String verTagSearchTag(String host, String category, String tag) {
+  // §1460: exact href slug learned at parse wins over
+  // the label-derived guess (furry → furry-xxx,
+  // artista chip → tags/artista-mr-e).
+  final String base = isVerComicsPornoHost(host)
+      ? verComicsPornoBaseUrl
+      : verMangaPornoBaseUrl;
+  final String? learned =
+      _tagSearchByKey['$base|$category|${_tag(tag)}'] ??
+      _tagSearchByKey['$base|general|${_tag(tag)}'] ??
+      _tagSearchByKey['$base|artist|${_tag(tag)}'];
+  if (learned != null) return learned;
   if (category == 'artist') {
     return isVerComicsPornoHost(host) ? 'artist:$tag' : 'tag:artist-$tag';
   }
@@ -931,6 +997,47 @@ Future<List<Post>> _search(
     if (hidden != null) posts = _parseList(site, hidden);
     if (posts.isEmpty) {
       throw VerComicsPornoException(verGuestError(site.name, null));
+    }
+  }
+  // §1460: a tapped tag/artist page reading empty is
+  // never the honest end — the comic it came from
+  // exists. Cards present but unparsed = markup
+  // drift: hidden guest leg once. Still empty (slug
+  // drift, accent label): WordPress search form for
+  // the same words, logged, never silent No posts.
+  if (posts.isEmpty &&
+      page == 1 &&
+      RegExp(r'(?:tag|artist|etiqueta|artista):').hasMatch(tags)) {
+    if (html.contains('pp-card')) {
+      final String? hidden = await verGuestHiddenDocument(
+        site,
+        _listUrl(site, tags, page),
+      ).catchError((Object _) => null);
+      if (hidden != null) posts = _parseList(site, hidden);
+      site.logger.info(
+        '${site.name} leg=hidden outcome=tag-empty-listing '
+        'cards=${hidden == null ? 0 : 'pp-card'.allMatches(hidden).length} '
+        'posts=${posts.length}',
+      );
+    }
+    if (posts.isEmpty) {
+      final String words = tags
+          .replaceAll(RegExp(r'(?:tag|artist|etiqueta|artista):'), '')
+          .replaceAll(RegExp(r'[_-]+'), ' ')
+          .trim();
+      if (words.isNotEmpty) {
+        final String fallbackHtml = await _fetchHtml(
+          site,
+          dio,
+          _listUrl(site, words, page),
+          cancelToken: cancelToken,
+        );
+        posts = _parseList(site, fallbackHtml);
+        site.logger.info(
+          '${site.name} leg outcome=tag-search-fallback '
+          'posts=${posts.length}',
+        );
+      }
     }
   }
   site.logger.info(

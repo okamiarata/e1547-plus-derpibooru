@@ -3950,6 +3950,19 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   // filter_params gaming/multistream/commissions;
   // Contenido adulto rides the app NSFW switch).
   final Set<String> _picartoFilters = {};
+  // §1456: heart state this page confirmed, over the
+  // entry's own reported state (Pony.fm is_favourited)
+  // and the saved liked list.
+  final Map<String, bool> _likeOverrides = {};
+  // §1457: Pony.fm top tab (Songs/Albums/Playlists/
+  // Artists/Favoritos) above the listing.
+  late String _ponyFmTab = widget.initialMode == StreamingBrowseMode.favourites
+      ? 'favourites'
+      : 'songs';
+
+  bool _entryLiked(StreamingEntry entry, List<String> liked) =>
+      _likeOverrides[_likeKey(entry)] ??
+      (liked.contains(_likeKey(entry)) || entry.liked);
 
   String get _sectionVariant =>
       _source.kind == StreamingSourceKind.picarto &&
@@ -4051,6 +4064,10 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                   // §1422: Pony.fm Home/Hot paginate
                   // ?page=<n> (HAR page 2).
                   (_source.kind == StreamingSourceKind.ponyFm &&
+                      // §1457: only Songs paginates; Albums/
+                      // Playlists/Artists/Favoritos tabs must
+                      // never append Home songs on scroll.
+                      _ponyFmTab == 'songs' &&
                       (_mode == StreamingBrowseMode.newStreams ||
                           _mode == StreamingBrowseMode.popular))) ||
               // §859: Anikoto rooms paginate ?page=<n>.
@@ -4257,6 +4274,16 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         _mode,
         nsfwAllowed: !nsfwHiddenSwitch.value,
       );
+    }
+    // §1457: Pony.fm top tabs load their own HAR
+    // section (Albums/Playlists/Artists folders,
+    // Favoritos account list); Songs keeps Home/Hot.
+    if (_source.kind == StreamingSourceKind.ponyFm &&
+        widget.path == null &&
+        widget.channel == null &&
+        _searchQuery.trim().isEmpty &&
+        _ponyFmTab != 'songs') {
+      return browsePonyFmTab(_source, _ponyFmTab);
     }
     // §1097: Hanimu Favourites is the account liked
     // list (guest gets the sign-in + Bookmarks
@@ -5237,7 +5264,42 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     );
   }
 
-  Future<void> _play(StreamingEntry entry) async {
+  /// §1458: one visible entry as a bar/queue item, so
+  /// the tapped song and its queue siblings are built
+  /// identically (like state, tags, host).
+  PlaylistItem _playlistItemForEntry(StreamingEntry entry, String playUrl) {
+    return PlaylistItem(
+      title: entry.title,
+      mediaKind: entry.mediaKind,
+      sourceKind: entry.playlistSourceKind,
+      artist: entry.author.isNotEmpty ? entry.author : _source.name,
+      sourceHost: Uri.tryParse(_source.baseUrl)?.host ?? '',
+      url: playUrl,
+      thumbnailUrl: entry.secretUrl ? '' : entry.thumbnailUrl,
+      nsfw: entry.nsfw,
+      liked:
+          streamingHeartVisible(_source, entry) &&
+          _entryLiked(
+            entry,
+            context.read<Settings>().likedStreamingEntries.value,
+          ),
+      tags: [
+        switch (entry.playlistSourceKind) {
+          PlaylistSourceKind.podcast => 'podcast',
+          PlaylistSourceKind.radio => 'radio',
+          _ => 'streaming',
+        },
+        if (entry.isLive) 'live',
+        ...entry.tags,
+      ],
+      description: entry.description,
+    );
+  }
+
+  Future<void> _play(
+    StreamingEntry entry, {
+    List<StreamingEntry> visible = const [],
+  }) async {
     // §708: a category folder searches that category
     // in this same source.
     if (entry.url.startsWith('fluffy-category://')) {
@@ -5350,36 +5412,20 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     // official embed URL (/embed/<slug>?controls=0);
     // it is never rewritten to an episode page here.
     if (!mounted) return;
-    final PlaylistItem item = PlaylistItem(
-      title: entry.title,
-      mediaKind: entry.mediaKind,
-      sourceKind: entry.playlistSourceKind,
-      artist: entry.author.isNotEmpty ? entry.author : _source.name,
-      sourceHost: Uri.tryParse(_source.baseUrl)?.host ?? '',
-      url: playUrl,
-      thumbnailUrl: entry.secretUrl ? '' : entry.thumbnailUrl,
-      nsfw: entry.nsfw,
-      // §698: the bar heart starts from the card's like
-      // state, and a live entry carries its live tag so
-      // the bar shows LIVE instead of a fake progress.
-      liked:
-          streamingLikeSyncsWithAccount(_source) &&
-          context.read<Settings>().likedStreamingEntries.value.contains(
-            _likeKey(entry),
-          ),
-      tags: [
-        switch (entry.playlistSourceKind) {
-          PlaylistSourceKind.podcast => 'podcast',
-          PlaylistSourceKind.radio => 'radio',
-          _ => 'streaming',
-        },
-        if (entry.isLive) 'live',
-        // §1071: site tags the source page names
-        // (HentaiDB series), beside the kind tags.
-        ...entry.tags,
-      ],
-      description: entry.description,
-    );
+    final PlaylistItem item = _playlistItemForEntry(entry, playUrl);
+    // §1458 (Okami 2027-01-02 10:14 CST): opening a song
+    // from its list queues the visible list, so the bar
+    // auto-advances to the next song when it finishes
+    // (loop modes excepted). Before this the item opened
+    // alone and playback just stopped at the end.
+    final ({List<PlaylistItem> queue, int index}) built =
+        entry.isLive || entry.isFolder
+        ? (queue: const <PlaylistItem>[], index: -1)
+        : visiblePlaybackQueue([
+            for (final StreamingEntry sibling in visible)
+              if (!sibling.isFolder && !sibling.isLive && !sibling.needsSignIn)
+                _playlistItemForEntry(sibling, sibling.url),
+          ], item);
     // §674: same Gallery viewer/detail/controls as
     // every Multimedia item — never a separate Streaming
     // interface and never a bare external launch.
@@ -5388,12 +5434,25 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     await openPlaylistItem(
       context,
       item,
+      queue: built.queue,
+      queueIndex: built.index,
       // §800: no local like in the bar either; without an
       // account-synced like the bar heart hides.
-      onToggleLike: streamingLikeSyncsWithAccount(_source)
-          ? (_, liked) => _setStreamingLike(entry, liked)
+      // §1456: Pony.fm songs carry the heart guest too;
+      // tapping signs in first, then writes (no local).
+      // §1458: after auto-advance the bar heart belongs
+      // to the song now playing, resolved from the
+      // visible list by its URL — never the first tap.
+      onToggleLike: streamingHeartVisible(_source, entry)
+          ? (playing, liked) => _setStreamingLike(
+              visible.firstWhere(
+                (sibling) => sibling.url == playing.playableUrl,
+                orElse: () => entry,
+              ),
+              liked,
+            )
           : null,
-      hideLike: !streamingLikeSyncsWithAccount(_source),
+      hideLike: !streamingHeartVisible(_source, entry),
       // §698: artist row/tag in the detail opens this
       // channel's profile in its own source.
       onOpenArtist: _channelOf(entry) == null
@@ -5798,8 +5857,24 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   Future<void> _setStreamingLike(StreamingEntry entry, bool liked) async {
     final Settings settings = context.read<Settings>();
     final String key = _likeKey(entry);
-    final bool current = settings.likedStreamingEntries.value.contains(key);
+    final bool current = _entryLiked(
+      entry,
+      settings.likedStreamingEntries.value,
+    );
     if (current == liked) return;
+    // §1456: guest Pony.fm heart signs in first (real
+    // Poniverse round-trip §1445), then the toggle
+    // below writes; cancelling leaves no local like.
+    if (_source.kind == StreamingSourceKind.ponyFm && !_source.isSignedIn) {
+      await _signIn();
+      if (!mounted || !_source.isSignedIn) {
+        throw StateError(
+          'Pony.fm favourites need your website session; '
+          'sign in in Edit account. Bookmarks saves '
+          'locally meanwhile.',
+        );
+      }
+    }
     if (_source.kind == StreamingSourceKind.hentaiHaven && _source.isSignedIn) {
       await hentaiHavenSetAction(
         _source,
@@ -5850,14 +5925,14 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       next.remove(key);
     }
     settings.likedStreamingEntries.value = next;
+    if (mounted) setState(() => _likeOverrides[key] = liked);
   }
 
   Future<void> _toggleLike(StreamingEntry entry) async {
-    final bool nowLiked = !context
-        .read<Settings>()
-        .likedStreamingEntries
-        .value
-        .contains(_likeKey(entry));
+    final bool nowLiked = !_entryLiked(
+      entry,
+      context.read<Settings>().likedStreamingEntries.value,
+    );
     try {
       await _setStreamingLike(entry, nowLiked);
     } on Object catch (e) {
@@ -6342,6 +6417,47 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                 ],
               ),
             ),
+          // §1457: Pony.fm Songs/Albums/Playlists/
+          // Artists/Favoritos above the listing (Okami
+          // 2027-01-02 10:13 CST), Gallery button design,
+          // sideways scroll when they do not fit.
+          if (_source.kind == StreamingSourceKind.ponyFm &&
+              widget.path == null &&
+              widget.channel == null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final (String label, String tab) in ponyFmTopTabs) ...[
+                      CenteredChoiceChip(
+                        icon: switch (tab) {
+                          'albums' => Icons.album_outlined,
+                          'playlists' => Icons.queue_music_outlined,
+                          'artists' => Icons.people_outline,
+                          'favourites' => Icons.favorite_border,
+                          _ => Icons.music_note_outlined,
+                        },
+                        label: context.tr(label),
+                        selected: _ponyFmTab == tab,
+                        onSelected: (_) => setState(() {
+                          _ponyFmTab = tab;
+                          _mode = tab == 'favourites'
+                              ? StreamingBrowseMode.favourites
+                              : StreamingBrowseMode.newStreams;
+                          _searchQuery = '';
+                          _searchController.clear();
+                          _searchOpen = false;
+                          _future = _load();
+                        }),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           // §866: Picarto Home filters (HAR
           // filter_params): Gaming / Multistream /
           // Commissions toggles; Adult mirrors the app
@@ -6566,12 +6682,10 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                   // only where it syncs with the
                                   // account; anime series get the
                                   // Bookmarks button instead.
-                                  liked: liked.contains(_likeKey(entry)),
+                                  liked: _entryLiked(entry, liked),
                                   onLike:
                                       entry.isGroupFolder ||
-                                          !streamingLikeSyncsWithAccount(
-                                            _source,
-                                          )
+                                          !streamingHeartVisible(_source, entry)
                                       ? null
                                       : () => _toggleLike(entry),
                                   onBookmark:
@@ -6587,7 +6701,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                           watchLater: false,
                                           bookmark: true,
                                         ),
-                                  onTap: () => _play(entry),
+                                  onTap: () => _play(entry, visible: entries),
                                   menuWidget: PopupMenuButton<String>(
                                     icon: const Icon(
                                       Icons.more_vert,
@@ -6635,7 +6749,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                             ? const []
                                             : [entry.thumbnailUrl],
                                       ),
-                                      _ => _play(entry),
+                                      _ => _play(entry, visible: entries),
                                     },
                                     itemBuilder: (context) => [
                                       PopupMenuItem(
@@ -6759,7 +6873,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                             return Card(
                               clipBehavior: Clip.antiAlias,
                               child: InkWell(
-                                onTap: () => _play(entry),
+                                onTap: () => _play(entry, visible: entries),
                                 child: Stack(
                                   fit: StackFit.expand,
                                   children: [
@@ -6871,8 +6985,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                   // button takes its place
                                                   // (live keeps Subscribe
                                                   // locally below).
-                                                  if (streamingLikeSyncsWithAccount(
+                                                  if (streamingHeartVisible(
                                                     _source,
+                                                    entry,
                                                   ))
                                                     ValueListenableBuilder<
                                                       List<String>
@@ -6882,8 +6997,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                           .likedStreamingEntries,
                                                       builder: (context, liked, _) {
                                                         final bool isLiked =
-                                                            liked.contains(
-                                                              _likeKey(entry),
+                                                            _entryLiked(
+                                                              entry,
+                                                              liked,
                                                             );
                                                         return IconButton(
                                                           visualDensity:
@@ -7137,7 +7253,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                                         _sendCreatorToPodcast(
                                                           entry,
                                                         ),
-                                                      _ => _play(entry),
+                                                      _ => _play(entry, visible: entries),
                                                     },
                                                     itemBuilder: (context) => [
                                                       PopupMenuItem(

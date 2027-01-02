@@ -1470,6 +1470,7 @@ class StreamingEntry {
     this.isGroupFolder = false,
     this.description = '',
     this.tags = const [],
+    this.liked = false,
   });
 
   final String title;
@@ -1521,6 +1522,12 @@ class StreamingEntry {
   /// they travel to the detail, never invented.
   final String description;
   final List<String> tags;
+
+  /// §1456: account favourite state the source itself
+  /// reported for this entry (Pony.fm user_data.
+  /// is_favourited in the HAR props), never a local
+  /// like invented by the app.
+  final bool liked;
 
   /// §495: the body for Share/Export. The entry itself
   /// carries no description or tags, so the document states
@@ -6762,6 +6769,9 @@ StreamingEntry? ponyFmTrackEntry(
     category: genreName,
     creatorId: _ponyFmStr(user, 'url'),
     originId: 'track:${track['id']}',
+    liked:
+        _ponyFmMap(track['user_data'])['is_favourited'] == true ||
+        track['is_favourited'] == true,
     tags: [if (genreName.isNotEmpty) genreName],
   );
 }
@@ -6789,6 +6799,9 @@ StreamingEntry? ponyFmCollectionFolder(
     author: _ponyFmStr(user, 'name'),
     category: type == 'album' ? 'Album' : 'Playlist',
     originId: '$type:${row['id']}',
+    liked:
+        _ponyFmMap(row['user_data'])['is_favourited'] == true ||
+        row['is_favourited'] == true,
   );
 }
 
@@ -6912,6 +6925,42 @@ Future<List<StreamingEntry>> _browsePonyFm(
   }
   return _browsePonyFmSection(source, StreamingBrowseMode.newStreams, dio: dio);
 }
+
+/// §1457 (Okami 2027-01-02 10:13 CST): top buttons
+/// above the Pony.fm listing — Songs / Albums /
+/// Playlists / Artists / Favoritos — instead of only
+/// songs with the rest buried in side-menu Categories.
+/// Routes are the HAR ones (tracks, albums, playlists,
+/// artists, <user>/favourites); Favoritos is the
+/// account section, guest gets its sign-in notice,
+/// never a local-like list.
+const List<(String, String)> ponyFmTopTabs = [
+  ('Songs', 'songs'),
+  ('Albums', 'albums'),
+  ('Playlists', 'playlists'),
+  ('Artists', 'artists'),
+  ('Favoritos', 'favourites'),
+];
+
+Future<List<StreamingEntry>> browsePonyFmTab(
+  StreamingSource source,
+  String tab, {
+  Dio? dio,
+}) => switch (tab) {
+  'albums' => _browsePonyFm(source, dio: dio, path: '$ponyFmOrigin/albums'),
+  'playlists' => _browsePonyFm(
+    source,
+    dio: dio,
+    path: '$ponyFmOrigin/playlists',
+  ),
+  'artists' => _browsePonyFm(source, dio: dio, path: '$ponyFmOrigin/artists'),
+  'favourites' => _browsePonyFmSection(
+    source,
+    StreamingBrowseMode.favourites,
+    dio: dio,
+  ),
+  _ => _browsePonyFmSection(source, StreamingBrowseMode.newStreams, dio: dio),
+};
 
 Future<List<StreamingEntry>> _browsePonyFmSection(
   StreamingSource source,
@@ -13627,6 +13676,25 @@ bool streamingLikeSyncsWithAccount(StreamingSource source) =>
         // §1422: heart = POST /api/web/favourites/toggle
         // confirmed by is_favourited (HAR), account only.
         source.kind == StreamingSourceKind.ponyFm);
+
+/// §1456 (Okami 2027-01-02 10:11 CST: «Las canciones
+/// de pony fm no traen like»): a Pony.fm track/album/
+/// playlist always carries its heart — guest included —
+/// because the favourite write is real (HAR toggle);
+/// tapping it guest signs in first, then writes, never
+/// a local like. Artist folders have no favourite
+/// target in the HAR, so no heart there. Every other
+/// source keeps the §800 gate above.
+bool streamingHeartVisible(StreamingSource source, [StreamingEntry? entry]) {
+  if (streamingLikeSyncsWithAccount(source)) return true;
+  if (source.kind != StreamingSourceKind.ponyFm || entry == null) {
+    return false;
+  }
+  final List<String> parts = entry.originId.split(':');
+  return parts.length == 2 &&
+      const {'track', 'album', 'playlist'}.contains(parts.first) &&
+      int.tryParse(parts[1]) != null;
+}
 
 String twitchOAuthAuthorizeUrl({String state = ''}) =>
     Uri.https('id.twitch.tv', '/oauth2/authorize', {

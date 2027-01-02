@@ -4781,6 +4781,31 @@ class PostClient {
         cancelToken: cancelToken,
       );
     }
+    if (_isTumblr) {
+      // §1447 (Okami 2027-01-02 09:50 CST, Android
+      // build §1433–§1445: «Y favoritos no aparece»,
+      // Failed to load posts): no Tumblr branch here
+      // meant Favorites fell through to the generic
+      // e621 `/favorites.json` on tumblr.com (the
+      // Newgrounds §816 / Weasyl §1195 twin), even
+      // though `fav:me` search already routes to
+      // `user/likes` (§978 website, §1304 OAuth
+      // offset). Favorites are the account's likes;
+      // guest has none — Bookmarks, no local like.
+      if (!hasTumblrOAuth(identity.headers) &&
+          !hasCustomHostSession(identity.headers)) {
+        throw UnsupportedError(
+          'Los favoritos de Tumblr necesitan tu sesión '
+          'OAuth o web en Editar cuenta. Sin sesión '
+          'usa Bookmarks.',
+        );
+      }
+      return _searchTumblr(
+        page: page,
+        query: {'tags': 'fav:me'},
+        cancelToken: cancelToken,
+      );
+    }
     if (_isFList) {
       // Favorites = bookmarked characters' images.
       return _searchFList(
@@ -12112,7 +12137,12 @@ class PostClient {
     return posts;
   }
 
-  final Map<String, List<String?>> _tumblrNextHrefs = {};
+  // §1446: shared across client instances (keyed by
+  // identity host+username below) — a per-client map
+  // lost the cursor chain on every rebuild/restart
+  // while the stored first page survived, so scroll
+  // page 2 returned [] and «No more posts».
+  static final Map<String, List<String?>> _tumblrNextHrefs = {};
   String? _tumblrCsrf;
   // §1400: signed marker of the dashboard the csrf
   // came from; guest csrf also reads present.
@@ -12291,9 +12321,9 @@ class PostClient {
     // numeric id; retry once after a forced refresh.
     bool oauthAttempted = false;
     if (target == null) {
-      Logger('TumblrLike').info(
-        'TumblrLike leg=oauth outcome=no-target like=$like',
-      );
+      Logger(
+        'TumblrLike',
+      ).info('TumblrLike leg=oauth outcome=no-target like=$like');
     } else {
       for (int attempt = 0; attempt < 2; attempt++) {
         final TumblrOAuthSession? oauth = await _tumblrOAuth(
@@ -12510,7 +12540,9 @@ class PostClient {
           tumblrApiRouteForTags(tags, username: identity.username);
       if (route != null) {
         final int pageNumber = page ?? 1;
-        final String cacheKey = '${route.path}?${route.query}';
+        final String cacheKey =
+            '${identity.host}|${identity.username}|'
+            '${route.path}?${route.query}';
         String? url;
         // §1326: OAuth offset routes (dashboard/likes/
         // blog) paginate from the page number; waiting
@@ -12521,9 +12553,28 @@ class PostClient {
             !tumblrOAuthSession.refreshDead &&
             tumblrOAuthOffsetPaginated(route);
         if (pageNumber > 1 && !oauthOffset) {
-          final List<String?> chain = _tumblrNextHrefs[cacheKey] ?? const [];
-          if (pageNumber - 2 >= chain.length || chain[pageNumber - 2] == null) {
-            return const [];
+          List<String?> chain = _tumblrNextHrefs[cacheKey] ?? const [];
+          if (tumblrCursorChainMissing(chain, pageNumber)) {
+            // §1446: cold chain (stored page 1, fresh
+            // client) — rebuild the missing link from
+            // the previous page instead of silently
+            // ending the grid. Recursion is bounded by
+            // the page number; a previous page with no
+            // cursor is the honest end, logged.
+            await _searchTumblr(
+              page: pageNumber - 1,
+              query: query,
+              cancelToken: cancelToken,
+            );
+            chain = _tumblrNextHrefs[cacheKey] ?? const [];
+            Logger('TumblrFeed').info(
+              'TumblrFeed leg=cursor outcome='
+              '${tumblrCursorChainMissing(chain, pageNumber) ? 'no-cursor' : 'chain-rebuilt'} '
+              'route=${route.path} page=$pageNumber',
+            );
+            if (tumblrCursorChainMissing(chain, pageNumber)) {
+              return const [];
+            }
           }
           url = chain[pageNumber - 2];
         }
@@ -12935,6 +12986,7 @@ class PostClient {
       bool hiddenRotated = false;
       bool hiddenSigned = false;
       int hiddenMe = 0;
+      String hiddenCred = '';
       Object? hiddenData;
       if (decoded is Map) {
         hiddenStatus = decoded['status'] is num
@@ -12954,9 +13006,8 @@ class PostClient {
         // seed-not-landing, never values.
         hiddenRotated = decoded['rotated'] == true;
         hiddenSigned = decoded['signed'] == true;
-        hiddenMe = decoded['me'] is num
-            ? (decoded['me'] as num).round()
-            : 0;
+        hiddenMe = decoded['me'] is num ? (decoded['me'] as num).round() : 0;
+        hiddenCred = decoded['cred']?.toString() ?? '';
         final Object? body = decoded['body'];
         if (body is String && body.isNotEmpty) {
           // §1170: a wall/login HTML body must read as
@@ -12981,6 +13032,7 @@ class PostClient {
         'token=${hasToken ? 'present' : 'none'} '
         'tries=$hiddenTries data=$hiddenDataCount lens=$hiddenLens '
         'rotated=$hiddenRotated signed=$hiddenSigned me=$hiddenMe '
+        'cred=$hiddenCred '
         'seeded=${seed.length} storage=${storage.length}',
       );
       if (!hiddenEmpty) return hiddenData;

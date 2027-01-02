@@ -75,6 +75,24 @@ bool _visibleInStreaming(BuildContext context) =>
 bool _visibleInManga(BuildContext context) =>
     _drawerMode(context) == DrawerMode.manga;
 
+/// §1454/§1455: Manga/Series with a solo-pools dual
+/// source active (e621, Derpibooru, FurAffinity,
+/// Tailspace and every Gallery source with pools
+/// wired, real or synthetic): Home appears like a
+/// manga source Home but shows only pools, the side
+/// menu reduces to Home + My Pools + Bookmarks +
+/// Subscriptions and landing routes open Pools, never
+/// the Gallery feed or Home posts. In Gallery the
+/// same identity stays complete.
+bool _mangaPoolsOnly(BuildContext context) {
+  if (!_visibleInManga(context)) return false;
+  final Identity identity = context.watch<IdentityClient>().identity;
+  return isPoolsOnlyDualSource(identity.host, headers: identity.headers);
+}
+
+bool _visibleInMangaFull(BuildContext context) =>
+    _visibleInManga(context) && !_mangaPoolsOnly(context);
+
 /// §710: kind of the last opened Streaming source;
 /// its family shapes the side menu sections.
 StreamingSourceKind? _activeStreamingKind(BuildContext context) =>
@@ -135,7 +153,11 @@ bool _signedIn(BuildContext context) {
 }
 
 bool _visibleAccount(BuildContext context) =>
-    _visibleInGalleryVariant(context) && _signedIn(context);
+    _visibleInGalleryVariant(context) &&
+    _signedIn(context) &&
+    // §1454: no Post Updates/Follows/Comic Updates
+    // leak into a solo-pools Manga menu.
+    !_mangaPoolsOnly(context);
 
 /// §324/§325: Follows/Post Updates/Comic Updates only where
 /// the original source lets you follow artist profiles.
@@ -218,7 +240,8 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     // and back.
     builder: (context) => switch (_drawerMode(context)) {
       DrawerMode.viewer => const HomePage(),
-      DrawerMode.manga => const HomePage(),
+      DrawerMode.manga =>
+        _mangaPoolsOnly(context) ? const PoolsPage() : const HomePage(),
       DrawerMode.creator => const CreatorHomePage(),
       DrawerMode.characters => const CharactersHomePage(),
       DrawerMode.feeds => const FeedsPage(manage: false),
@@ -445,7 +468,8 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     // Home.
     builder: (context) => switch (_drawerMode(context)) {
       DrawerMode.viewer => const PostsPage(),
-      DrawerMode.manga => const PostsPage(),
+      DrawerMode.manga =>
+        _mangaPoolsOnly(context) ? const PoolsPage() : const PostsPage(),
       DrawerMode.creator => const CreatorSearchPage(),
       DrawerMode.characters => const CharactersSearchPage(),
       DrawerMode.feeds => const FeedsSearchPage(),
@@ -745,7 +769,11 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/manga/home',
     name: 'Home',
     icon: const Icon(Icons.home),
-    builder: (context) => const HomePage(),
+    // §1455: Home stays in the Manga menu for
+    // solo-pools sources, showing pools like a manga
+    // source Home shows series — never Home posts.
+    builder: (context) =>
+        _mangaPoolsOnly(context) ? const PoolsPage() : const HomePage(),
     unique: true,
     group: _drawerDiscoveryGroup,
     visible: _visibleInManga,
@@ -754,10 +782,11 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/manga/hot',
     name: 'Hot',
     icon: const Icon(Icons.whatshot),
-    builder: (context) => const HotPage(),
+    builder: (context) =>
+        _mangaPoolsOnly(context) ? const PoolsPage() : const HotPage(),
     unique: true,
     group: _drawerDiscoveryGroup,
-    visible: _visibleInManga,
+    visible: _visibleInMangaFull,
   ),
   NamedRouterDrawerDestination(
     path: '/manga/random',
@@ -765,29 +794,33 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     icon: const Icon(Icons.shuffle),
     // §719: one manga at random like the MangaDex
     // button, not a random-ordered grid.
-    builder: (context) => const MangaRandomPage(),
+    builder: (context) =>
+        _mangaPoolsOnly(context) ? const PoolsPage() : const MangaRandomPage(),
     unique: true,
     group: _drawerDiscoveryGroup,
-    visible: _visibleInManga,
+    visible: _visibleInMangaFull,
   ),
   NamedRouterDrawerDestination(
     path: '/manga/categories',
     name: 'Categories',
     icon: const Icon(Icons.category_outlined),
     // §716: ToonKotsu Genres/Themes columns.
-    builder: (context) => const MangaCategoriesPage(),
+    builder: (context) => _mangaPoolsOnly(context)
+        ? const PoolsPage()
+        : const MangaCategoriesPage(),
     unique: true,
     group: _drawerDiscoveryGroup,
-    visible: _visibleInManga,
+    visible: _visibleInMangaFull,
   ),
   NamedRouterDrawerDestination(
     path: '/manga/search',
     name: 'Search',
     icon: const Icon(Icons.search),
-    builder: (context) => const PostsPage(),
+    builder: (context) =>
+        _mangaPoolsOnly(context) ? const PoolsPage() : const PostsPage(),
     unique: true,
     group: _drawerDiscoveryGroup,
-    visible: _visibleInManga,
+    visible: _visibleInMangaFull,
   ),
   NamedRouterDrawerDestination(
     path: '/manga/favourites',
@@ -795,8 +828,9 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     icon: const Icon(Icons.favorite),
     // §720: ToonKotsu Favourites are its Library Liked;
     // MangaDex has none and the entry hides there.
-    builder: (context) =>
-        isToonkotsuHost(context.read<IdentityClient>().identity.host)
+    builder: (context) => _mangaPoolsOnly(context)
+        ? const PoolsPage()
+        : isToonkotsuHost(context.read<IdentityClient>().identity.host)
         ? const MangaStatusPage(
             initialToonkotsuStatus: ToonkotsuLibraryStatus.liked,
             title: 'Favourites',
@@ -805,7 +839,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     unique: true,
     group: _drawerDiscoveryGroup,
     visible: (context) {
-      if (!_visibleInManga(context)) return false;
+      if (!_visibleInMangaFull(context)) return false;
       final Identity identity = context.watch<IdentityClient>().identity;
       if (!_signedIn(context) &&
           !isRule34Host(identity.host) &&
@@ -823,10 +857,12 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     name: 'Updates',
     icon: const Icon(Icons.people_outline),
     // §714: Updates — new chapters of followed manga.
-    builder: (context) => const MangaFollowingPage(),
+    builder: (context) => _mangaPoolsOnly(context)
+        ? const PoolsPage()
+        : const MangaFollowingPage(),
     unique: true,
     group: _drawerDiscoveryGroup,
-    visible: _visibleInManga,
+    visible: _visibleInMangaFull,
   ),
   // §1261/§1262 enmienda (Okami 2026-12-30
   // 19:43 CST): MyGallery follows live at
@@ -836,11 +872,13 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/manga/follows',
     name: 'Follows',
     icon: const Icon(Icons.people),
-    builder: (context) => const _MyGalleryFollowsPage(),
+    builder: (context) => _mangaPoolsOnly(context)
+        ? const PoolsPage()
+        : const _MyGalleryFollowsPage(),
     unique: true,
     group: _drawerDiscoveryGroup,
     visible: (context) =>
-        _visibleInManga(context) &&
+        _visibleInMangaFull(context) &&
         _signedIn(context) &&
         isMyGalleryHost(context.watch<IdentityClient>().identity.host),
   ),
@@ -849,10 +887,11 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     name: 'Status',
     icon: const Icon(Icons.playlist_play),
     // §714: MangaDex Library categories, not Bookmarks.
-    builder: (context) => const MangaStatusPage(),
+    builder: (context) =>
+        _mangaPoolsOnly(context) ? const PoolsPage() : const MangaStatusPage(),
     unique: true,
     group: _drawerDiscoveryGroup,
-    visible: _visibleInManga,
+    visible: _visibleInMangaFull,
   ),
   NamedRouterDrawerDestination(
     path: '/manga/subscriptions',
@@ -877,11 +916,12 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     name: 'History',
     icon: const Icon(Icons.history),
     // §722: only MangaDex/ToonKotsu have own history.
-    builder: (context) => const MangaHistoryPage(),
+    builder: (context) =>
+        _mangaPoolsOnly(context) ? const PoolsPage() : const MangaHistoryPage(),
     unique: true,
     group: _drawerDiscoveryGroup,
     visible: (context) =>
-        _visibleInManga(context) &&
+        _visibleInMangaFull(context) &&
         (isMangaDexHost(context.watch<IdentityClient>().identity.host) ||
             isToonkotsuHost(context.watch<IdentityClient>().identity.host)),
   ),
@@ -904,11 +944,13 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/manga/profile',
     name: 'Profile',
     icon: const Icon(Icons.person),
-    builder: (context) => UserLoadingPage.name(_profileName(context)!),
+    builder: (context) => _mangaPoolsOnly(context)
+        ? const PoolsPage()
+        : UserLoadingPage.name(_profileName(context)!),
     unique: true,
     group: _drawerDiscoveryGroup,
     visible: (context) =>
-        _visibleInManga(context) &&
+        _visibleInMangaFull(context) &&
         sourceHasProfileSection(
           context.watch<IdentityClient>().identity.host,
           headers: context.watch<IdentityClient>().identity.headers,
@@ -920,10 +962,12 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/manga/timeline',
     name: 'Timeline',
     icon: const Icon(Icons.feed),
-    builder: (context) => const FollowsTimelinePage(),
+    builder: (context) => _mangaPoolsOnly(context)
+        ? const PoolsPage()
+        : const FollowsTimelinePage(),
     unique: true,
     group: _drawerDiscoveryGroup,
-    visible: _visibleInManga,
+    visible: _visibleInMangaFull,
   ),
   NamedRouterDrawerDestination(
     path: '/wiki',

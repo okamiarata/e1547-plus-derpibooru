@@ -419,6 +419,23 @@ bool tumblrOAuthOffsetPaginated(
   return api != null && api.query.containsKey('offset');
 }
 
+/// §1446 (Okami 2027-01-02 09:48 CST, Android build
+/// §1433–§1445: corazón ya visible pero «El scroll
+/// no funciona en tumblr», All/Video en «No more
+/// posts» tras una página): cursor routes (explore/
+/// trending, for_you, hubs, search, website-session
+/// dashboard) kept their nextHref chain in a
+/// per-client in-memory map. A stored first page
+/// reopened on a fresh client (new build, restart,
+/// identity rebuild) scrolled to page 2 with an
+/// empty chain and the client silently returned []
+/// — the grid honestly-but-wrongly ended. The chain
+/// is shared across clients per identity and a
+/// missing link is rebuilt by refetching the
+/// previous page, never by declaring the end.
+bool tumblrCursorChainMissing(List<String?> chain, int page) =>
+    page > 1 && (page - 2 >= chain.length || chain[page - 2] == null);
+
 /// §1326 thumbnail tier: the grid tile is ~200 CSS px
 /// on PC (more on tablet/phone zoom), so the smallest
 /// rendition (75–100 px in NPF media / alt_sizes.last)

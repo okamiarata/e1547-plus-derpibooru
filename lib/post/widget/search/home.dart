@@ -102,24 +102,32 @@ class HomePage extends StatelessWidget {
                           ),
                         ],
                       ),
-                      body: Column(
-                        children: [
-                          const GalleryContentTypeBar(),
-                          Expanded(
-                            child: LimitedWidthLayout(
-                              child: ListenableBuilder(
-                                listenable: context.watch<Settings>().tileSize,
-                                builder: (context, child) => TileLayout(
-                                  tileSize: context
+                      body: ChangeNotifierProvider(
+                        key: ValueKey('home-reading-${client.identity.id}'),
+                        create: (_) => MangaReadingFilterController(),
+                        child: Column(
+                          children: [
+                            const GalleryContentTypeBar(),
+                            Expanded(
+                              child: LimitedWidthLayout(
+                                child: ListenableBuilder(
+                                  listenable: context
                                       .watch<Settings>()
-                                      .tileSize
-                                      .value,
-                                  child: const PostList(),
+                                      .tileSize,
+                                  builder: (context, child) => TileLayout(
+                                    tileSize: context
+                                        .watch<Settings>()
+                                        .tileSize
+                                        .value,
+                                    child: const MangaReadingBody(
+                                      child: PostList(),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),

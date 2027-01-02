@@ -363,6 +363,172 @@ class _ContinueReadingSectionState extends State<ContinueReadingSection> {
   }
 }
 
+/// §1461: cuerpo de Continue Reading / Readed en Manga:
+/// rejilla de pools de la fuente activa según progreso
+/// local; tocar abre el pool en la página exacta
+/// (Readed relee desde donde quedó, aviso Releer §1396).
+class MangaReadingPoolsView extends StatefulWidget {
+  const MangaReadingPoolsView({super.key, required this.filter});
+
+  final MangaReadingFilter filter;
+
+  @override
+  State<MangaReadingPoolsView> createState() => _MangaReadingPoolsViewState();
+}
+
+class _MangaReadingPoolsViewState extends State<MangaReadingPoolsView> {
+  List<ReadingProgressEntry> _entries = const [];
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    ReadingProgressStore.version.addListener(_load);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    ReadingProgressStore.version.removeListener(_load);
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final List<ReadingProgressEntry> entries =
+        await ReadingProgressStore.load();
+    if (mounted) {
+      setState(() {
+        _entries = entries;
+        _loaded = true;
+      });
+    }
+  }
+
+  Future<void> _open(ReadingProgressEntry entry) async {
+    final Client client = context.read<Client>();
+    try {
+      if (entry.poolId != null) {
+        final Pool pool = await client.pools.get(id: entry.poolId!);
+        if (!mounted) return;
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PoolPage(pool: pool, autoResumeReading: true),
+          ),
+        );
+      } else if (entry.poolTag != null) {
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PhilomenaPoolPage(
+              tag: entry.poolTag!,
+              title: entry.title,
+              autoResumeReading: true,
+            ),
+          ),
+        );
+      } else {
+        final Post post = await client.posts.get(id: entry.pageId);
+        if (!mounted) return;
+        defaultPushPostDetail(context, post);
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Client client = context.watch<Client>();
+    final bool hideNsfw = context.watch<Settings>().hideNsfwPublished.value;
+    final List<ReadingProgressEntry> visible = mangaReadingEntries(
+      _entries,
+      widget.filter,
+      host: client.identity.host,
+      hideNsfw: hideNsfw,
+    );
+    if (!_loaded) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (visible.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            widget.filter == MangaReadingFilter.readed
+                ? 'Aún no terminas ningún pool de esta fuente.'
+                : 'Aún no empiezas ningún pool de esta fuente.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final int columns = (constraints.maxWidth ~/ 180).clamp(2, 6);
+        return GridView.builder(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 28),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 0.62,
+          ),
+          itemCount: visible.length,
+          itemBuilder: (context, i) {
+            final ReadingProgressEntry entry = visible[i];
+            final bool readed = entry.finishedFor(entry.total);
+            return Card(
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => _open(entry),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: MediaThumbImage(
+                        url: entry.cover ?? '',
+                        errorIcon: Icons.menu_book_outlined,
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            entry.title.isEmpty ? entry.host : entry.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            readed ? 'Terminado ✓ · 100 %' : entry.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 4),
+                          LinearProgressIndicator(
+                            value: entry.percent,
+                            minHeight: 3,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
 /// §722/§858: History where the source has its own
 /// (MangaDex local chapter history resolved through
 /// the API, ToonKotsu /history).

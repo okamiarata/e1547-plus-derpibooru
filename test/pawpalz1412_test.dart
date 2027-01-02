@@ -31,7 +31,7 @@ global.window = {localStorage: store,
 global.document = {cookie: '', querySelector: () => null};
 global.fetch = async (url, opts) => {
   const ok = opts.headers['x-xsrf-token'] === '$real' &&
-    opts.credentials === 'omit';
+    opts.credentials === 'include';
   if (String(url).includes('/api/v1/me')) {
     return {status: 200, text: async () =>
       JSON.stringify({data: ok ? {id: 7} : null})};
@@ -51,12 +51,12 @@ run((s) => { console.log(s); });
     expect(result.stdout, contains('"tries":1'));
   });
 
-  test('§1412 headers keep HAR shape token-only', () {
+  test('§1412 headers keep HAR shape, cookie belt §1448', () {
     final Map<String, String> headers = pawpalzApiHeaders({
       'cookie': 'yytoken=${'b' * 340}; laravel_session=x',
     });
     expect(headers['x-xsrf-token']!.length, 340);
-    expect(headers.containsKey('Cookie'), isFalse);
+    expect(headers['Cookie'], contains('laravel_session=x'));
     expect(headers['Accept'], 'application/json, text/plain, */*');
     expect(headers['x-date'], isNotEmpty);
   });

@@ -474,6 +474,8 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   // _signedIn reads it. Guest answers null and
   // Confirm stays opaque; saving is manual only.
   bool _hanimuSignedIn = false;
+  // §1449: MangaDex /user/me proof (mobile twin).
+  bool _mangaDexSignedIn = false;
 
   // §1138: Pixiv-family service currently being signed
   // in on desktop. Android capture shows Pixiv/FANBOX/
@@ -525,6 +527,26 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   /// §1158: stored session cookies seeded into the embedded
   /// jar on open/Reconnect, scoped to the capture hosts.
   List<WebviewCookie> get _seedCookies {
+    // §1451: nhentai reconnect is a fresh login —
+    // expire the token pair in the persistent jar
+    // instead of seeding the dead stored pair (mobile
+    // twin in cookie.dart). Stored app session
+    // untouched until Confirm on the fresh login.
+    if (!captureSeedsStoredSession(widget.identity.host)) {
+      return [
+        for (final String name in nhentaiCaptureClearCookieNames)
+          WebviewCookie(
+            name: name,
+            value: '',
+            domain: '.nhentai.net',
+            path: '/',
+            expires: DateTime.fromMillisecondsSinceEpoch(0),
+            secure: true,
+            httpOnly: false,
+            sessionOnly: false,
+          ),
+      ];
+    }
     final Map<String, String> stored = storedWebsiteSessionCookies(
       widget.identity,
     );
@@ -662,6 +684,19 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     }
     if (isHanimuHost(widget.identity.host)) {
       return _hanimuSignedIn;
+    }
+    if (isMangaDexHost(widget.identity.host)) {
+      // §1449: marker proof OR /user/me proof.
+      return _mangaDexSignedIn ||
+          customHostCaptureSessionReady(
+            cookies: _cookies,
+            pageHtml: html,
+            pageUrl: _pageUrl,
+            expectedUsername: widget.expectedUsername,
+            webStorage: _webStorage,
+            host: widget.identity.host,
+            returnedFromExternalAuth: _sawExternalAuth,
+          );
     }
     if (isCustomHostWebsiteSessionHost(widget.identity.host) ||
         isFListHost(widget.identity.host) ||
@@ -889,6 +924,13 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
           setState(() => _hanimuSignedIn = signed);
         }
       }
+      if (isMangaDexHost(widget.identity.host)) {
+        final bool signed = await mangaDexSessionAuthenticated(_webStorage);
+        if (!mounted) return;
+        if (signed != _mangaDexSignedIn) {
+          setState(() => _mangaDexSignedIn = signed);
+        }
+      }
       if (changed || _signedIn != wasSignedIn) {
         // §1132: named detection leg, no values, so a
         // Confirm that stays opaque says which leg is
@@ -971,7 +1013,10 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   _readCaptureProbe(InlineDesktopWebViewController webview) async {
     try {
       final Object? result = await webview.evaluateJavaScript(
-        customHostCaptureProbeScript,
+        // §1449: small MangaDex header probe (mobile twin).
+        isMangaDexHost(widget.identity.host)
+            ? mangaDexCaptureProbeScript
+            : customHostCaptureProbeScript,
       );
       if (result == null) return null;
       final probe = parseCustomHostCaptureProbe(

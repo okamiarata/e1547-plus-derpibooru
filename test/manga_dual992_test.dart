@@ -7,11 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 /// and comics, so they appear in Manga/Series too,
 /// not only in Gallery.
 void main() {
-  const List<String> dual = [
-    'https://e-hentai.org',
-    'https://exhentai.org',
-    'https://tailspace.com',
-  ];
+  // §1455: Tailspace left the full-dual class; in
+  // Manga it is solo-pools, Gallery complete.
+  const List<String> dual = ['https://e-hentai.org', 'https://exhentai.org'];
 
   test('§992 dual sources list in Gallery and Manga', () {
     for (final String host in dual) {
@@ -48,15 +46,19 @@ void main() {
       galleryVariantSourceVisible('https://furaffinity.net', mangaMode: false),
       isTrue,
     );
+    // §1454: FurAffinity lists in Manga too now, but
+    // solo-pools (chains), not as a §992 full dual.
     expect(
       galleryVariantSourceVisible('https://furaffinity.net', mangaMode: true),
-      isFalse,
+      isTrue,
     );
+    expect(isPoolsOnlyDualSource('https://furaffinity.net'), isTrue);
+    expect(isMangaSeriesSource('https://furaffinity.net'), isFalse);
     expect(isDualGalleryMangaSource('https://mangadex.org'), isFalse);
   });
 
   test('§992 dual sources stay Custom Host only, no preset', () {
-    for (final String host in dual) {
+    for (final String host in [...dual, 'https://tailspace.com']) {
       expect(
         sourcePresets.any((preset) => preset.host == host),
         isFalse,
@@ -67,7 +69,7 @@ void main() {
   });
 
   test('§992 sexual-minor hard block on all three, safe stays', () {
-    for (final String host in dual) {
+    for (final String host in [...dual, 'https://tailspace.com']) {
       expect(
         prohibitedSignals(host: host, tags: const ['loli'], rating: Rating.e),
         isTrue,

@@ -3291,9 +3291,21 @@ String? linpxCoverUrl(Map<String, dynamic> json) {
   return raw;
 }
 
+/// §1452: anti-scrape placeholder row the API serves
+/// instead of results when the precondition token is
+/// missing/stale (Okami Android: only the official
+/// notice card for "nick wilde"). Never a result.
+bool linpxIsOfficialNotice(Map<String, dynamic> json) {
+  final String title = '${json['title'] ?? ''}';
+  final List<String> tags = normalizeFanficTags(
+    (json['tags'] as List?) ?? const [],
+  );
+  return title.contains('请前往官网') || tags.any((t) => t.contains('官方提示'));
+}
+
 FanficSearchResult? linpxSearchResultFromJson(Map<String, dynamic> json) {
   final String id = '${json['id'] ?? ''}';
-  if (id.isEmpty) return null;
+  if (id.isEmpty || linpxIsOfficialNotice(json)) return null;
   final List<String> tags = normalizeFanficTags(
     (json['tags'] as List?) ?? const [],
   );
@@ -3316,15 +3328,17 @@ FanficSearchResult? linpxSearchResultFromJson(Map<String, dynamic> json) {
 }
 
 /// §1438: shared Linpx search page parse (Dio + hidden).
-({List<FanficSearchResult> results, int total}) linpxSearchPageFromJson(
-  Object? decoded,
-) {
+({List<FanficSearchResult> results, int total, bool notice})
+linpxSearchPageFromJson(Object? decoded) {
   final List<dynamic> novels = decoded is Map
       ? (decoded['novels'] as List? ?? const [])
       : const [];
   final int total = decoded is Map
       ? (decoded['total'] as num?)?.toInt() ?? novels.length
       : novels.length;
+  final bool notice = novels.any(
+    (item) => item is Map<String, dynamic> && linpxIsOfficialNotice(item),
+  );
   return (
     results: [
       for (final Object? item in novels)
@@ -3332,7 +3346,20 @@ FanficSearchResult? linpxSearchResultFromJson(Map<String, dynamic> json) {
           if (linpxSearchResultFromJson(item) case final r?) r,
     ],
     total: total,
+    notice: notice,
   );
+}
+
+/// §1452: HAR responses alternate plain JSON and
+/// base64-encoded JSON (eyJub3ZlbHMi… / W3siaWQi…);
+/// decode either, never guess content.
+Object? linpxDecodeBody(String body) {
+  final String trimmed = body.trim();
+  try {
+    return jsonDecode(trimmed);
+  } on FormatException {
+    return jsonDecode(utf8.decode(base64Decode(trimmed)));
+  }
 }
 
 /// §1438 (Okami 2027-01-02 01:41 CST Android): search
@@ -3353,7 +3380,7 @@ String linpxHiddenSearchScript(String query, int page) {
       try {
         for (let i = 0; i < store.length; i++) {
           const k = store.key(i) || '';
-          if (!/token|linpx/i.test(k)) continue;
+          if (!/token|linpx|auth|session/i.test(k)) continue;
           const v = store.getItem(k) || '';
           if (v.length >= 8 && v.length <= 300) out.push(v);
         }
@@ -3362,7 +3389,7 @@ String linpxHiddenSearchScript(String query, int page) {
     return [...new Set(out)].slice(0, 6);
   };
   const url = 'https://api.linpx.ink/pixiv/search/novel/$encoded/cache?page=$page';
-  for (let round = 0; round < 8; round++) {
+  for (let round = 0; round < 14; round++) {
     for (const token of tokens()) {
       try {
         const ctl = new AbortController();
@@ -3373,7 +3400,13 @@ String linpxHiddenSearchScript(String query, int page) {
         });
         clearTimeout(timer);
         const body = await res.text();
-        if (res.ok && body && body.includes('novels')) {
+        // §1452: official-notice placeholder is not
+        // success; keep trying tokens/rounds. Real
+        // pages may arrive base64-encoded.
+        if (res.ok && body && !body.includes('请前往官网') &&
+            !body.includes('官方提示') &&
+            (body.includes('novels') || body.startsWith('eyJ') ||
+             body.startsWith('W3si'))) {
           send({kind: 'api', status: res.status, body}); return;
         }
       } catch(e) {}
@@ -3501,7 +3534,7 @@ String linpxHiddenDetailScript(String id) =>
       try {
         for (let i = 0; i < store.length; i++) {
           const k = store.key(i) || '';
-          if (!/token|linpx/i.test(k)) continue;
+          if (!/token|linpx|auth|session/i.test(k)) continue;
           const v = store.getItem(k) || '';
           if (v.length >= 8 && v.length <= 300) out.push(v);
         }
@@ -5293,10 +5326,52 @@ class FanficClient {
 
   /// §1218 Linpx guest search (novel/tag keyword).
   /// Prohibited rows never surface.
+  /// §1452: a 200 official-notice placeholder (token
+  /// precondition unmet) is failure, not results — it
+  /// falls to the hidden leg like 428/403 §1438.
   Future<({List<FanficSearchResult> results, bool hasMore})> _searchLinpx(
     String query,
     int page,
   ) async {
+    Future<({List<FanficSearchResult> results, bool hasMore})?> hidden() async {
+      final WebsitePageScriptRunner? runner = websitePageScriptRunner;
+      if (runner == null) return null;
+      try {
+        final String raw = await runner(
+          pageUrl: 'https://linpx.ink/',
+          script: linpxHiddenSearchScript(query, page),
+          waitForLoad: true,
+          timeout: const Duration(seconds: 45),
+        ).timeout(const Duration(seconds: 60));
+        final Object? envelope = jsonDecode(raw);
+        if (envelope is Map<String, dynamic> &&
+            envelope['kind'] == 'api' &&
+            envelope['body'] is String) {
+          final page0 = linpxSearchPageFromJson(
+            linpxDecodeBody(envelope['body'] as String),
+          );
+          if (!page0.notice) {
+            _linpxLogger.info(
+              'Linpx leg=search outcome=ok variant=hidden '
+              'page=$page results=${page0.results.length}',
+            );
+            return (results: page0.results, hasMore: page * 30 < page0.total);
+          }
+        }
+        _linpxLogger.info(
+          'Linpx leg=search outcome=failed variant=hidden '
+          'kind=${envelope is Map ? envelope['kind'] : 'none'}',
+        );
+      } on Object catch (hiddenError) {
+        _linpxLogger.info(
+          'Linpx leg=search '
+          'outcome=${hiddenSessionFailureOutcome(hiddenError)} '
+          'variant=hidden',
+        );
+      }
+      return null;
+    }
+
     try {
       final Response<String> response = await _dio.get<String>(
         'https://api.linpx.ink/pixiv/search/novel/'
@@ -5313,50 +5388,31 @@ class FanficClient {
           receiveTimeout: const Duration(seconds: 15),
         ),
       );
-      final page0 = linpxSearchPageFromJson(jsonDecode(response.data ?? ''));
+      final page0 = linpxSearchPageFromJson(
+        linpxDecodeBody(response.data ?? ''),
+      );
+      if (page0.notice) {
+        _linpxLogger.info('Linpx leg=search outcome=notice page=$page');
+        final result = await hidden();
+        if (result != null) return result;
+        throw const FanficException(
+          'Linpx search served only its official notice; '
+          'try again in a moment.',
+        );
+      }
       _linpxLogger.info(
         'Linpx leg=search outcome=ok page=$page '
         'results=${page0.results.length}',
       );
       return (results: page0.results, hasMore: page * 30 < page0.total);
+    } on FanficException {
+      rethrow;
     } on DioException catch (error) {
       final int? status = error.response?.statusCode;
       _linpxLogger.info('Linpx leg=search outcome=failed status=$status');
-      // §1438: 428/403 precondition — same hidden leg as
-      // detail §1383, site mints the token in-page.
-      final WebsitePageScriptRunner? runner = websitePageScriptRunner;
-      if ((status == 428 || status == 403) && runner != null) {
-        try {
-          final String raw = await runner(
-            pageUrl: 'https://linpx.ink/',
-            script: linpxHiddenSearchScript(query, page),
-            waitForLoad: true,
-            timeout: const Duration(seconds: 45),
-          ).timeout(const Duration(seconds: 60));
-          final Object? envelope = jsonDecode(raw);
-          if (envelope is Map<String, dynamic> &&
-              envelope['kind'] == 'api' &&
-              envelope['body'] is String) {
-            final page0 = linpxSearchPageFromJson(
-              jsonDecode(envelope['body'] as String),
-            );
-            _linpxLogger.info(
-              'Linpx leg=search outcome=ok variant=hidden '
-              'page=$page results=${page0.results.length}',
-            );
-            return (results: page0.results, hasMore: page * 30 < page0.total);
-          }
-          _linpxLogger.info(
-            'Linpx leg=search outcome=failed variant=hidden '
-            'kind=${envelope is Map ? envelope['kind'] : 'none'}',
-          );
-        } on Object catch (hiddenError) {
-          _linpxLogger.info(
-            'Linpx leg=search '
-            'outcome=${hiddenSessionFailureOutcome(hiddenError)} '
-            'variant=hidden',
-          );
-        }
+      if (status == 428 || status == 403) {
+        final result = await hidden();
+        if (result != null) return result;
       }
       throw FanficException(
         'Linpx search did not answer '

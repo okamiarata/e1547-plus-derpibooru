@@ -1344,6 +1344,49 @@ JSON.stringify((() => {
 })())
 ''';
 
+/// §1449 (Okami 2027-01-02 09:57 CST, Android build
+/// §1433-§1445): signed-in MangaDex home (avatar +
+/// bell visible) but the check stayed opaque again,
+/// after §1403. The generic probe ships the whole SPA
+/// body innerText (covers, latest-updates titles, ads)
+/// across the bridge and the §1403 proof then vetoes
+/// on any «sign in»/«log in» text anywhere in that
+/// body, while the token scan only knew the exact
+/// auth._token key spellings. This small probe ships
+/// only header/nav text + labels + hrefs (where the
+/// guest Sign In prompt vs the signed avatar lives)
+/// and every token/auth/session storage entry, so the
+/// proof judges the header, never a manga title.
+const String mangaDexCaptureProbeScript = r"""
+JSON.stringify((() => {
+  const storage = {};
+  const wanted = /(token|auth|session|refresh|access|jwt|credential)/i;
+  const blocked = /(csrf|consent|locale|theme|language|analytics)/i;
+  for (const store of [window.localStorage, window.sessionStorage]) {
+    try {
+      for (let i = 0; i < store.length; i++) {
+        const key = store.key(i);
+        if (!key || !wanted.test(key) || blocked.test(key)) continue;
+        const value = store.getItem(key);
+        if (value && value.length <= 65536) storage[key] = value;
+      }
+    } catch (e) {}
+  }
+  const head = Array.from(document.querySelectorAll('header, nav'))
+    .map((e) => e.innerText || '').join(' ');
+  const labels = Array.from(
+    document.querySelectorAll('header [aria-label], nav [aria-label], header img[alt], nav img[alt]')
+  ).map((e) => e.getAttribute('aria-label') || e.getAttribute('alt') || '')
+    .join(' ');
+  const hrefs = Array.from(document.querySelectorAll('header a, nav a'))
+    .map((a) => a.href).join(' ');
+  return {
+    page: head + ' ' + labels + ' fluffyhoofs-hrefs: ' + hrefs,
+    storage: storage,
+  };
+})())
+""";
+
 /// Parses a [customHostCaptureProbeScript] result. Accepts the
 /// JSON string either bridge returns, or an already-decoded
 /// map. Anything else is treated as plain page text with no
@@ -1646,16 +1689,101 @@ Map<String, String> customHostWebStorageRawEntries(
 /// guest-local under a «session saved» banner. The
 /// token entries are the session for this host, never
 /// cookies alone.
+/// §1449: the raw MangaDex token value inside a storage
+/// entry (unwrap JSON/Bearer/quotes), or null. Nested
+/// spellings include access_token/refresh_token/id_token.
+String? mangaDexCaptureTokenValue(String raw) {
+  String value = raw.trim();
+  if (value.startsWith('{')) {
+    try {
+      final Object? decoded = jsonDecode(value);
+      if (decoded is Map) {
+        for (final String nested in const [
+          'token',
+          'refresh',
+          'refreshToken',
+          'refresh_token',
+          'accessToken',
+          'access_token',
+          'idToken',
+          'id_token',
+          'session',
+          'value',
+        ]) {
+          final Object? inner = decoded[nested];
+          if (inner is String && inner.trim().isNotEmpty) {
+            value = inner.trim();
+            break;
+          }
+        }
+      }
+    } on Object {
+      // Judge the raw value below.
+    }
+  }
+  final String? normalized = _normalizedSessionToken(value);
+  if (normalized == null || normalized.length < 20) return null;
+  final String lower = normalized.toLowerCase();
+  if (lower == 'null' ||
+      lower == 'undefined' ||
+      lower == 'false' ||
+      lower.contains('guest') ||
+      lower.contains('anonymous') ||
+      normalized.contains(RegExp(r'\s'))) {
+    return null;
+  }
+  return normalized;
+}
+
+bool _mangaDexKnownTokenKey(String key) =>
+    key.contains('auth._token') ||
+    key.contains('auth._refresh') ||
+    key == 'access_token' ||
+    key == 'refresh_token' ||
+    key == 'accesstoken' ||
+    key == 'refreshtoken';
+
+bool _isJwtShape(String value) {
+  final List<String> parts = value.split('.');
+  return parts.length == 3 &&
+      parts.every((part) => RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(part));
+}
+
+/// §1449: the access-token candidate the capture proof
+/// / authenticated probe presents: known keys first,
+/// then any token/auth/session key carrying a JWT.
+/// Refresh keys never ride as the access token.
+String? mangaDexCaptureToken(Map<String, String> webStorage) {
+  String? fallback;
+  for (final MapEntry<String, String> entry in webStorage.entries) {
+    final String key = entry.key.toLowerCase();
+    if (key.contains('refresh')) continue;
+    final String? value = mangaDexCaptureTokenValue(entry.value);
+    if (value == null) continue;
+    if (_mangaDexKnownTokenKey(key)) return value;
+    if (fallback == null &&
+        (key.contains('token') ||
+            key.contains('auth') ||
+            key.contains('session')) &&
+        _isJwtShape(value)) {
+      fallback = value;
+    }
+  }
+  return fallback;
+}
+
 bool mangaDexStorageHasToken(Map<String, String> webStorage) =>
     webStorage.entries.any((entry) {
       final String key = entry.key.toLowerCase();
+      final bool knownKey = _mangaDexKnownTokenKey(key);
+      // §1449: an unknown token/auth/session key only
+      // counts with a JWT-shaped value (guest storage
+      // ids prove nothing); known keys keep §1403.
       final bool tokenKey =
-          key.contains('auth._token') ||
-          key.contains('auth._refresh') ||
-          key == 'access_token' ||
-          key == 'refresh_token' ||
-          key == 'accesstoken' ||
-          key == 'refreshtoken';
+          knownKey ||
+          key.contains('token') ||
+          key.contains('auth') ||
+          key.contains('session');
       if (!tokenKey) return false;
       // §1403 (Okami 2027-01-01 15:28 CST, Android):
       // signed-in MangaDex home (avatar visible) but
@@ -1671,39 +1799,9 @@ bool mangaDexStorageHasToken(Map<String, String> webStorage) =>
       // guest. The capture proof below still vetoes a
       // visible guest prompt, so a leftover expired
       // token on a guest page lights nothing.
-      String value = entry.value.trim();
-      if (value.startsWith('{')) {
-        try {
-          final Object? decoded = jsonDecode(value);
-          if (decoded is Map) {
-            for (final String nested in const [
-              'token',
-              'refresh',
-              'refreshToken',
-              'session',
-              'accessToken',
-              'value',
-            ]) {
-              final Object? inner = decoded[nested];
-              if (inner is String && inner.trim().isNotEmpty) {
-                value = inner.trim();
-                break;
-              }
-            }
-          }
-        } on Object {
-          // Judge the raw value below.
-        }
-      }
-      final String? normalized = _normalizedSessionToken(value);
-      if (normalized == null || normalized.length < 20) return false;
-      final String lower = normalized.toLowerCase();
-      return lower != 'null' &&
-          lower != 'undefined' &&
-          lower != 'false' &&
-          !lower.contains('guest') &&
-          !lower.contains('anonymous') &&
-          !normalized.contains(RegExp(r'\s'));
+      final String? normalized = mangaDexCaptureTokenValue(entry.value);
+      if (normalized == null) return false;
+      return knownKey || _isJwtShape(normalized);
     });
 
 bool mangaDexHeadersHaveToken(Map<String, String>? headers) =>
@@ -1771,6 +1869,27 @@ bool nhentaiHeadersHaveToken(Map<String, String>? headers) {
 /// (§1166). Other hosts keep their seed domain.
 String captureSeedDomainForHost(String host, String domain) =>
     bareCustomHostName(host) == 'nhentai.net' ? '.nhentai.net' : domain;
+
+/// §1451 (Okami 2027-01-02 10:01 CST Android build
+/// §1433–§1445: reconnected, still like/Favorites
+/// 401 config=200 signed=true): the capture seeded
+/// the stored opaque tokens, the SPA nav read them
+/// as signed, SessionDetect lit ready ~0.6 s after
+/// seeding and the check re-saved the same dead
+/// pair — reconnect never reached a login form.
+/// nhentai capture therefore never seeds the stored
+/// session and expires its token cookies in the
+/// capture jar first, so Reconnect is a fresh
+/// /auth/login (HAR shape) minting a new pair. The
+/// stored app session is untouched until Okami taps
+/// the lit check on the fresh login.
+bool captureSeedsStoredSession(String host) =>
+    bareCustomHostName(host) != 'nhentai.net';
+
+const Set<String> nhentaiCaptureClearCookieNames = {
+  'access_token',
+  'refresh_token',
+};
 
 /// The stored Bearer token for a source with a verified
 /// Bearer route (FurTrack's API host), preferring

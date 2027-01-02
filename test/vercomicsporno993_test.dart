@@ -66,7 +66,7 @@ void main() {
     );
     expect(
       verComicsPornoListUrl('wolf tales', 1),
-      'https://vercomicsporno.com/sex-comixxx/?s=wolf%20tales',
+      'https://vercomicsporno.com/sex-comixxx/?s=wolf+tales',
     );
   });
 }

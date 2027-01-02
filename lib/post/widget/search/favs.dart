@@ -72,28 +72,34 @@ class FavPage extends StatelessWidget {
                               ),
                             ],
                           ),
-                          body: Column(
-                            children: [
-                              if (isPixivHost(client.identity.host))
-                                const PixivFavouriteTagsBar(),
-                              const GalleryContentTypeBar(),
-                              Expanded(
-                                child: LimitedWidthLayout(
-                                  child: ListenableBuilder(
-                                    listenable: context
-                                        .watch<Settings>()
-                                        .tileSize,
-                                    builder: (context, child) => TileLayout(
-                                      tileSize: context
+                          body: ChangeNotifierProvider(
+                            key: ValueKey('favs-reading-${client.identity.id}'),
+                            create: (_) => MangaReadingFilterController(),
+                            child: Column(
+                              children: [
+                                if (isPixivHost(client.identity.host))
+                                  const PixivFavouriteTagsBar(),
+                                const GalleryContentTypeBar(),
+                                Expanded(
+                                  child: LimitedWidthLayout(
+                                    child: ListenableBuilder(
+                                      listenable: context
                                           .watch<Settings>()
-                                          .tileSize
-                                          .value,
-                                      child: const PostList(),
+                                          .tileSize,
+                                      builder: (context, child) => TileLayout(
+                                        tileSize: context
+                                            .watch<Settings>()
+                                            .tileSize
+                                            .value,
+                                        child: const MangaReadingBody(
+                                          child: PostList(),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),

@@ -347,8 +347,18 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     // before loading, so Reconnect opens signed in instead
     // of on Log In. Cloudflare cookies stay cleared (fresh
     // challenge); values never log.
+    // §1451: nhentai reconnect must reach a fresh
+    // login form, not re-save the seeded dead pair.
+    if (isNhentaiHost(_targetHost)) {
+      try {
+        await clearCaptureCookiesForHost(
+          _targetHost,
+          nhentaiCaptureClearCookieNames,
+        ).timeout(const Duration(seconds: 5));
+      } on Object catch (_) {}
+    }
     final Identity? target = widget.targetIdentity;
-    if (target != null) {
+    if (target != null && captureSeedsStoredSession(_targetHost)) {
       final Map<String, String> stored = storedWebsiteSessionCookies(target);
       // §1166 amendment: seed only the sign-in twin, never
       // www+apex duplicates of the same session cookie
@@ -550,7 +560,11 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   _readCaptureProbe() async {
     try {
       final Object result = await controller.runJavaScriptReturningResult(
-        customHostCaptureProbeScript,
+        // §1449: MangaDex ships the small header probe,
+        // never the whole SPA body (see script doc).
+        isMangaDexHost(_targetHost)
+            ? mangaDexCaptureProbeScript
+            : customHostCaptureProbeScript,
       );
       final String? text = _decodeJavaScriptString(result);
       if (text == null || text.isEmpty) return null;
@@ -988,6 +1002,15 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             ready = await hanimuSessionAuthenticated(byName);
             if (!mounted) return;
           }
+          // §1449: MangaDex proof is /user/me with the
+          // page's own token when the marker scan stays
+          // dark on a signed-in header (avatar visible,
+          // check opaque). Guest token absence/401
+          // never lights it.
+          if (!ready && isMangaDexHost(host)) {
+            ready = await mangaDexSessionAuthenticated(_webStorage);
+            if (!mounted) return;
+          }
           // Grey/blank SPA after the provider round-trip:
           // reload the returned page once so it can render
           // (and prove the login visibly). Navigation only.
@@ -1078,7 +1101,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         // opaque names its host in the exported log.
         Logger('SessionDetect').info(
           'SessionDetect leg host=$host '
-          'outcome=${ready ? 'ready' : 'waiting'}',
+          'outcome=${ready ? 'ready' : 'waiting'}'
+          // §1449: name the MangaDex token leg, no values.
+          '${isMangaDexHost(host) ? ' token=${mangaDexStorageHasToken(_webStorage) ? 'present' : 'absent'}' : ''}',
         );
         setState(() => _sessionReady = ready);
       }
@@ -1864,14 +1889,25 @@ String? mergeCapturedCookies({
 /// login page redirects straight to `/` or `/user/*` and the
 /// capture harvests the fresh clearance without the user
 /// retyping a password, once they tap the lit check button. A failed clear never throws.
-Future<void> clearCloudflareCookiesForHost(String host) async {
+Future<void> clearCloudflareCookiesForHost(String host) =>
+    clearCaptureCookiesForHost(host, null);
+
+/// Expires capture-jar cookies for [host]: Cloudflare
+/// transport when [names] is null, else only [names]
+/// (§1451 nhentai token pair). Stored app session
+/// untouched; a failed clear never blocks sign-in.
+Future<void> clearCaptureCookiesForHost(String host, Set<String>? names) async {
   final WebviewCookieManager cookieManager = WebviewCookieManager();
   for (final String url in captureUrlsForHost(host)) {
     try {
       final List<Cookie> cookies = await cookieManager.getCookies(url);
       final List<Cookie> stale = [];
       for (final Cookie cookie in cookies) {
-        if (!isCloudflareCookie(cookie.name)) continue;
+        if (names == null
+            ? !isCloudflareCookie(cookie.name)
+            : !names.contains(cookie.name)) {
+          continue;
+        }
         try {
           stale.add(
             Cookie(cookie.name, cookie.value)

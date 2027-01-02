@@ -1359,6 +1359,50 @@ String? mangaDexRefreshToken(Map<String, String>? headers) {
   return null;
 }
 
+/// §1449: authenticated capture proof (Hanimu §1097
+/// shape): GET /user/me with the capture page's own
+/// access token; only a named user lights Confirm.
+/// Guest/no token/401 prove nothing. The token value
+/// never logs; saving stays the manual checkmark tap.
+Future<bool> mangaDexSessionAuthenticated(
+  Map<String, String> webStorage, {
+  Dio? dio,
+}) async {
+  final String? token = mangaDexCaptureToken(webStorage);
+  if (token == null) return false;
+  try {
+    final Dio client =
+        dio ??
+        Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 12),
+            receiveTimeout: const Duration(seconds: 15),
+          ),
+        );
+    final Response<Object?> response = await client.get<Object?>(
+      '$mangaDexApiBase/user/me',
+      options: Options(
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+        validateStatus: (_) => true,
+      ),
+    );
+    if (response.statusCode != 200) return false;
+    final Object? data = response.data;
+    if (data is! Map) return false;
+    final Object? user = data['data'];
+    if (user is! Map) return false;
+    final Object? attributes = user['attributes'];
+    final Object? username = attributes is Map ? attributes['username'] : null;
+    return (user['id']?.toString().isNotEmpty ?? false) &&
+        (username?.toString().trim().isNotEmpty ?? false);
+  } on Object {
+    return false;
+  }
+}
+
 /// §789: account bearer for Updates — saved access
 /// token (even expired; §733 refreshes on 401), or a
 /// fresh one renewed from the saved refresh token

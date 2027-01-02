@@ -2,6 +2,7 @@ import 'package:e1547/app/data/drawer_mode.dart';
 import 'package:e1547/app/data/storage.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -117,11 +118,13 @@ class _NewTabPageState extends State<NewTabPage> {
   Future<void> _search() async {
     final String query = _queryController.text.trim();
     final DrawerMode mode = _mode;
+    Identity? effectiveIdentity;
     if (mode.isGalleryVariant) {
       // Search runs on the source the button names:
       // activate it in this tab only when the tab was
       // still on another variant's source.
       final Identity? effective = await _effectiveIdentity(mode);
+      effectiveIdentity = effective;
       if (!mounted) return;
       Identity? current;
       try {
@@ -135,6 +138,15 @@ class _NewTabPageState extends State<NewTabPage> {
     }
     _tabChanged(mode, '/search');
     final Widget page = switch (mode) {
+      // §1454: Manga search on a solo-pools source
+      // searches its pools, never loose posts.
+      DrawerMode.manga
+          when effectiveIdentity != null &&
+              isPoolsOnlyDualSource(
+                effectiveIdentity.host,
+                headers: effectiveIdentity.headers,
+              ) =>
+        PoolsPage(search: PoolParams(name: query)),
       DrawerMode.viewer ||
       DrawerMode.manga => PostsPage(params: PostParams(tags: query)),
       DrawerMode.creator => CreatorSearchPage(initialQuery: query),

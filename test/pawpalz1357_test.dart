@@ -11,13 +11,15 @@ import 'package:flutter_test/flutter_test.dart';
 /// token-only shape, name-aware cookie scan, rescan.
 void main() {
   test('§1357 long token travels token-only, short keeps cookie', () {
+    // §1448: sanitized HARs never proved token-only;
+    // the cookie belt rides beside the long token now.
     final String long = 'a' * 340;
     final Map<String, String> headers = pawpalzApiHeaders({
       'Cookie': 'laravel_session=guest; yA0JuFD6n6zkC1token=$long',
     });
     expect(headers['x-xsrf-token'], long);
-    expect(headers, isNot(contains('Cookie')));
-    expect(headers[pawpalzTokenOnlyHeader], '1');
+    expect(headers['Cookie'], contains('laravel_session=guest'));
+    expect(headers, isNot(contains(pawpalzTokenOnlyHeader)));
     final Map<String, String> short = pawpalzApiHeaders({
       'cookie': 'session=abc; XSRF-TOKEN=short',
     });
@@ -27,14 +29,14 @@ void main() {
     expect(dio, contains('options.headers.remove(pawpalzTokenOnlyHeader)'));
   });
 
-  test('§1357 hidden script omit-first, name scan, rescan, lens', () {
+  test('§1357 hidden script include-first, name scan, rescan, lens', () {
     final String script = pawpalzHiddenScript(
       url: 'https://www.pawpalz.us/api/v1/feed?sort=recent&page=1',
       savedToken: 'saved',
     );
-    expect(script, contains("tryToken(token, 'omit')"));
-    // §1389: include retry uses the newest (rotated) candidate.
-    expect(script, contains("tryToken(ordered[ordered.length - 1], 'include')"));
+    // §1448: cookies first per candidate, omit fallback.
+    expect(script, contains("tryToken(token, 'include')"));
+    expect(script, contains("tryToken(ordered[0], 'omit')"));
     expect(script, contains("name.includes('refresh')"));
     expect(script, contains('lens: ordered.map'));
     final String client = File('lib/post/data/client.dart').readAsStringSync();
@@ -45,8 +47,8 @@ void main() {
       like: true,
       savedToken: 'saved',
     );
-    expect(like, contains("[t, 'omit']"));
-    expect(like, contains("[ordered[0], 'include']"));
+    expect(like, contains("[t, 'include']"));
+    expect(like, contains("[ordered[0], 'omit']"));
   });
 
   test('§1357 script executed: junk twins skipped, real token wins', () {
@@ -66,7 +68,7 @@ global.document = {cookie: 'yA0JuFD6n6zkC1refreshToken=$junk; ' +
 global.fetch = async (url, opts) => {
   calls.push(opts.credentials + ':' + opts.headers['x-xsrf-token'].length);
   const ok = opts.headers['x-xsrf-token'] === '$real' &&
-    opts.credentials === 'omit';
+    opts.credentials === 'include';
   return {status: 200, text: async () =>
     JSON.stringify({data: ok ? [{id: 1}] : []})};
 };

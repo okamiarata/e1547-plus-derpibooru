@@ -187,6 +187,37 @@ class ReadingProgressScope extends InheritedWidget {
       autoResume != oldWidget.autoResume;
 }
 
+/// §1461 (Okami 2027-01-02 10:29 CST): en Manga los
+/// botones superiores no son tipos de archivo; son All /
+/// Continue Reading / Readed sobre los pools ya empezados
+/// o leídos al 100 % en este dispositivo.
+enum MangaReadingFilter { all, continueReading, readed }
+
+class MangaReadingFilterController extends ValueNotifier<MangaReadingFilter> {
+  MangaReadingFilterController() : super(MangaReadingFilter.all);
+}
+
+/// Pools de [host] según progreso: Continue = empezado y
+/// no terminado contra el total guardado (páginas nuevas
+/// desterminan, §1397); Readed = 100 %. All no filtra
+/// aquí (la lista normal de la fuente manda).
+List<ReadingProgressEntry> mangaReadingEntries(
+  List<ReadingProgressEntry> entries,
+  MangaReadingFilter filter, {
+  required String host,
+  bool hideNsfw = false,
+}) => [
+  for (final ReadingProgressEntry e in entries)
+    if (e.host == host &&
+        (!hideNsfw || !e.nsfw) &&
+        switch (filter) {
+          MangaReadingFilter.all => true,
+          MangaReadingFilter.continueReading => !e.finishedFor(e.total),
+          MangaReadingFilter.readed => e.finishedFor(e.total),
+        })
+      e,
+];
+
 class ReadingProgressStore {
   static List<ReadingProgressEntry>? _cache;
 

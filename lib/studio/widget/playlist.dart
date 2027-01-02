@@ -412,12 +412,36 @@ class PlaylistPlayback extends ChangeNotifier {
     }
   }
 
-  /// §470: current playback mode (bar button cycles it).
+  /// §470: current repeat mode (bar button cycles it).
   PlaylistPlaybackMode mode = PlaylistPlaybackMode.off;
 
+  /// §1459 (Okami 2027-01-02 10:14 CST): «tambien debe
+  /// haber boton de random» — shuffle is its own bar
+  /// button, independent of repeat (the old §470 cycle
+  /// hid it as the repeat button's fourth tap, so the
+  /// bar read as having no random at all). Repeat-one
+  /// still wins on completion (§1458: next unless loop).
+  bool shuffle = false;
+
+  bool get shuffleOn => shuffle || mode == PlaylistPlaybackMode.shuffle;
+
+  void toggleShuffle() {
+    shuffle = !shuffleOn;
+    if (mode == PlaylistPlaybackMode.shuffle) {
+      mode = PlaylistPlaybackMode.off;
+    }
+    notifyListeners();
+  }
+
   void cycleMode() {
-    mode = PlaylistPlaybackMode
-        .values[(mode.index + 1) % PlaylistPlaybackMode.values.length];
+    // §1459: repeat cycles normal → queue → one only;
+    // shuffle lives on its own button now.
+    mode = switch (mode) {
+      PlaylistPlaybackMode.off => PlaylistPlaybackMode.repeatAll,
+      PlaylistPlaybackMode.repeatAll => PlaylistPlaybackMode.repeatOne,
+      PlaylistPlaybackMode.repeatOne => PlaylistPlaybackMode.off,
+      PlaylistPlaybackMode.shuffle => PlaylistPlaybackMode.off,
+    };
     notifyListeners();
   }
 
@@ -430,9 +454,15 @@ class PlaylistPlayback extends ChangeNotifier {
           ? 0
           : null;
     }
+    if (shuffleOn && mode != PlaylistPlaybackMode.repeatOne) {
+      final Random rng = random ?? Random();
+      int next = rng.nextInt(queue.length - 1);
+      if (next >= queueIndex) next++;
+      return next;
+    }
     switch (mode) {
       case PlaylistPlaybackMode.off:
-        return hasNext ? queueIndex + 1 : null;
+        return queueIndex + 1 < queue.length ? queueIndex + 1 : null;
       case PlaylistPlaybackMode.repeatAll:
         return (queueIndex + 1) % queue.length;
       case PlaylistPlaybackMode.repeatOne:
@@ -443,6 +473,25 @@ class PlaylistPlayback extends ChangeNotifier {
         if (next >= queueIndex) next++;
         return next;
     }
+  }
+
+  /// §1458: the bar's completed StreamBuilder rebuilds
+  /// while `completed` stays true; without a claim each
+  /// rebuild queued another advance and tracks were
+  /// skipped. One claim per playing item + queue slot;
+  /// [start] of the next track re-arms it.
+  String? _completionClaimedFor;
+
+  bool claimCompletion() {
+    final PlaylistItem? current = item;
+    if (current == null) return false;
+    // Live/radio never auto-advances (§438/§654): a
+    // station ending is a drop, not a finished song.
+    if (current.isRadio || current.tags.contains('live')) return false;
+    final String key = '$queueIndex|${current.playableUrl}';
+    if (_completionClaimedFor == key) return false;
+    _completionClaimedFor = key;
+    return true;
   }
 
   /// §470: like toggle from the bar updates the playing
@@ -576,6 +625,7 @@ class PlaylistPlayback extends ChangeNotifier {
     this.queueResolver = queueResolver;
     queueLoading = false;
     queueStepping = false;
+    _completionClaimedFor = null;
     error = null;
     nowPlaying = null;
     embedPaused = false;
@@ -654,6 +704,7 @@ class PlaylistPlayback extends ChangeNotifier {
     queueResolver = null;
     queueLoading = false;
     queueStepping = false;
+    _completionClaimedFor = null;
     error = null;
     nowPlaying = null;
     unawaited(_errorSubscription?.cancel());
@@ -1170,6 +1221,39 @@ class MediaQueueScope extends InheritedWidget {
       host != oldWidget.host ||
       loader != oldWidget.loader ||
       resolvePost != oldWidget.resolvePost;
+}
+
+/// §1458: queue + index for the tapped item inside the
+/// visible list it was opened from (Pony.fm Songs, a
+/// Music/Video/Podcast source listing): same media kind,
+/// directly playable, never live/radio/embed/folder —
+/// those have no honest completion to advance on. The
+/// tapped item itself is always the queue slot, even
+/// when a sibling filter would drop it.
+({List<PlaylistItem> queue, int index}) visiblePlaybackQueue(
+  List<PlaylistItem> items,
+  PlaylistItem tapped,
+) {
+  final List<PlaylistItem> queue = [];
+  int index = -1;
+  for (final PlaylistItem candidate in items) {
+    final bool isTapped = candidate.playableUrl == tapped.playableUrl;
+    if (!isTapped &&
+        (candidate.mediaKind != tapped.mediaKind ||
+            candidate.isRadio ||
+            candidate.tags.contains('live') ||
+            !playlistItemDirectlyPlayable(candidate) ||
+            !(isDirectAudioUrl(candidate.playableUrl) ||
+                isDirectVideoUrl(candidate.playableUrl)))) {
+      continue;
+    }
+    if (isTapped && index < 0) index = queue.length;
+    queue.add(isTapped ? tapped : candidate);
+  }
+  if (index < 0 || queue.length < 2) {
+    return (queue: const [], index: -1);
+  }
+  return (queue: queue, index: index);
 }
 
 /// §624: queue + index for [post] inside [posts], or an
@@ -2111,7 +2195,14 @@ Future<bool> playQueueIndexAt(BuildContext context, int index) async {
 /// allows); shuffle picks another track, repeat-all
 /// wraps, and the loader/like/resolver callbacks travel
 /// with the queue. Every dead end says so.
-Future<void> playlistStep(BuildContext context, int delta) async {
+Future<void> playlistStep(
+  BuildContext context,
+  int delta, {
+  // §1458: auto-advance at track end pages the context
+  // but never wraps to the first track — wrapping is
+  // the loop mode's job; manual next still wraps (§470).
+  bool autoAdvance = false,
+}) async {
   final PlaylistPlayback playback = PlaylistPlayback.of(context);
   if (playback.queueStepping) return;
   if (playback.queue.isEmpty || playback.queueIndex < 0) {
@@ -2124,9 +2215,7 @@ Future<void> playlistStep(BuildContext context, int delta) async {
   playback.setQueueStepping(true);
   try {
     int next;
-    if (delta > 0 &&
-        playback.mode == PlaylistPlaybackMode.shuffle &&
-        playback.queue.length > 1) {
+    if (delta > 0 && playback.shuffleOn && playback.queue.length > 1) {
       next = playback.completionIndex() ?? playback.queueIndex;
     } else if (delta > 0 &&
         playback.queueIndex + 1 >= playback.queue.length &&
@@ -2135,10 +2224,12 @@ Future<void> playlistStep(BuildContext context, int delta) async {
       if (!context.mounted) return;
       if (added > 0 && playback.queueIndex + 1 < playback.queue.length) {
         next = playback.queueIndex + 1;
-      } else if (playback.queue.length > 1) {
+      } else if (!autoAdvance && playback.queue.length > 1) {
         next = 0;
       } else {
-        _queueStepFeedback(context, 'No more items in this list.');
+        if (!autoAdvance) {
+          _queueStepFeedback(context, 'No more items in this list.');
+        }
         return;
       }
     } else {
@@ -4630,9 +4721,23 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                         // placeholder, no repeat
                                         // slot invented for embeds.
                                         const SizedBox(width: 46, height: 48)
-                                      else
-                                        // §470: playback mode cycles normal →
-                                        // repeat queue → repeat one → shuffle.
+                                      else ...[
+                                        // §1459: random gets its own
+                                        // button beside repeat.
+                                        barButton(
+                                          icon: Icons.shuffle,
+                                          tooltip: playback.shuffleOn
+                                              ? 'Random: on'
+                                              : 'Random: off',
+                                          color: playback.shuffleOn
+                                              ? Theme.of(
+                                                  context,
+                                                ).colorScheme.primary
+                                              : null,
+                                          onPressed: playback.toggleShuffle,
+                                        ),
+                                        // §470: repeat cycles normal →
+                                        // repeat queue → repeat one.
                                         barButton(
                                           icon: switch (playback.mode) {
                                             PlaylistPlaybackMode.off =>
@@ -4642,7 +4747,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                             PlaylistPlaybackMode.repeatOne =>
                                               Icons.repeat_one,
                                             PlaylistPlaybackMode.shuffle =>
-                                              Icons.shuffle,
+                                              Icons.repeat,
                                           },
                                           tooltip: switch (playback.mode) {
                                             PlaylistPlaybackMode.off =>
@@ -4652,7 +4757,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                             PlaylistPlaybackMode.repeatOne =>
                                               'Mode: repeat one',
                                             PlaylistPlaybackMode.shuffle =>
-                                              'Mode: shuffle',
+                                              'Mode: normal (tap for repeat)',
                                           },
                                           color:
                                               playback.mode ==
@@ -4663,6 +4768,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                                 ).colorScheme.primary,
                                           onPressed: playback.cycleMode,
                                         ),
+                                      ],
                                       // §249/§470: a finished track advances
                                       // by mode (repeat one restarts it).
                                       // §698: embeds have no completion
@@ -4674,8 +4780,11 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                             if (snapshot.data == true) {
                                               WidgetsBinding.instance
                                                   .addPostFrameCallback((_) {
-                                                    if (!context.mounted)
+                                                    if (!context.mounted ||
+                                                        !playback
+                                                            .claimCompletion()) {
                                                       return;
+                                                    }
                                                     if (playback.mode ==
                                                         PlaylistPlaybackMode
                                                             .repeatOne) {
@@ -4691,6 +4800,14 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                                     }
                                                     final int? next = playback
                                                         .completionIndex();
+                                                    Logger('Playback').info(
+                                                      'Playback leg=completion '
+                                                      'mode=${playback.mode.name} '
+                                                      'shuffle=${playback.shuffleOn} '
+                                                      'index=${playback.queueIndex} '
+                                                      'queue=${playback.queue.length} '
+                                                      'next=$next',
+                                                    );
                                                     if (next != null &&
                                                         next <
                                                             playback
@@ -4707,7 +4824,13 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                                         null) {
                                                       // §624: page the
                                                       // context at the end.
-                                                      _playlistStep(context, 1);
+                                                      unawaited(
+                                                        playlistStep(
+                                                          context,
+                                                          1,
+                                                          autoAdvance: true,
+                                                        ),
+                                                      );
                                                     }
                                                   });
                                             }

@@ -70,9 +70,11 @@ void main() {
       verTagSearchTag('https://vermangasporno.com', 'artist', 'shiitaken'),
       'tag:artist-shiitaken',
     );
+    // §1460: the chip href learned above wins —
+    // /tags/artista-mr-e/, never guessed /artistas/.
     expect(
       verTagSearchTag('https://vercomicsporno.com', 'artist', 'mr_e'),
-      'artist:mr_e',
+      'tag:artista-mr-e',
     );
     expect(
       verComicsPornoListUrl('artist:mr_e', 1),
